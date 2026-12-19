@@ -216,14 +216,19 @@ impl Context {
         if events.contains(&AppEvent::Downloaded) {
             self.toast.show("Downloaded".to_string());
             // New song files (also the ones a course brings) join the library.
-            self.library_scan = Some(crate::song_library::BackgroundScan::start(
-                self.song_library_db.path().to_path_buf(),
-                crate::community::scan_directories(self.config.song_directories().to_vec()),
-            ));
+            self.rescan_library();
         }
         if events.contains(&AppEvent::Shared) {
             self.toast.show("Shared with the community".to_string());
         }
+    }
+
+    /// Scan the song folders again in the background.
+    pub fn rescan_library(&mut self) {
+        self.library_scan = Some(crate::song_library::BackgroundScan::start(
+            self.song_library_db.path().to_path_buf(),
+            crate::community::scan_directories(self.config.song_directories().to_vec()),
+        ));
     }
 
     /// Feed a game event to the progression engine; toasts and the celebration are queued,

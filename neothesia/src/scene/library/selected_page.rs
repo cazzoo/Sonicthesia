@@ -457,6 +457,34 @@ impl SongSelectedPage {
         hovered && mouse_pressed
     }
 
+    /// Whether this song is one of the player's own recordings, which can be edited.
+    fn is_own_recording(&self) -> bool {
+        let Some(song) = &self.song else { return false };
+        crate::create::store::recordings_dir()
+            .is_some_and(|dir| crate::create::store::is_recording(&song.file_path, &dir))
+    }
+
+    /// "Edit recording" under the favorites link; true when clicked.
+    fn render_edit_link(&self, mx: f32, my: f32, mouse_pressed: bool) -> bool {
+        if !self.is_own_recording() {
+            return false;
+        }
+        let cta_y = self.session_config.y + self.session_config.height() + spacing::XL;
+        let btn_w = 280.0;
+        let btn_x = self.sidebar.width
+            + spacing::XL
+            + (vw() - self.sidebar.width - spacing::XL * 2.0 - btn_w) / 2.0;
+        let text = "Edit";
+        let y = cta_y + 60.0 + 24.0 + 60.0;
+        let w = measure_text(text, ply_fonts::body_font(), 14, 1.0).width;
+        let x = btn_x + (btn_w - w) / 2.0;
+        let hovered = mx >= x && mx <= x + w && my >= y - 12.0 && my <= y + 8.0;
+        let color = if hovered { colors::ON_SURFACE } else { colors::ON_SURFACE_VARIANT };
+        let (r, g, b) = colors::to_normalized(color);
+        ply_fonts::draw_body(text, x, y, 14.0, Color::new(r, g, b, 1.0));
+        hovered && mouse_pressed
+    }
+
     pub fn render(
         &mut self,
         mx: f32,
@@ -502,6 +530,14 @@ impl SongSelectedPage {
             return SongSelectedInteraction::Navigate(crate::NeothesiaEvent::ShareToCommunity(
                 crate::community::share::ShareTarget::Song(song.file_path.clone()),
             ));
+        }
+
+        if self.render_edit_link(mx, my, mouse_pressed)
+            && let Some(song) = &self.song
+        {
+            return SongSelectedInteraction::Navigate(crate::NeothesiaEvent::ShowCreate {
+                open: Some(song.file_path.clone()),
+            });
         }
 
         let header_nav = self.header.render(mx, my, mouse_pressed);

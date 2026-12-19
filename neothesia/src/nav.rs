@@ -17,6 +17,7 @@ pub enum Route {
     /// Course list, or one course's lesson path when `course` is set.
     Courses { course: Option<String> },
     Practice,
+    Create,
     Community,
     Profile,
     Settings,
@@ -30,6 +31,7 @@ pub enum RouteKey {
     Song(String),
     Courses(Option<String>),
     Practice,
+    Create,
     Community,
     Profile,
     Settings,
@@ -51,6 +53,7 @@ impl Route {
             Route::Song(s) => RouteKey::Song(song_key(s)),
             Route::Courses { course } => RouteKey::Courses(course.clone()),
             Route::Practice => RouteKey::Practice,
+            Route::Create => RouteKey::Create,
             Route::Community => RouteKey::Community,
             Route::Profile => RouteKey::Profile,
             Route::Settings => RouteKey::Settings,
@@ -143,6 +146,12 @@ mod tests {
     fn route_community_key() {
         assert_eq!(Route::Community.key(), RouteKey::Community);
         assert_ne!(Route::Community.key(), Route::Profile.key());
+    }
+
+    #[test]
+    fn route_create_key() {
+        assert_eq!(Route::Create.key(), RouteKey::Create);
+        assert_ne!(Route::Create.key(), Route::Community.key());
     }
 
     #[test]

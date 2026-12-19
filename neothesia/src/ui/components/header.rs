@@ -12,6 +12,8 @@ pub enum NavItem {
     /// Today's practice.
     Practice,
     Courses,
+    /// Record and edit your own music.
+    Create,
     Community,
     Profile,
     Settings,
@@ -27,6 +29,7 @@ impl NavItem {
             NavItem::FreePlay => E::FreePlay(song),
             NavItem::Practice => E::StartPractice,
             NavItem::Courses => E::ShowCourses,
+            NavItem::Create => E::ShowCreate { open: None },
             NavItem::Community => E::ShowCommunity,
             NavItem::Profile => E::ShowProfile,
             NavItem::Settings => E::ShowSettings,
@@ -34,10 +37,11 @@ impl NavItem {
     }
 
     /// Items shown in the header, in order.
-    pub fn header_items() -> [(NavItem, &'static str); 7] {
+    pub fn header_items() -> [(NavItem, &'static str); 8] {
         [
             (NavItem::Library, "Library"),
             (NavItem::Courses, "Courses"),
+            (NavItem::Create, "Create"),
             (NavItem::Community, "Community"),
             (NavItem::Practice, "Today's practice"),
             (NavItem::FreePlay, "Free Play"),
@@ -56,8 +60,18 @@ mod nav_tests {
     fn header_offers_community() {
         let items = NavItem::header_items();
         let courses = items.iter().position(|(n, _)| *n == NavItem::Courses).unwrap();
-        assert_eq!(items[courses + 1], (NavItem::Community, "Community"), "placed after Courses");
+        let community = items.iter().position(|(n, _)| *n == NavItem::Community).unwrap();
+        assert!(community > courses, "placed after Courses");
         assert!(matches!(NavItem::Community.event(None), crate::NeothesiaEvent::ShowCommunity));
+    }
+
+    #[test]
+    fn header_offers_create() {
+        let items = NavItem::header_items();
+        let courses = items.iter().position(|(n, _)| *n == NavItem::Courses).unwrap();
+        assert_eq!(items[courses + 1], (NavItem::Create, "Create"), "between Courses and Community");
+        assert_eq!(items[courses + 2], (NavItem::Community, "Community"));
+        assert!(matches!(NavItem::Create.event(None), E::ShowCreate { open: None }));
     }
 
     #[test]

@@ -33,6 +33,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::ShowCourses => Some(RouteKey::Courses(None)),
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
+        E::ShowCreate { .. } => Some(RouteKey::Create),
         E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
         E::ShowSettings => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
@@ -251,6 +252,7 @@ impl Sonicthesia {
             }
             Route::Practice => Box::new(crate::scene::courses::PracticeScene::new(ctx)),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
+            Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
             Route::Settings => {
                 let mut scene = PlySettingsScene::new();
@@ -338,6 +340,13 @@ impl Sonicthesia {
                 }
             }
             NeothesiaEvent::ShowProfile => self.open(Route::Profile),
+            NeothesiaEvent::ShowCreate { open: None } => self.open(Route::Create),
+            NeothesiaEvent::ShowCreate { open: Some(path) } => {
+                self.current_scene = Box::new(crate::scene::create::CreateScene::new(
+                    &mut self.context,
+                    Some(path),
+                )) as Box<dyn PlyScene>;
+            }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
             NeothesiaEvent::ShowPlayer(nick) => {
                 self.current_scene = Box::new(crate::scene::community::CommunityScene::for_player(
@@ -563,6 +572,7 @@ mod tests {
         assert_eq!(destination(&E::ShowCourses), Some(Some(RouteKey::Courses(None))));
         assert_eq!(destination(&E::ShowSongLibrary(None)), Some(Some(RouteKey::Library)));
         assert_eq!(destination(&E::StartPractice), Some(Some(RouteKey::Practice)));
+        assert_eq!(destination(&E::ShowCreate { open: None }), Some(Some(RouteKey::Create)));
         assert_eq!(destination(&E::ShowMicCalibration), Some(None), "not a page");
         assert_eq!(destination(&E::LessonRungDone { accuracy: 1.0 }), Some(None));
         assert_eq!(destination(&E::Back), None, "Back is resolved by the history");

@@ -1,6 +1,7 @@
 pub mod coach_panel;
 pub mod community;
 pub mod courses;
+pub mod create;
 pub mod leaderboard_panel;
 pub mod library;
 pub mod mic_calibration_scene;

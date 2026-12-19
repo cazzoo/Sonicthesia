@@ -18,6 +18,8 @@ pub enum KeyCode {
     L,
     W,
     M,
+    Delete,
+    Z,
 }
 
 impl KeyCode {
@@ -35,6 +37,8 @@ impl KeyCode {
             KeyCode::L => Key::L,
             KeyCode::W => Key::W,
             KeyCode::M => Key::M,
+            KeyCode::Delete => Key::Delete,
+            KeyCode::Z => Key::Z,
         }
     }
 }
@@ -67,6 +71,8 @@ struct Input {
     /// Backspace presses this frame, key repeat included.
     backspaces: usize,
     fps: f32,
+    shift: bool,
+    command: bool,
 }
 
 thread_local! {
@@ -130,6 +136,8 @@ pub(super) fn capture(ctx: &egui::Context) {
             if let Some(p) = i.pointer.latest_pos() {
                 s.pointer = p;
             }
+            s.shift = i.modifiers.shift;
+            s.command = i.modifiers.command;
             if i.stable_dt > 0.0 {
                 s.fps = 1.0 / i.stable_dt;
             }
@@ -167,6 +175,16 @@ pub fn mouse_position() -> (f32, f32) {
 /// Wheel movement this frame, in notches.
 pub fn mouse_wheel() -> (f32, f32) {
     INPUT.with_borrow(|s| (s.wheel.x, s.wheel.y))
+}
+
+/// Shift is held.
+pub fn shift_down() -> bool {
+    INPUT.with_borrow(|s| s.shift)
+}
+
+/// Ctrl (Cmd on macOS) is held.
+pub fn command_down() -> bool {
+    INPUT.with_borrow(|s| s.command)
 }
 
 pub fn get_fps() -> i32 {
