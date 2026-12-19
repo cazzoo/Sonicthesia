@@ -20,6 +20,7 @@ pub enum ApiErrorCode {
     TooLarge,
     NotFound,
     NotOwner,
+    InvalidScore,
     Unknown,
 }
 
@@ -125,6 +126,95 @@ pub struct ServerInfo {
     pub takedown_contact: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoreSubmit {
+    pub song_id: String,
+    pub score: u64,
+    pub accuracy: f32,
+    pub stars: u8,
+    pub max_streak: u32,
+    pub notes_hit: u32,
+    pub notes_total: u32,
+    pub duration_secs: f32,
+    pub played_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoreAck {
+    pub improved: bool,
+    pub rank: u32,
+    pub total_players: u32,
+    pub following_rank: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    #[default]
+    All,
+    Following,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardEntry {
+    pub rank: u32,
+    pub nickname: String,
+    pub score: u64,
+    pub accuracy: f32,
+    pub stars: u8,
+    pub played_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub top: Vec<BoardEntry>,
+    pub me: Option<BoardEntry>,
+    pub total_players: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerSummary {
+    pub nickname: String,
+    pub followed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BestSong {
+    pub song_id: String,
+    pub song_title: Option<String>,
+    pub score: u64,
+    pub rank: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerProfile {
+    pub nickname: String,
+    pub level: u32,
+    pub current_streak: u32,
+    pub best_streak: u32,
+    pub followers: u32,
+    pub following: u32,
+    pub best: Vec<BestSong>,
+    pub followed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerStats {
+    pub level: u32,
+    pub current_streak: u32,
+    pub best_streak: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedItem {
+    pub nickname: String,
+    pub song_id: String,
+    pub song_title: Option<String>,
+    pub score: u64,
+    pub rank_at_time: u32,
+    pub played_at: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +226,11 @@ mod tests {
         assert!(json.contains("\"clock_skew\""));
         assert!(!json.contains("existing"));
         assert_eq!(serde_json::from_str::<ApiError>(&json).unwrap(), e);
+    }
+
+    #[test]
+    fn invalid_score_serialises_snake_case() {
+        assert_eq!(serde_json::to_string(&ApiErrorCode::InvalidScore).unwrap(), "\"invalid_score\"");
+        assert_eq!(serde_json::to_string(&Scope::Following).unwrap(), "\"following\"");
     }
 }
