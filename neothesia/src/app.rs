@@ -80,6 +80,7 @@ impl Sonicthesia {
         self.context.window_state.update();
         self.context.toast.update();
         self.context.output_manager.update();
+        self.context.community.pump();
 
         let scan_result = self.context.library_scan.as_mut().and_then(|s| s.poll());
         match scan_result {

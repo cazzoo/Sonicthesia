@@ -681,6 +681,7 @@ impl PlyPlayingScene {
             good_count: result.good_count,
             okay_count: result.okay_count,
             summary: Default::default(),
+            ranked: None,
         }
     }
 
@@ -900,6 +901,7 @@ impl PlyPlayingScene {
                     self.settings_label(&ctx.session),
                 );
             }
+            score_data.ranked = self.submit_ranked(ctx, run.as_ref(), &score_data);
             return Some(NeothesiaEvent::ShowScore {
                 song: self.song.clone(),
                 score_data,
@@ -907,6 +909,56 @@ impl PlyPlayingScene {
         }
 
         None
+    }
+
+    /// Decide whether the run is ranked and, if so (and sharing is on, with an account), queue
+    /// it for the community server. Returns the verdict for the score screen.
+    fn submit_ranked(
+        &self,
+        ctx: &mut Context,
+        run: Option<&crate::coach::recorder::RunRecord>,
+        score: &crate::scoring_data::ScoreData,
+    ) -> Option<Result<(), crate::community::ranked::NotRanked>> {
+        use crate::community::{ranked::*, scores};
+        let (run, path) = (run?, self.song.path.clone()?);
+        let notes_total = run.notes.len() as u32;
+        let notes_hit = run.notes.iter().filter(|n| !n.outcome.is_error()).count() as u32;
+        let input = RankInput {
+            lesson: self.lesson.is_some(),
+            free_play: false,
+            wait_mode: self.wait_mode,
+            disturbed: self.run_disturbed || !run.timed,
+            speed: self.speed_multiplier,
+            hands: ctx.session.hand_selection,
+            learn_mode: is_learn(ctx.session.mode),
+            notes_hit,
+        };
+        let accuracy = if notes_total == 0 { 0.0 } else { notes_hit as f32 / notes_total as f32 };
+        let verdict = scores::score_to_submit(
+            &input,
+            scores::PendingScore {
+                score: score.score,
+                accuracy,
+                stars: score.stars.min(5) as u8,
+                max_streak: score.max_streak.min(notes_hit),
+                notes_hit,
+                notes_total,
+                duration_secs: self.song_length,
+                played_at: chrono::Utc::now().timestamp(),
+            },
+        );
+        let sharing = ctx.config.share_scores()
+            && crate::community::server_url::server_url().is_some()
+            && ctx.community.account.is_some();
+        match verdict {
+            Ok(pending) => {
+                if sharing {
+                    ctx.community.submit(crate::community::Request::SubmitScore { path, score: pending });
+                }
+                Some(Ok(()))
+            }
+            Err(reason) => Some(Err(reason)),
+        }
     }
 
     /// Devices that took part in the run, for the "used" achievements.
@@ -1671,6 +1723,7 @@ impl PlyScoreScene {
                 good_count: result.good_count,
                 okay_count: result.okay_count,
                 summary: Default::default(),
+                ranked: None,
             },
         }
     }

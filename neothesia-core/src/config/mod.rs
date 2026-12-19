@@ -55,6 +55,7 @@ impl Model {
             piano_theme,
             sound,
             community_server,
+            share_scores,
         } = config;
 
         Self {
@@ -69,6 +70,7 @@ impl Model {
             piano_theme,
             sound: Some(sound),
             community_server,
+            share_scores,
         }
     }
 
@@ -79,6 +81,7 @@ impl Model {
         Config {
             sound,
             community_server: self.community_server,
+            share_scores: self.share_scores,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -117,6 +120,7 @@ pub struct Config {
     piano_theme: PianoThemeConfig,
     sound: SoundConfigV1,
     community_server: Option<String>,
+    share_scores: bool,
 }
 
 impl Default for Config {
@@ -128,6 +132,15 @@ impl Default for Config {
 impl Config {
     pub fn new() -> Self {
         Model::load().build()
+    }
+
+    /// Whether ranked scores are sent to the community server (default on).
+    pub fn share_scores(&self) -> bool {
+        self.share_scores
+    }
+
+    pub fn set_share_scores(&mut self, on: bool) {
+        self.share_scores = on;
     }
 
     pub fn piano_range(&self) -> std::ops::RangeInclusive<u8> {
@@ -791,6 +804,16 @@ mod tests {
         assert_eq!(missing, None);
         let (load, missing) = resolve_selection(None, |_| true, bundled.clone());
         assert_eq!((load, missing), (bundled, None));
+    }
+
+    #[test]
+    fn share_scores_defaults_on_and_old_config_loads() {
+        assert!(Config::from_model_default().share_scores());
+        let mut cfg = parse("(waterfall: V1(animation_speed: 400.0))");
+        assert!(cfg.share_scores());
+        cfg.set_share_scores(false);
+        assert!(!cfg.share_scores());
+        assert!(!parse("(share_scores: false)").share_scores());
     }
 
     #[test]

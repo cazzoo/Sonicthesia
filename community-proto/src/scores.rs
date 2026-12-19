@@ -23,7 +23,7 @@ pub fn check_plausible(s: &ScoreSubmit, now: i64) -> Result<(), ApiErrorCode> {
     if s.score > max_score(s.notes_total) {
         return Err(bad);
     }
-    if !(s.duration_secs > 0.0) || !s.duration_secs.is_finite() {
+    if s.duration_secs <= 0.0 || !s.duration_secs.is_finite() {
         return Err(bad);
     }
     if s.played_at > now + 300 {

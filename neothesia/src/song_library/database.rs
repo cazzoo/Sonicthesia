@@ -75,7 +75,7 @@ const RUNS_SCHEMA: &str = "
     );
 ";
 
-const CURRENT_SCHEMA_VERSION: i32 = 7;
+const CURRENT_SCHEMA_VERSION: i32 = 8;
 
 struct DatabaseConnection {
     conn: Connection,
@@ -166,6 +166,9 @@ impl DatabaseConnection {
         }
         if from_version < 7 {
             self.migrate_to_v7()?;
+        }
+        if from_version < 8 {
+            self.migrate_to_v8()?;
         }
 
         Ok(())
@@ -328,9 +331,20 @@ impl DatabaseConnection {
         Ok(())
     }
 
+    /// Song fingerprints and ranked scores waiting to be sent.
+    fn migrate_to_v8(&mut self) -> Result<()> {
+        self.conn.execute_batch(crate::community::fingerprint::SCHEMA)?;
+        self.conn.execute_batch(crate::community::scores::SCHEMA)?;
+        self.conn
+            .execute("UPDATE schema_version SET version = 8", [])?;
+        Ok(())
+    }
+
     fn create_schema(&mut self) -> Result<()> {
         self.conn.execute_batch(RUNS_SCHEMA)?;
         self.conn.execute_batch(crate::community::local::SCHEMA)?;
+        self.conn.execute_batch(crate::community::fingerprint::SCHEMA)?;
+        self.conn.execute_batch(crate::community::scores::SCHEMA)?;
         self.conn.execute_batch(crate::progress::store::SCHEMA)?;
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS songs (
@@ -1036,7 +1050,8 @@ mod tests {
         assert!(!has("achievements") && !has("challenges"));
         assert!(has("community_items"));
         let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 7);
+        assert!(has("song_fingerprints") && has("pending_scores"));
+        assert_eq!(v, 8);
     }
 
     #[test]

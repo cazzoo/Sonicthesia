@@ -46,6 +46,8 @@ pub struct Context {
 
     /// Community library worker (network, key, downloads)
     pub community: crate::community::CommunityState,
+    /// When the player stats were last pushed to the server, and what was pushed.
+    pub stats_pushed: Option<(std::time::Instant, community_proto::api::PlayerStats)>,
 
     /// Last frame timestamp
     pub frame_timestamp: std::time::Instant,
@@ -152,6 +154,7 @@ impl Context {
                 song_library_db.path().to_path_buf(),
                 crate::community::download::base_dir(),
             ),
+            stats_pushed: None,
             song_library_db,
             frame_timestamp: std::time::Instant::now(),
             midi_input,
@@ -187,6 +190,11 @@ impl Context {
             }
         };
 
+        if crate::community::server_url::server_url().is_some() && ctx.community.has_key {
+            ctx.community.submit(crate::community::Request::LoadAccount);
+            ctx.community.submit(crate::community::Request::SendPending);
+        }
+
         ctx.library_scan = Some(crate::song_library::BackgroundScan::start(
             ctx.song_library_db.path().to_path_buf(),
             crate::community::scan_directories(ctx.config.song_directories().to_vec()),
@@ -204,6 +212,30 @@ impl Context {
             None => return,
         };
         self.take_rewards(rewards);
+        self.push_stats();
+    }
+
+    /// Send level and streaks to the server when they changed and the last push is old enough.
+    fn push_stats(&mut self) {
+        use crate::community::scores::stats_due;
+        if crate::community::server_url::server_url().is_none()
+            || self.community.account.is_none()
+            || !self.config.share_scores()
+        {
+            return;
+        }
+        let Some(engine) = self.progress.as_ref() else { return };
+        let snap = engine.snapshot();
+        let stats = community_proto::api::PlayerStats {
+            level: snap.level,
+            current_streak: snap.streak.current,
+            best_streak: snap.streak.longest,
+        };
+        let now = std::time::Instant::now();
+        if stats_due(self.stats_pushed.as_ref().map(|(t, s)| (*t, s)), now, &stats) {
+            self.community.submit(crate::community::Request::PushStats(stats));
+            self.stats_pushed = Some((now, stats));
+        }
     }
 
     /// Day rollover check; call on scene changes.

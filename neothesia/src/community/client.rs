@@ -1,8 +1,9 @@
 //! Blocking HTTP client for the community server. Always called from the worker thread.
 
 use community_proto::api::{
-    Account, ApiError, ApiErrorCode, CreateAccount, ItemKind, ItemSummary, ListPage, ListQuery,
-    Report, ServerInfo, ShareMeta, Sort,
+    Account, ApiError, ApiErrorCode, Board, CreateAccount, FeedItem, ItemKind, ItemSummary, ListPage,
+    ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, ScoreAck, ScoreSubmit, Scope,
+    ServerInfo, ShareMeta, Sort,
 };
 use community_proto::auth::Identity;
 use serde::de::DeserializeOwned;
@@ -136,7 +137,7 @@ impl Client {
                 r.call()
             }
             _ => {
-                let mut r = self.agent.post(&url);
+                let mut r = if method == "PUT" { self.agent.put(&url) } else { self.agent.post(&url) };
                 for (k, v) in &headers {
                     r = r.header(*k, v);
                 }
@@ -225,5 +226,53 @@ impl Client {
     pub fn report(&self, report: &Report) -> ClientResult<()> {
         let body = serde_json::to_vec(report).expect("serialises");
         self.send("POST", "/v1/reports", true, Some("application/json"), &body).map(|_| ())
+    }
+}
+
+impl Client {
+    pub fn submit_score(&self, s: &ScoreSubmit) -> ClientResult<ScoreAck> {
+        let body = serde_json::to_vec(s).expect("serialises");
+        Self::json(&self.send("POST", "/v1/scores", true, Some("application/json"), &body)?)
+    }
+
+    /// A board; signed when there is an account (to get the caller's own row).
+    pub fn board(&self, song_id: &str, scope: Scope) -> ClientResult<Board> {
+        let scope = match scope {
+            Scope::All => "all",
+            Scope::Following => "following",
+        };
+        let path = format!("/v1/scores/{}?scope={scope}", enc(song_id));
+        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+    }
+
+    pub fn put_stats(&self, stats: &PlayerStats) -> ClientResult<()> {
+        let body = serde_json::to_vec(stats).expect("serialises");
+        self.send("PUT", "/v1/players/me/stats", true, Some("application/json"), &body).map(|_| ())
+    }
+
+    pub fn follow(&self, nickname: &str) -> ClientResult<()> {
+        self.send("POST", &format!("/v1/follows/{}", enc(nickname)), true, None, b"").map(|_| ())
+    }
+
+    pub fn unfollow(&self, nickname: &str) -> ClientResult<()> {
+        self.send("DELETE", &format!("/v1/follows/{}", enc(nickname)), true, None, b"").map(|_| ())
+    }
+
+    pub fn following(&self) -> ClientResult<Vec<PlayerSummary>> {
+        Self::json(&self.send("GET", "/v1/follows", true, None, b"")?)
+    }
+
+    pub fn players(&self, q: &str) -> ClientResult<Vec<PlayerSummary>> {
+        let path = format!("/v1/players?q={}", enc(q.trim()));
+        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+    }
+
+    pub fn player(&self, nickname: &str) -> ClientResult<PlayerProfile> {
+        let path = format!("/v1/players/{}", enc(nickname));
+        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+    }
+
+    pub fn feed(&self) -> ClientResult<Vec<FeedItem>> {
+        Self::json(&self.send("GET", "/v1/feed", true, None, b"")?)
     }
 }

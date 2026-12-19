@@ -197,6 +197,7 @@ impl CommunityScene {
                 self.screen = Screen::Browse;
             }
             Response::Failed { op, error } => self.apply_failure(ctx, op, &error),
+            _ => {}
         }
     }
 

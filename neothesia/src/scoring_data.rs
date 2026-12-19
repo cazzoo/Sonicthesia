@@ -17,6 +17,8 @@ pub struct ScoreData {
     pub okay_count: u32,
     /// Time played, timing, timeline and settings of the run.
     pub summary: crate::scoring::run_summary::RunSummary,
+    /// Whether the run counts for the leaderboards (`None`: not a library run).
+    pub ranked: Option<Result<(), crate::community::ranked::NotRanked>>,
 }
 
 impl Default for ScoreData {
@@ -37,6 +39,7 @@ impl Default for ScoreData {
             good_count: 0,
             okay_count: 0,
             summary: Default::default(),
+            ranked: None,
         }
     }
 }

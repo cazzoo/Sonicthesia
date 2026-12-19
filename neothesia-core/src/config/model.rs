@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
     #[serde(default)]
@@ -30,6 +30,32 @@ pub struct Model {
     /// written by earlier builds still load.
     #[serde(default)]
     pub community_server: Option<String>,
+    /// Send ranked scores to the community server.
+    #[serde(default = "default_share_scores")]
+    pub share_scores: bool,
+}
+
+fn default_share_scores() -> bool {
+    true
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            waterfall: Default::default(),
+            playback: Default::default(),
+            history: Default::default(),
+            synth: Default::default(),
+            keyboard_layout: Default::default(),
+            devices: Default::default(),
+            appearance: Default::default(),
+            song_library: Default::default(),
+            piano_theme: Default::default(),
+            sound: Default::default(),
+            community_server: Default::default(),
+            share_scores: true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
