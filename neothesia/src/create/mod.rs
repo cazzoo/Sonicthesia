@@ -4,4 +4,5 @@
 
 pub mod doc;
 pub mod metronome;
+pub mod store;
 pub mod take;

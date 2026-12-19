@@ -617,6 +617,11 @@ pub fn scan_directories(configured: Vec<PathBuf>) -> Vec<PathBuf> {
     {
         dirs.push(d);
     }
+    if let Some(d) = crate::create::store::recordings_dir()
+        && !dirs.contains(&d)
+    {
+        dirs.push(d);
+    }
     dirs
 }
 

@@ -1,0 +1,301 @@
+//! Saving, reopening and autosaving recordings.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use course_model::smf::{SmfMeta, read_smf, render_smf_with};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::doc::EditDoc;
+
+pub const MAX_TEXT: usize = 80;
+
+pub fn recordings_dir_in(base: &Path) -> PathBuf {
+    base.join("recordings")
+}
+
+/// `<config dir>/neothesia/recordings`, when the platform has a config dir.
+pub fn recordings_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        crate::community::download::base_dir().map(|b| recordings_dir_in(&b))
+    })
+    .clone()
+}
+
+/// Lower-case `[a-z0-9_-]`; spaces become `-`, anything else is dropped. Empty gives `recording`.
+pub fn slug(title: &str) -> String {
+    let s: String = title
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => Some(c.to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if s.is_empty() { "recording".to_string() } else { s }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveTarget {
+    New,
+    /// Write exactly this file (also used for "Save as new" with a path from [`next_free_name`]).
+    Replace(PathBuf),
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    NameTaken(PathBuf),
+    Empty,
+    Io(String),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::NameTaken(_) => write!(f, "A recording with this name exists"),
+            SaveError::Empty => write!(f, "Nothing to save"),
+            SaveError::Io(e) => write!(f, "Could not save: {e}"),
+        }
+    }
+}
+
+/// `<slug>.mid`, or `<slug>-2.mid`, `-3` ... the first that is free.
+pub fn next_free_name(dir: &Path, slug: &str) -> PathBuf {
+    let first = dir.join(format!("{slug}.mid"));
+    if !first.exists() {
+        return first;
+    }
+    (2u32..)
+        .map(|n| dir.join(format!("{slug}-{n}.mid")))
+        .find(|p| !p.exists())
+        .expect("an unbounded range has a free name")
+}
+
+fn sidecar_path(mid: &Path) -> PathBuf {
+    mid.with_extension("edit.ron")
+}
+
+#[derive(Serialize, Deserialize)]
+struct Sidecar {
+    sha256: String,
+    doc: EditDoc,
+}
+
+fn sha_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn clip(s: &str) -> String {
+    s.trim().chars().take(MAX_TEXT).collect()
+}
+
+pub fn save(
+    dir: &Path,
+    doc: &EditDoc,
+    title: &str,
+    artist: Option<&str>,
+    target: SaveTarget,
+) -> Result<PathBuf, SaveError> {
+    let notes = doc.trimmed_notes();
+    if notes.is_empty() {
+        return Err(SaveError::Empty);
+    }
+    let path = match target {
+        SaveTarget::New => {
+            let p = dir.join(format!("{}.mid", slug(title)));
+            if p.exists() {
+                return Err(SaveError::NameTaken(p));
+            }
+            p
+        }
+        SaveTarget::Replace(p) => p,
+    };
+    let artist = artist.map(clip).filter(|a| !a.is_empty());
+    let meta = SmfMeta {
+        bpm: doc.bpm,
+        numerator: doc.metre.numerator(),
+        denominator: doc.metre.denominator(),
+        title: Some(clip(title)).filter(|t| !t.is_empty()),
+        artist,
+    };
+    let bytes = render_smf_with(&notes, &meta);
+    let io = |e: std::io::Error| SaveError::Io(e.to_string());
+    std::fs::create_dir_all(dir).map_err(io)?;
+    std::fs::write(&path, &bytes).map_err(io)?;
+    let side = Sidecar { sha256: sha_hex(&bytes), doc: doc.clone() };
+    let text = ron::ser::to_string_pretty(&side, ron::ser::PrettyConfig::default())
+        .map_err(|e| SaveError::Io(e.to_string()))?;
+    std::fs::write(sidecar_path(&path), text).map_err(io)?;
+    clear_draft(dir);
+    Ok(path)
+}
+
+/// Title and artist stored in a recording.
+pub fn read_meta(path: &Path) -> Option<SmfMeta> {
+    let bytes = std::fs::read(path).ok()?;
+    read_smf(&bytes).ok().map(|(_, m)| m)
+}
+
+pub fn open(path: &Path) -> Result<EditDoc, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if let Ok(text) = std::fs::read_to_string(sidecar_path(path))
+        && let Ok(side) = ron::from_str::<Sidecar>(&text)
+        && side.sha256 == sha_hex(&bytes)
+    {
+        return Ok(side.doc);
+    }
+    let (notes, meta) = read_smf(&bytes)?;
+    let mut doc = EditDoc { notes, bpm: meta.bpm, ..EditDoc::default() };
+    doc.metre = super::take::Metre::ALL
+        .into_iter()
+        .find(|m| m.numerator() == meta.numerator && m.denominator() == meta.denominator)
+        .unwrap_or(super::take::Metre::FourFour);
+    doc.bpm = doc.bpm.clamp(super::doc::MIN_BPM, super::doc::MAX_BPM);
+    let mut editor = super::doc::Editor::new(doc);
+    editor.doc.selection.clear();
+    Ok(editor.doc)
+}
+
+fn draft_path(dir: &Path) -> PathBuf {
+    dir.join(".draft.ron")
+}
+
+pub fn write_draft(dir: &Path, doc: &EditDoc) {
+    let Ok(text) = ron::ser::to_string(doc) else { return };
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(draft_path(dir), text);
+}
+
+pub fn read_draft(dir: &Path) -> Option<EditDoc> {
+    let text = std::fs::read_to_string(draft_path(dir)).ok()?;
+    ron::from_str(&text).ok()
+}
+
+pub fn clear_draft(dir: &Path) {
+    let _ = std::fs::remove_file(draft_path(dir));
+}
+
+pub fn is_recording(path: &Path, dir: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mid")) && path.starts_with(dir)
+}
+
+/// The title a recording shows in the Library: its title meta, only for files in `dir`.
+pub fn library_title(path: &Path, dir: &Path) -> Option<String> {
+    if !is_recording(path, dir) {
+        return None;
+    }
+    read_meta(path)?.title.filter(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use course_model::smf::{Hand, LessonNote};
+
+    fn doc() -> EditDoc {
+        let n = |hand, pitch, start, len| LessonNote {
+            hand,
+            pitch,
+            start_beats: start,
+            len_beats: len,
+            velocity: 90,
+        };
+        EditDoc {
+            notes: vec![n(Hand::Left, 48, 0.0, 1.0), n(Hand::Right, 64, 1.0, 1.5)],
+            bpm: 120.0,
+            ..EditDoc::default()
+        }
+    }
+
+    #[test]
+    fn slug_rules() {
+        assert_eq!(slug("My Song_1"), "my-song_1");
+        assert_eq!(slug("a/b.c!"), "abc");
+        assert_eq!(slug("!!!"), "recording");
+        assert_eq!(slug(""), "recording");
+    }
+
+    #[test]
+    fn name_clash_requires_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = doc();
+        let first = save(dir.path(), &d, "Song", None, SaveTarget::New).unwrap();
+        match save(dir.path(), &d, "Song", None, SaveTarget::New) {
+            Err(SaveError::NameTaken(p)) => assert_eq!(p, first),
+            other => panic!("expected NameTaken, got {other:?}"),
+        }
+        let second = next_free_name(dir.path(), "song");
+        assert_eq!(second.file_name().unwrap(), "song-2.mid");
+        save(dir.path(), &d, "Song", None, SaveTarget::Replace(second.clone())).unwrap();
+        assert!(second.is_file());
+        assert_eq!(next_free_name(dir.path(), "song").file_name().unwrap(), "song-3.mid");
+        // Replace overwrites the original.
+        save(dir.path(), &d, "Song", None, SaveTarget::Replace(first)).unwrap();
+    }
+
+    #[test]
+    fn save_writes_mid_and_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = doc();
+        let p = save(dir.path(), &d, "My Song", Some("Me"), SaveTarget::New).unwrap();
+        assert_eq!(p.file_name().unwrap(), "my-song.mid");
+        assert!(dir.path().join("my-song.edit.ron").is_file());
+        let meta = read_meta(&p).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("My Song"));
+        assert_eq!(meta.artist.as_deref(), Some("Me"));
+        assert_eq!(open(&p).unwrap(), d);
+        assert!(save(dir.path(), &EditDoc::default(), "x", None, SaveTarget::New).is_err());
+    }
+
+    #[test]
+    fn sidecar_mismatch_falls_back_to_mid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc();
+        d.start_marker = 0.5;
+        let p = save(dir.path(), &d, "Song", None, SaveTarget::New).unwrap();
+        assert_eq!(open(&p).unwrap(), d);
+        // Change the .mid behind the sidecar's back.
+        let other = doc();
+        let bytes = render_smf_with(
+            &other.notes[..1],
+            &SmfMeta { bpm: 90.0, numerator: 3, denominator: 4, title: None, artist: None },
+        );
+        std::fs::write(&p, bytes).unwrap();
+        let got = open(&p).unwrap();
+        assert_eq!(got.notes.len(), 1);
+        assert_eq!(got.bpm, 90.0);
+        assert_eq!(got.metre, super::super::take::Metre::ThreeFour);
+        assert_eq!(got.start_marker, 0.0);
+    }
+
+    #[test]
+    fn draft_round_trip_and_cleared_on_save() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_draft(dir.path()).is_none());
+        let mut d = doc();
+        d.selection.insert(1);
+        d.end_marker = Some(3.0);
+        write_draft(dir.path(), &d);
+        assert_eq!(read_draft(dir.path()), Some(d.clone()));
+        save(dir.path(), &d, "Song", None, SaveTarget::New).unwrap();
+        assert!(read_draft(dir.path()).is_none());
+        write_draft(dir.path(), &d);
+        clear_draft(dir.path());
+        assert!(read_draft(dir.path()).is_none());
+    }
+
+    #[test]
+    fn library_title_from_meta_only_in_recordings() {
+        let rec = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let p = save(rec.path(), &doc(), "Nice Tune", None, SaveTarget::New).unwrap();
+        assert_eq!(library_title(&p, rec.path()).as_deref(), Some("Nice Tune"));
+        let q = other.path().join("x.mid");
+        std::fs::copy(&p, &q).unwrap();
+        assert_eq!(library_title(&q, rec.path()), None);
+        assert!(is_recording(&p, rec.path()));
+        assert!(!is_recording(&q, rec.path()));
+    }
+}
