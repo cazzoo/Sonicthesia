@@ -24,6 +24,7 @@ mod virtual_resolution;
 mod render;
 mod scoring;
 mod course;
+mod create;
 mod coach;
 mod community;
 mod progress;

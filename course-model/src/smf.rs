@@ -9,13 +9,13 @@ use midi_file::{MidiNote, MidiTrack};
 
 const TICKS_PER_QUARTER: u16 = 480;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Hand {
     Right,
     Left,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LessonNote {
     pub hand: Hand,
     pub pitch: u8,
