@@ -95,7 +95,7 @@ impl PlyScene for ProfileScene {
     }
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        for response in ctx.community.poll() {
+        for response in ctx.community.poll_where(Response::is_profile) {
             match response {
                 Response::FollowingList(v) => self.following = v,
                 Response::FeedItems(v) => self.feed = v,

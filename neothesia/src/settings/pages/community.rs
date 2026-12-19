@@ -54,7 +54,7 @@ impl CommunityPage {
         if !self.started {
             self.started = true;
             if server_url().is_some() && ctx.community.has_key && ctx.community.account.is_none() {
-                ctx.community.submit(Request::LoadAccount);
+                ctx.community.submit(Request::RefreshAccount);
             }
         }
         let left = x + 48.0;

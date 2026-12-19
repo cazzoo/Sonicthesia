@@ -10,7 +10,7 @@ use community_proto::api::{
     ApiErrorCode, Board, BoardEntry, PlayerStats, Scope, ScoreAck, ScoreSubmit,
 };
 use community_proto::scores::check_plausible;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Deserialize;
 
 pub const SCORES_PER_HOUR: u32 = 30;
@@ -106,7 +106,7 @@ pub async fn submit(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
                 params![req.song_id, s.key],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
         let improved = prev.is_none_or(|p| req.score as i64 > p);
         let best = if improved { req.score } else { prev.unwrap_or(0) as u64 };
         let rank = rank_of(&tx, &req.song_id, best, None)?;

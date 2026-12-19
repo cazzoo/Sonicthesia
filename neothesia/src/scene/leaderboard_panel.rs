@@ -82,9 +82,12 @@ impl LeaderboardPanel {
         *self.slot_mut(scope) = Slot { board: Some(board), error: None };
     }
 
-    pub fn apply_error(&mut self, error: &ClientError) {
+    pub fn apply_error(&mut self, song: &SongRef, scope: Scope, error: &ClientError) {
+        if *song != SongRef::Path(self.song.clone()) {
+            return;
+        }
         let msg = user_message(error);
-        self.slot_mut(self.scope).error = Some(msg);
+        self.slot_mut(scope).error = Some(msg);
     }
 
     /// A line instead of rows: not signed in, loading, an error or an empty board.
@@ -171,17 +174,19 @@ fn stars(n: u8) -> String {
 /// The rank line of the score screen. `None` shows nothing.
 pub fn score_line(
     sharing: bool,
-    has_account: bool,
     ranked: Option<Result<(), NotRanked>>,
     outcome: Option<&ScoreOutcome>,
 ) -> Option<String> {
-    if !sharing || !has_account {
+    if !sharing {
         return None;
     }
     match ranked? {
         Err(reason) => Some(format!("Not ranked: {}", reason.label())),
         Ok(()) => match outcome? {
-            ScoreOutcome::Pending => Some("Ranking will be sent when the server is reachable".to_string()),
+            ScoreOutcome::Pending => {
+                Some("Ranking will be sent when the server is reachable".to_string())
+            }
+            ScoreOutcome::Rejected => Some("The server did not accept this score".to_string()),
             ScoreOutcome::Sent(ack) if ack.improved => {
                 let mut line = format!("New best! #{} of {}", ack.rank, ack.total_players);
                 if let Some(f) = ack.following_rank {
@@ -261,23 +266,39 @@ mod tests {
             following_rank,
         });
         let ok = Some(Ok(()));
-        assert_eq!(score_line(true, true, ok, Some(&ack(true, None))).as_deref(), Some("New best! #4 of 20"));
         assert_eq!(
-            score_line(true, true, ok, Some(&ack(true, Some(2)))).as_deref(),
+            score_line(true, ok, Some(&ack(true, None))).as_deref(),
+            Some("New best! #4 of 20")
+        );
+        assert_eq!(
+            score_line(true, ok, Some(&ack(true, Some(2)))).as_deref(),
             Some("New best! #4 of 20 · #2 among people you follow")
         );
-        assert_eq!(score_line(true, true, ok, Some(&ack(false, None))).as_deref(), Some("Your best stays #4 of 20"));
         assert_eq!(
-            score_line(true, true, ok, Some(&ScoreOutcome::Pending)).as_deref(),
+            score_line(true, ok, Some(&ack(false, None))).as_deref(),
+            Some("Your best stays #4 of 20")
+        );
+        assert_eq!(
+            score_line(true, ok, Some(&ScoreOutcome::Pending)).as_deref(),
             Some("Ranking will be sent when the server is reachable")
         );
         assert_eq!(
-            score_line(true, true, Some(Err(NotRanked::SlowedDown)), None).as_deref(),
+            score_line(true, Some(Err(NotRanked::SlowedDown)), None).as_deref(),
             Some("Not ranked: slowed down")
         );
-        assert_eq!(score_line(true, true, ok, None), None, "nothing until the server answered");
-        assert_eq!(score_line(false, true, Some(Err(NotRanked::WaitMode)), None), None);
-        assert_eq!(score_line(true, false, ok, Some(&ack(true, None))), None);
-        assert_eq!(score_line(true, true, None, None), None);
+        assert_eq!(
+            score_line(true, ok, None),
+            None,
+            "nothing until the server answered"
+        );
+        assert_eq!(
+            score_line(false, Some(Err(NotRanked::WaitMode)), None),
+            None
+        );
+        assert_eq!(
+            score_line(true, ok, Some(&ScoreOutcome::Rejected)).as_deref(),
+            Some("The server did not accept this score")
+        );
+        assert_eq!(score_line(true, None, None), None);
     }
 }

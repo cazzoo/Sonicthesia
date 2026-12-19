@@ -190,8 +190,13 @@ impl Context {
             }
         };
 
-        if crate::community::server_url::server_url().is_some() && ctx.community.has_key {
-            ctx.community.submit(crate::community::Request::LoadAccount);
+        let server = crate::community::server_url::server_url().is_some();
+        if server && ctx.community.has_key {
+            ctx.community
+                .submit(crate::community::Request::RefreshAccount);
+        }
+        // With "Share my scores" off nothing is sent; queued rows wait until it is on again.
+        if crate::community::ranking_on(ctx.config.share_scores(), server, ctx.community.has_key) {
             ctx.community.submit(crate::community::Request::SendPending);
         }
 
@@ -201,6 +206,24 @@ impl Context {
         ));
 
         ctx
+    }
+
+    /// Take in the worker's answers and apply what concerns the whole app, whichever page is
+    /// open: the toast for a download or share, and the library rescan for new song files.
+    pub fn pump_community(&mut self) {
+        use crate::community::AppEvent;
+        let events = self.community.take_app_events();
+        if events.contains(&AppEvent::Downloaded) {
+            self.toast.show("Downloaded".to_string());
+            // New song files (also the ones a course brings) join the library.
+            self.library_scan = Some(crate::song_library::BackgroundScan::start(
+                self.song_library_db.path().to_path_buf(),
+                crate::community::scan_directories(self.config.song_directories().to_vec()),
+            ));
+        }
+        if events.contains(&AppEvent::Shared) {
+            self.toast.show("Shared with the community".to_string());
+        }
     }
 
     /// Feed a game event to the progression engine; toasts and the celebration are queued,

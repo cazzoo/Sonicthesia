@@ -102,6 +102,8 @@ pub struct PlyPlayingScene {
     active_waterfall_notes: std::collections::HashSet<u8>,
 
     live_score: LiveScoreTracker,
+    /// Waterfall notes already hit: each expected note scores at most once.
+    consumed_notes: std::collections::HashSet<usize>,
     effects: EffectsManager,
     feedback: Feedback,
 
@@ -197,6 +199,7 @@ impl PlyPlayingScene {
             lumi_overlay: (None, None, None),
             lesson: None,
             presses: Vec::new(),
+            consumed_notes: Default::default(),
             run_disturbed: false,
             activity: Default::default(),
             run_reported: false,
@@ -385,6 +388,7 @@ impl PlyPlayingScene {
         self.looper_active = false;
         self.live_score = LiveScoreTracker::new().with_total_notes(self.live_score.total_song_notes());
         self.presses.clear();
+        self.consumed_notes.clear();
         if let Some(l) = &mut self.lesson {
             l.hits.clear();
         }
@@ -513,43 +517,34 @@ impl PlyPlayingScene {
         self.speed_multiplier
     }
 
-    fn find_matching_note(&self, pressed_note: u8, time_offset_secs: f64) -> Option<std::time::Duration> {
-        use std::time::Duration;
-
-        let Some(waterfall) = &self.waterfall else {
-            return None;
-        };
+    /// The not yet hit note this press matches (its index and distance in time).
+    fn find_matching_note(
+        &self,
+        pressed_note: u8,
+        time_offset_secs: f64,
+    ) -> Option<(usize, std::time::Duration)> {
+        let waterfall = self.waterfall.as_ref()?;
 
         // The offset is in real seconds; song time runs at the playback speed.
         let current_time_secs =
             self.playback_time + (time_offset_secs * self.speed_multiplier() as f64) as f32;
-        let timing_window =
-            Duration::from_secs_f32(crate::coach::recorder::hit_window_song_secs(self.speed_multiplier()));
-
-        for midi_note in waterfall.notes().inner().iter() {
-            if midi_note.note != pressed_note {
-                continue;
-            }
-            // In a lesson only the active hand's notes can be hit.
-            if self.lesson.as_ref().is_some_and(|l| !l.play.is_scored(midi_note)) {
-                continue;
-            }
-
-            let note_start = midi_note.start;
-            let note_start_secs = note_start.as_secs_f32();
-
-            let delta = if current_time_secs >= note_start_secs {
-                Duration::from_secs_f32(current_time_secs - note_start_secs)
-            } else {
-                Duration::from_secs_f32(note_start_secs - current_time_secs)
-            };
-
-            if delta <= timing_window {
-                return Some(delta);
-            }
-        }
-
-        None
+        let window = crate::coach::recorder::hit_window_song_secs(self.speed_multiplier());
+        first_unhit_match(
+            waterfall
+                .notes()
+                .inner()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, n)| {
+                    // In a lesson only the active hand's notes can be hit.
+                    let scored = self.lesson.as_ref().is_none_or(|l| l.play.is_scored(n));
+                    scored.then_some((i, n.note, n.start.as_secs_f32()))
+                }),
+            pressed_note,
+            current_time_secs,
+            window,
+            &self.consumed_notes,
+        )
     }
 
     fn process_note_hit(&mut self, pressed_note: u8, time_offset_secs: f64) {
@@ -566,7 +561,8 @@ impl PlyPlayingScene {
         // Key lights flash for 150 ms of real time: green for a hit, red for a key that
         // matches no song note.
         let until = self.lumi_clock() + LUMI_FLASH_SECS;
-        if let Some(delta) = self.find_matching_note(pressed_note, time_offset_secs) {
+        if let Some((idx, delta)) = self.find_matching_note(pressed_note, time_offset_secs) {
+            self.consumed_notes.insert(idx);
             let quality = TimingQuality::from_delta(delta);
             self.lumi_flashes.push((pressed_note, quality != TimingQuality::Miss, until));
             let (_, milestone) = self.live_score.on_note_hit(quality);
@@ -947,9 +943,11 @@ impl PlyPlayingScene {
                 played_at: chrono::Utc::now().timestamp(),
             },
         );
-        let sharing = ctx.config.share_scores()
-            && crate::community::server_url::server_url().is_some()
-            && ctx.community.account.is_some();
+        let sharing = crate::community::ranking_on(
+            ctx.config.share_scores(),
+            crate::community::server_url::server_url().is_some(),
+            ctx.community.has_key,
+        );
         match verdict {
             Ok(pending) => {
                 if sharing {
@@ -1818,10 +1816,16 @@ impl PlyScene for PlyScoreScene {
             self.load_coach_panel(ctx);
         }
         self.rank_line = crate::scene::leaderboard_panel::score_line(
-            ctx.config.share_scores() && crate::community::server_url::server_url().is_some(),
-            ctx.community.account.is_some(),
+            crate::community::ranking_on(
+                ctx.config.share_scores(),
+                crate::community::server_url::server_url().is_some(),
+                ctx.community.has_key,
+            ),
             self.score_data.ranked,
-            ctx.community.last_score.as_ref(),
+            self.song
+                .path
+                .as_deref()
+                .and_then(|p| ctx.community.score_outcome(p)),
         );
         if let Some(event) = self.pending.take() {
             return Some(event);
@@ -2459,5 +2463,48 @@ impl PlyScene for PlyScoreScene {
         {
             self.pending = Some(event);
         }
+    }
+}
+
+/// First note `(index, pitch, start secs)` of this pitch inside the hit window that was not
+/// hit before: a repeated press on a note that already scored finds nothing.
+fn first_unhit_match(
+    notes: impl Iterator<Item = (usize, u8, f32)>,
+    pressed: u8,
+    now_secs: f32,
+    window_secs: f32,
+    consumed: &std::collections::HashSet<usize>,
+) -> Option<(usize, std::time::Duration)> {
+    for (i, pitch, start) in notes {
+        if pitch != pressed || consumed.contains(&i) {
+            continue;
+        }
+        let delta = (now_secs - start).abs();
+        if delta <= window_secs {
+            return Some((i, std::time::Duration::from_secs_f32(delta)));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod hit_once_tests {
+    use super::first_unhit_match;
+    use std::collections::HashSet;
+
+    #[test]
+    fn repeated_presses_on_one_note_score_once() {
+        let notes = [(0usize, 60u8, 1.0f32), (1, 62, 5.0)];
+        let mut consumed = HashSet::new();
+        let mut scored = 0;
+        for k in 0..20 {
+            let now = 1.0 + k as f32 * 0.001;
+            if let Some((i, _)) = first_unhit_match(notes.iter().copied(), 60, now, 0.2, &consumed)
+            {
+                consumed.insert(i);
+                scored += 1;
+            }
+        }
+        assert_eq!(scored, 1);
     }
 }

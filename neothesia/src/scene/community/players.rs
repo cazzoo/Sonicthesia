@@ -69,13 +69,22 @@ impl PlayersState {
         }
     }
 
-    pub fn render(&mut self, left: f32, top: f32, input: (f32, f32, bool), signed_in: bool) -> Option<PlayersAction> {
+    pub fn render(
+        &mut self,
+        left: f32,
+        top: f32,
+        input: (f32, f32, bool),
+        signed_in: bool,
+        own: Option<&str>,
+    ) -> Option<PlayersAction> {
         let mut action = None;
         if ui::button("Back", left, top, 120.0, 44.0, false, input) {
             return Some(if self.profile.is_some() { PlayersAction::CloseProfile } else { PlayersAction::Leave });
         }
         if let Some(p) = self.profile.clone() {
-            return self.render_profile(&p, left, top + 70.0, input, signed_in).or(action);
+            return self
+                .render_profile(&p, left, top + 70.0, input, signed_in, own)
+                .or(action);
         }
         if self.search.render(left + 140.0, top, 520.0, 44.0, input) {
             action = Some(PlayersAction::Search(self.search.text.trim().to_string()));
@@ -115,12 +124,28 @@ impl PlayersState {
         top: f32,
         input: (f32, f32, bool),
         signed_in: bool,
+        own: Option<&str>,
     ) -> Option<PlayersAction> {
         let mut action = None;
         ply_fonts::draw_headline(&p.nickname, left, top + 20.0, 32.0, ui::rgb(colors::PRIMARY));
         let label = if p.followed { "Unfollow" } else { "Follow" };
-        let btn_in = if signed_in { input } else { (-1.0, -1.0, false) };
-        if ui::button(label, left + 420.0, top - 6.0, 150.0, 44.0, !p.followed, btn_in) {
+        let btn_in = if signed_in {
+            input
+        } else {
+            (-1.0, -1.0, false)
+        };
+        // No Follow button on your own profile.
+        if own != Some(p.nickname.as_str())
+            && ui::button(
+                label,
+                left + 420.0,
+                top - 6.0,
+                150.0,
+                44.0,
+                !p.followed,
+                btn_in,
+            )
+        {
             action = Some(if p.followed {
                 PlayersAction::Unfollow(p.nickname.clone())
             } else {

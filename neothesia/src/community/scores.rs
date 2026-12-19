@@ -51,6 +51,8 @@ pub enum ScoreOutcome {
     Sent(ScoreAck),
     /// The server could not be reached; the score is kept for later.
     Pending,
+    /// The server will never take this score.
+    Rejected,
 }
 
 fn open(db_path: &Path) -> Option<Connection> {

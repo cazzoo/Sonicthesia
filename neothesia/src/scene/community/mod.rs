@@ -198,15 +198,8 @@ impl CommunityScene {
             }
             Response::Downloaded { id, version, .. } => {
                 self.list.mark_downloaded(&id, version);
-                ctx.toast.show("Downloaded".to_string());
-                // New song files (also the ones a course brings) join the library.
-                ctx.library_scan = Some(crate::song_library::BackgroundScan::start(
-                    ctx.song_library_db.path().to_path_buf(),
-                    crate::community::scan_directories(ctx.config.song_directories().to_vec()),
-                ));
             }
             Response::Shared(_) => {
-                ctx.toast.show("Shared with the community".to_string());
                 self.share = None;
                 self.screen = Screen::Browse;
                 self.refresh(ctx);
@@ -226,7 +219,7 @@ impl CommunityScene {
     fn apply_failure(&mut self, ctx: &mut Context, op: Op, error: &ClientError) {
         match (op, &self.screen) {
             (Op::Players, Screen::Players) => self.players.error = Some(user_message(error)),
-            (Op::Players | Op::Scores | Op::Submit, _) => {}
+            (Op::Players | Op::Submit | Op::Stats, _) => {}
             (Op::Account, Screen::Nickname) => self.nickname.apply_error(error),
             (Op::Share, Screen::Share) => {
                 if let Some(f) = self.share.as_mut() {
@@ -313,7 +306,7 @@ impl PlyScene for CommunityScene {
     }
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        for response in ctx.community.poll() {
+        for response in ctx.community.poll_where(Response::is_community_scene) {
             self.apply(ctx, response);
         }
         if is_key_pressed(KeyCode::Escape) {
@@ -361,7 +354,13 @@ impl PlyScene for CommunityScene {
             }
             Screen::Players => {
                 let signed_in = ctx.community.account.is_some();
-                match self.players.render(left, 80.0 + T, input, signed_in) {
+                match self.players.render(
+                    left,
+                    80.0 + T,
+                    input,
+                    signed_in,
+                    ctx.community.account.as_ref().map(|a| a.nickname.as_str()),
+                ) {
                     Some(PlayersAction::Search(q)) => ctx.community.submit(Request::Players(q)),
                     Some(PlayersAction::Open(n)) => ctx.community.submit(Request::Player(n)),
                     Some(PlayersAction::Follow(n)) => ctx.community.submit(Request::Follow(n)),

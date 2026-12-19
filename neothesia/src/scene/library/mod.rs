@@ -140,7 +140,7 @@ impl PlySongSelectedScene {
 impl PlySongSelectedScene {
     /// Open the leaderboard once, and take the worker's answers for it.
     fn update_leaderboard(&mut self, ctx: &mut Context) {
-        use crate::community::{Op, Response};
+        use crate::community::Response;
         use crate::scene::leaderboard_panel::LeaderboardPanel;
         let (Some(song), Some(page)) = (&self.song, &mut self.page) else { return };
         if !self.leaderboard_opened {
@@ -155,10 +155,12 @@ impl PlySongSelectedScene {
         }
         let Some(panel) = page.leaderboard.as_mut() else { return };
         panel.signed_in = ctx.community.account.is_some();
-        for response in ctx.community.poll() {
+        for response in ctx.community.poll_where(Response::is_board) {
             match response {
                 Response::Board { song, scope, board } => panel.apply(&song, scope, board),
-                Response::Failed { op: Op::Scores, error } => panel.apply_error(&error),
+                Response::BoardFailed { song, scope, error } => {
+                    panel.apply_error(&song, scope, &error)
+                }
                 _ => {}
             }
         }

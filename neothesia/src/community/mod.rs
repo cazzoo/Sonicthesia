@@ -14,8 +14,8 @@ pub mod share;
 
 use client::{Client, ClientError};
 use community_proto::api::{
-    Account, Board, FeedItem, ItemKind, ItemSummary, ListPage, ListQuery, PlayerProfile, PlayerStats,
-    PlayerSummary, Report, ScoreAck, Scope, ServerInfo, ShareMeta,
+    Account, Board, FeedItem, ItemKind, ItemSummary, ListPage, ListQuery, PlayerProfile,
+    PlayerStats, PlayerSummary, Report, Scope, ServerInfo, ShareMeta,
 };
 use community_proto::auth::Identity;
 use std::collections::HashMap;
@@ -35,7 +35,8 @@ pub enum Op {
     Report,
     /// Sending a ranked score.
     Submit,
-    Scores,
+    /// Sending level and streaks.
+    Stats,
     Players,
 }
 
@@ -50,6 +51,8 @@ pub enum Request {
     Info,
     /// Look the account of the key on this computer up (if there is a key).
     LoadAccount,
+    /// The same, for the app itself: nothing is shown to any page.
+    RefreshAccount,
     CreateAccount(String),
     /// Use the identity of this recovery code and look its account up.
     Restore(String),
@@ -86,12 +89,18 @@ pub enum Response {
     Downloaded { kind: ItemKind, id: String, version: u32 },
     Shared(ItemSummary),
     Reported,
-    /// A pending score reached the server.
-    ScoreSent { path: PathBuf, ack: ScoreAck },
-    /// The server could not be reached; the score stays queued.
-    ScorePending { path: PathBuf },
-    NothingPending,
-    Board { song: SongRef, scope: Scope, board: Board },
+    /// What happened to each pending score that was tried, per song path.
+    Scores(Vec<(PathBuf, scores::ScoreOutcome)>),
+    Board {
+        song: SongRef,
+        scope: Scope,
+        board: Board,
+    },
+    BoardFailed {
+        song: SongRef,
+        scope: Scope,
+        error: ClientError,
+    },
     /// Follow or unfollow done; `followed` is the new state.
     Followed { nickname: String, followed: bool },
     FollowingList(Vec<PlayerSummary>),
@@ -100,6 +109,66 @@ pub enum Response {
     FeedItems(Vec<FeedItem>),
     StatsPushed,
     Failed { op: Op, error: ClientError },
+}
+
+/// Which pages want an answer. Each page takes only its own (see `poll_where`).
+impl Response {
+    /// The song page's leaderboard.
+    pub fn is_board(&self) -> bool {
+        matches!(self, Response::Board { .. } | Response::BoardFailed { .. })
+    }
+
+    /// The profile page.
+    pub fn is_profile(&self) -> bool {
+        matches!(
+            self,
+            Response::FollowingList(_)
+                | Response::FeedItems(_)
+                | Response::Failed {
+                    op: Op::Players,
+                    ..
+                }
+        )
+    }
+
+    /// Settings > Community.
+    pub fn is_account_page(&self) -> bool {
+        matches!(
+            self,
+            Response::Account { .. }
+                | Response::NoAccount
+                | Response::AccountRemoved
+                | Response::Forgotten
+                | Response::Failed {
+                    op: Op::Account,
+                    ..
+                }
+        )
+    }
+
+    /// The community library scene.
+    pub fn is_community_scene(&self) -> bool {
+        !self.is_board()
+            && !matches!(
+                self,
+                Response::FollowingList(_) | Response::FeedItems(_) | Response::Scores(_)
+            )
+            && !matches!(
+                self,
+                Response::Failed {
+                    op: Op::Submit | Op::Stats,
+                    ..
+                }
+            )
+    }
+}
+
+/// App-wide effects of an answer, applied by the app whichever page is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppEvent {
+    /// A download finished: new song files may be there.
+    Downloaded,
+    Shared,
 }
 
 /// Handle to the worker thread.
@@ -111,10 +180,13 @@ pub struct CommunityState {
     pub account: Option<Account>,
     pub has_key: bool,
     pub takedown_contact: Option<String>,
-    /// How the score of the run just played was received (for the score screen).
-    pub last_score: Option<scores::ScoreOutcome>,
-    /// Answers nobody has taken yet; `poll` hands them out.
+    /// How the last tried score of each song was received (for the score screen).
+    score_outcomes: HashMap<PathBuf, scores::ScoreOutcome>,
+    /// Answers no page has taken yet; `poll_where` hands them out.
     inbox: Vec<Response>,
+    /// One entry per request in flight, in order: its answer is for the app only.
+    silent: std::collections::VecDeque<bool>,
+    app_events: Vec<AppEvent>,
 }
 
 /// Answers kept for a scene that has not polled yet.
@@ -150,26 +222,36 @@ impl CommunityState {
             account: None,
             has_key,
             takedown_contact: None,
-            last_score: None,
+            score_outcomes: HashMap::new(),
             inbox: Vec::new(),
+            silent: Default::default(),
+            app_events: Vec::new(),
         }
     }
 
     /// Queue a request; returns immediately.
     pub fn submit(&mut self, req: Request) {
-        if matches!(req, Request::SubmitScore { .. }) {
-            self.last_score = None;
+        if let Request::SubmitScore { path, .. } = &req {
+            self.score_outcomes.remove(path);
         }
+        let silent = matches!(
+            req,
+            Request::SendPending | Request::RefreshAccount | Request::PushStats(_)
+        );
         self.pending.fetch_add(1, Ordering::SeqCst);
+        self.silent.push_back(silent);
         if self.tx.send(req).is_err() {
             self.pending.fetch_sub(1, Ordering::SeqCst);
+            self.silent.pop_back();
         }
     }
 
-    /// Take in what the worker has answered: the account and score state update at once (the
-    /// app calls this every frame); the other answers wait for [`poll`](Self::poll).
+    /// Take in what the worker has answered (the app calls this every frame): the account,
+    /// score and app-wide state update at once; the answers a page asked for wait in the inbox
+    /// for [`poll_where`](Self::poll_where).
     pub fn pump(&mut self) {
         while let Ok(r) = self.rx.try_recv() {
+            let silent = self.silent.pop_front().unwrap_or(false);
             match &r {
                 Response::Account { account, .. } => {
                     self.account = Some(account.clone());
@@ -181,17 +263,23 @@ impl CommunityState {
                     self.has_key = false;
                 }
                 Response::Info(info) => self.takedown_contact = info.takedown_contact.clone(),
-                Response::ScoreSent { ack, .. } => {
-                    self.last_score = Some(scores::ScoreOutcome::Sent(ack.clone()));
+                Response::Scores(results) => {
+                    for (path, outcome) in results {
+                        self.score_outcomes.insert(path.clone(), outcome.clone());
+                    }
                     continue;
                 }
-                Response::ScorePending { .. } => {
-                    self.last_score = Some(scores::ScoreOutcome::Pending);
-                    continue;
-                }
-                Response::NothingPending | Response::StatsPushed => continue,
-                Response::Failed { op: Op::Submit, .. } => continue,
+                Response::Downloaded { .. } => self.app_events.push(AppEvent::Downloaded),
+                Response::Shared(_) => self.app_events.push(AppEvent::Shared),
+                Response::StatsPushed => continue,
+                Response::Failed {
+                    op: Op::Submit | Op::Stats,
+                    ..
+                } => continue,
                 _ => {}
+            }
+            if silent {
+                continue;
             }
             self.inbox.push(r);
             if self.inbox.len() > INBOX_LIMIT {
@@ -200,10 +288,31 @@ impl CommunityState {
         }
     }
 
-    /// Non-blocking: everything the worker has answered since the last call.
-    pub fn poll(&mut self) -> Vec<Response> {
+    /// Take the answers `want` accepts; the others stay for the page they belong to.
+    pub fn poll_where(&mut self, want: impl Fn(&Response) -> bool) -> Vec<Response> {
         self.pump();
-        std::mem::take(&mut self.inbox)
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.inbox)
+            .into_iter()
+            .partition(|r| want(r));
+        self.inbox = rest;
+        mine
+    }
+
+    /// Everything not taken yet.
+    #[cfg(test)]
+    pub fn poll(&mut self) -> Vec<Response> {
+        self.poll_where(|_| true)
+    }
+
+    /// App-wide effects since the last call (toasts, library rescan).
+    pub fn take_app_events(&mut self) -> Vec<AppEvent> {
+        self.pump();
+        std::mem::take(&mut self.app_events)
+    }
+
+    /// How the score of this song was last received.
+    pub fn score_outcome(&self, path: &Path) -> Option<&scores::ScoreOutcome> {
+        self.score_outcomes.get(path)
     }
 
     /// A request is still being worked on.
@@ -225,7 +334,7 @@ impl Worker {
                 Ok(i) => Response::Info(i),
                 Err(error) => Response::Failed { op: Op::Info, error },
             },
-            Request::LoadAccount => self.load_account(None),
+            Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
             Request::CreateAccount(nick) => self.create_account(&nick),
             Request::Restore(code) => match Identity::from_recovery_code(&code) {
                 Ok(id) => {
@@ -284,9 +393,9 @@ impl Worker {
             },
             Request::SubmitScore { path, score } => {
                 scores::queue_best(&self.db_path, &path, score);
-                self.send_pending(Some(&path))
+                self.send_pending()
             }
-            Request::SendPending => self.send_pending(None),
+            Request::SendPending => self.send_pending(),
             Request::Board { song, scope } => {
                 let id = match &song {
                     SongRef::Id(id) => Ok(id.clone()),
@@ -294,7 +403,7 @@ impl Worker {
                 };
                 match id.map_err(|e| ClientError::BadResponse(e.to_string())).and_then(|id| self.client.board(&id, scope)) {
                     Ok(board) => Response::Board { song, scope, board },
-                    Err(error) => Response::Failed { op: Op::Scores, error },
+                    Err(error) => Response::BoardFailed { song, scope, error },
                 }
             }
             Request::Follow(nick) => match self.client.follow(&nick) {
@@ -323,18 +432,27 @@ impl Worker {
             },
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Err(error) => Response::Failed {
+                    op: Op::Stats,
+                    error,
+                },
             },
         }
     }
 
-    /// Send every pending score. Answers with the one for `prefer` (the run just played) when
-    /// it was sent, else the last one sent; `ScorePending` when the server is unreachable.
-    fn send_pending(&mut self, prefer: Option<&Path>) -> Response {
+    /// Send every pending score; answers with what happened to each song's score. A retryable
+    /// error (unreachable, rate limited, an account the server does not know) keeps the row
+    /// queued and reads as pending; a score the server will never take is dropped and rejected.
+    fn send_pending(&mut self) -> Response {
+        use scores::ScoreOutcome;
         let all = scores::take_all(&self.db_path);
-        let mut answer: Option<Response> = None;
-        let mut failure: Option<Response> = None;
+        let mut results: Vec<(PathBuf, ScoreOutcome)> = Vec::new();
+        let mut stopped = false;
         for (path, pending) in all {
+            if stopped {
+                results.push((path, ScoreOutcome::Pending));
+                continue;
+            }
             let id = match fingerprint::song_fingerprint(&self.db_path, &path) {
                 Ok(id) => id,
                 Err(_) => {
@@ -346,27 +464,22 @@ impl Worker {
             match self.client.submit_score(&pending.submit(id)) {
                 Ok(ack) => {
                     scores::clear(&self.db_path, &path);
-                    if answer.is_none() || prefer == Some(path.as_path()) {
-                        answer = Some(Response::ScoreSent { path, ack });
-                    }
-                }
-                Err(ClientError::Unreachable) => {
-                    failure = Some(Response::ScorePending { path });
-                    break;
+                    results.push((path, ScoreOutcome::Sent(ack)));
                 }
                 Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::InvalidScore => {
                     // Never acceptable: drop it so it is not retried forever.
                     scores::clear(&self.db_path, &path);
-                    failure = Some(Response::Failed { op: Op::Submit, error: ClientError::Api(e) });
+                    results.push((path, ScoreOutcome::Rejected));
                 }
-                Err(error) => failure = Some(Response::Failed { op: Op::Submit, error }),
+                Err(ClientError::Unreachable) => {
+                    results.push((path, ScoreOutcome::Pending));
+                    stopped = true;
+                }
+                Err(_) => results.push((path, ScoreOutcome::Pending)),
             }
         }
-        match (answer, failure) {
-            (Some(a), None) => a,
-            (_, Some(f)) => f,
-            (None, None) => Response::NothingPending,
-        }
+
+        Response::Scores(results)
     }
 
     /// Title of a local song with this fingerprint (one that was ranked or shown before).
@@ -487,6 +600,12 @@ impl Worker {
             log::warn!("could not record the download: {e}");
         }
     }
+}
+
+/// Whether ranked scores are queued and sent: sharing is on, there is a server, and this computer
+/// has a key (the account itself need not be loaded: the game may have started offline).
+pub fn ranking_on(share_scores: bool, server_present: bool, has_key: bool) -> bool {
+    share_scores && server_present && has_key
 }
 
 /// Song folders to scan: the player's own plus the community songs folder (never saved to the

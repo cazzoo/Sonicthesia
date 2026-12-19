@@ -501,7 +501,10 @@ impl PlyScene for PlySettingsScene {
                 mouse_down,
             ),
             crate::settings::SettingsTab::Community => {
-                for response in ctx.community.poll() {
+                for response in ctx
+                    .community
+                    .poll_where(crate::community::Response::is_account_page)
+                {
                     self.community_page.apply(&response);
                 }
                 let clicked = mouse_pressed && mouse_y > content_y;
