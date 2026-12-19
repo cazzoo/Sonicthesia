@@ -497,7 +497,7 @@ mod tests {
             assert!(!msg.contains("server text"), "{c:?} must not show raw server text");
             assert!(seen.insert(msg), "{c:?} shares its text with another code");
         }
-        assert_eq!(seen.len(), 17);
+        assert_eq!(seen.len(), 22);
 
         assert_eq!(user_message(&ClientError::Unreachable), "Can't reach the server");
         assert_eq!(user_message(&api(ClockSkew, None)), "Check your computer's clock");

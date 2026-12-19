@@ -11,13 +11,20 @@ path = "src/lib.rs"
 name = "community-server"
 path = "src/main.rs"
 
+[features]
+# The real transcription model (rten). Without it the server always reports transcription unavailable.
+default = ["inference"]
+inference = ["dep:neothesia-ai", "dep:rten"]
+
 [dependencies]
+neothesia-ai = { path = "../neothesia-ai", default-features = false, features = ["inference"], optional = true }
+rten = { workspace = true, optional = true }
 community-proto.workspace = true
 course-model.workspace = true
 midi-file.workspace = true
 
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "time"] }
 multer = "3"
 futures-util = "0.3"
 rusqlite = { version = "0.30", features = ["bundled"] }

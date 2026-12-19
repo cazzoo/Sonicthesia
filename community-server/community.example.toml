@@ -17,6 +17,12 @@ paddle_env = "sandbox"   # or "live"
 # paddle_price_id = "pri_..."
 # price_label = "5 EUR"
 
+# AI transcription. Without a model file matching the hash, transcription is unavailable.
+# model_path = "models/piano.rten"
+# model_sha256 = "<sha256 of the file, hex>"
+# transcribe_workers = 1
+# queue_max = 20
+
 [limits]
 max_midi_bytes = 2097152
 max_course_bytes = 262144
@@ -28,3 +34,4 @@ requests_per_key_per_min = 60
 accounts_per_ip_per_day = 5
 reports_per_key_per_day = 20
 copyright_strikes_to_block = 3
+max_upload_body = 22020096   # POST /v1/transcriptions only

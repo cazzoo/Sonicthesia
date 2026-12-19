@@ -10,6 +10,7 @@ pub mod paddle;
 pub mod players;
 pub mod reports;
 pub mod scores;
+pub mod transcriptions;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -37,5 +38,10 @@ pub fn router() -> Router<AppState> {
         .route("/v1/feed", get(players::feed))
         .route("/v1/credits", get(credits::get))
         .route("/v1/credits/checkout", post(credits::checkout))
+        .route("/v1/transcriptions", post(transcriptions::create))
+        .route(
+            "/v1/transcriptions/{id}",
+            get(transcriptions::get).delete(transcriptions::cancel),
+        )
         .route("/v1/paddle/webhook", post(paddle::webhook))
 }

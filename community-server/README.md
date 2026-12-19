@@ -57,6 +57,21 @@ need an existing, non-banned account. The download counter counts each address o
 upload and account counters and the replay cache are in memory and reset on restart. A generated
 lesson may expand to at most 4000 notes.
 
+### Transcription
+
+`POST /v1/transcriptions` (signed, body = 16 kHz mono 16-bit WAV, at most 10 minutes and 20 MB; this
+route alone accepts a 21 MB body) queues a job and reserves its cost: ceil(minutes), at least 1,
+worked out by the server from the audio. It answers `{ id, cost_minutes, position }`.
+`GET /v1/transcriptions/{id}` gives `queued`, `running`, `done` (with the notes) or `failed`;
+`DELETE` cancels a queued job. A failed or cancelled job is refunded and its audio deleted; the
+audio is deleted when any job ends, results after 24 hours. Jobs left over from a stop are failed
+and refunded at the next start.
+
+Keys: `model_path` and `model_sha256` (the model is used only if the file's sha256 matches;
+otherwise transcription is unavailable and everything else runs), `transcribe_workers` (default 1,
+one model run at a time per worker) and `queue_max` (default 20 waiting jobs; more get `busy`).
+A build without the default `inference` feature never has a model.
+
 ## Admin commands
 
 They work on the same data dir as the server and can run while it is up

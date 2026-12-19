@@ -97,6 +97,20 @@ CREATE TABLE IF NOT EXISTS credit_ledger(
     note TEXT,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jobs(
+    id TEXT PRIMARY KEY,
+    player_key TEXT NOT NULL,
+    state TEXT NOT NULL,
+    position_seq INTEGER NOT NULL,
+    cost_secs INTEGER NOT NULL,
+    audio_path TEXT,
+    result_json TEXT,
+    reason TEXT,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS jobs_player ON jobs(player_key);
+CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS ledger_player ON credit_ledger(player_key);
 -- Makes a purchase, a refund and a free grant happen once per reference.
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_ref ON credit_ledger(reason, ref) WHERE ref IS NOT NULL;

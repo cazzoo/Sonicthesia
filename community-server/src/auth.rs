@@ -45,6 +45,25 @@ impl FromRequest<AppState> for Signed {
     type Rejection = ApiFail;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Signed, ApiFail> {
+        let limit = state.config.limits.max_body();
+        Signed::extract(req, state, limit).await
+    }
+}
+
+/// Like `Signed`, with the larger body limit of audio uploads. Used by that route only.
+pub struct SignedUpload(pub Signed);
+
+impl FromRequest<AppState> for SignedUpload {
+    type Rejection = ApiFail;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<SignedUpload, ApiFail> {
+        let limit = state.config.limits.max_upload_body;
+        Signed::extract(req, state, limit).await.map(SignedUpload)
+    }
+}
+
+impl Signed {
+    async fn extract(req: Request, state: &AppState, limit: usize) -> Result<Signed, ApiFail> {
         let (parts, body) = req.into_parts();
         let bad = || ApiFail::new(ApiErrorCode::BadSignature, "missing or invalid signature");
         let key = header(&parts, "x-key").ok_or_else(bad)?.to_ascii_lowercase();
@@ -58,7 +77,7 @@ impl FromRequest<AppState> for Signed {
                 "your clock differs from the server's by more than 5 minutes",
             ));
         }
-        let body = axum::body::to_bytes(body, state.config.limits.max_body())
+        let body = axum::body::to_bytes(body, limit)
             .await
             .map_err(|_| ApiFail::new(ApiErrorCode::TooLarge, "request body too large"))?;
         verify_request(&key, time, &sig, parts.method.as_str(), parts.uri.path(), &body)

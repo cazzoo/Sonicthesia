@@ -18,6 +18,8 @@ pub struct Limits {
     pub reports_per_key_per_day: u32,
     /// Copyright takedowns of one uploader that block further uploads.
     pub copyright_strikes_to_block: u32,
+    /// Body limit of `POST /v1/transcriptions` only.
+    pub max_upload_body: usize,
 }
 
 impl Default for Limits {
@@ -33,6 +35,7 @@ impl Default for Limits {
             accounts_per_ip_per_day: 5,
             reports_per_key_per_day: 20,
             copyright_strikes_to_block: 3,
+            max_upload_body: 21 * 1024 * 1024,
         }
     }
 }
@@ -95,6 +98,13 @@ pub struct Config {
     pub free_minutes: u32,
     pub paddle_env: PaddleEnv,
     pub packs: Vec<PackConfig>,
+    /// The `.rten` transcription model and its expected sha256 (hex). Without a matching
+    /// file, transcription is unavailable and the rest of the server runs normally.
+    pub model_path: Option<PathBuf>,
+    pub model_sha256: Option<String>,
+    pub transcribe_workers: usize,
+    /// Jobs that may wait; more get `busy`.
+    pub queue_max: usize,
     /// From `PADDLE_API_KEY` only; never read from the file.
     #[serde(skip)]
     pub paddle_api_key: Option<Secret>,
@@ -115,6 +125,10 @@ impl Default for Config {
             free_minutes: 3,
             paddle_env: PaddleEnv::default(),
             packs: Vec::new(),
+            model_path: None,
+            model_sha256: None,
+            transcribe_workers: 1,
+            queue_max: 20,
             paddle_api_key: None,
             paddle_webhook_secret: None,
         }
@@ -149,6 +163,10 @@ impl Config {
 
     pub fn files_dir(&self) -> PathBuf {
         self.data_dir.join("files")
+    }
+
+    pub fn audio_dir(&self) -> PathBuf {
+        self.data_dir.join("audio")
     }
 
     pub fn db_path(&self) -> PathBuf {
