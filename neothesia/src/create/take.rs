@@ -133,6 +133,19 @@ impl Recorder {
         self.elapsed(now) >= MAX_TAKE
     }
 
+    /// The notes so far, held ones ending at `at`, for the draft written during a take.
+    pub fn snapshot(&self, at: Instant) -> Vec<LessonNote> {
+        let mut copy = self.clone();
+        let end = copy.beat_at(at, 0.0);
+        let held: Vec<u8> = copy.held.iter().map(|h| h.0).collect();
+        for pitch in held {
+            copy.release(pitch, end);
+        }
+        copy.notes
+            .sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
+        copy.notes
+    }
+
     /// Ends the take; notes still held end at `at`.
     pub fn stop(mut self, at: Instant) -> Result<Vec<LessonNote>, TakeError> {
         let end = self.beat_at(at, 0.0);
@@ -185,6 +198,23 @@ mod tests {
         assert_eq!(notes[0].velocity, 90);
         assert!((notes[1].start_beats - 4.0).abs() < 1e-5);
         assert_eq!(notes[1].hand, Hand::Left);
+    }
+
+    #[test]
+    fn snapshot_ends_held_notes_and_keeps_recording() {
+        let start = Instant::now();
+        let mut r = Recorder::new(120.0, Metre::FourFour, start);
+        r.on_event(&on(60, 80), start + secs(0.5), 0.0);
+        r.on_event(&on(64, 80), start + secs(0.5), 0.0);
+        r.on_event(&off(64), start + secs(1.0), 0.0);
+        let snap = r.snapshot(start + secs(2.0));
+        assert_eq!(snap.len(), 2);
+        let held = snap.iter().find(|n| n.pitch == 60).unwrap();
+        assert!((held.len_beats - 3.0).abs() < 1e-5);
+        // The recorder itself is untouched.
+        r.on_event(&off(60), start + secs(3.0), 0.0);
+        let notes = r.stop(start + secs(3.0)).unwrap();
+        assert!((notes.iter().find(|n| n.pitch == 60).unwrap().len_beats - 5.0).abs() < 1e-5);
     }
 
     #[test]

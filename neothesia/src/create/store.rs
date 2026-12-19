@@ -34,7 +34,46 @@ pub fn slug(title: &str) -> String {
             _ => None,
         })
         .collect();
-    if s.is_empty() { "recording".to_string() } else { s }
+    if s.is_empty() {
+        "recording".to_string()
+    } else if is_reserved_name(&s) {
+        format!("{s}-song")
+    } else {
+        s
+    }
+}
+
+/// Names Windows treats as devices whatever the extension (`con.mid` is the console).
+fn is_reserved_name(s: &str) -> bool {
+    matches!(s, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"]
+            .iter()
+            .any(|p| s.strip_prefix(p).is_some_and(|d| matches!(d.as_bytes(), [b'1'..=b'9'])))
+}
+
+/// Write through a temp file in the same folder, flush it, then rename it over `path`, so a
+/// failure midway leaves the old file intact.
+pub fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        write(&mut file)?;
+        file.sync_all()
+    })()
+    .and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, |w| w.write_all(bytes))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,11 +162,11 @@ pub fn save(
     let bytes = render_smf_with(&notes, &meta);
     let io = |e: std::io::Error| SaveError::Io(e.to_string());
     std::fs::create_dir_all(dir).map_err(io)?;
-    std::fs::write(&path, &bytes).map_err(io)?;
+    write_atomic(&path, &bytes).map_err(io)?;
     let side = Sidecar { sha256: sha_hex(&bytes), doc: doc.clone() };
     let text = ron::ser::to_string_pretty(&side, ron::ser::PrettyConfig::default())
         .map_err(|e| SaveError::Io(e.to_string()))?;
-    std::fs::write(sidecar_path(&path), text).map_err(io)?;
+    write_atomic(&sidecar_path(&path), text.as_bytes()).map_err(io)?;
     clear_draft(dir);
     Ok(path)
 }
@@ -165,7 +204,7 @@ fn draft_path(dir: &Path) -> PathBuf {
 pub fn write_draft(dir: &Path, doc: &EditDoc) {
     let Ok(text) = ron::ser::to_string(doc) else { return };
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(draft_path(dir), text);
+    let _ = write_atomic(&draft_path(dir), text.as_bytes());
 }
 
 pub fn read_draft(dir: &Path) -> Option<EditDoc> {
@@ -215,6 +254,33 @@ mod tests {
         assert_eq!(slug("a/b.c!"), "abc");
         assert_eq!(slug("!!!"), "recording");
         assert_eq!(slug(""), "recording");
+    }
+
+    #[test]
+    fn windows_device_names_get_a_suffix() {
+        for n in ["con", "CON", "nul", "prn", "aux", "com1", "com9", "lpt1", "LPT9"] {
+            assert_eq!(slug(n), format!("{}-song", n.to_lowercase()), "{n}");
+        }
+        for n in ["com0", "com10", "console", "lpt", "conn"] {
+            assert_eq!(slug(n), n);
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_target_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.ron");
+        write_atomic(&target, b"good").unwrap();
+        let err = write_atomic_with(&target, |w| {
+            w.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"good");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "no temp file is left behind");
+        write_atomic(&target, b"new").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

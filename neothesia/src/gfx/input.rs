@@ -19,6 +19,7 @@ pub enum KeyCode {
     W,
     M,
     Delete,
+    Backspace,
     Z,
 }
 
@@ -38,6 +39,7 @@ impl KeyCode {
             KeyCode::W => Key::W,
             KeyCode::M => Key::M,
             KeyCode::Delete => Key::Delete,
+            KeyCode::Backspace => Key::Backspace,
             KeyCode::Z => Key::Z,
         }
     }

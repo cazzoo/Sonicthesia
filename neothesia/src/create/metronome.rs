@@ -4,6 +4,17 @@ use std::time::{Duration, Instant};
 
 use super::take::Metre;
 
+/// Seconds between clicks. The count-in and the schedule both use this.
+fn interval_secs(bpm: f32, metre: Metre) -> f64 {
+    60.0 / bpm as f64 * metre.beats_per_bar() as f64 / metre.clicks_per_bar() as f64
+}
+
+/// How long the count-in bar lasts: exactly as far before `start` as the schedule puts its
+/// first click, so the two never disagree by a rounding step.
+pub fn count_in_duration(bpm: f32, metre: Metre) -> Duration {
+    Duration::from_secs_f64(metre.clicks_per_bar() as f64 * interval_secs(bpm, metre))
+}
+
 /// Clicks with `from <= time < to`. `start` is the first beat after the count-in; the count-in
 /// bar before it is included. The bool is true for an accent: click 1 of a bar, plus click 4
 /// in 6/8.
@@ -15,7 +26,7 @@ pub fn clicks_between(
     to: Instant,
 ) -> Vec<(Instant, bool)> {
     let per_bar = metre.clicks_per_bar() as i64;
-    let interval = 60.0 / bpm as f64 * metre.beats_per_bar() as f64 / per_bar as f64;
+    let interval = interval_secs(bpm, metre);
     if !(interval.is_finite() && interval > 0.0) {
         return Vec::new();
     }

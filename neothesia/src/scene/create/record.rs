@@ -8,7 +8,8 @@ use midi_file::midly::MidiMessage;
 use neothesia_core::design::colors;
 
 use crate::create::doc::{MAX_BPM, MIN_BPM};
-use crate::create::metronome::clicks_between;
+use crate::create::metronome::{clicks_between, count_in_duration};
+use crate::create::doc::EditDoc;
 use crate::create::take::{Metre, Recorder};
 use crate::gfx::prelude::*;
 use crate::scene::courses::ui::{self, hit, rgb};
@@ -18,6 +19,7 @@ use crate::scene::ply_fonts;
 pub const CLICK_CHANNEL: u8 = 14;
 pub const CLICK_LEN: Duration = Duration::from_millis(50);
 const MIC_VELOCITY: u8 = 80;
+const CLICK_SLACK: Duration = Duration::from_micros(1);
 /// Seconds of history the live strip shows.
 const STRIP_SECS: f32 = 8.0;
 
@@ -57,6 +59,12 @@ impl Inputs {
             Input::Keyboard => self.keyboard,
             Input::Microphone => self.microphone,
         }
+    }
+
+    /// True when a take recording from `input` can no longer hear it: the chosen input is gone
+    /// (the keyboard unplugged or disabled, the microphone stopped), whatever else is left.
+    pub fn lost(self, input: Input) -> bool {
+        !self.usable(input)
     }
 
     /// Why Record is disabled; `None` when it is not.
@@ -140,7 +148,7 @@ pub struct Finished {
 impl Take {
     pub fn begin(s: &RecordSettings, now: Instant) -> Self {
         let count_in = if s.count_in {
-            Duration::from_secs_f32(60.0 / s.bpm * s.metre.beats_per_bar())
+            count_in_duration(s.bpm, s.metre)
         } else {
             Duration::ZERO
         };
@@ -149,7 +157,8 @@ impl Take {
             recorder: Recorder::new(s.bpm, s.metre, start),
             input: s.input,
             start,
-            last_clicks: now,
+            // A microsecond of slack so a click scheduled at `now` is never lost to rounding.
+            last_clicks: now.checked_sub(CLICK_SLACK).unwrap_or(now),
             click_offs: Vec::new(),
             live: Vec::new(),
             bpm: s.bpm,
@@ -159,7 +168,25 @@ impl Take {
         }
     }
 
-    pub fn on_event(&mut self, msg: &MidiMessage, at: Instant, offset_secs: f64) {
+    pub fn input(&self) -> Input {
+        self.input
+    }
+
+    /// Whether an event from the microphone (`from_mic`) or from a keyboard is for this take.
+    pub fn accepts(&self, from_mic: bool) -> bool {
+        from_mic == (self.input == Input::Microphone)
+    }
+
+    /// The notes played so far as a document, for the draft; `None` while nothing was played.
+    pub fn snapshot_doc(&self, now: Instant) -> Option<EditDoc> {
+        let notes = self.recorder.snapshot(now);
+        (!notes.is_empty()).then(|| EditDoc { notes, bpm: self.bpm, metre: self.metre, ..EditDoc::default() })
+    }
+
+    pub fn on_event(&mut self, msg: &MidiMessage, at: Instant, offset_secs: f64, from_mic: bool) {
+        if !self.accepts(from_mic) {
+            return;
+        }
         let msg = match (self.input, msg) {
             (Input::Microphone, MidiMessage::NoteOn { key, vel }) if vel.as_int() > 0 => {
                 MidiMessage::NoteOn { key: *key, vel: MIC_VELOCITY.into() }
@@ -423,6 +450,45 @@ mod tests {
         assert_eq!(clock(Duration::from_secs(75)), "1:15");
         assert_eq!(mic_meter(-120.0), 0.0);
         assert_eq!(mic_meter(0.0), 1.0);
+    }
+
+    #[test]
+    fn the_count_in_accent_is_never_lost() {
+        for bpm in 40..=240 {
+            for metre in Metre::ALL {
+                let t0 = Instant::now();
+                let s = RecordSettings { bpm: bpm as f32, metre, ..RecordSettings::default() };
+                let mut take = Take::begin(&s, t0);
+                let first = take.due_clicks(t0 + Duration::from_millis(1));
+                assert_eq!(first, vec![(14, 96, 110, true)], "{bpm} BPM {metre:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_chosen_input_is_recorded() {
+        use midi_file::midly::num::u7;
+        let on = MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(100) };
+        let t0 = Instant::now();
+        let play = |input, from_mic| {
+            let s = RecordSettings { input, count_in: false, ..RecordSettings::default() };
+            let mut take = Take::begin(&s, t0);
+            take.on_event(&on, t0 + Duration::from_millis(500), 0.0, from_mic);
+            take.snapshot_doc(t0 + Duration::from_secs(2)).map(|d| d.notes[0].velocity)
+        };
+        assert_eq!(play(Input::Keyboard, false), Some(100), "keyboard velocity is kept");
+        assert_eq!(play(Input::Keyboard, true), None, "mic notes are ignored on Keyboard");
+        assert_eq!(play(Input::Microphone, true), Some(80), "mic notes get the fixed velocity");
+        assert_eq!(play(Input::Microphone, false), None, "keyboard notes are ignored on Microphone");
+    }
+
+    #[test]
+    fn the_take_stops_when_its_own_input_goes() {
+        let mic_only = Inputs { keyboard: false, microphone: true };
+        let kbd_only = Inputs { keyboard: true, microphone: false };
+        assert!(mic_only.lost(Input::Keyboard), "keyboard unplugged, mic still running");
+        assert!(kbd_only.lost(Input::Microphone));
+        assert!(!mic_only.lost(Input::Microphone) && !kbd_only.lost(Input::Keyboard));
     }
 
     #[test]

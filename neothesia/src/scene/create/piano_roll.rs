@@ -211,6 +211,43 @@ impl Playback {
     }
 }
 
+/// Pixels the pointer must travel before a press on a note becomes a move or stretch.
+pub const DRAG_THRESHOLD: f32 = 4.0;
+
+/// Tells a click (select only) from a drag (move or stretch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragGate {
+    origin: (f32, f32),
+    started: bool,
+}
+
+impl DragGate {
+    pub fn new(origin: (f32, f32)) -> Self {
+        Self { origin, started: false }
+    }
+
+    /// Feed the pointer; true once it has gone past the threshold (and for the rest of the drag).
+    pub fn update(&mut self, mx: f32, my: f32) -> bool {
+        if (mx - self.origin.0).abs() > DRAG_THRESHOLD || (my - self.origin.1).abs() > DRAG_THRESHOLD {
+            self.started = true;
+        }
+        self.started
+    }
+}
+
+/// Which marker handle is under `mx` (`Some(false)` start, `Some(true)` end). An unset end
+/// marker sits at the end of the last note, so it can be grabbed there to set it.
+pub fn marker_grab(start: f32, end: Option<f32>, last_note_end: f32, x_of: impl Fn(f32) -> f32, mx: f32) -> Option<bool> {
+    let near = |beat: f32| (x_of(beat) - mx).abs() <= 8.0;
+    if near(start) {
+        Some(false)
+    } else if near(end.unwrap_or(last_note_end)) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Drag {
     None,
@@ -219,6 +256,7 @@ enum Drag {
         anchor: usize,
         ids: Vec<usize>,
         press: (f32, f32),
+        gate: DragGate,
         d_beats: f32,
         d_pitch: i32,
         d_len: f32,
@@ -276,6 +314,11 @@ impl PianoRoll {
         }
     }
 
+    /// Abandon a drag in progress (after undo or redo changed the notes under it).
+    pub fn cancel_drag(&mut self) {
+        self.drag = Drag::None;
+    }
+
     /// Where the selection would move to, for drawing the drag preview.
     fn preview(&self, i: usize, n: &LessonNote) -> LessonNote {
         let mut n = n.clone();
@@ -318,12 +361,11 @@ impl PianoRoll {
         let v = self.view;
 
         if input.pressed && in_ruler {
-            let handle = |beat: f32| (v.beat_to_x(beat) - input.mx).abs() <= 8.0;
             let doc = &editor.doc;
-            if handle(doc.start_marker) {
-                self.drag = Drag::Marker { end: false, beats: doc.start_marker };
-            } else if doc.end_marker.is_some_and(handle) {
-                self.drag = Drag::Marker { end: true, beats: doc.end_marker.unwrap_or(0.0) };
+            let last = doc_end(doc);
+            if let Some(end) = marker_grab(doc.start_marker, doc.end_marker, last, |b| v.beat_to_x(b), input.mx) {
+                let beats = if end { doc.end_marker.unwrap_or(last) } else { doc.start_marker };
+                self.drag = Drag::Marker { end, beats };
             } else {
                 self.cursor = self.snapped(v.x_to_beat(input.mx)).max(0.0);
             }
@@ -332,11 +374,18 @@ impl PianoRoll {
         }
 
         match &mut self.drag {
-            Drag::Notes { stretch, anchor, ids, press, d_beats, d_pitch, d_len } => {
+            Drag::Notes { stretch, anchor, ids, press, gate, d_beats, d_pitch, d_len } => {
                 let Some(a) = editor.doc.notes.get(*anchor).cloned() else {
                     self.drag = Drag::None;
                     return changed;
                 };
+                // A click only selects: nothing moves until the pointer has really dragged.
+                if !gate.update(input.mx, input.my) {
+                    if released {
+                        self.drag = Drag::None;
+                    }
+                    return changed;
+                }
                 let raw = (input.mx - press.0) / v.px_per_beat;
                 if *stretch {
                     let end = a.start_beats + a.len_beats;
@@ -392,6 +441,7 @@ impl PianoRoll {
                     anchor: i,
                     ids,
                     press: (input.mx, input.my),
+                    gate: DragGate::new((input.mx, input.my)),
                     d_beats: 0.0,
                     d_pitch: 0,
                     d_len: 0.0,
@@ -672,6 +722,44 @@ mod tests {
         // Box select finds notes it touches.
         let sel = notes_in_box(&notes, &view, (view.beat_to_x(1.0), y - 20.0), (view.beat_to_x(2.5), y + 20.0));
         assert_eq!(sel, BTreeSet::from([0]));
+    }
+
+    #[test]
+    fn a_click_does_not_drag_but_a_real_drag_does() {
+        let mut gate = DragGate::new((100.0, 100.0));
+        assert!(!gate.update(103.0, 102.0));
+        assert!(!gate.update(104.0, 96.0), "exactly 4 px is still a click");
+        assert!(gate.update(105.0, 100.0));
+        assert!(gate.update(100.0, 100.0), "once started it stays a drag");
+    }
+
+    #[test]
+    fn a_click_on_an_off_grid_note_changes_nothing() {
+        let mut roll = PianoRoll::new(Grid::Eighth);
+        let mut editor = Editor::new(EditDoc { notes: vec![note(64, 1.07, 1.0)], bpm: 120.0, ..EditDoc::default() });
+        let v = roll.view;
+        let x = v.beat_to_x(1.5);
+        let y = v.pitch_to_y(64) + 3.0;
+        let input = |down, pressed| RollInput {
+            mx: x, my: y, pressed, down, wheel: 0.0, shift: false, command: false, active: true,
+        };
+        roll.interact(&mut editor, input(true, true));
+        let changed = roll.interact(&mut editor, input(false, false));
+        assert!(!changed && !editor.can_undo());
+        assert_eq!(editor.doc.notes[0].start_beats, 1.07);
+        assert!(editor.doc.selection.contains(&0));
+    }
+
+    #[test]
+    fn the_unset_end_marker_can_be_grabbed_at_the_last_note() {
+        let x_of = |b: f32| 100.0 + b * 50.0;
+        // Nothing set: the end handle is drawn at beat 4 (x = 300).
+        assert_eq!(marker_grab(0.0, None, 4.0, x_of, 302.0), Some(true));
+        assert_eq!(marker_grab(0.0, None, 4.0, x_of, 102.0), Some(false));
+        assert_eq!(marker_grab(0.0, None, 4.0, x_of, 200.0), None);
+        // A set end marker wins over the last note.
+        assert_eq!(marker_grab(0.0, Some(2.0), 4.0, x_of, 200.0), Some(true));
+        assert_eq!(marker_grab(0.0, Some(2.0), 4.0, x_of, 300.0), None);
     }
 
     #[test]

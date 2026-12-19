@@ -58,6 +58,7 @@ pub trait PlyScene {
         message: &midi_file::midly::MidiMessage,
         _at: std::time::Instant,
         time_offset_secs: f64,
+        _from_mic: bool,
     ) {
         self.handle_midi_event_at(channel, message, time_offset_secs);
     }

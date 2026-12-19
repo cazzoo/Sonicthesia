@@ -33,26 +33,65 @@ const DRAFT_EVERY: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum After {
     New,
-    Open(PathBuf),
 }
 
 /// The question the page is asking about an unsaved recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DraftPrompt {
     None,
-    /// "Resume unsaved recording / Discard".
-    Resume,
     /// "Discard unsaved recording?"
     ConfirmDiscard(After),
 }
 
-/// What to ask when the page is entered, `open` being the recording to edit, if any.
-pub fn entry_prompt(draft_exists: bool, open: Option<PathBuf>) -> DraftPrompt {
-    match (draft_exists, open) {
-        (false, _) => DraftPrompt::None,
-        (true, None) => DraftPrompt::Resume,
-        (true, Some(path)) => DraftPrompt::ConfirmDiscard(After::Open(path)),
+/// A draft found on disk when the page was entered. While it is neither resumed nor discarded
+/// nothing may record, edit or write a draft over it. `open` is the recording the player came
+/// to edit, opened only after the draft is discarded.
+pub struct DraftGuard {
+    draft: Option<EditDoc>,
+    open: Option<PathBuf>,
+}
+
+impl DraftGuard {
+    pub fn new(draft: Option<EditDoc>, open: Option<PathBuf>) -> Self {
+        Self { draft, open }
     }
+
+    /// True while the player still has to choose Resume or Discard.
+    pub fn blocked(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Resume: hands over the draft; the recording that was asked for is dropped.
+    pub fn resume(&mut self) -> Option<EditDoc> {
+        self.open = None;
+        self.draft.take()
+    }
+
+    /// Discard: the guard opens; returns the recording to open, if one was asked for.
+    pub fn discard(&mut self) -> Option<PathBuf> {
+        self.draft = None;
+        self.open.take()
+    }
+
+    /// The recording to open right away, when there is no draft in the way.
+    pub fn open_now(&mut self) -> Option<PathBuf> {
+        if self.blocked() { None } else { self.open.take() }
+    }
+}
+
+/// Whether saving writes over the file being edited: only when the title is unchanged (it is
+/// the same recording). A new title goes through the name rules and keeps the old file.
+pub fn save_target(current: Option<&std::path::Path>, loaded_title: &str, new_title: &str) -> SaveTarget {
+    match current {
+        Some(path) if loaded_title.trim() == new_title.trim() => SaveTarget::Replace(path.to_path_buf()),
+        _ => SaveTarget::New,
+    }
+}
+
+/// Send a message to the game output, registered with the microphone feedback guard so the
+/// microphone never records what the page itself sounds (the metronome, playback).
+fn send_tracked(conn: &crate::output_manager::OutputConnection, channel: u8, message: MidiMessage) {
+    conn.midi_event(channel.into(), message);
 }
 
 /// What to ask before New or opening another recording, when `unsaved` work would be lost.
@@ -77,8 +116,8 @@ pub struct CreateScene {
     playback: Option<Playback>,
     form: Option<SaveForm>,
     prompt: DraftPrompt,
-    /// The draft found on entering, kept for "Resume".
-    found_draft: Option<EditDoc>,
+    /// The draft found on entering; blocks recording and editing until resumed or discarded.
+    guard: DraftGuard,
     quantize_menu: bool,
     /// Edits since the last save or open.
     dirty: bool,
@@ -94,7 +133,6 @@ impl CreateScene {
     pub fn new(ctx: &mut Context, open: Option<PathBuf>) -> Self {
         let dir = store::recordings_dir();
         let found_draft = dir.as_deref().and_then(store::read_draft);
-        let prompt = entry_prompt(found_draft.is_some(), open.clone());
         let mut scene = Self {
             header: Header::for_page(NavItem::Create),
             pending: None,
@@ -105,8 +143,8 @@ impl CreateScene {
             roll: PianoRoll::new(Metre::FourFour.default_grid()),
             playback: None,
             form: None,
-            prompt,
-            found_draft,
+            prompt: DraftPrompt::None,
+            guard: DraftGuard::new(found_draft, open),
             quantize_menu: false,
             dirty: false,
             current: None,
@@ -115,9 +153,7 @@ impl CreateScene {
             dir,
             last_draft: Instant::now(),
         };
-        if let Some(path) = open
-            && scene.prompt == DraftPrompt::None
-        {
+        if let Some(path) = scene.guard.open_now() {
             scene.open_file(ctx, path);
         }
         scene
@@ -159,14 +195,14 @@ impl CreateScene {
     }
 
     fn discard_draft(&mut self) {
-        self.found_draft = None;
+        self.guard.discard();
         if let Some(dir) = &self.dir {
             store::clear_draft(dir);
         }
     }
 
     fn send(ctx: &Context, channel: u8, message: MidiMessage) {
-        ctx.output_manager.connection().midi_event_untracked(channel.into(), message);
+        send_tracked(ctx.output_manager.connection(), channel, message);
     }
 
     fn send_note(ctx: &Context, channel: u8, pitch: u8, vel: u8, on: bool) {
@@ -184,6 +220,9 @@ impl CreateScene {
     }
 
     fn start_take(&mut self, ctx: &mut Context) {
+        if self.guard.blocked() {
+            return;
+        }
         self.stop_playback(ctx);
         self.take = Some(Take::begin(&self.settings, Instant::now()));
     }
@@ -202,6 +241,8 @@ impl CreateScene {
                 self.dirty = true;
                 self.title.clear();
                 self.artist.clear();
+                // Never lose a take: write it now, not at the next timer tick.
+                self.write_draft_if_dirty();
             }
             Err(_) => ctx.toast.show("Nothing was recorded"),
         }
@@ -235,6 +276,7 @@ impl CreateScene {
 
     fn write_draft_if_dirty(&mut self) {
         if self.dirty
+            && !self.guard.blocked()
             && self.mode == Mode::Edit
             && let Some(dir) = &self.dir
         {
@@ -243,14 +285,28 @@ impl CreateScene {
         self.last_draft = Instant::now();
     }
 
+    /// Every `DRAFT_EVERY`: the take so far while recording, else the edits.
+    fn write_draft_if_due(&mut self, now: Instant) {
+        if now.duration_since(self.last_draft) < DRAFT_EVERY {
+            return;
+        }
+        if let (Some(take), Some(dir)) = (&self.take, &self.dir)
+            && !self.guard.blocked()
+        {
+            if let Some(doc) = take.snapshot_doc(now) {
+                store::write_draft(dir, &doc);
+            }
+            self.last_draft = now;
+        } else {
+            self.write_draft_if_dirty();
+        }
+    }
+
     fn save(&mut self, ctx: &mut Context, target: Option<SaveTarget>) {
         let (Some(dir), Some(form)) = (self.dir.clone(), self.form.as_mut()) else { return };
         let title = form.title.text.trim().to_string();
         let artist = form.artist_text();
-        let target = target.unwrap_or_else(|| match &self.current {
-            Some(path) => SaveTarget::Replace(path.clone()),
-            None => SaveTarget::New,
-        });
+        let target = target.unwrap_or_else(|| save_target(self.current.as_deref(), &self.title, &title));
         match store::save(&dir, &self.editor.doc, &title, artist.as_deref(), target) {
             Ok(path) => {
                 self.current = Some(path);
@@ -283,13 +339,21 @@ impl CreateScene {
         self.discard_draft();
         match after {
             After::New => self.new_recording(),
-            After::Open(path) => self.open_file(ctx, path),
         }
     }
 }
 
 impl Drop for CreateScene {
     fn drop(&mut self) {
+        // Closing the app mid-take: stop it and keep what was played.
+        if let Some(take) = self.take.take() {
+            let fin = take.finish(Instant::now());
+            if let Ok(notes) = fin.notes {
+                self.editor = Editor::new(EditDoc { notes, bpm: fin.bpm, metre: fin.metre, ..EditDoc::default() });
+                self.mode = Mode::Edit;
+                self.dirty = true;
+            }
+        }
         self.write_draft_if_dirty();
     }
 }
@@ -299,9 +363,16 @@ impl PlyScene for CreateScene {
         Some(crate::nav::Route::Create)
     }
 
-    fn handle_midi_event_stamped(&mut self, _channel: u8, message: &MidiMessage, at: Instant, offset_secs: f64) {
+    fn handle_midi_event_stamped(
+        &mut self,
+        _channel: u8,
+        message: &MidiMessage,
+        at: Instant,
+        offset_secs: f64,
+        from_mic: bool,
+    ) {
         if let Some(take) = &mut self.take {
-            take.on_event(message, at, offset_secs);
+            take.on_event(message, at, offset_secs, from_mic);
         }
     }
 
@@ -319,7 +390,7 @@ impl PlyScene for CreateScene {
             if take.limit_reached(now) {
                 ctx.toast.show("Recordings stop after 20 minutes");
                 self.stop_take(ctx);
-            } else if inputs.blocked().is_some() {
+            } else if inputs.lost(take.input()) {
                 // The device went away mid-take: keep what was played.
                 ctx.toast.show("Input disconnected, the take was kept");
                 self.stop_take(ctx);
@@ -343,13 +414,14 @@ impl PlyScene for CreateScene {
             if is_key_pressed(KeyCode::Space) {
                 self.toggle_playback(ctx);
             }
-            if is_key_pressed(KeyCode::Delete) && !self.editor.doc.selection.is_empty() {
+            if (is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace)) && !self.editor.doc.selection.is_empty() {
                 let ids = self.editor.doc.selection.iter().copied().collect();
                 self.apply(Command::Delete(ids));
             }
             if command && is_key_pressed(KeyCode::Z) {
                 let moved = if crate::gfx::shift_down() { self.editor.redo() } else { self.editor.undo() };
                 self.dirty |= moved;
+                self.roll.cancel_drag();
             }
         }
 
@@ -364,9 +436,7 @@ impl PlyScene for CreateScene {
             }
         }
 
-        if now.duration_since(self.last_draft) >= DRAFT_EVERY {
-            self.write_draft_if_dirty();
-        }
+        self.write_draft_if_due(now);
 
         let event = self.pending.take();
         if event.is_some() {
@@ -397,7 +467,7 @@ impl PlyScene for CreateScene {
                 FormAction::Replace(path) => self.save(ctx, Some(SaveTarget::Replace(path))),
                 FormAction::SaveAsNew => {
                     if let (Some(dir), Some(form)) = (self.dir.clone(), &self.form) {
-                        let path = store::next_free_name(&dir, &store::slug(&form.title.text));
+                        let path = store::next_free_name(&dir, &store::slug(form.title.text.trim()));
                         self.save(ctx, Some(SaveTarget::Replace(path)));
                     }
                 }
@@ -435,6 +505,10 @@ impl CreateScene {
             return;
         }
 
+        if self.guard.blocked() {
+            self.render_draft_banner(ctx, x, y, click);
+            return;
+        }
         self.settings.input = inputs.pick(self.settings.input);
         if record::draw_controls(&mut self.settings, inputs, x, y, click) == Action::Record {
             self.start_take(ctx);
@@ -470,12 +544,14 @@ impl CreateScene {
         let (can_undo, can_redo) = (self.editor.can_undo(), self.editor.can_redo());
         if btn("Undo", 90.0, false, &mut x, row1) && self.editor.undo() {
             self.dirty = true;
+            self.roll.cancel_drag();
         }
         if !can_undo {
             draw_rectangle(x - 98.0, row1, 90.0, 44.0, Color::new(0.0, 0.0, 0.0, 0.5));
         }
         if btn("Redo", 90.0, false, &mut x, row1) && self.editor.redo() {
             self.dirty = true;
+            self.roll.cancel_drag();
         }
         if !can_redo {
             draw_rectangle(x - 98.0, row1, 90.0, 44.0, Color::new(0.0, 0.0, 0.0, 0.5));
@@ -523,6 +599,7 @@ impl CreateScene {
             let label = format!("{}/{}", m.numerator(), m.denominator());
             if btn(&label, 60.0, self.editor.doc.metre == m, &mut x, row2) && self.editor.doc.metre != m {
                 self.apply(Command::SetMetre(m));
+                self.roll.grid = m.default_grid();
             }
         }
         x += 16.0;
@@ -590,31 +667,40 @@ impl CreateScene {
     }
 
     fn render_prompt(&mut self, ctx: &mut Context, input: (f32, f32, bool)) {
-        if self.prompt == DraftPrompt::None {
-            return;
-        }
+        let DraftPrompt::ConfirmDiscard(after) = self.prompt.clone() else { return };
         let (x, y, w, h) = (560.0, 380.0, 800.0, 230.0);
         draw_rectangle(0.0, 0.0, 1920.0, 1080.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_rectangle(x, y, w, h, rgb(colors::SURFACE_CONTAINER_HIGH));
-        let resume = self.prompt == DraftPrompt::Resume;
-        let question = if resume { "Resume unsaved recording?" } else { "Discard unsaved recording?" };
-        ply_fonts::draw_headline(question, x + 30.0, y + 70.0, 30.0, rgb(colors::ON_SURFACE));
-        let (yes, no) = if resume { ("Resume", "Discard") } else { ("Discard", "Keep editing") };
-        let primary = ui::button(yes, x + 30.0, y + 140.0, 220.0, 56.0, true, input);
-        let secondary = ui::button(no, x + 270.0, y + 140.0, 240.0, 56.0, false, input);
-        let prompt = std::mem::replace(&mut self.prompt, DraftPrompt::None);
-        match (prompt.clone(), primary, secondary) {
-            (DraftPrompt::Resume, true, _) => {
-                if let Some(doc) = self.found_draft.take() {
-                    self.load_doc(doc);
-                    self.dirty = true;
-                }
+        ply_fonts::draw_headline("Discard unsaved recording?", x + 30.0, y + 70.0, 30.0, rgb(colors::ON_SURFACE));
+        let discard = ui::button("Discard", x + 30.0, y + 140.0, 220.0, 56.0, true, input);
+        let keep = ui::button("Keep editing", x + 270.0, y + 140.0, 240.0, 56.0, false, input);
+        if discard {
+            self.prompt = DraftPrompt::None;
+            self.run_after(ctx, after);
+        } else if keep {
+            self.prompt = DraftPrompt::None;
+        }
+    }
+
+    /// The banner for a draft found on entering; Record and editing stay off until the player
+    /// picks. Escape and leaving the page touch nothing.
+    fn render_draft_banner(&mut self, ctx: &mut Context, x: f32, y: f32, click: (f32, f32, bool)) {
+        draw_rectangle(x, y, 1920.0 - 160.0, 150.0, rgb(colors::SURFACE_CONTAINER_HIGH));
+        ply_fonts::draw_headline("Unsaved recording waiting", x + 30.0, y + 60.0, 30.0, rgb(colors::ON_SURFACE));
+        ui::body("Resume it, or discard it to start something new.", x + 30.0, y + 90.0, 18.0);
+        if ui::button("Resume", x + 30.0, y + 96.0, 200.0, 44.0, true, click) {
+            if let Some(doc) = self.guard.resume() {
+                self.load_doc(doc);
+                self.dirty = true;
             }
-            (DraftPrompt::Resume, _, true) => self.discard_draft(),
-            (DraftPrompt::ConfirmDiscard(after), true, _) => self.run_after(ctx, after),
-            (DraftPrompt::ConfirmDiscard(_), _, true) => {}
-            (p, false, false) => self.prompt = p,
-            _ => {}
+        } else if ui::button("Discard", x + 250.0, y + 96.0, 200.0, 44.0, false, click) {
+            let open = self.guard.discard();
+            if let Some(dir) = &self.dir {
+                store::clear_draft(dir);
+            }
+            if let Some(path) = open {
+                self.open_file(ctx, path);
+            }
         }
     }
 }
@@ -624,20 +710,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draft_prompt_states() {
-        let path = PathBuf::from("a.mid");
-        assert_eq!(entry_prompt(false, None), DraftPrompt::None);
-        assert_eq!(entry_prompt(false, Some(path.clone())), DraftPrompt::None);
-        assert_eq!(entry_prompt(true, None), DraftPrompt::Resume);
-        assert_eq!(
-            entry_prompt(true, Some(path.clone())),
-            DraftPrompt::ConfirmDiscard(After::Open(path.clone()))
-        );
+    fn leave_prompt_states() {
         assert_eq!(leave_prompt(false, After::New), DraftPrompt::None);
         assert_eq!(leave_prompt(true, After::New), DraftPrompt::ConfirmDiscard(After::New));
-        assert_eq!(
-            leave_prompt(true, After::Open(path.clone())),
-            DraftPrompt::ConfirmDiscard(After::Open(path))
-        );
+    }
+
+    #[test]
+    fn a_waiting_draft_blocks_everything_until_chosen() {
+        let path = PathBuf::from("a.mid");
+        // Entered with a draft: blocked, and the requested recording is not opened.
+        let mut g = DraftGuard::new(Some(EditDoc::default()), Some(path.clone()));
+        assert!(g.blocked());
+        assert_eq!(g.open_now(), None);
+        assert!(g.blocked(), "asking again (Escape, a click elsewhere) changes nothing");
+        // Discard unblocks and yields the recording that was asked for.
+        assert_eq!(g.discard(), Some(path.clone()));
+        assert!(!g.blocked());
+        // Resume hands the draft over and drops the request.
+        let mut g = DraftGuard::new(Some(EditDoc::default()), Some(path.clone()));
+        assert!(g.resume().is_some());
+        assert!(!g.blocked() && g.open_now().is_none());
+        // No draft: the recording opens right away.
+        let mut g = DraftGuard::new(None, Some(path.clone()));
+        assert_eq!(g.open_now(), Some(path));
+    }
+
+    #[test]
+    fn a_title_change_does_not_overwrite_the_old_file() {
+        let cur = PathBuf::from("song-2.mid");
+        assert_eq!(save_target(Some(&cur), "Song", " Song "), SaveTarget::Replace(cur.clone()));
+        assert_eq!(save_target(Some(&cur), "Song", "Other"), SaveTarget::New);
+        assert_eq!(save_target(None, "", "Song"), SaveTarget::New);
+    }
+
+    #[test]
+    fn page_sounds_are_registered_with_the_mic_guard() {
+        use midi_file::midly::num::u7;
+        let conn = crate::output_manager::OutputConnection::DummyOutput;
+        let click = MidiMessage::NoteOn { key: u7::new(96), vel: u7::new(110) };
+        send_tracked(&conn, record::CLICK_CHANNEL, click);
+        let now = crate::mic_filter::now_secs();
+        assert!(crate::mic_filter::with_sounding(|s| s.is_guarded(96, now, 0.1)));
     }
 }
