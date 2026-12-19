@@ -37,7 +37,7 @@ pub struct DeviceSettings {
     pub game_sound: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum DeviceEvent {
     Connected(DeviceInfo),
     Disconnected(DeviceId),
@@ -45,6 +45,8 @@ pub enum DeviceEvent {
         device: DeviceId,
         channel: u8,
         message: midly::MidiMessage,
+        /// When the event arrived, stamped on the input thread.
+        at: std::time::Instant,
     },
     /// Full message including F0 .. F7.
     SysEx {
@@ -97,5 +99,40 @@ pub fn default_settings(name: &str, legacy_input: Option<&str>) -> DeviceSetting
     DeviceSettings {
         enabled,
         game_sound: true,
+    }
+}
+
+/// Equality ignores the arrival time `at`, which differs for every event.
+impl PartialEq for DeviceEvent {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Connected(a), Self::Connected(b)) => a == b,
+            (Self::Disconnected(a), Self::Disconnected(b)) => a == b,
+            (
+                Self::Midi {
+                    device: d1,
+                    channel: c1,
+                    message: m1,
+                    ..
+                },
+                Self::Midi {
+                    device: d2,
+                    channel: c2,
+                    message: m2,
+                    ..
+                },
+            ) => d1 == d2 && c1 == c2 && m1 == m2,
+            (
+                Self::SysEx {
+                    device: d1,
+                    bytes: b1,
+                },
+                Self::SysEx {
+                    device: d2,
+                    bytes: b2,
+                },
+            ) => d1 == d2 && b1 == b2,
+            _ => false,
+        }
     }
 }

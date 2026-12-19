@@ -128,9 +128,14 @@ impl Sonicthesia {
                     }
                 }
                 if let Some((channel, message)) = routed.to_scene {
-                    self.current_scene.handle_midi_event_at(
+                    let at = match event {
+                        devices::DeviceEvent::Midi { at, .. } => *at,
+                        _ => std::time::Instant::now(),
+                    };
+                    self.current_scene.handle_midi_event_stamped(
                         channel,
                         &message,
+                        at,
                         routed.time_offset_secs,
                     );
                 }

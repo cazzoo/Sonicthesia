@@ -28,6 +28,7 @@ pub fn route(
             device,
             channel,
             message,
+            ..
         } => {
             let game_sound = settings.get(device).is_none_or(|s| s.game_sound);
             let from_mic = device.0 == devices::MIC_ID;
@@ -99,6 +100,7 @@ mod tests {
                 key: u7::new(60),
                 vel: u7::new(90),
             },
+            at: std::time::Instant::now(),
         }
     }
 
@@ -120,6 +122,7 @@ mod tests {
             device: DeviceId("P".into()),
             channel: 0,
             message: MidiMessage::ProgramChange { program: u7::new(40) },
+            at: std::time::Instant::now(),
         };
         let r = route(&ev, &settings(true), 0.0);
         assert!(r.to_synth.is_none());
@@ -149,6 +152,7 @@ mod tests {
                 key: u7::new(60),
                 vel: u7::new(90),
             },
+            at: std::time::Instant::now(),
         };
         let r = route(&ev, &HashMap::new(), 80.0);
         assert!(r.from_mic);

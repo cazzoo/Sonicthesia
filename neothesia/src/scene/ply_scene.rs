@@ -50,6 +50,18 @@ pub trait PlyScene {
         self.handle_midi_event(channel, message);
     }
 
+    /// Like `handle_midi_event_at`, with the instant the event arrived on the input thread.
+    /// Scenes that do not need the arrival time keep the default.
+    fn handle_midi_event_stamped(
+        &mut self,
+        channel: u8,
+        message: &midi_file::midly::MidiMessage,
+        _at: std::time::Instant,
+        time_offset_secs: f64,
+    ) {
+        self.handle_midi_event_at(channel, message, time_offset_secs);
+    }
+
     /// Called when the background library scan has finished
     fn on_library_updated(&mut self, _ctx: &mut Context) {}
 

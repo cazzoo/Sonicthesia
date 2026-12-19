@@ -68,8 +68,8 @@ pub struct DeviceManager<B: PortBackend> {
     /// Groups whose size changed since the last reconcile: all their devices restart.
     restart_groups: HashSet<String>,
     mic: Option<Mic>,
-    tx: Sender<(DeviceId, Vec<u8>)>,
-    rx: Receiver<(DeviceId, Vec<u8>)>,
+    tx: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
+    rx: Receiver<(DeviceId, Vec<u8>, std::time::Instant)>,
 }
 
 impl<B: PortBackend> DeviceManager<B> {
@@ -215,6 +215,7 @@ impl<B: PortBackend> DeviceManager<B> {
                             key,
                             vel: u7::new(0),
                         },
+                        at: Instant::now(),
                     });
                 }
             }
@@ -301,7 +302,7 @@ impl<B: PortBackend> DeviceManager<B> {
                 } else {
                     vec![0x80, n.note, 0]
                 };
-                let _ = tx.send((device.clone(), bytes));
+                let _ = tx.send((device.clone(), bytes, std::time::Instant::now()));
             }
         });
         match mic.capture.start(mic.settings.input_device.as_deref(), sink) {
@@ -445,7 +446,7 @@ impl<B: PortBackend> DeviceManager<B> {
     }
 
     fn drain(&mut self, events: &mut Vec<DeviceEvent>) {
-        while let Ok((id, raw)) = self.rx.try_recv() {
+        while let Ok((id, raw, at)) = self.rx.try_recv() {
             let Some(port) = self.open.get_mut(&id) else {
                 continue;
             };
@@ -480,6 +481,7 @@ impl<B: PortBackend> DeviceManager<B> {
                     device: id,
                     channel,
                     message,
+                    at,
                 });
             }
         }
@@ -614,11 +616,27 @@ mod tests {
             device: id(device),
             channel,
             message,
+            at: Instant::now(),
         }
     }
 
     fn note(key: u8, vel: u8) -> (u7, u7) {
         (u7::new(key), u7::new(vel))
+    }
+
+    #[test]
+    fn midi_event_stamped_on_arrival() {
+        let (mut m, fake) = mgr(&["A"]);
+        let t0 = Instant::now();
+        m.poll(t0);
+        let before = Instant::now();
+        fake.send("A", &[0x90, 60, 100]);
+        let after = Instant::now();
+        let ev = m.poll(t0 + Duration::from_millis(10));
+        match &ev[..] {
+            [DeviceEvent::Midi { at, .. }] => assert!(*at >= before && *at <= after),
+            other => panic!("unexpected events {other:?}"),
+        }
     }
 
     #[test]
@@ -1073,6 +1091,7 @@ mod tests {
                     device,
                     channel: 0,
                     message,
+                    ..
                 } if *device == id(MIC) => match message {
                     MidiMessage::NoteOn { key, .. } => Some((key.as_int(), true)),
                     MidiMessage::NoteOff { key, .. } => Some((key.as_int(), false)),
