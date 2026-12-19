@@ -1,0 +1,36 @@
+use crate::AppState;
+use axum::Router;
+use axum::routing::{delete, get, post, put};
+
+pub mod accounts;
+pub mod follows;
+pub mod items;
+pub mod players;
+pub mod reports;
+pub mod scores;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/v1/info", get(accounts::info))
+        .route("/v1/accounts", post(accounts::create))
+        .route("/v1/accounts/by-key/{key}", get(accounts::by_key))
+        .route("/v1/accounts/me", delete(accounts::delete_me))
+        .route("/v1/songs", get(items::list_songs).post(items::share_song))
+        .route("/v1/songs/{id}", get(items::get_song).delete(items::delete_song))
+        .route("/v1/songs/{id}/file", get(items::song_file))
+        .route("/v1/courses", get(items::list_courses).post(items::share_course))
+        .route(
+            "/v1/courses/{nick}/{course}",
+            get(items::get_course).delete(items::delete_course),
+        )
+        .route("/v1/courses/{nick}/{course}/file", get(items::course_file))
+        .route("/v1/reports", post(reports::create))
+        .route("/v1/scores", post(scores::submit))
+        .route("/v1/scores/{song_id}", get(scores::board))
+        .route("/v1/players/me/stats", put(scores::put_stats))
+        .route("/v1/follows", get(follows::list))
+        .route("/v1/follows/{nickname}", post(follows::follow).delete(follows::unfollow))
+        .route("/v1/players", get(players::search))
+        .route("/v1/players/{nickname}", get(players::profile))
+        .route("/v1/feed", get(players::feed))
+}
