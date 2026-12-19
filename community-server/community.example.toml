@@ -17,7 +17,7 @@ paddle_env = "sandbox"   # or "live"
 # paddle_price_id = "pri_..."
 # price_label = "5 EUR"
 
-# AI transcription. Without a model file matching the hash, transcription is unavailable.
+# AI transcription (see "AI transcription" in the README). Without a model file matching the hash, transcription is unavailable.
 # model_path = "models/piano.rten"
 # model_sha256 = "<sha256 of the file, hex>"
 # transcribe_workers = 1

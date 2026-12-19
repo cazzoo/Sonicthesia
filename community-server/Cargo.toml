@@ -13,8 +13,8 @@ path = "src/main.rs"
 
 [features]
 # The real transcription model (rten). Without it the server always reports transcription unavailable.
-default = ["inference"]
-inference = ["dep:neothesia-ai", "dep:rten"]
+default = ["ai"]
+ai = ["dep:neothesia-ai", "dep:rten"]
 
 [dependencies]
 neothesia-ai = { path = "../neothesia-ai", default-features = false, features = ["inference"], optional = true }

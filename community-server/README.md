@@ -70,7 +70,33 @@ and refunded at the next start.
 Keys: `model_path` and `model_sha256` (the model is used only if the file's sha256 matches;
 otherwise transcription is unavailable and everything else runs), `transcribe_workers` (default 1,
 one model run at a time per worker) and `queue_max` (default 20 waiting jobs; more get `busy`).
-A build without the default `inference` feature never has a model.
+A build without the default `ai` feature never has a model.
+
+## AI transcription
+
+Launch prerequisites:
+
+1. Confirm the licence of the checkpoint (Zenodo record 4034264) allows a paid service. Do this
+   before converting or shipping anything.
+2. Build the model with `tools/convert-model/` (see its README). It prints the sha256 of the
+   `.rten` file.
+3. Set `model_path` and `model_sha256` in the config. The server checks the hash before loading;
+   a missing file, a mismatch or a load error logs "AI transcription unavailable: <reason>" and the
+   rest of the server runs normally (`transcription_available` is false in `GET /v1/credits`).
+4. If `rten-convert` cannot convert the model, the fallback is the `ort` runtime (a follow-up, not
+   built).
+
+Test locally without Paddle by giving yourself minutes: `community-server admin credits-grant ...`.
+
+## Paddle setup
+
+1. Create a Paddle account (start in the sandbox; `paddle_env = "sandbox"`).
+2. Create one product and price per minute pack and put each price id in a `[[packs]]` table.
+3. Set the default payment link, or approve the domain, in Paddle's checkout settings.
+4. Add a notification destination: URL `https://<your host>/v1/paddle/webhook`, events
+   `transaction.completed`, `adjustment.created` and `adjustment.updated`.
+5. Export `PADDLE_API_KEY` and `PADDLE_WEBHOOK_SECRET` in the server's environment. They are never
+   read from files or logged.
 
 ## Admin commands
 

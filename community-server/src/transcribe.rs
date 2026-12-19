@@ -60,45 +60,27 @@ pub fn model_file_ok(path: &Path, expected_hex: &str) -> bool {
     got.eq_ignore_ascii_case(expected_hex.trim())
 }
 
-/// Load the configured model if it is present and matches its hash.
-#[cfg(feature = "inference")]
+/// Load the configured model if it is present and matches its hash. A failure logs one line and
+/// the server runs without transcription.
+#[cfg(feature = "ai")]
 pub fn load_model(config: &crate::config::Config) -> Option<Arc<dyn Transcriber>> {
     let (Some(path), Some(sha)) = (&config.model_path, &config.model_sha256) else {
-        log::info!("no transcription model configured; transcription is unavailable");
+        log::info!("AI transcription unavailable: no model configured");
         return None;
     };
-    if !model_file_ok(path, sha) {
-        log::warn!("transcription model missing or hash mismatch; transcription is unavailable");
-        return None;
-    }
-    match rten::Model::load_file(path) {
-        Ok(model) => Some(Arc::new(ModelTranscriber { model })),
-        Err(e) => {
-            log::error!("could not load the transcription model: {e}");
+    match crate::rten_transcriber::RtenTranscriber::load(path, sha) {
+        Ok(t) => Some(Arc::new(t)),
+        Err(reason) => {
+            log::warn!("AI transcription unavailable: {reason}");
             None
         }
     }
 }
 
-#[cfg(not(feature = "inference"))]
+#[cfg(not(feature = "ai"))]
 pub fn load_model(_config: &crate::config::Config) -> Option<Arc<dyn Transcriber>> {
+    log::info!("AI transcription unavailable: built without the `ai` feature");
     None
-}
-
-#[cfg(feature = "inference")]
-struct ModelTranscriber {
-    model: rten::Model,
-}
-
-#[cfg(feature = "inference")]
-impl Transcriber for ModelTranscriber {
-    fn transcribe(
-        &self,
-        samples: &[f32],
-        progress: &mut dyn FnMut(usize, usize) -> bool,
-    ) -> Result<Vec<TranscribedNote>, String> {
-        neothesia_ai::transcribe_chunked(&self.model, samples, progress).map_err(|e| e.to_string())
-    }
 }
 
 // ---- database ----

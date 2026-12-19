@@ -397,3 +397,24 @@ fn model_file_must_match_its_hash() {
     assert!(!transcribe::model_file_ok(&dir.path().join("missing"), &good));
     let _ = json!(null);
 }
+
+#[tokio::test]
+async fn missing_model_is_unavailable_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = community_server::config::Config {
+        data_dir: dir.path().to_path_buf(),
+        model_path: Some(dir.path().join("nope.rten")),
+        model_sha256: Some("0".repeat(64)),
+        ..Default::default()
+    };
+    let state = community_server::AppState::open(config).expect("server starts");
+    assert!(!state.transcription_available());
+    let t = common::TestApp {
+        router: community_server::app(state.clone()),
+        state,
+        dir,
+        clock: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1_700_000_000)),
+    };
+    let (st, _) = t.get_json("/v1/info").await;
+    assert_eq!(st, axum::http::StatusCode::OK);
+}

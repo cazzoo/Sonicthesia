@@ -9,6 +9,8 @@ pub mod error;
 pub mod limits;
 pub mod payments;
 pub mod routes;
+#[cfg(feature = "ai")]
+pub mod rten_transcriber;
 pub mod transcribe;
 pub mod validate;
 
