@@ -8,6 +8,14 @@ data_dir = "data"
 # Only a salted daily hash of it is used, and the salt is never written to disk.
 # real_ip_header = "x-forwarded-for"
 admin_keys = []
+# Minute credits. PADDLE_API_KEY and PADDLE_WEBHOOK_SECRET come from the environment only.
+free_minutes = 3
+paddle_env = "sandbox"   # or "live"
+# [[packs]]
+# id = "m30"
+# minutes = 30
+# paddle_price_id = "pri_..."
+# price_label = "5 EUR"
 
 [limits]
 max_midi_bytes = 2097152

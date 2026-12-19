@@ -44,6 +44,42 @@ impl Limits {
     }
 }
 
+/// A secret that never prints: its `Debug` is redacted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaddleEnv {
+    #[default]
+    Sandbox,
+    Live,
+}
+
+impl PaddleEnv {
+    pub fn api_base(self) -> &'static str {
+        match self {
+            PaddleEnv::Sandbox => "https://sandbox-api.paddle.com",
+            PaddleEnv::Live => "https://api.paddle.com",
+        }
+    }
+}
+
+/// A minute pack sold through Paddle.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PackConfig {
+    pub id: String,
+    pub minutes: u32,
+    pub paddle_price_id: String,
+    pub price_label: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -55,6 +91,16 @@ pub struct Config {
     /// (for example `x-forwarded-for`). Only its salted hash is ever used.
     pub real_ip_header: Option<String>,
     pub limits: Limits,
+    /// Free minutes granted once per account at its first `GET /v1/credits`.
+    pub free_minutes: u32,
+    pub paddle_env: PaddleEnv,
+    pub packs: Vec<PackConfig>,
+    /// From `PADDLE_API_KEY` only; never read from the file.
+    #[serde(skip)]
+    pub paddle_api_key: Option<Secret>,
+    /// From `PADDLE_WEBHOOK_SECRET` only; never read from the file.
+    #[serde(skip)]
+    pub paddle_webhook_secret: Option<Secret>,
 }
 
 impl Default for Config {
@@ -66,8 +112,17 @@ impl Default for Config {
             takedown_contact: None,
             real_ip_header: None,
             limits: Limits::default(),
+            free_minutes: 3,
+            paddle_env: PaddleEnv::default(),
+            packs: Vec::new(),
+            paddle_api_key: None,
+            paddle_webhook_secret: None,
         }
     }
+}
+
+fn env_secret(name: &str) -> Option<Secret> {
+    std::env::var(name).ok().filter(|v| !v.is_empty()).map(Secret)
 }
 
 impl Config {
@@ -87,6 +142,8 @@ impl Config {
         if let Ok(v) = std::env::var("COMMUNITY_TAKEDOWN_CONTACT") {
             cfg.takedown_contact = Some(v);
         }
+        cfg.paddle_api_key = env_secret("PADDLE_API_KEY");
+        cfg.paddle_webhook_secret = env_secret("PADDLE_WEBHOOK_SECRET");
         Ok(cfg)
     }
 
@@ -109,5 +166,18 @@ mod tests {
         assert_eq!(c.bind.port(), 9);
         assert_eq!(c.limits.max_tags, 3);
         assert_eq!(c.limits.max_tag_chars, 24);
+        assert_eq!(c.free_minutes, 3);
+    }
+
+    #[test]
+    fn parses_packs_and_never_prints_secrets() {
+        let mut c: Config = toml::from_str(
+            "paddle_env = \"live\"\n[[packs]]\nid = \"p1\"\nminutes = 30\npaddle_price_id = \"pri_1\"\nprice_label = \"5 EUR\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.paddle_env, PaddleEnv::Live);
+        assert_eq!(c.packs[0].minutes, 30);
+        c.paddle_api_key = Some(Secret("sekrit".into()));
+        assert!(!format!("{c:?}").contains("sekrit"));
     }
 }

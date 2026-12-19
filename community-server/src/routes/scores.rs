@@ -79,7 +79,7 @@ fn total_players(c: &Connection, song_id: &str, scope_keys: Option<&[String]>) -
     Ok(n as u32)
 }
 
-fn live_account(c: &Connection, key: &str) -> ApiResult<()> {
+pub(crate) fn live_account(c: &Connection, key: &str) -> ApiResult<()> {
     match db::account_by_key(c, key)? {
         Some(a) if a.deleted_at.is_none() && !a.banned => Ok(()),
         _ => Err(ApiFail::new(ApiErrorCode::NotFound, "create an account first")),

@@ -30,6 +30,8 @@ data-encoding = "2"
 rand = "0.8"
 log.workspace = true
 env_logger.workspace = true
+hmac = "0.12"
+ureq = { version = "3", features = ["json"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

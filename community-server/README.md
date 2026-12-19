@@ -35,6 +35,19 @@ A TOML file (`--config`, default `community.toml`; a missing file means defaults
 - `COMMUNITY_BIND` address to listen on, for example `0.0.0.0:8080`
 - `COMMUNITY_DATA_DIR` where `community.db` and `files/` live
 - `COMMUNITY_TAKEDOWN_CONTACT` text shown to rights holders (`GET /v1/info`)
+- `PADDLE_API_KEY` Paddle API key (secret; env only, never written to files or logged)
+- `PADDLE_WEBHOOK_SECRET` Paddle notification secret (secret; env only)
+
+### Minute credits and Paddle
+
+Players buy minutes of transcription. Keys in the TOML file: `free_minutes` (default 3, granted
+once per account at its first `GET /v1/credits`), `paddle_env` (`sandbox`, the default, or `live`)
+and one `[[packs]]` table per pack (`id`, `minutes`, `paddle_price_id`, `price_label`). The
+server stores no payment or personal data: the Paddle transaction only carries the player key
+and the pack id. In Paddle, point the notification destination at `POST /v1/paddle/webhook` and
+subscribe to `transaction.completed` and `adjustment.created`/`adjustment.updated`. A purchase
+is credited once per transaction; an approved refund or chargeback takes back the minutes that
+transaction gave, once per adjustment (a balance may go negative, which only blocks new jobs).
 
 `[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
@@ -59,6 +72,8 @@ community-server admin ban <nickname>
 community-server admin unban <nickname>            # also lifts an upload block
 community-server admin scores <nickname>            # a player's stored best scores
 community-server admin scores-remove <nickname> [--song <id>]
+community-server admin credits <nickname>            # minute balance
+community-server admin credits-grant <nickname> <minutes> [--note "support"]   # negative removes
 ```
 
 `scores-remove` deletes the stored scores, all of them or one song's. Banned players and deleted

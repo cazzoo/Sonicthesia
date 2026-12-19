@@ -206,6 +206,30 @@ pub fn scores_remove(c: &Connection, nickname: &str, song: Option<&str>) -> Resu
     Ok(n)
 }
 
+/// A player's credit balance in seconds.
+pub fn credits(c: &Connection, nickname: &str) -> Result<i64, String> {
+    let key = account_key(c, nickname)?;
+    crate::credits::balance(c, &key).map_err(|e| e.to_string())
+}
+
+/// Add (or, if negative, remove) minutes. Never idempotent: each call is one entry.
+pub fn credits_grant(
+    c: &Connection,
+    now: i64,
+    nickname: &str,
+    minutes: i64,
+    note: Option<&str>,
+) -> Result<i64, String> {
+    let key = account_key(c, nickname)?;
+    c.execute(
+        "INSERT INTO credit_ledger(player_key, delta_secs, reason, ref, note, created_at)
+         VALUES (?1, ?2, 'admin', NULL, ?3, ?4)",
+        params![key, minutes * 60, note, now],
+    )
+    .map_err(|e| e.to_string())?;
+    crate::credits::balance(c, &key).map_err(|e| e.to_string())
+}
+
 pub fn open_db(config: &Config) -> Result<Connection, String> {
     std::fs::create_dir_all(config.files_dir()).map_err(|e| e.to_string())?;
     db::open(&config.db_path()).map_err(|e| e.to_string())

@@ -22,12 +22,20 @@ pub struct TestApp {
 }
 
 pub fn test_app_with(edit: impl FnOnce(&mut Config)) -> TestApp {
+    test_app_full(edit, |s| s)
+}
+
+/// Like `test_app_with`, and `wrap` can inject doubles into the state before the router is built.
+pub fn test_app_full(
+    edit: impl FnOnce(&mut Config),
+    wrap: impl FnOnce(AppState) -> AppState,
+) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
     let mut config = Config { data_dir: dir.path().to_path_buf(), ..Config::default() };
     edit(&mut config);
     let clock = Arc::new(AtomicI64::new(T0));
     let c2 = clock.clone();
-    let state = AppState::with_clock(config, Arc::new(move || c2.load(Ordering::SeqCst))).unwrap();
+    let state = wrap(AppState::with_clock(config, Arc::new(move || c2.load(Ordering::SeqCst))).unwrap());
     TestApp { router: app(state.clone()), state, dir, clock }
 }
 

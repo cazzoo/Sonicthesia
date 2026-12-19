@@ -88,6 +88,18 @@ CREATE TABLE IF NOT EXISTS follows(
     PRIMARY KEY(follower_key, followee_key)
 );
 CREATE INDEX IF NOT EXISTS follows_followee ON follows(followee_key);
+CREATE TABLE IF NOT EXISTS credit_ledger(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_key TEXT NOT NULL,
+    delta_secs INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    ref TEXT,
+    note TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ledger_player ON credit_ledger(player_key);
+-- Makes a purchase, a refund and a free grant happen once per reference.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_ref ON credit_ledger(reason, ref) WHERE ref IS NOT NULL;
 ";
 
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {

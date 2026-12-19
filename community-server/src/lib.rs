@@ -3,9 +3,11 @@
 pub mod admin;
 pub mod auth;
 pub mod config;
+pub mod credits;
 pub mod db;
 pub mod error;
 pub mod limits;
+pub mod payments;
 pub mod routes;
 pub mod validate;
 
@@ -25,6 +27,7 @@ pub struct AppState {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
     replay: Arc<Mutex<ReplayCache>>,
     limiter: Arc<Mutex<Limiter>>,
+    payments: Option<Arc<dyn payments::Payments>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -41,7 +44,27 @@ pub fn system_now() -> i64 {
 impl AppState {
     /// Open (creating if needed) the data dir and database.
     pub fn open(config: Config) -> Result<AppState, String> {
-        AppState::with_clock(config, Arc::new(system_now))
+        let payments = config.paddle_api_key.clone().map(|key| {
+            Arc::new(payments::PaddleClient::new(config.paddle_env, key))
+                as Arc<dyn payments::Payments>
+        });
+        let mut state = AppState::with_clock(config, Arc::new(system_now))?;
+        state.payments = payments;
+        Ok(state)
+    }
+
+    /// Use another payment provider (tests).
+    pub fn with_payments(mut self, p: Arc<dyn payments::Payments>) -> AppState {
+        self.payments = Some(p);
+        self
+    }
+
+    pub fn payments(&self) -> Option<Arc<dyn payments::Payments>> {
+        self.payments.clone()
+    }
+
+    pub fn transcription_available(&self) -> bool {
+        false
     }
 
     pub fn with_clock(
@@ -56,6 +79,7 @@ impl AppState {
             now,
             replay: Default::default(),
             limiter: Default::default(),
+            payments: None,
         })
     }
 

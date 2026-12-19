@@ -74,6 +74,15 @@ enum Admin {
         #[arg(long)]
         song: Option<String>,
     },
+    /// Show a player's minute balance.
+    Credits { nickname: String },
+    /// Add minutes to a player (negative removes).
+    CreditsGrant {
+        nickname: String,
+        minutes: i64,
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
@@ -118,6 +127,17 @@ fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
             for r in rows {
                 println!("{} {} acc {:.3} at {}", r.song_id, r.score, r.accuracy, r.played_at);
             }
+            Ok(())
+        }
+        Admin::Credits { nickname } => {
+            let secs = admin::credits(&c, &nickname)?;
+            println!("{} minutes ({secs} s)", secs as f64 / 60.0);
+            Ok(())
+        }
+        Admin::CreditsGrant { nickname, minutes, note } => {
+            let secs =
+                admin::credits_grant(&c, community_server::system_now(), &nickname, minutes, note.as_deref())?;
+            println!("balance now {} minutes", secs as f64 / 60.0);
             Ok(())
         }
         Admin::ScoresRemove { nickname, song } => {

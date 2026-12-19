@@ -3,8 +3,10 @@ use axum::Router;
 use axum::routing::{delete, get, post, put};
 
 pub mod accounts;
+pub mod credits;
 pub mod follows;
 pub mod items;
+pub mod paddle;
 pub mod players;
 pub mod reports;
 pub mod scores;
@@ -33,4 +35,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/players", get(players::search))
         .route("/v1/players/{nickname}", get(players::profile))
         .route("/v1/feed", get(players::feed))
+        .route("/v1/credits", get(credits::get))
+        .route("/v1/credits/checkout", post(credits::checkout))
+        .route("/v1/paddle/webhook", post(paddle::webhook))
 }
