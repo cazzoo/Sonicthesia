@@ -82,6 +82,15 @@ impl CommunityPage {
         ply_fonts::draw_body(&nick, left, top + 34.0, 24.0, ui::rgb(colors::PRIMARY));
         top += 70.0;
 
+        let sharing = ctx.config.share_scores();
+        let toggle = format!("Share my scores: {}", if sharing { "On" } else { "Off" });
+        if ui::button(&toggle, left, top, 260.0, 44.0, sharing, mouse) {
+            ctx.config.set_share_scores(!sharing);
+            ctx.config.save();
+        }
+        ui::body("Ranked runs are sent to the leaderboards", left + 280.0, top + 28.0, 16.0);
+        top += 70.0;
+
         let has_key = ctx.community.has_key;
         let off = (-1.0, -1.0, false);
         let key_input = if has_key { mouse } else { off };

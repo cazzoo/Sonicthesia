@@ -318,7 +318,7 @@ impl Worker {
                 Err(error) => Response::Failed { op: Op::Players, error },
             },
             Request::Feed => match self.client.feed() {
-                Ok(v) => Response::FeedItems(v),
+                Ok(v) => Response::FeedItems(self.with_local_feed_titles(v)),
                 Err(error) => Response::Failed { op: Op::Players, error },
             },
             Request::PushStats(s) => match self.client.put_stats(&s) {
@@ -369,24 +369,27 @@ impl Worker {
         }
     }
 
+    /// Title of a local song with this fingerprint (one that was ranked or shown before).
+    fn local_title(c: &rusqlite::Connection, song_id: &str) -> Option<String> {
+        let path = fingerprint::path_for(c, song_id)?;
+        c.query_row("SELECT name FROM songs WHERE file_path = ?1", [&path], |r| r.get::<_, String>(0)).ok()
+    }
+
     /// Fill in the title of best songs the server does not know, from local songs.
     fn with_local_titles(&self, mut p: PlayerProfile) -> PlayerProfile {
         let Some(c) = self.db() else { return p };
-        for b in &mut p.best {
-            if b.song_title.is_some() {
-                continue;
-            }
-            if let Some(path) = fingerprint::path_for(&c, &b.song_id)
-                && let Ok(name) = c.query_row(
-                    "SELECT name FROM songs WHERE file_path = ?1",
-                    [&path],
-                    |r| r.get::<_, String>(0),
-                )
-            {
-                b.song_title = Some(name);
-            }
+        for b in p.best.iter_mut().filter(|b| b.song_title.is_none()) {
+            b.song_title = Self::local_title(&c, &b.song_id);
         }
         p
+    }
+
+    fn with_local_feed_titles(&self, mut items: Vec<FeedItem>) -> Vec<FeedItem> {
+        let Some(c) = self.db() else { return items };
+        for i in items.iter_mut().filter(|i| i.song_title.is_none()) {
+            i.song_title = Self::local_title(&c, &i.song_id);
+        }
+        items
     }
 
     fn save_key(&self, id: &Identity) {

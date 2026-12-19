@@ -106,6 +106,7 @@ pub struct PlySongSelectedScene {
     page: Option<self::selected_page::SongSelectedPage>,
     pending_event: Option<NeothesiaEvent>,
     progress_loaded: bool,
+    leaderboard_opened: bool,
 }
 
 impl PlySongSelectedScene {
@@ -131,6 +132,35 @@ impl PlySongSelectedScene {
             page: Some(self::selected_page::SongSelectedPage::new(entry)),
             pending_event: None,
             progress_loaded: false,
+            leaderboard_opened: false,
+        }
+    }
+}
+
+impl PlySongSelectedScene {
+    /// Open the leaderboard once, and take the worker's answers for it.
+    fn update_leaderboard(&mut self, ctx: &mut Context) {
+        use crate::community::{Op, Response};
+        use crate::scene::leaderboard_panel::LeaderboardPanel;
+        let (Some(song), Some(page)) = (&self.song, &mut self.page) else { return };
+        if !self.leaderboard_opened {
+            self.leaderboard_opened = true;
+            if let (Some(path), true) = (&song.path, crate::community::server_url::server_url().is_some()) {
+                let panel = LeaderboardPanel::new(path.clone(), ctx.community.account.is_some());
+                if let Some(req) = panel.request() {
+                    ctx.community.submit(req);
+                }
+                page.leaderboard = Some(panel);
+            }
+        }
+        let Some(panel) = page.leaderboard.as_mut() else { return };
+        panel.signed_in = ctx.community.account.is_some();
+        for response in ctx.community.poll() {
+            match response {
+                Response::Board { song, scope, board } => panel.apply(&song, scope, board),
+                Response::Failed { op: Op::Scores, error } => panel.apply_error(&error),
+                _ => {}
+            }
         }
     }
 }
@@ -138,6 +168,8 @@ impl PlySongSelectedScene {
 impl PlyScene for PlySongSelectedScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         use crate::gfx::prelude::*;
+
+        self.update_leaderboard(ctx);
 
         if !self.progress_loaded {
             self.progress_loaded = true;
@@ -164,7 +196,7 @@ impl PlyScene for PlySongSelectedScene {
         self.song.clone().map(|s| crate::nav::Route::Song(Box::new(s)))
     }
 
-    fn render(&mut self, _ctx: &mut Context) {
+    fn render(&mut self, ctx: &mut Context) {
         if let Some(page) = &mut self.page {
             let (mx, my) = vmouse();
             let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
@@ -188,6 +220,11 @@ impl PlyScene for PlySongSelectedScene {
                 SongSelectedInteraction::StartSession { config } => {
                     if let Some(song) = self.song.clone() {
                         self.pending_event = Some(NeothesiaEvent::StartSession { song, config });
+                    }
+                }
+                SongSelectedInteraction::Leaderboard(scope) => {
+                    if let Some(req) = page.leaderboard.as_mut().and_then(|p| p.select(scope)) {
+                        ctx.community.submit(req);
                     }
                 }
                 SongSelectedInteraction::None => {}

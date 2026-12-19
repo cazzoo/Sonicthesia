@@ -2,6 +2,7 @@
 
 pub mod list;
 pub mod nickname_form;
+pub mod players;
 pub mod share_form;
 
 use crate::NeothesiaEvent;
@@ -20,6 +21,7 @@ use crate::ui::components::{Header, NavItem};
 use crate::virtual_resolution::vmouse;
 use community_proto::api::{ApiErrorCode, ItemSummary, Report, ReportReason};
 use list::{ListAction, ListState};
+use players::{PlayersAction, PlayersState};
 use neothesia_core::design::colors;
 use nickname_form::{NickAction, NicknameForm};
 use share_form::{FormAction, ShareForm};
@@ -56,7 +58,7 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::TooLarge => "That file is too large to share".to_string(),
             ApiErrorCode::NotFound => "Not found on the server".to_string(),
             ApiErrorCode::NotOwner => "That belongs to another account".to_string(),
-            ApiErrorCode::InvalidScore => "The server did not accept that score".to_string(),
+            ApiErrorCode::InvalidScore => "The server did not accept this score".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
@@ -76,12 +78,14 @@ enum Screen {
     RecoveryCode(String),
     Share,
     Report(ItemSummary),
+    Players,
 }
 
 pub struct CommunityScene {
     header: Header,
     screen: Screen,
     list: ListState,
+    players: PlayersState,
     nickname: NicknameForm,
     share: Option<ShareForm>,
     /// Where to go once the account check (or creation) is done.
@@ -97,6 +101,7 @@ impl CommunityScene {
             header: Header::for_page(NavItem::Community),
             screen: Screen::Browse,
             list: ListState::new(),
+            players: PlayersState::new(),
             nickname: NicknameForm::new(),
             share: None,
             next: None,
@@ -116,6 +121,20 @@ impl CommunityScene {
                 }
                 Err(m) => scene.error = Some((m, false)),
             }
+        }
+        scene
+    }
+
+    /// Open the page on a player's profile (from the Profile page).
+    pub fn for_player(ctx: &mut Context, nickname: String) -> Self {
+        let mut scene = Self::new(ctx, None);
+        scene.screen = Screen::Players;
+        if server_url().is_some() {
+            if ctx.community.account.is_none() && ctx.community.has_key {
+                ctx.community.submit(Request::LoadAccount);
+            }
+            ctx.community.submit(Request::Players(String::new()));
+            ctx.community.submit(Request::Player(nickname));
         }
         scene
     }
@@ -196,6 +215,9 @@ impl CommunityScene {
                 ctx.toast.show("Report sent, thank you".to_string());
                 self.screen = Screen::Browse;
             }
+            Response::PlayerResults { players, .. } => self.players.apply_results(players),
+            Response::PlayerProfile(p) => self.players.apply_profile(*p),
+            Response::Followed { nickname, followed } => self.players.apply_followed(&nickname, followed),
             Response::Failed { op, error } => self.apply_failure(ctx, op, &error),
             _ => {}
         }
@@ -203,6 +225,8 @@ impl CommunityScene {
 
     fn apply_failure(&mut self, ctx: &mut Context, op: Op, error: &ClientError) {
         match (op, &self.screen) {
+            (Op::Players, Screen::Players) => self.players.error = Some(user_message(error)),
+            (Op::Players | Op::Scores | Op::Submit, _) => {}
             (Op::Account, Screen::Nickname) => self.nickname.apply_error(error),
             (Op::Share, Screen::Share) => {
                 if let Some(f) = self.share.as_mut() {
@@ -335,6 +359,18 @@ impl PlyScene for CommunityScene {
                     self.finish_recovery(ctx);
                 }
             }
+            Screen::Players => {
+                let signed_in = ctx.community.account.is_some();
+                match self.players.render(left, 80.0 + T, input, signed_in) {
+                    Some(PlayersAction::Search(q)) => ctx.community.submit(Request::Players(q)),
+                    Some(PlayersAction::Open(n)) => ctx.community.submit(Request::Player(n)),
+                    Some(PlayersAction::Follow(n)) => ctx.community.submit(Request::Follow(n)),
+                    Some(PlayersAction::Unfollow(n)) => ctx.community.submit(Request::Unfollow(n)),
+                    Some(PlayersAction::CloseProfile) => self.players.profile = None,
+                    Some(PlayersAction::Leave) => self.screen = Screen::Browse,
+                    None => {}
+                }
+            }
             Screen::Share => {
                 if let Some(form) = self.share.as_mut() {
                     match form.render(left, 100.0 + T, input) {
@@ -413,6 +449,12 @@ impl CommunityScene {
         let action = self.list.render(left, 120.0 + T, input, busy, error, contact.as_deref());
         if let Some(action) = action {
             self.handle_list_action(ctx, action);
+        }
+        if ui::button("Players", left + 1160.0, 120.0 + T, 140.0, 44.0, false, input) {
+            self.screen = Screen::Players;
+            if !self.players.loaded {
+                ctx.community.submit(Request::Players(String::new()));
+            }
         }
     }
 }

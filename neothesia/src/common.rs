@@ -161,6 +161,8 @@ pub enum NeothesiaEvent {
     ShowProfile,
     /// Show the Community page.
     ShowCommunity,
+    /// Open the Community page on this player's profile.
+    ShowPlayer(String),
     /// Open the Community page on the Share form for a song or course.
     ShareToCommunity(crate::community::share::ShareTarget),
     ResumeFromSettings,

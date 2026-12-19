@@ -12,6 +12,8 @@ use crate::ui::components::{Header, NavItem};
 use crate::virtual_resolution::{vh, vmouse, vw};
 use crate::gfx::prelude::*;
 use neothesia_core::design::colors;
+use crate::community::{Op, Request, Response};
+use community_proto::api::{FeedItem, PlayerSummary};
 use std::time::Duration;
 
 const LEFT: f32 = 80.0;
@@ -21,18 +23,55 @@ pub struct ProfileScene {
     scroll: f32,
     pending: Option<NeothesiaEvent>,
     header: Header,
+    /// Who the player follows and what they did lately (loaded when there is an account).
+    following: Vec<PlayerSummary>,
+    feed: Vec<FeedItem>,
 }
 
 impl ProfileScene {
     pub fn new(ctx: &mut Context) -> Self {
         ctx.progress_touch();
+        if community_enabled(ctx) {
+            ctx.community.submit(Request::Following);
+            ctx.community.submit(Request::Feed);
+        }
         Self {
             snap: ctx.progress.as_ref().map(|e| e.snapshot()),
             scroll: 0.0,
             pending: None,
             header: Header::for_page(NavItem::Profile),
+            following: Vec::new(),
+            feed: Vec::new(),
         }
     }
+}
+
+/// Following and the feed need a server in the build and an account.
+fn community_enabled(ctx: &Context) -> bool {
+    crate::community::server_url::server_url().is_some() && ctx.community.account.is_some()
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago".
+pub fn relative_time(now: i64, then: i64) -> String {
+    let secs = (now - then).max(0);
+    match secs {
+        0..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86399 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86400),
+    }
+}
+
+/// "<nick> beat <title> \u{2014} #<rank> \u{00b7} <time>".
+pub fn feed_line(item: &FeedItem, now: i64) -> String {
+    let title = item.song_title.as_deref().unwrap_or(crate::scene::community::players::UNKNOWN_SONG);
+    format!(
+        "{} beat {} \u{2014} #{} \u{00b7} {}",
+        item.nickname,
+        title,
+        item.rank_at_time,
+        relative_time(now, item.played_at)
+    )
 }
 
 fn faded(c: (u8, u8, u8), alpha: f32) -> Color {
@@ -55,7 +94,15 @@ impl PlyScene for ProfileScene {
         Some(crate::nav::Route::Profile)
     }
 
-    fn update(&mut self, _ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+        for response in ctx.community.poll() {
+            match response {
+                Response::FollowingList(v) => self.following = v,
+                Response::FeedItems(v) => self.feed = v,
+                Response::Failed { op: Op::Players, .. } => {}
+                _ => {}
+            }
+        }
         if is_key_pressed(KeyCode::Escape) {
             return Some(NeothesiaEvent::Back);
         }
@@ -239,6 +286,36 @@ impl ProfileScene {
         );
         y += 60.0;
 
+        if community_enabled(ctx) {
+            section_title("Following", y);
+            y += 36.0;
+            if self.following.is_empty() {
+                ui::body("You are not following anyone yet. Find players under Community.", LEFT, y, 16.0);
+                y += 30.0;
+            }
+            for (n, f) in self.following.iter().take(20).enumerate() {
+                let (col, row) = (n % 6, n / 6);
+                let (bx, by) = (LEFT + col as f32 * 176.0, y + row as f32 * 44.0);
+                if ui::button(&f.nickname, bx, by, 166.0, 36.0, false, input) {
+                    self.pending = Some(NeothesiaEvent::ShowPlayer(f.nickname.clone()));
+                }
+            }
+            y += self.following.len().min(20).div_ceil(6) as f32 * 44.0 + 24.0;
+
+            section_title("Recent from people you follow", y);
+            y += 34.0;
+            let now = chrono::Utc::now().timestamp();
+            if self.feed.is_empty() {
+                ui::body("Nothing new in the last two weeks.", LEFT, y, 16.0);
+                y += 30.0;
+            }
+            for item in &self.feed {
+                ply_fonts::draw_body(&feed_line(item, now), LEFT, y, 16.0, ui::rgb(colors::ON_SURFACE));
+                y += 26.0;
+            }
+            y += 30.0;
+        }
+
         // Allow scrolling to the bottom of the content.
         let content_h = y + self.scroll;
         self.scroll = self.scroll.min((content_h - vh() + 40.0).max(0.0));
@@ -252,5 +329,29 @@ impl ProfileScene {
             }
             ctx.take_rewards(rewards);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_times_and_feed_line() {
+        assert_eq!(relative_time(1000, 990), "just now");
+        assert_eq!(relative_time(1000, 1000 - 5 * 60), "5 min ago");
+        assert_eq!(relative_time(100_000, 100_000 - 3 * 3600), "3 h ago");
+        assert_eq!(relative_time(1_000_000, 1_000_000 - 2 * 86400), "2 d ago");
+        let item = FeedItem {
+            nickname: "ann".into(),
+            song_id: "x".into(),
+            song_title: Some("Tune".into()),
+            score: 10,
+            rank_at_time: 2,
+            played_at: 1000 - 120,
+        };
+        assert_eq!(feed_line(&item, 1000), "ann beat Tune \u{2014} #2 \u{00b7} 2 min ago");
+        let unknown = FeedItem { song_title: None, ..item };
+        assert!(feed_line(&unknown, 1000).contains("A song not on Community"));
     }
 }

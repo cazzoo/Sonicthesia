@@ -7,6 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Entries in a board's top.
+pub const BOARD_TOP: usize = 10;
+
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS pending_scores (
     song_path TEXT PRIMARY KEY,

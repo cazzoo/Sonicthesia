@@ -19,6 +19,8 @@ pub struct SongSelectedPage {
     /// Progress view: the song's main weak passage (first bar, last bar) and its error
     /// rate in each run, oldest first. `None` until the song has a weak passage.
     pub progress: Option<((u32, u32), Vec<f32>)>,
+    /// The song's leaderboard; `None` when the build has no community server.
+    pub leaderboard: Option<crate::scene::leaderboard_panel::LeaderboardPanel>,
 }
 
 /// Encouraging one-liner for a trend of error rates (oldest first).
@@ -46,6 +48,7 @@ impl SongSelectedPage {
             ),
             scroll_offset: 0.0,
             progress: None,
+            leaderboard: None,
         }
     }
 
@@ -469,6 +472,15 @@ impl SongSelectedPage {
 
         self.render_mode_title();
 
+        if let Some(panel) = &self.leaderboard {
+            let x = vw() - 260.0 - 500.0;
+            if let Some(crate::scene::leaderboard_panel::PanelAction::Scope(scope)) =
+                panel.render(x, self.header.height + 8.0, 470.0, (mx, my, mouse_pressed))
+            {
+                return SongSelectedInteraction::Leaderboard(scope);
+            }
+        }
+
         if let Some(mode) = self.mode_selector.render(mx, my, mouse_pressed) {
             return SongSelectedInteraction::ModeSelected(mode);
         }
@@ -527,6 +539,8 @@ pub enum SongSelectedInteraction {
     Navigate(crate::NeothesiaEvent),
     ModeSelected(PlayMode),
     StartSession { config: SessionConfig },
+    /// The player picked a leaderboard tab.
+    Leaderboard(community_proto::api::Scope),
 }
 
 #[cfg(test)]

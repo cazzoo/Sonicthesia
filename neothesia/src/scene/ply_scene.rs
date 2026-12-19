@@ -1592,6 +1592,8 @@ pub struct PlyScoreScene {
     header: Header,
     /// Comparison with the best earlier score of this song.
     vs_best: crate::scoring::run_summary::VsBest,
+    /// Rank (or why there is none) for the leaderboards, kept up to date every frame.
+    rank_line: Option<String>,
 }
 
 impl PlyScoreScene {
@@ -1607,6 +1609,7 @@ impl PlyScoreScene {
             level_bar: None,
             header: Header::with_back(NavItem::Library),
             vs_best: crate::scoring::run_summary::VsBest::FirstRun,
+            rank_line: None,
         }
     }
 
@@ -1707,6 +1710,7 @@ impl PlyScoreScene {
             level_bar: None,
             header: Header::with_back(NavItem::Library),
             vs_best: crate::scoring::run_summary::VsBest::FirstRun,
+            rank_line: None,
             score_data: crate::scoring_data::ScoreData {
                 total_notes: result.total_notes as usize,
                 correct_notes: (result.total_notes - result.miss_count) as usize,
@@ -1736,6 +1740,10 @@ impl PlyScoreScene {
     /// Draw text with body font (Inter) - delegates to shared module
     fn draw_body(&self, text: &str, x: f32, y: f32, size: f32, color: Color) {
         crate::scene::ply_fonts::draw_body(text, x, y, size, color);
+    }
+
+    fn draw_body_centered_line(&self, text: &str, cx: f32, y: f32, color: Color) {
+        crate::scene::ply_fonts::draw_body_centered(text, cx, y, 12.0, color);
     }
 
     /// Calculate grade from accuracy
@@ -1809,6 +1817,12 @@ impl PlyScene for PlyScoreScene {
         if !self.panel_loaded {
             self.load_coach_panel(ctx);
         }
+        self.rank_line = crate::scene::leaderboard_panel::score_line(
+            ctx.config.share_scores() && crate::community::server_url::server_url().is_some(),
+            ctx.community.account.is_some(),
+            self.score_data.ranked,
+            ctx.community.last_score.as_ref(),
+        );
         if let Some(event) = self.pending.take() {
             return Some(event);
         }
@@ -1991,6 +2005,10 @@ impl PlyScene for PlyScoreScene {
                 10.0,
                 primary,
             );
+        }
+
+        if let Some(line) = &self.rank_line {
+            self.draw_body_centered_line(line, left_x + left_col_w / 2.0, main_y + 194.0, on_surface_var);
         }
 
         // VS Personal Best Card
