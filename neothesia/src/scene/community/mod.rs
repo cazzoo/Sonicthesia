@@ -56,6 +56,7 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::TooLarge => "That file is too large to share".to_string(),
             ApiErrorCode::NotFound => "Not found on the server".to_string(),
             ApiErrorCode::NotOwner => "That belongs to another account".to_string(),
+            ApiErrorCode::InvalidScore => "The server did not accept that score".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
@@ -431,12 +432,12 @@ mod tests {
         let all = |c: ApiErrorCode| match c {
             NicknameTaken | NicknameInvalid | BadSignature | ClockSkew | Replay | RateLimited
             | Banned | UploadBlocked | Struck | AlreadyShared | RightsRequired | InvalidFile
-            | TooLarge | NotFound | NotOwner | Unknown => c,
+            | TooLarge | NotFound | NotOwner | InvalidScore | Unknown => c,
         };
         let codes = [
             NicknameTaken, NicknameInvalid, BadSignature, ClockSkew, Replay, RateLimited, Banned,
             UploadBlocked, Struck, AlreadyShared, RightsRequired, InvalidFile, TooLarge, NotFound,
-            NotOwner, Unknown,
+            NotOwner, InvalidScore, Unknown,
         ];
         let mut seen = std::collections::HashSet::new();
         for c in codes {
@@ -445,7 +446,7 @@ mod tests {
             assert!(!msg.contains("server text"), "{c:?} must not show raw server text");
             assert!(seen.insert(msg), "{c:?} shares its text with another code");
         }
-        assert_eq!(seen.len(), 16);
+        assert_eq!(seen.len(), 17);
 
         assert_eq!(user_message(&ClientError::Unreachable), "Can't reach the server");
         assert_eq!(user_message(&api(ClockSkew, None)), "Check your computer's clock");
