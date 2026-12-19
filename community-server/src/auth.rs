@@ -81,3 +81,18 @@ impl FromRequest<AppState> for Signed {
         Ok(Signed { key, body, content_type, ip })
     }
 }
+
+/// A request that may or may not be signed. No `x-key` header means anonymous; a request that
+/// carries signature headers must verify, so a bad signature is never silently ignored.
+pub struct OptionalSigned(pub Option<Signed>);
+
+impl FromRequest<AppState> for OptionalSigned {
+    type Rejection = ApiFail;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<OptionalSigned, ApiFail> {
+        if req.headers().get("x-key").is_none() {
+            return Ok(OptionalSigned(None));
+        }
+        Signed::from_request(req, state).await.map(|s| OptionalSigned(Some(s)))
+    }
+}

@@ -18,6 +18,8 @@ pub struct Limiter {
     reports: HashMap<(i64, String), u32>,
     /// Uploads per (day, key).
     uploads: HashMap<(i64, String), u32>,
+    /// Score submissions per (hour, key).
+    scores: HashMap<(i64, String), u32>,
 }
 
 impl Limiter {
@@ -66,6 +68,18 @@ impl Limiter {
     /// Count a report; false when this key is over `max` today.
     pub fn allow_report(&mut self, key: &str, now: i64, max: u32) -> bool {
         let n = self.reports.entry((now.div_euclid(DAY), key.to_string())).or_default();
+        if *n >= max {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    /// Count a score submission; false when this key is over `max` in the current hour.
+    pub fn allow_score(&mut self, key: &str, now: i64, max: u32) -> bool {
+        let hour = now.div_euclid(3600);
+        self.scores.retain(|(h, _), _| *h == hour);
+        let n = self.scores.entry((hour, key.to_string())).or_default();
         if *n >= max {
             return false;
         }

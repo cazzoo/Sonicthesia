@@ -1,10 +1,11 @@
 use crate::AppState;
 use axum::Router;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 
 pub mod accounts;
 pub mod items;
 pub mod reports;
+pub mod scores;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -22,4 +23,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/v1/courses/{nick}/{course}/file", get(items::course_file))
         .route("/v1/reports", post(reports::create))
+        .route("/v1/scores", post(scores::submit))
+        .route("/v1/scores/{song_id}", get(scores::board))
+        .route("/v1/players/me/stats", put(scores::put_stats))
 }

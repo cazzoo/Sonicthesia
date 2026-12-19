@@ -59,6 +59,35 @@ CREATE TABLE IF NOT EXISTS struck(
     kind TEXT NOT NULL,
     taken_down_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scores(
+    song_id TEXT NOT NULL,
+    player_key TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    accuracy REAL NOT NULL,
+    stars INTEGER NOT NULL,
+    max_streak INTEGER NOT NULL,
+    notes_hit INTEGER NOT NULL,
+    notes_total INTEGER NOT NULL,
+    duration_secs REAL NOT NULL,
+    played_at INTEGER NOT NULL,
+    rank_at_time INTEGER NOT NULL,
+    PRIMARY KEY(song_id, player_key)
+);
+CREATE INDEX IF NOT EXISTS scores_player ON scores(player_key);
+CREATE TABLE IF NOT EXISTS player_stats(
+    player_key TEXT PRIMARY KEY,
+    level INTEGER NOT NULL,
+    current_streak INTEGER NOT NULL,
+    best_streak INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS follows(
+    follower_key TEXT NOT NULL,
+    followee_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(follower_key, followee_key)
+);
+CREATE INDEX IF NOT EXISTS follows_followee ON follows(followee_key);
 ";
 
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
