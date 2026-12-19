@@ -21,6 +21,11 @@ pub enum ApiErrorCode {
     NotFound,
     NotOwner,
     InvalidScore,
+    InsufficientCredits,
+    Busy,
+    NoAudio,
+    TooLong,
+    TranscriptionUnavailable,
     Unknown,
 }
 
@@ -232,5 +237,18 @@ mod tests {
     fn invalid_score_serialises_snake_case() {
         assert_eq!(serde_json::to_string(&ApiErrorCode::InvalidScore).unwrap(), "\"invalid_score\"");
         assert_eq!(serde_json::to_string(&Scope::Following).unwrap(), "\"following\"");
+    }
+
+    #[test]
+    fn new_error_codes_snake_case() {
+        for (c, n) in [
+            (ApiErrorCode::InsufficientCredits, "insufficient_credits"),
+            (ApiErrorCode::Busy, "busy"),
+            (ApiErrorCode::NoAudio, "no_audio"),
+            (ApiErrorCode::TooLong, "too_long"),
+            (ApiErrorCode::TranscriptionUnavailable, "transcription_unavailable"),
+        ] {
+            assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{n}\""));
+        }
     }
 }

@@ -17,7 +17,12 @@ fn status_for(code: ApiErrorCode) -> StatusCode {
     use ApiErrorCode::*;
     match code {
         NicknameTaken | AlreadyShared => StatusCode::CONFLICT,
-        NicknameInvalid | RightsRequired | InvalidFile | InvalidScore => StatusCode::BAD_REQUEST,
+        NicknameInvalid | RightsRequired | InvalidFile | InvalidScore | NoAudio => {
+            StatusCode::BAD_REQUEST
+        }
+        InsufficientCredits => StatusCode::PAYMENT_REQUIRED,
+        Busy | TranscriptionUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        TooLong => StatusCode::PAYLOAD_TOO_LARGE,
         BadSignature | ClockSkew | Replay => StatusCode::UNAUTHORIZED,
         RateLimited => StatusCode::TOO_MANY_REQUESTS,
         Banned | UploadBlocked | Struck | NotOwner => StatusCode::FORBIDDEN,

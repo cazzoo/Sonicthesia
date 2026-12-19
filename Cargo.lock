@@ -2574,6 +2574,7 @@ name = "neothesia-ai"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "community-proto",
  "midly",
  "ndarray",
  "rten",

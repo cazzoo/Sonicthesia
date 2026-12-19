@@ -1,30 +1,57 @@
+use std::io::Cursor;
 use std::path::Path;
 
+use symphonia::core::probe::Hint;
 use symphonium::{ResampleQuality, SymphoniumLoader};
 
-use crate::{SAMPLE_RATE, SEGMENT_SAMPLES};
+use crate::SAMPLE_RATE;
 
+/// Decode any supported audio file to 16 kHz mono. Not padded.
 pub fn load(path: impl AsRef<Path>) -> anyhow::Result<Vec<f32>> {
-    // A struct used to load audio files.
+    let bytes = std::fs::read(path.as_ref())?;
+    let ext = path.as_ref().extension().and_then(|e| e.to_str());
+    decode_to_16k_mono(&bytes, ext)
+}
+
+/// Decode audio bytes (WAV, MP3, ...) to 16 kHz mono. Channels are averaged.
+pub fn decode_to_16k_mono(bytes: &[u8], ext_hint: Option<&str>) -> anyhow::Result<Vec<f32>> {
     let mut loader = SymphoniumLoader::new();
+    let mut hint = Hint::new();
+    if let Some(ext) = ext_hint {
+        hint.with_extension(ext);
+    }
+    let source = Box::new(Cursor::new(bytes.to_vec()));
+    let audio = loader
+        .load_f32_from_source(source, Some(hint), Some(SAMPLE_RATE), ResampleQuality::High, None)
+        .map_err(|e| anyhow::anyhow!("could not decode audio: {e}"))?;
 
-    let mut audio_data_f32 = loader
-        .load_f32(path, Some(SAMPLE_RATE), ResampleQuality::High, None)
-        .unwrap();
-
-    let left = audio_data_f32.data.remove(0);
-    let right = audio_data_f32.data.remove(0);
-
-    let mut mono: Vec<f32> = left
-        .into_iter()
-        .zip(right)
-        .map(|(l, r)| (l + r) / 2.0)
-        .collect();
-
-    let pad_len =
-        (mono.len() as f32 / SEGMENT_SAMPLES as f32).ceil() as usize * SEGMENT_SAMPLES - mono.len();
-
-    mono.resize(mono.len() + pad_len, 0.0);
-
+    let channels = audio.data.len();
+    anyhow::ensure!(channels > 0, "audio has no channels");
+    let frames = audio.data[0].len();
+    let mut mono = vec![0.0f32; frames];
+    for ch in &audio.data {
+        for (m, s) in mono.iter_mut().zip(ch) {
+            *m += s;
+        }
+    }
+    let inv = 1.0 / channels as f32;
+    mono.iter_mut().for_each(|m| *m *= inv);
     Ok(mono)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_wav_bytes_to_16k() {
+        let src: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.1).sin() * 0.5).collect();
+        let wav = community_proto::wav::encode_16k_mono(&src);
+        let out = decode_to_16k_mono(&wav, Some("wav")).unwrap();
+        assert!((out.len() as i64 - 16_000).abs() <= 2, "len {}", out.len());
+        assert!((out[100] - src[100]).abs() < 1e-3);
+        // no hint also works
+        assert!(!decode_to_16k_mono(&wav, None).unwrap().is_empty());
+        assert!(decode_to_16k_mono(b"garbage", None).is_err());
+    }
 }

@@ -59,6 +59,13 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::NotFound => "Not found on the server".to_string(),
             ApiErrorCode::NotOwner => "That belongs to another account".to_string(),
             ApiErrorCode::InvalidScore => "The server did not accept this score".to_string(),
+            ApiErrorCode::InsufficientCredits => "Not enough minutes, buy more first".to_string(),
+            ApiErrorCode::Busy => "Transcription is busy, try again in a few minutes".to_string(),
+            ApiErrorCode::NoAudio => "No sound was found in the recording".to_string(),
+            ApiErrorCode::TooLong => "That recording is longer than 10 minutes".to_string(),
+            ApiErrorCode::TranscriptionUnavailable => {
+                "Transcription is not available right now".to_string()
+            }
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
@@ -474,12 +481,14 @@ mod tests {
         let all = |c: ApiErrorCode| match c {
             NicknameTaken | NicknameInvalid | BadSignature | ClockSkew | Replay | RateLimited
             | Banned | UploadBlocked | Struck | AlreadyShared | RightsRequired | InvalidFile
-            | TooLarge | NotFound | NotOwner | InvalidScore | Unknown => c,
+            | TooLarge | NotFound | NotOwner | InvalidScore | InsufficientCredits | Busy | NoAudio
+            | TooLong | TranscriptionUnavailable | Unknown => c,
         };
         let codes = [
             NicknameTaken, NicknameInvalid, BadSignature, ClockSkew, Replay, RateLimited, Banned,
             UploadBlocked, Struck, AlreadyShared, RightsRequired, InvalidFile, TooLarge, NotFound,
-            NotOwner, InvalidScore, Unknown,
+            NotOwner, InvalidScore, InsufficientCredits, Busy, NoAudio, TooLong,
+            TranscriptionUnavailable, Unknown,
         ];
         let mut seen = std::collections::HashSet::new();
         for c in codes {

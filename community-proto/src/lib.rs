@@ -2,5 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod credits;
 pub mod ids;
 pub mod scores;
+pub mod wav;

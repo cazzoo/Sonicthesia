@@ -4,12 +4,27 @@ description = "AI audio to piano transciption interface"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+default = ["inference"]
+# Model inference (rten + ndarray). The `audio` module is always built.
+inference = ["dep:rten", "dep:rten-tensor", "dep:ndarray"]
+
+[lib]
+name = "neothesia_ai"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neothesia-ai"
+path = "src/main.rs"
+required-features = ["inference"]
+
 [dependencies]
+community-proto.workspace = true
 anyhow.workspace = true
 midly.workspace = true
-ndarray.workspace = true
-rten.workspace = true
-rten-tensor.workspace = true
+ndarray = { workspace = true, optional = true }
+rten = { workspace = true, optional = true }
+rten-tensor = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 symphonia.workspace = true
