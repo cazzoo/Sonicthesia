@@ -90,6 +90,11 @@ pub async fn delete_me(State(state): State<AppState>, s: Signed) -> ApiResult<Js
         if n == 0 {
             return Err(ApiFail::not_found());
         }
+        // Follows are dropped both ways, so a nickname reused later starts with none.
+        tx.execute(
+            "DELETE FROM follows WHERE follower_key = ?1 OR followee_key = ?1",
+            params![s.key],
+        )?;
         // Items vanish with the account (the VISIBLE filter checks `deleted_at`); no flag needed.
         tx.commit()?;
         Ok(())

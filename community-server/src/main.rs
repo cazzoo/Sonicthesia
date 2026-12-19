@@ -66,6 +66,14 @@ enum Admin {
     Ban { nickname: String },
     /// Lift a ban and an upload block.
     Unban { nickname: String },
+    /// List a player's stored scores.
+    Scores { nickname: String },
+    /// Remove a player's scores, all or for one song.
+    ScoresRemove {
+        nickname: String,
+        #[arg(long)]
+        song: Option<String>,
+    },
 }
 
 fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
@@ -102,6 +110,21 @@ fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
         }
         Admin::Ban { nickname } => admin::set_banned(&c, &nickname, true),
         Admin::Unban { nickname } => admin::set_banned(&c, &nickname, false),
+        Admin::Scores { nickname } => {
+            let rows = admin::scores(&c, &nickname)?;
+            if rows.is_empty() {
+                println!("no scores");
+            }
+            for r in rows {
+                println!("{} {} acc {:.3} at {}", r.song_id, r.score, r.accuracy, r.played_at);
+            }
+            Ok(())
+        }
+        Admin::ScoresRemove { nickname, song } => {
+            let n = admin::scores_remove(&c, &nickname, song.as_deref())?;
+            println!("removed {n} score(s)");
+            Ok(())
+        }
     }
 }
 

@@ -57,7 +57,13 @@ community-server admin takedown song <id> --reason copyright --note "claim 123"
 community-server admin takedown course alice/scales --reason offensive
 community-server admin ban <nickname>
 community-server admin unban <nickname>            # also lifts an upload block
+community-server admin scores <nickname>            # a player's stored best scores
+community-server admin scores-remove <nickname> [--song <id>]
 ```
+
+`scores-remove` deletes the stored scores, all of them or one song's. Banned players and deleted
+accounts are already hidden from boards, the feed, search and profiles, so removal is only for
+cleaning up a bad score.
 
 `takedown` keeps the record (id, hash, title, uploader, times, reason, note) but deletes the file
 and closes the item's reports. The file's hash is struck, so the same file is refused when
@@ -68,6 +74,22 @@ their uploads.
 
 Everything is under `/v1`. Writes are signed (headers `X-Key`, `X-Time`, `X-Sig`; see the
 `community-proto` crate). Errors are `{ "code": ..., "message": ... }`.
+
+Leaderboards and friends:
+
+- `POST /v1/scores` (signed): submit a run; only the best score per player and song is kept.
+  At most 30 per key per hour. Implausible scores get `invalid_score`.
+- `GET /v1/scores/{song_id}?scope=all|following`: top 10 and, when signed, the caller's entry.
+  `following` needs a signature.
+- `PUT /v1/players/me/stats` (signed): level and streaks.
+- `POST|DELETE /v1/follows/{nickname}` (signed), `GET /v1/follows` (signed): one-way follows,
+  at most 500 per player.
+- `GET /v1/players?q=`: up to 20 matches, prefix matches first. `GET /v1/players/{nickname}`:
+  profile with the five best scores.
+- `GET /v1/feed` (signed): followed players' best scores from the last 14 days, newest first.
+
+Rank is 1 plus the number of players with a strictly higher score; ties share a rank, earliest
+first. Scores carry no title; song titles shown come from live shared songs only.
 
 ## Pointing the game at a server
 

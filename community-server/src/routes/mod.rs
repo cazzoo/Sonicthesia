@@ -3,7 +3,9 @@ use axum::Router;
 use axum::routing::{delete, get, post, put};
 
 pub mod accounts;
+pub mod follows;
 pub mod items;
+pub mod players;
 pub mod reports;
 pub mod scores;
 
@@ -26,4 +28,9 @@ pub fn router() -> Router<AppState> {
         .route("/v1/scores", post(scores::submit))
         .route("/v1/scores/{song_id}", get(scores::board))
         .route("/v1/players/me/stats", put(scores::put_stats))
+        .route("/v1/follows", get(follows::list))
+        .route("/v1/follows/{nickname}", post(follows::follow).delete(follows::unfollow))
+        .route("/v1/players", get(players::search))
+        .route("/v1/players/{nickname}", get(players::profile))
+        .route("/v1/feed", get(players::feed))
 }

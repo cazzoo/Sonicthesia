@@ -21,7 +21,7 @@ pub const PAGE_SIZE: u32 = 20;
 
 /// Live items only. A course is live only while every song it references is live too; this is
 /// computed per query, so un-hiding a song brings its courses back.
-const VISIBLE: &str = "i.hidden = 0 AND i.owner_deleted = 0 AND i.taken_down_at IS NULL \
+pub(crate) const VISIBLE: &str = "i.hidden = 0 AND i.owner_deleted = 0 AND i.taken_down_at IS NULL \
      AND a.deleted_at IS NULL \
      AND NOT EXISTS (SELECT 1 FROM course_songs cs \
          JOIN items s ON s.kind = 'song' AND s.id = cs.song_id \

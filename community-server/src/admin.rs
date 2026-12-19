@@ -155,6 +155,57 @@ pub fn set_banned(c: &Connection, nickname: &str, banned: bool) -> Result<(), St
     if n == 0 { Err(format!("no such account '{nickname}'")) } else { Ok(()) }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreRow {
+    pub song_id: String,
+    pub score: u64,
+    pub accuracy: f32,
+    pub played_at: i64,
+}
+
+fn account_key(c: &Connection, nickname: &str) -> Result<String, String> {
+    db::account_by_nickname(c, nickname)
+        .map_err(|e| e.to_string())?
+        .map(|a| a.public_key)
+        .ok_or_else(|| format!("no such account '{nickname}'"))
+}
+
+/// A player's stored best scores, highest first.
+pub fn scores(c: &Connection, nickname: &str) -> Result<Vec<ScoreRow>, String> {
+    let key = account_key(c, nickname)?;
+    let mut st = c
+        .prepare(
+            "SELECT song_id, score, accuracy, played_at FROM scores WHERE player_key = ?1
+             ORDER BY score DESC, song_id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(params![key], |r| {
+            Ok(ScoreRow {
+                song_id: r.get(0)?,
+                score: r.get::<_, i64>(1)? as u64,
+                accuracy: r.get::<_, f64>(2)? as f32,
+                played_at: r.get(3)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())
+}
+
+/// Remove a player's scores (all, or one song). Returns how many were removed.
+pub fn scores_remove(c: &Connection, nickname: &str, song: Option<&str>) -> Result<usize, String> {
+    let key = account_key(c, nickname)?;
+    let n = match song {
+        Some(s) => c.execute(
+            "DELETE FROM scores WHERE player_key = ?1 AND song_id = ?2",
+            params![key, s],
+        ),
+        None => c.execute("DELETE FROM scores WHERE player_key = ?1", params![key]),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 pub fn open_db(config: &Config) -> Result<Connection, String> {
     std::fs::create_dir_all(config.files_dir()).map_err(|e| e.to_string())?;
     db::open(&config.db_path()).map_err(|e| e.to_string())
