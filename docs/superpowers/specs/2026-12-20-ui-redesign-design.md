@@ -86,8 +86,8 @@ Semantic names; each theme fills all of them.
 | `on_accent` | #1A1200 | #1A1200 | #000000 |
 | `accent_text` (accent-coloured text/links/icons) | #F2A93B | #8F5300 | #FFC233 |
 | `accent_soft` (selected-row tint, avatar bg) | #3A3226 | #FBE9CC | #3D2E00 |
-| `success` | #5FD08A | #1B7F47 | #66FF99 |
-| `warning` | #F2C94C | #8A6A00 | #FFE14D |
+| `success` | #5FD08A | #17703E | #66FF99 |
+| `warning` | #F2C94C | #7A5E00 | #FFE14D |
 | `danger` | #FF5A5F | #C62828 | #FF6666 |
 | `info` | #7AA7FF | #2B59C4 | #99BBFF |
 | `focus_ring` | #F2A93B | #8F5300 | #FFFFFF |
