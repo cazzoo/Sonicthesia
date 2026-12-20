@@ -130,7 +130,7 @@ fn paint_content(inner: Rect, props: &TextFieldProps, alpha: f32) {
                 inner.x,
                 top + 2.0,
                 CARET_W,
-                24.0,
+                TEXT_STYLE.spec().line_height - 4.0,
                 with_alpha(c(p.text), alpha),
             );
         }
@@ -149,7 +149,7 @@ fn paint_content(inner: Rect, props: &TextFieldProps, alpha: f32) {
             inner.x + w + 1.0,
             top + 2.0,
             CARET_W,
-            24.0,
+            TEXT_STYLE.spec().line_height - 4.0,
             with_alpha(c(p.text), alpha),
         );
     }
@@ -230,6 +230,8 @@ fn field_response(
     res.visual.disabled = !enabled;
     // A pointer click only focuses the field; "clicked" is the submit.
     res.clicked = enter;
+    // Fields show the ring whenever focused, by mouse or keyboard.
+    res.visual.focused = res.focused && enabled && !under_modal;
     // Typing: this frame's focus (including a click that just focused the field).
     if enabled && !under_modal && focus::is_focused(id) {
         let frame = input::input();
@@ -313,7 +315,7 @@ fn clear_rect(rect: Rect) -> Rect {
 /// A pill-shaped search field. The × button appears once the text is non-empty and clears it;
 /// the field keeps focus. `Response.clicked` means Enter was pressed.
 pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput) -> Response {
-    let res = field_response(id, rect, input_state, true);
+    let res = field_response(id, hit_rect(rect), input_state, true);
     let props = TextFieldProps {
         text: &input_state.text,
         placeholder: input_state.placeholder,
@@ -449,6 +451,43 @@ mod tests {
         f(release(x, y), &mut t);
         assert_eq!(t.text, "");
         assert_eq!(focused(), Some(id), "the search field keeps focus");
+    }
+
+    #[test]
+    fn click_focused_field_shows_ring() {
+        reset();
+        let id = WidgetId::new("f");
+        let mut t = TextInput::new(20, "");
+        field_frame(id, FrameInput::default(), &mut t);
+        field_frame(id, press(10.0, 10.0), &mut t);
+        let r = field_frame(id, release(10.0, 10.0), &mut t);
+        assert!(!keyboard_mode());
+        assert!(r.visual.focused, "text field ring after a click");
+
+        reset();
+        let sid = WidgetId::new("s");
+        let rect = Rect::new(0.0, 0.0, 400.0, 44.0);
+        let mut f = |input: FrameInput, t: &mut TextInput| {
+            let mut out = Response::default();
+            frame(input, || out = search_field(sid, rect, t));
+            out
+        };
+        f(FrameInput::default(), &mut t);
+        f(press(10.0, 10.0), &mut t);
+        let r = f(release(10.0, 10.0), &mut t);
+        assert!(r.visual.focused, "search field ring after a click");
+    }
+
+    #[test]
+    fn type_in_edge_cases() {
+        let mut t = TextInput::new(2, "");
+        t.type_in("\u{e9}\u{e9}\u{e9}", 0);
+        assert_eq!(t.text.chars().count(), 2);
+        let mut e = TextInput::new(5, "");
+        e.type_in("", 3);
+        assert_eq!(e.text, "");
+        let w = TextInput::new(3, "").with_text("abcdef");
+        assert_eq!(w.text, "abc");
     }
 
     #[test]
