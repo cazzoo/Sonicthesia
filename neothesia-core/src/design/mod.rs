@@ -5,85 +5,91 @@
 
 pub mod studio;
 
-/// Color palette for the Sonic Obsidian theme
+/// Color palette for the Sonic Obsidian theme.
+///
+/// These names are kept for existing callers and alias the Studio Stage Dark
+/// palette (see `studio::DARK`). New code should use `studio`.
 pub mod colors {
     /// Background color (deep black void)
-    pub const BACKGROUND: (u8, u8, u8) = (14, 14, 19);
+    pub const BACKGROUND: (u8, u8, u8) = (20, 20, 22);
 
     /// Surface color (same as background)
-    pub const SURFACE: (u8, u8, u8) = (14, 14, 19);
+    pub const SURFACE: (u8, u8, u8) = (20, 20, 22);
+
+    /// Surface dim (same as background)
+    pub const SURFACE_DIM: (u8, u8, u8) = (20, 20, 22);
 
     /// Surface container lowest
-    pub const SURFACE_CONTAINER_LOWEST: (u8, u8, u8) = (0, 0, 0);
+    pub const SURFACE_CONTAINER_LOWEST: (u8, u8, u8) = (15, 15, 17);
 
     /// Surface container low
-    pub const SURFACE_CONTAINER_LOW: (u8, u8, u8) = (19, 19, 24);
+    pub const SURFACE_CONTAINER_LOW: (u8, u8, u8) = (25, 25, 28);
 
     /// Surface container (mid-level)
-    pub const SURFACE_CONTAINER: (u8, u8, u8) = (25, 25, 31);
+    pub const SURFACE_CONTAINER: (u8, u8, u8) = (30, 30, 34);
 
     /// Surface container high
-    pub const SURFACE_CONTAINER_HIGH: (u8, u8, u8) = (31, 31, 38);
+    pub const SURFACE_CONTAINER_HIGH: (u8, u8, u8) = (37, 37, 42);
 
     /// Surface container highest (closest to user)
-    pub const SURFACE_CONTAINER_HIGHEST: (u8, u8, u8) = (37, 37, 44);
+    pub const SURFACE_CONTAINER_HIGHEST: (u8, u8, u8) = (43, 43, 49);
 
     /// Primary neon purple
-    pub const PRIMARY: (u8, u8, u8) = (219, 144, 255);
+    pub const PRIMARY: (u8, u8, u8) = (242, 169, 59);
 
     /// Primary dimmed
-    pub const PRIMARY_DIM: (u8, u8, u8) = (210, 119, 255);
+    pub const PRIMARY_DIM: (u8, u8, u8) = (224, 149, 42);
 
     /// Primary container
-    pub const PRIMARY_CONTAINER: (u8, u8, u8) = (211, 123, 255);
+    pub const PRIMARY_CONTAINER: (u8, u8, u8) = (242, 169, 59);
 
     /// Primary fixed
-    pub const PRIMARY_FIXED: (u8, u8, u8) = (211, 123, 255);
+    pub const PRIMARY_FIXED: (u8, u8, u8) = (242, 169, 59);
 
     /// Primary fixed dim
-    pub const PRIMARY_FIXED_DIM: (u8, u8, u8) = (203, 102, 254);
+    pub const PRIMARY_FIXED_DIM: (u8, u8, u8) = (224, 149, 42);
 
     /// Secondary neon blue
-    pub const SECONDARY: (u8, u8, u8) = (95, 158, 255);
+    pub const SECONDARY: (u8, u8, u8) = (122, 167, 255);
 
     /// Secondary dimmed
-    pub const SECONDARY_DIM: (u8, u8, u8) = (0, 115, 224);
+    pub const SECONDARY_DIM: (u8, u8, u8) = (79, 127, 217);
 
     /// Secondary container
-    pub const SECONDARY_CONTAINER: (u8, u8, u8) = (0, 93, 184);
+    pub const SECONDARY_CONTAINER: (u8, u8, u8) = (43, 74, 128);
 
     /// Tertiary neon pink
-    pub const TERTIARY: (u8, u8, u8) = (255, 110, 128);
+    pub const TERTIARY: (u8, u8, u8) = (255, 122, 89);
 
     /// Tertiary dimmed
-    pub const TERTIARY_DIM: (u8, u8, u8) = (226, 29, 77);
+    pub const TERTIARY_DIM: (u8, u8, u8) = (229, 96, 63);
 
     /// Tertiary container
-    pub const TERTIARY_CONTAINER: (u8, u8, u8) = (252, 52, 93);
+    pub const TERTIARY_CONTAINER: (u8, u8, u8) = (184, 69, 42);
 
     /// On surface text (near-white, NOT pure white)
-    pub const ON_SURFACE: (u8, u8, u8) = (248, 245, 253);
+    pub const ON_SURFACE: (u8, u8, u8) = (242, 240, 236);
 
     /// On surface variant (muted text)
-    pub const ON_SURFACE_VARIANT: (u8, u8, u8) = (172, 170, 177);
+    pub const ON_SURFACE_VARIANT: (u8, u8, u8) = (163, 160, 154);
 
     /// On background
-    pub const ON_BACKGROUND: (u8, u8, u8) = (248, 245, 253);
+    pub const ON_BACKGROUND: (u8, u8, u8) = (242, 240, 236);
 
     /// Error neon red
-    pub const ERROR: (u8, u8, u8) = (255, 110, 132);
+    pub const ERROR: (u8, u8, u8) = (255, 90, 95);
 
     /// Error dimmed
-    pub const ERROR_DIM: (u8, u8, u8) = (215, 51, 87);
+    pub const ERROR_DIM: (u8, u8, u8) = (217, 67, 74);
 
     /// Error container
-    pub const ERROR_CONTAINER: (u8, u8, u8) = (167, 1, 56);
+    pub const ERROR_CONTAINER: (u8, u8, u8) = (122, 31, 34);
 
     /// Outline (ghost borders)
-    pub const OUTLINE: (u8, u8, u8) = (118, 116, 123);
+    pub const OUTLINE: (u8, u8, u8) = (119, 116, 110);
 
     /// Outline variant (for ghost borders)
-    pub const OUTLINE_VARIANT: (u8, u8, u8) = (72, 71, 77);
+    pub const OUTLINE_VARIANT: (u8, u8, u8) = (58, 58, 65);
 
     /// Black (for primary button text)
     pub const BLACK: (u8, u8, u8) = (0, 0, 0);
@@ -375,3 +381,24 @@ pub mod themes {
 pub use colors::{BACKGROUND, ON_SURFACE, ON_SURFACE_VARIANT, PRIMARY, SECONDARY, TERTIARY};
 pub use colors::{SURFACE_CONTAINER, SURFACE_CONTAINER_HIGH, SURFACE_CONTAINER_HIGHEST};
 pub use spacing::{LG, MD, SM, XL, XS};
+
+#[cfg(test)]
+mod tests {
+    use super::{colors, studio::DARK};
+    use crate::design::studio::Rgba;
+
+    fn rgb(c: Rgba) -> (u8, u8, u8) {
+        (c.r, c.g, c.b)
+    }
+
+    #[test]
+    fn old_names_alias_studio_dark() {
+        assert_eq!(colors::BACKGROUND, rgb(DARK.bg));
+        assert_eq!(colors::PRIMARY, rgb(DARK.accent));
+        assert_eq!(colors::ON_SURFACE, rgb(DARK.text));
+        assert_eq!(colors::ON_SURFACE_VARIANT, rgb(DARK.text_muted));
+        assert_eq!(colors::SURFACE_CONTAINER, rgb(DARK.surface));
+        assert_eq!(colors::OUTLINE_VARIANT, rgb(DARK.border));
+        assert_eq!(colors::ERROR, rgb(DARK.danger));
+    }
+}
