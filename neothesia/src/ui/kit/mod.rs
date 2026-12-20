@@ -12,6 +12,7 @@ pub mod icon;
 pub mod id;
 pub mod input;
 pub mod interact;
+pub mod segmented;
 pub mod text_input;
 pub mod toggle;
 

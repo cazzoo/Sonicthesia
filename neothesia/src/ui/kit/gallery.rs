@@ -9,6 +9,7 @@ use super::button::{
 };
 use super::icon::Icon;
 use super::interact::Visual;
+use super::segmented::{paint_segmented, paint_slider, paint_stepper_body};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
 use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
 use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
@@ -309,8 +310,8 @@ fn text_fields_section(body: Rect) {
     paint_search_field(r, focus, &TextFieldProps { caret: true, ..field("piano") });
 }
 
-/// The Selection section: checkbox and radio columns. The space below is kept for the
-/// segmented control, slider and stepper (Task 5).
+/// The Selection section: checkbox and radio columns, then the segmented control, speed
+/// slider and tempo stepper in one row.
 fn selection_section(body: Rect) {
     let col_w = (body.w - space::S24) / 2.0;
     let x2 = body.x + col_w + space::S24;
@@ -338,6 +339,32 @@ fn selection_section(body: Rect) {
         paint_radio(Rect::new(x2, y, col_w, 44.0), visual, selected, label);
         y += 44.0;
     }
+    controls_row(Rect::new(body.x, body.y + 32.0 + 4.0 * 44.0 + space::S16, body.w, 0.0));
+}
+
+/// Segmented control, slider and stepper, side by side, as in the mockup.
+fn controls_row(at: Rect) {
+    let cols = Rect::new(at.x, at.y, at.w, 82.0).columns(&[1.7, 1.2, 1.0], space::S24);
+    let idle = Visual::default();
+    heading("Segmented", cols[0].x, cols[0].y);
+    let seg = Rect::new(cols[0].x, cols[0].y + 30.0, cols[0].w, 52.0);
+    paint_segmented(seg, idle, &["Watch", "Practice", "Perform"], 1.0);
+    paint_slider(cols[1], idle, 0.62, "Speed", "85 %");
+    heading("Tempo", cols[2].x, cols[2].y);
+    let step = Rect::new(cols[2].x, cols[2].y + 32.0, cols[2].w, 48.0);
+    paint_stepper_body(step, true, "120 BPM");
+    paint_icon_button_static(
+        Rect::new(step.x, step.y, 48.0, 48.0),
+        idle,
+        Icon::Minus,
+        ButtonKind::Ghost,
+    );
+    paint_icon_button_static(
+        Rect::new(step.right() - 48.0, step.y, 48.0, 48.0),
+        idle,
+        Icon::Plus,
+        ButtonKind::Ghost,
+    );
 }
 
 #[cfg(test)]

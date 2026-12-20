@@ -237,10 +237,23 @@ pub fn icon_button(
     id: WidgetId,
     rect: Rect,
     icon: Icon,
-    _label: &str,
+    label: &str,
     kind: ButtonKind,
 ) -> Response {
-    let res = interact(id, hit_rect(rect), true, true);
+    icon_button_enabled(id, rect, icon, label, kind, true)
+}
+
+/// An icon button that can be disabled: it draws at 40% and ignores input.
+pub fn icon_button_enabled(
+    id: WidgetId,
+    rect: Rect,
+    icon: Icon,
+    _label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+) -> Response {
+    let mut res = interact(id, hit_rect(rect), enabled, true);
+    res.visual.disabled = !enabled;
     let press = tween(
         id.with("press"),
         res.visual.pressed as u32 as f32,
