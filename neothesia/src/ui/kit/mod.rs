@@ -1,0 +1,102 @@
+//! The Studio Stage component kit: immediate-mode widgets on the `gfx` shim.
+//!
+//! Each frame runs `begin_frame()`, the screen's widget calls, then `end_frame()`. State
+//! (tweens, focus, pointer layers) is thread-local, keyed by [`WidgetId`], pruned when a
+//! widget is not drawn for a frame, and forgotten by [`reset`] on a scene change.
+
+pub mod anim;
+pub mod focus;
+pub mod gallery;
+pub mod id;
+pub mod input;
+pub mod interact;
+
+#[allow(unused_imports)] // consumed by the components of later tasks
+pub use anim::tween;
+#[allow(unused_imports)]
+pub use focus::{claim_keys, consume, focus, focused, is_focused, keyboard_mode};
+#[allow(unused_imports)]
+pub use id::WidgetId;
+#[allow(unused_imports)]
+pub use input::{input, FrameInput};
+#[allow(unused_imports)]
+pub use interact::{
+    block_rect, interact, modal_rect, paint_focus_ring, with_layer, Layer, Response, Visual,
+};
+
+/// Capture this frame's input from `gfx` and start the frame.
+pub fn begin_frame() {
+    begin_frame_with(input::capture());
+}
+
+/// Start a frame with the given input (tests and the gallery).
+pub fn begin_frame_with(frame: FrameInput) {
+    input::set(frame);
+    anim::begin_frame();
+    interact::begin_frame();
+    focus::begin_frame();
+}
+
+/// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
+/// layers for the next frame.
+pub fn end_frame() {
+    focus::end_frame(interact::prev_modal_layer());
+    anim::end_frame();
+    interact::end_frame();
+}
+
+/// Forget focus, tweens, scroll and overlays (scene change).
+pub fn reset() {
+    anim::reset();
+    focus::reset();
+    interact::reset();
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use crate::gfx::KeyCode;
+
+    /// One kit frame: input, the widget calls in `f`, then the end of frame.
+    pub fn frame(input: FrameInput, f: impl FnOnce()) {
+        begin_frame_with(input);
+        f();
+        end_frame();
+    }
+
+    pub fn keys(keys: &[KeyCode]) -> FrameInput {
+        FrameInput {
+            keys: keys.to_vec(),
+            ..FrameInput::default()
+        }
+    }
+
+    pub fn shift_keys(keys: &[KeyCode]) -> FrameInput {
+        FrameInput {
+            shift: true,
+            ..self::keys(keys)
+        }
+    }
+
+    pub fn at(x: f32, y: f32) -> FrameInput {
+        FrameInput {
+            pointer: (x, y),
+            ..FrameInput::default()
+        }
+    }
+
+    pub fn press(x: f32, y: f32) -> FrameInput {
+        FrameInput {
+            primary_pressed: true,
+            primary_down: true,
+            ..at(x, y)
+        }
+    }
+
+    pub fn release(x: f32, y: f32) -> FrameInput {
+        FrameInput {
+            primary_released: true,
+            ..at(x, y)
+        }
+    }
+}

@@ -11,7 +11,25 @@ static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 
 /// Animations snap to their end state when this is on.
 pub fn reduce_motion() -> bool {
+    #[cfg(test)]
+    if let Some(on) = REDUCE_OVERRIDE.with(|o| o.get()) {
+        return on;
+    }
     REDUCE_MOTION.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    static REDUCE_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with reduce motion forced on or off for this thread only.
+#[cfg(test)]
+pub fn with_reduce_motion<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let prev = REDUCE_OVERRIDE.with(|o| o.replace(Some(on)));
+    let r = f();
+    REDUCE_OVERRIDE.with(|o| o.set(prev));
+    r
 }
 
 pub fn set_reduce_motion(on: bool) {
@@ -113,10 +131,11 @@ mod tests {
 
     #[test]
     fn reduce_motion_flag_round_trips() {
-        let prev = reduce_motion();
-        set_reduce_motion(true);
-        assert!(reduce_motion());
-        set_reduce_motion(prev);
+        // No test sets the process-wide flag, so off is the baseline here.
+        assert!(!reduce_motion());
+        with_reduce_motion(true, || assert!(reduce_motion()));
+        with_reduce_motion(false, || assert!(!reduce_motion()));
+        assert!(!reduce_motion());
     }
 
     #[test]

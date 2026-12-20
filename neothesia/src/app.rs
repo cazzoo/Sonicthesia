@@ -60,7 +60,11 @@ impl Sonicthesia {
         };
         let mut app = Self {
             context,
-            current_scene: Box::new(PlySongLibraryScene::new()),
+            current_scene: if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
+                Box::new(crate::scene::kit_gallery::KitGalleryScene::new())
+            } else {
+                Box::new(PlySongLibraryScene::new())
+            },
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
@@ -237,7 +241,7 @@ impl Sonicthesia {
     /// Build the scene for a page.
     fn open(&mut self, route: Route) {
         let ctx = &mut self.context;
-        self.current_scene = match route {
+        let scene: Box<dyn PlyScene> = match route {
             Route::Library => {
                 let mut scene = PlySongLibraryScene::new();
                 scene.load_songs(ctx);
@@ -262,6 +266,13 @@ impl Sonicthesia {
             }
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
+        self.set_scene(scene);
+    }
+
+    /// Switch scenes; the kit forgets focus, tweens and overlays of the old one.
+    fn set_scene(&mut self, scene: Box<dyn PlyScene>) {
+        crate::ui::kit::reset();
+        self.current_scene = scene;
     }
 
     /// Remember the page being left; false when the event would reopen the current page.
@@ -298,7 +309,7 @@ impl Sonicthesia {
                 log::info!("🎯 EVENT: StartSession '{}'", song.file.name);
                 self.context.resume_playback_time = None;
                 self.context.session = config;
-                self.current_scene = Box::new(PlyPlayingScene::new(song, &self.context.session)) as Box<dyn PlyScene>;
+                self.set_scene(Box::new(PlyPlayingScene::new(song, &self.context.session)));
             }
             NeothesiaEvent::FreePlay(song) => {
                 log::info!("🎯 EVENT: FreePlay with song: {:?}", song.as_ref().map(|s| &s.file.name));
@@ -320,50 +331,53 @@ impl Sonicthesia {
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
             NeothesiaEvent::StartLesson { course_id, lesson_id } => {
                 match crate::scene::courses::LessonScene::begin(&mut self.context, &course_id, &lesson_id) {
-                    Some(scene) => self.current_scene = Box::new(scene) as Box<dyn PlyScene>,
+                    Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::StartDrill { song_path, section } => {
                 match crate::scene::courses::LessonScene::begin_drill(&mut self.context, &song_path, &section) {
-                    Some(scene) => self.current_scene = Box::new(scene) as Box<dyn PlyScene>,
+                    Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::StartLessonRung { song, play } => {
                 self.context.resume_playback_time = None;
-                self.current_scene = Box::new(PlyPlayingScene::new_lesson(song, play)) as Box<dyn PlyScene>;
+                self.set_scene(Box::new(PlyPlayingScene::new_lesson(song, play)));
             }
             NeothesiaEvent::LessonRungDone { accuracy } => {
                 match crate::scene::courses::LessonScene::after_rung(&mut self.context, accuracy) {
-                    Some(scene) => self.current_scene = Box::new(scene) as Box<dyn PlyScene>,
+                    Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::ShowProfile => self.open(Route::Profile),
             NeothesiaEvent::ShowCreate { open: None } => self.open(Route::Create),
             NeothesiaEvent::ShowCreate { open: Some(path) } => {
-                self.current_scene = Box::new(crate::scene::create::CreateScene::new(
+                let scene = crate::scene::create::CreateScene::new(
                     &mut self.context,
                     Some(path),
-                )) as Box<dyn PlyScene>;
+                );
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
             NeothesiaEvent::ShowPlayer(nick) => {
-                self.current_scene = Box::new(crate::scene::community::CommunityScene::for_player(
+                let scene = crate::scene::community::CommunityScene::for_player(
                     &mut self.context,
                     nick,
-                )) as Box<dyn PlyScene>;
+                );
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShareToCommunity(target) => {
-                self.current_scene = Box::new(crate::scene::community::CommunityScene::new(
+                let scene = crate::scene::community::CommunityScene::new(
                     &mut self.context,
                     Some(target),
-                )) as Box<dyn PlyScene>;
+                );
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowMicCalibration => {
-                self.current_scene =
-                    Box::new(crate::scene::MicCalibrationScene::new(&self.context)) as Box<dyn PlyScene>;
+                let scene = crate::scene::MicCalibrationScene::new(&self.context);
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ResumeFromSettings => {
                 // Return directly to playing scene with resume state
@@ -373,7 +387,7 @@ impl Sonicthesia {
                 if let (Some(song), Some(resume_time)) = 
                     (self.context.resume_song.take(), self.context.resume_playback_time.take()) {
                     log::info!("🎯 EVENT: ResumeFromSettings to play at {:.1}s", resume_time);
-                    self.current_scene = Box::new(PlyPlayingScene::new_resumed(song, resume_time, &self.context.session)) as Box<dyn PlyScene>;
+                    self.set_scene(Box::new(PlyPlayingScene::new_resumed(song, resume_time, &self.context.session)));
                 } else {
                     // Settings was not opened from a paused song: plain Back.
                     self.event_queue.push(NeothesiaEvent::Back);
@@ -411,7 +425,7 @@ impl Sonicthesia {
                     std::mem::take(&mut self.context.run_rewards),
                     self.context.progress.as_ref().map(|e| e.snapshot()),
                 );
-                self.current_scene = Box::new(scene) as Box<dyn PlyScene>;
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::MidiInput { channel, message } => {
                 self.current_scene.handle_midi_event(channel, &message);
@@ -423,12 +437,14 @@ impl Sonicthesia {
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
         crate::virtual_resolution::setup_camera();
 
+        crate::ui::kit::begin_frame();
         self.current_scene.render(&mut self.context);
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {
             crate::progress::toasts::draw(&toast, now);
         }
+        crate::ui::kit::end_frame();
 
         set_default_camera();
         crate::virtual_resolution::clear_letterbox();

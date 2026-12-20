@@ -1,0 +1,373 @@
+//! Keyboard focus: Tab order, spatial arrow navigation and key claiming.
+
+use std::cell::RefCell;
+
+use super::id::WidgetId;
+use super::input;
+use super::interact::Layer;
+use crate::gfx::KeyCode;
+use crate::ui::layout::Rect;
+
+#[derive(Clone, Copy)]
+struct Entry {
+    id: WidgetId,
+    rect: Rect,
+    layer: Layer,
+}
+
+#[derive(Default)]
+struct Focus {
+    focused: Option<WidgetId>,
+    keyboard: bool,
+    /// Focusable widgets drawn this frame, in draw order.
+    order: Vec<Entry>,
+    claimed: Vec<KeyCode>,
+    consumed: Vec<KeyCode>,
+    frame: u64,
+    /// Frame of the last programmatic `focus` call; its widget may appear a frame later.
+    requested_at: u64,
+}
+
+thread_local! {
+    static FOCUS: RefCell<Focus> = RefCell::new(Focus::default());
+}
+
+pub fn is_focused(id: WidgetId) -> bool {
+    FOCUS.with_borrow(|f| f.focused == Some(id))
+}
+
+pub fn focused() -> Option<WidgetId> {
+    FOCUS.with_borrow(|f| f.focused)
+}
+
+/// Programmatic focus, e.g. a dialog's default button. Does not turn the ring on.
+pub fn focus(id: WidgetId) {
+    FOCUS.with_borrow_mut(|f| {
+        f.focused = Some(id);
+        f.requested_at = f.frame;
+    });
+}
+
+/// Whether the focus ring shows: true after Tab or an arrow key, false after a click.
+pub fn keyboard_mode() -> bool {
+    FOCUS.with_borrow(|f| f.keyboard)
+}
+
+/// The focused widget `id` handles `keys` itself this frame, so they do not move focus.
+pub fn claim_keys(id: WidgetId, keys: &[KeyCode]) {
+    FOCUS.with_borrow_mut(|f| {
+        if f.focused == Some(id) {
+            f.claimed.extend_from_slice(keys);
+        }
+    });
+}
+
+/// True once if `key` was pressed this frame and nobody consumed it yet.
+pub fn consume(key: KeyCode) -> bool {
+    if !input::key_pressed(key) {
+        return false;
+    }
+    FOCUS.with_borrow_mut(|f| {
+        if f.consumed.contains(&key) {
+            false
+        } else {
+            f.consumed.push(key);
+            true
+        }
+    })
+}
+
+pub(super) fn register(id: WidgetId, rect: Rect, layer: Layer) {
+    FOCUS.with_borrow_mut(|f| f.order.push(Entry { id, rect, layer }));
+}
+
+/// A press on a focusable widget: take focus and hide the ring.
+pub(super) fn focus_by_click(id: WidgetId) {
+    FOCUS.with_borrow_mut(|f| {
+        f.focused = Some(id);
+        f.keyboard = false;
+    });
+}
+
+pub(super) fn begin_frame() {
+    let pressed = input::pointer().pressed;
+    FOCUS.with_borrow_mut(|f| {
+        f.order.clear();
+        f.claimed.clear();
+        f.consumed.clear();
+        f.frame += 1;
+        if pressed {
+            f.keyboard = false;
+        }
+    });
+}
+
+fn center(r: Rect) -> (f32, f32) {
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+/// Nearest widget centre inside a 45 degree cone from `from` towards `key`.
+fn spatial_next(entries: &[Entry], from: Entry, key: KeyCode) -> Option<WidgetId> {
+    let (cx, cy) = center(from.rect);
+    entries
+        .iter()
+        .filter(|e| e.id != from.id)
+        .filter_map(|e| {
+            let (x, y) = center(e.rect);
+            let (dx, dy) = (x - cx, y - cy);
+            let (along, across) = match key {
+                KeyCode::Right => (dx, dy),
+                KeyCode::Left => (-dx, dy),
+                KeyCode::Down => (dy, dx),
+                _ => (-dy, dx),
+            };
+            (along > 0.0 && across.abs() <= along).then_some((e.id, dx * dx + dy * dy))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
+/// Apply Tab and arrow keys to this frame's focus order, then drop focus on a widget that
+/// was not drawn. `modal` is the layer that confined focus in the previous frame.
+pub(super) fn end_frame(modal: Option<Layer>) {
+    let shift = input::shift();
+    let key = |k: KeyCode| input::key_pressed(k);
+    FOCUS.with_borrow_mut(|f| {
+        let free =
+            |f: &Focus, k: KeyCode| key(k) && !f.claimed.contains(&k) && !f.consumed.contains(&k);
+        let cands: Vec<Entry> = f
+            .order
+            .iter()
+            .copied()
+            .filter(|e| modal.is_none_or(|m| e.layer == m))
+            .collect();
+        let current = f
+            .focused
+            .and_then(|id| cands.iter().position(|e| e.id == id));
+        let n = cands.len();
+
+        if free(f, KeyCode::Tab) {
+            f.keyboard = true;
+            if n > 0 {
+                let next = match (current, shift) {
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                    (None, false) => 0,
+                    (None, true) => n - 1,
+                };
+                f.focused = Some(cands[next].id);
+            }
+        } else if let Some(arrow) = [KeyCode::Left, KeyCode::Right, KeyCode::Up, KeyCode::Down]
+            .into_iter()
+            .find(|k| free(f, *k))
+        {
+            f.keyboard = true;
+            match current {
+                Some(i) => {
+                    if let Some(id) = spatial_next(&cands, cands[i], arrow) {
+                        f.focused = Some(id);
+                    }
+                }
+                None => f.focused = cands.first().map(|e| e.id),
+            }
+        }
+
+        let drawn = f
+            .focused
+            .is_some_and(|id| f.order.iter().any(|e| e.id == id));
+        // A programmatic `focus` may name a widget that first appears next frame.
+        if !drawn && f.frame > f.requested_at + 1 {
+            f.focused = None;
+        }
+    });
+}
+
+pub(super) fn reset() {
+    FOCUS.with_borrow_mut(|f| {
+        let frame = f.frame;
+        *f = Focus::default();
+        f.frame = frame;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::interact::interact;
+    use super::super::testing::*;
+    use super::super::*;
+    use crate::gfx::KeyCode;
+    use crate::ui::layout::Rect;
+
+    fn ids() -> [WidgetId; 3] {
+        [WidgetId::new("a"), WidgetId::new("b"), WidgetId::new("c")]
+    }
+
+    fn row() -> [Rect; 3] {
+        [0, 1, 2].map(|i| Rect::new(i as f32 * 100.0, 0.0, 80.0, 40.0))
+    }
+
+    /// Draw a, b, c in a row.
+    fn draw_row(input: FrameInput) {
+        let ids = ids();
+        let rects = row();
+        frame(input, || {
+            for (id, r) in ids.iter().zip(rects) {
+                interact(*id, r, true, true);
+            }
+        });
+    }
+
+    #[test]
+    fn tab_moves_through_widgets_in_draw_order() {
+        let [a, b, c] = ids();
+        draw_row(FrameInput::default());
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(a));
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(b));
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(c));
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(a));
+        draw_row(shift_keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(c));
+    }
+
+    #[test]
+    fn hover_never_moves_focus() {
+        let [a, ..] = ids();
+        draw_row(FrameInput::default());
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(a));
+        draw_row(at(150.0, 20.0));
+        draw_row(at(150.0, 20.0));
+        assert_eq!(focused(), Some(a));
+    }
+
+    #[test]
+    fn tab_after_click_continues_from_clicked_widget() {
+        let [_, b, c] = ids();
+        draw_row(FrameInput::default());
+        draw_row(press(150.0, 20.0));
+        assert_eq!(focused(), Some(b));
+        assert!(!keyboard_mode());
+        draw_row(release(150.0, 20.0));
+        draw_row(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(c));
+    }
+
+    #[test]
+    fn arrow_keys_move_spatially() {
+        let tl = WidgetId::new("tl");
+        let tr = WidgetId::new("tr");
+        let bl = WidgetId::new("bl");
+        let br = WidgetId::new("br");
+        let grid = |input: FrameInput| {
+            frame(input, || {
+                interact(tl, Rect::new(0.0, 0.0, 80.0, 40.0), true, true);
+                interact(tr, Rect::new(100.0, 0.0, 80.0, 40.0), true, true);
+                interact(bl, Rect::new(0.0, 60.0, 80.0, 40.0), true, true);
+                interact(br, Rect::new(100.0, 60.0, 80.0, 40.0), true, true);
+            })
+        };
+        grid(FrameInput::default());
+        grid(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(tl));
+        grid(keys(&[KeyCode::Right]));
+        assert_eq!(focused(), Some(tr));
+        grid(keys(&[KeyCode::Left]));
+        assert_eq!(focused(), Some(tl));
+        grid(keys(&[KeyCode::Down]));
+        assert_eq!(focused(), Some(bl));
+        grid(keys(&[KeyCode::Right]));
+        assert_eq!(focused(), Some(br));
+        // Nothing above-left of the top-left widget, or left of it.
+        grid(keys(&[KeyCode::Up]));
+        grid(keys(&[KeyCode::Left]));
+        grid(keys(&[KeyCode::Left]));
+        assert_eq!(focused(), Some(tl));
+        grid(keys(&[KeyCode::Up]));
+        assert_eq!(focused(), Some(tl));
+        grid(keys(&[KeyCode::Left]));
+        assert_eq!(focused(), Some(tl));
+    }
+
+    #[test]
+    fn claimed_keys_do_not_navigate() {
+        let [a, b, c] = ids();
+        let rects = row();
+        let run = |input: FrameInput| {
+            let mut consumed = false;
+            frame(input, || {
+                claim_keys(a, &[KeyCode::Left, KeyCode::Right]);
+                interact(a, rects[0], true, true);
+                interact(b, rects[1], true, true);
+                interact(c, rects[2], true, true);
+                consumed = consume(KeyCode::Right);
+                assert!(!consume(KeyCode::Right), "consumed only once");
+            });
+            consumed
+        };
+        run(FrameInput::default());
+        run(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(a));
+        assert!(run(keys(&[KeyCode::Right])));
+        assert_eq!(focused(), Some(a));
+    }
+
+    #[test]
+    fn unseen_ids_are_pruned() {
+        let [a, b, _] = ids();
+        let tween_id = a.with("t");
+        let draw = |input: FrameInput, with_a: bool| {
+            frame(input, || {
+                if with_a {
+                    interact(a, Rect::new(0.0, 0.0, 80.0, 40.0), true, true);
+                    tween(tween_id, 1.0, 100);
+                }
+                interact(b, Rect::new(100.0, 0.0, 80.0, 40.0), true, true);
+            })
+        };
+        draw(FrameInput::default(), true);
+        draw(keys(&[KeyCode::Tab]), true);
+        assert_eq!(focused(), Some(a));
+        assert!(super::super::anim::has(tween_id));
+        draw(FrameInput::default(), false);
+        assert_eq!(focused(), None);
+        assert!(!super::super::anim::has(tween_id));
+    }
+
+    #[test]
+    fn reset_forgets_focus() {
+        draw_row(FrameInput::default());
+        draw_row(keys(&[KeyCode::Tab]));
+        assert!(focused().is_some());
+        reset();
+        assert_eq!(focused(), None);
+        assert!(!keyboard_mode());
+    }
+
+    #[test]
+    fn modal_layer_confines_tab() {
+        let [a, b, c] = ids();
+        let rects = row();
+        let draw = |input: FrameInput| {
+            frame(input, || {
+                interact(a, rects[0], true, true);
+                interact(b, rects[1], true, true);
+                with_layer(Layer::Overlay, || {
+                    modal_rect(Rect::new(0.0, 100.0, 300.0, 100.0));
+                    interact(c, rects[2], true, true);
+                });
+            })
+        };
+        draw(FrameInput::default());
+        // The modal rect exists from the previous frame on.
+        draw(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(c));
+        draw(keys(&[KeyCode::Tab]));
+        assert_eq!(focused(), Some(c));
+        draw(keys(&[KeyCode::Left]));
+        assert_eq!(focused(), Some(c));
+    }
+}

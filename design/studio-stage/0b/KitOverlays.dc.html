@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kit — overlays and navigation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#0f0f11}button{font-family:inherit}</style>
+</helmet>
+<div style="width:1920px;height:1080px;box-sizing:border-box;padding:44px 56px;background:#141416;color:#F2F0EC;font-family:Inter,system-ui,sans-serif;font-size:20px;display:flex;flex-direction:column;gap:28px">
+<header style="display:flex;align-items:baseline;gap:16px"><h1 style="margin:0;font-family:Sora;font-size:36px;font-weight:700;letter-spacing:-.02em">Overlays &amp; navigation</h1><span style="font-size:18px;color:#A3A09A">Dialog, menu, tooltip, toasts, tabs, page header, sidebar, scroll</span></header>
+
+<div style="display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:24px;flex:1;min-height:0">
+
+<section style="position:relative;border-radius:18px;overflow:hidden;background:#1E1E22">
+<div style="position:absolute;inset:0;padding:28px;display:flex;flex-direction:column;gap:14px;opacity:.5">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Dialog · scrim 60 %</span>
+<span style="height:64px;border-radius:12px;background:#25252A"></span><span style="height:64px;border-radius:12px;background:#25252A"></span><span style="height:64px;border-radius:12px;background:#25252A"></span><span style="height:64px;border-radius:12px;background:#25252A"></span>
+</div>
+<div style="position:absolute;inset:0;background:rgba(8,8,10,.6)"></div>
+<div role="dialog" aria-labelledby="dlg-t" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:520px;box-sizing:border-box;padding:32px;border-radius:24px;background:#25252A;box-shadow:0 24px 64px rgba(0,0,0,.55),0 0 0 1px #3A3A41;display:flex;flex-direction:column;gap:16px">
+<span style="width:52px;height:52px;border-radius:14px;background:rgba(255,90,95,.14);display:flex;align-items:center;justify-content:center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FF5A5F" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span>
+<h2 id="dlg-t" style="margin:0;font-family:Sora;font-size:26px;font-weight:700">Remove “Für Elise”?</h2>
+<p style="margin:0;color:#A3A09A;line-height:1.4">Your scores and practice history for this song are kept. You can add it back from its folder at any time.</p>
+<div style="display:flex;justify-content:flex-end;gap:12px;margin-top:8px"><button style="height:48px;padding:0 20px;border:1px solid #3A3A41;border-radius:12px;background:none;color:#F2F0EC;font-size:18px;font-weight:600;box-shadow:0 0 0 2px #25252A,0 0 0 4px #F2A93B">Cancel</button><button style="height:48px;padding:0 22px;border:0;border-radius:12px;background:#FF5A5F;color:#1A0506;font-size:18px;font-weight:600">Remove</button></div>
+<span style="font-size:16px;color:#6F6C66">Esc cancels · focus starts on the safe choice and stays inside</span>
+</div>
+</section>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;gap:24px;align-items:flex-start">
+<div style="display:flex;flex-direction:column;gap:12px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Menu</span>
+<div role="menu" style="width:260px;padding:8px;border-radius:14px;background:#2B2B31;box-shadow:0 12px 32px rgba(0,0,0,.45),0 0 0 1px #3A3A41;display:flex;flex-direction:column">
+<sc-for list="{{menu}}" as="m" hint-placeholder-count="5"><span role="menuitem" style="height:44px;padding:0 12px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;font-size:18px;background:{{m.bg}};color:{{m.fg}};border-top:{{m.sep}}"><span>{{m.label}}</span><span style="font-size:16px;color:#6F6C66">{{m.key}}</span></span></sc-for>
+</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Tooltip</span>
+<div style="position:relative;margin-top:56px"><span style="position:absolute;bottom:58px;left:50%;transform:translateX(-50%);white-space:nowrap;padding:8px 12px;border-radius:8px;background:#F2F0EC;color:#141416;font-size:16px;font-weight:500">Loop this section · L</span><span style="position:absolute;bottom:52px;left:50%;width:10px;height:10px;background:#F2F0EC;transform:translateX(-50%) rotate(45deg)"></span><button aria-label="Loop" style="width:48px;height:48px;border-radius:12px;border:0;background:#2B2B31;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></button></div>
+<span style="font-size:16px;color:#A3A09A;max-width:150px">After 500 ms hover, or at once on keyboard focus.</span>
+</div>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;flex:1;min-height:0">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Toasts · bottom right, 4 s</span>
+<sc-for list="{{toasts}}" as="t" hint-placeholder-count="4">
+<div role="status" style="display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 14px 10px 0;border-radius:14px;background:#2B2B31;box-shadow:0 8px 24px rgba(0,0,0,.35);overflow:hidden">
+<span style="width:4px;align-self:stretch;background:{{t.c}}"></span>
+<span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:{{t.bg}};color:{{t.c}};font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">{{t.icon}}</span>
+<span style="flex:1;font-size:18px">{{t.text}}</span>
+<span style="font-size:16px;font-weight:600;color:{{t.c}}">{{t.action}}</span>
+</div>
+</sc-for>
+</section>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:18px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Page header &amp; tabs</span>
+<div style="display:flex;align-items:center;gap:12px"><button aria-label="Back" style="width:44px;height:44px;border-radius:12px;border:0;background:#25252A;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><span style="font-family:Sora;font-size:30px;font-weight:700;flex:1">Learn</span><button style="height:44px;padding:0 16px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;font-size:16px;font-weight:600">Filter</button></div>
+<div role="tablist" style="display:flex;gap:28px;border-bottom:1px solid #2E2E34">
+<sc-for list="{{tabs}}" as="b" hint-placeholder-count="3"><span role="tab" style="padding:10px 0 12px;font-size:18px;font-weight:600;color:{{b.fg}};box-shadow:{{b.bar}}">{{b.label}}</span></sc-for>
+</div>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;gap:20px;flex:1;min-height:0">
+<div style="display:flex;flex-direction:column;gap:6px;flex:1">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A;margin-bottom:6px">Sidebar items</span>
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="4">
+<span style="height:52px;padding:0 14px;border-radius:12px;display:flex;align-items:center;gap:14px;font-size:18px;font-weight:600;background:{{n.bg}};color:{{n.fg}};box-shadow:{{n.ring}}"><span style="width:10px;height:10px;border-radius:3px;background:{{n.dot}}"></span>{{n.label}}<span style="margin-left:auto;font-size:16px;font-weight:500;color:#6F6C66">{{n.state}}</span></span>
+</sc-for>
+</div>
+<div style="width:120px;display:flex;flex-direction:column;gap:6px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A;margin-bottom:6px">Scroll</span>
+<div style="position:relative;flex:1;border-radius:12px;background:#25252A;overflow:hidden">
+<span style="position:absolute;inset:8px 18px 8px 8px;display:flex;flex-direction:column;gap:8px"><span style="height:28px;border-radius:6px;background:#2E2E34"></span><span style="height:28px;border-radius:6px;background:#2E2E34"></span><span style="height:28px;border-radius:6px;background:#2E2E34"></span><span style="height:28px;border-radius:6px;background:#2E2E34"></span><span style="height:28px;border-radius:6px;background:#2E2E34"></span></span>
+<span style="position:absolute;right:4px;top:6px;bottom:6px;width:6px;border-radius:3px;background:#2E2E34"></span>
+<span style="position:absolute;right:4px;top:30%;height:30%;width:6px;border-radius:3px;background:#6F6C66"></span>
+<span style="position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,#25252A)"></span>
+</div>
+<span style="font-size:16px;color:#A3A09A">Fade hints more</span>
+</div>
+</section>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      menu: [
+        { label: 'Play', key: 'Enter', bg: '#3A3226', fg: '#F2F0EC', sep: 'none' },
+        { label: 'Practice hands', key: 'P', bg: 'transparent', fg: '#F2F0EC', sep: 'none' },
+        { label: 'Add to playlist', key: '', bg: 'transparent', fg: '#F2F0EC', sep: 'none' },
+        { label: 'Show in folder', key: '', bg: 'transparent', fg: '#F2F0EC', sep: 'none' },
+        { label: 'Remove…', key: 'Del', bg: 'transparent', fg: '#FF5A5F', sep: '1px solid #3A3A41' }
+      ],
+      toasts: [
+        { text: 'Saved to your library', action: 'Undo', c: '#5FD08A', bg: 'rgba(95,208,138,.14)', icon: '✓' },
+        { text: 'New lesson unlocked', action: 'Open', c: '#7AA7FF', bg: 'rgba(122,167,255,.14)', icon: 'i' },
+        { text: 'Piano disconnected', action: 'Reconnect', c: '#F2C94C', bg: 'rgba(242,201,76,.14)', icon: '!' },
+        { text: 'Couldn’t read this file', action: 'Details', c: '#FF5A5F', bg: 'rgba(255,90,95,.14)', icon: '×' }
+      ],
+      tabs: [
+        { label: 'Today', fg: '#F2F0EC', bar: 'inset 0 -3px 0 #F2A93B' },
+        { label: 'Courses', fg: '#A3A09A', bar: 'none' },
+        { label: 'Achievements', fg: '#A3A09A', bar: 'none' }
+      ],
+      nav: [
+        { label: 'Home', state: 'Active', bg: '#3A3226', fg: '#F2F0EC', dot: '#F2A93B', ring: 'none' },
+        { label: 'Library', state: 'Hover', bg: '#25252A', fg: '#F2F0EC', dot: '#6F6C66', ring: 'none' },
+        { label: 'Learn', state: 'Focus', bg: 'transparent', fg: '#F2F0EC', dot: '#6F6C66', ring: '0 0 0 2px #1E1E22,0 0 0 4px #F2A93B' },
+        { label: 'Create', state: '', bg: 'transparent', fg: '#A3A09A', dot: '#6F6C66', ring: 'none' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

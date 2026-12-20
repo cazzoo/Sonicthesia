@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kit — display</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit}
+@keyframes sh{from{opacity:.55}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){.sk{animation:none!important}}
+</style>
+</helmet>
+<div style="width:1920px;height:1080px;box-sizing:border-box;padding:44px 56px;background:#141416;color:#F2F0EC;font-family:Inter,system-ui,sans-serif;font-size:20px;display:flex;flex-direction:column;gap:28px">
+<header style="display:flex;align-items:baseline;gap:16px"><h1 style="margin:0;font-family:Sora;font-size:36px;font-weight:700;letter-spacing:-.02em">Display</h1><span style="font-size:18px;color:#A3A09A">Cards, rows, chips, progress, charts, empty and loading states</span></header>
+
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;flex:1;min-height:0">
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">List rows</span>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:16px;height:64px;padding:0 14px;border-radius:12px;background:{{r.bg}};box-shadow:{{r.ring}}">
+<span style="width:44px;height:44px;flex-shrink:0;border-radius:10px;background:{{r.tint}};color:{{r.ink}};font-family:Sora;font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center">{{r.initial}}</span>
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.title}}</span><span style="font-size:16px;color:#A3A09A">{{r.meta}}</span></span>
+<span style="font-size:18px;font-weight:600;color:{{r.trailInk}}">{{r.trail}}</span>
+</div>
+</sc-for>
+<p style="margin:0;font-size:16px;color:#A3A09A">Default · hover · selected (amber hairline) · disabled. Long titles end in “…”.</p>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:16px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Chips, badges, avatars</span>
+<div style="display:flex;flex-wrap:wrap;gap:10px">
+<sc-for list="{{chips}}" as="c" hint-placeholder-count="6"><span style="height:36px;padding:0 14px;border-radius:999px;background:{{c.bg}};color:{{c.fg}};font-size:16px;font-weight:600;display:inline-flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:{{c.dot}}"></span>{{c.label}}</span></sc-for>
+</div>
+<div style="display:flex;align-items:center;gap:16px">
+<span style="min-width:28px;height:28px;padding:0 8px;box-sizing:border-box;border-radius:999px;background:#F2A93B;color:#1A1200;font-size:16px;font-weight:700;display:inline-flex;align-items:center;justify-content:center">3</span>
+<span style="height:28px;padding:0 10px;border-radius:8px;background:#3A3226;color:#F2A93B;font-size:16px;font-weight:600;display:inline-flex;align-items:center">NEW</span>
+<span style="width:48px;height:48px;border-radius:50%;background:#3A3226;color:#F2A93B;font-weight:700;display:inline-flex;align-items:center;justify-content:center">MK</span>
+<span style="width:48px;height:48px;border-radius:50%;background:#232D3D;color:#7AA7FF;font-weight:700;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px #1E1E22,0 0 0 5px #5FD08A">AL</span>
+<span style="display:inline-flex;gap:4px;color:#F2A93B" aria-label="2 of 3 stars"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4A4A52" stroke-width="2" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></span>
+</div>
+</section>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:22px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Progress</span>
+<div style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;justify-content:space-between;font-size:18px"><span style="color:#A3A09A">Bar 34 of 82</span><span style="font-weight:600">41 %</span></div><span style="height:6px;border-radius:3px;background:#2E2E34;position:relative;display:block"><span style="position:absolute;left:0;top:0;bottom:0;width:41%;border-radius:3px;background:#F2A93B"></span></span></div>
+<div style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;justify-content:space-between;font-size:18px"><span style="color:#A3A09A">Scanning song folders…</span><span style="font-weight:600">212 / 540</span></div><span style="height:6px;border-radius:3px;background:#2E2E34;position:relative;display:block"><span style="position:absolute;left:0;top:0;bottom:0;width:39%;border-radius:3px;background:#7AA7FF"></span></span></div>
+<div style="display:flex;align-items:center;gap:28px">
+<sc-for list="{{rings}}" as="g" hint-placeholder-count="3">
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="{{g.label}} {{g.value}}"><circle cx="48" cy="48" r="40" fill="none" stroke="#2E2E34" stroke-width="10"/><circle cx="48" cy="48" r="40" fill="none" stroke="{{g.color}}" stroke-width="10" stroke-linecap="round" stroke-dasharray="{{g.dash}}" transform="rotate(-90 48 48)"/><text x="48" y="55" text-anchor="middle" fill="#F2F0EC" font-family="Sora" font-weight="700" font-size="22">{{g.value}}</text></svg><span style="font-size:16px;color:#A3A09A">{{g.label}}</span></div>
+</sc-for>
+</div>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:14px;flex:1;min-height:0">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Bar chart · this week</span><span style="font-size:18px;color:#A3A09A">62 min</span></div>
+<div style="flex:1;min-height:150px;display:flex;align-items:flex-end;gap:14px" aria-hidden="true">
+<sc-for list="{{week}}" as="d" hint-placeholder-count="7"><div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:8px"><span style="font-size:16px;color:{{d.valInk}}">{{d.v}}</span><span style="width:100%;height:{{d.h}};border-radius:8px;background:{{d.c}}"></span><span style="font-size:16px;color:#A3A09A">{{d.l}}</span></div></sc-for>
+</div>
+</section>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px">
+<span style="align-self:flex-start;font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Empty state</span>
+<span style="width:72px;height:72px;border-radius:20px;background:#3A3226;display:flex;align-items:center;justify-content:center;margin-top:6px"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+<h2 style="margin:0;font-family:Sora;font-size:26px;font-weight:700">No songs yet</h2>
+<p style="margin:0;color:#A3A09A;max-width:420px;line-height:1.4">Add a folder with MIDI files, or start with the songs that come with Sonicthesia.</p>
+<div style="display:flex;gap:12px;margin-top:6px"><button style="height:48px;padding:0 22px;border:0;border-radius:12px;background:#F2A93B;color:#1A1200;font-size:18px;font-weight:600">Add folder</button><button style="height:48px;padding:0 20px;border:1px solid #3A3A41;border-radius:12px;background:none;color:#F2F0EC;font-size:18px;font-weight:600">Use included songs</button></div>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:14px;flex:1;min-height:0">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Loading · skeleton</span>
+<sc-for list="{{skels}}" as="s" hint-placeholder-count="3">
+<div style="display:flex;align-items:center;gap:16px;height:64px"><span class="sk" style="width:44px;height:44px;border-radius:10px;background:#2B2B31;animation:sh 1s ease-in-out infinite alternate"></span><span style="flex:1;display:flex;flex-direction:column;gap:8px"><span class="sk" style="height:16px;width:{{s.w1}};border-radius:6px;background:#2B2B31;animation:sh 1s ease-in-out infinite alternate"></span><span class="sk" style="height:12px;width:{{s.w2}};border-radius:6px;background:#25252A;animation:sh 1s ease-in-out infinite alternate"></span></span></div>
+</sc-for>
+<p style="margin:auto 0 0;font-size:16px;color:#A3A09A">Shown after 300 ms; pulse stops with Reduce motion.</p>
+</section>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const hs = [40, 72, 55, 90, 30, 64, 8];
+    const ls = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    return {
+      rows: [
+        { title: 'Gymnopédie No. 1', meta: 'Erik Satie · Easy · 3:05', trail: '92 %', initial: 'G', tint: '#3A3226', ink: '#F2A93B', bg: '#25252A', ring: 'none', trailInk: '#F2F0EC' },
+        { title: 'Prelude in C major, BWV 846 — The Well-Tempered Clavier', meta: 'J. S. Bach · Medium · 2:20', trail: '87 %', initial: 'P', tint: '#232D3D', ink: '#7AA7FF', bg: '#2B2B31', ring: 'none', trailInk: '#F2F0EC' },
+        { title: 'Für Elise', meta: 'Beethoven · Medium · 2:55', trail: '74 %', initial: 'F', tint: '#3D2823', ink: '#FF7A59', bg: '#25252A', ring: 'inset 0 0 0 1px #F2A93B', trailInk: '#F2F0EC' },
+        { title: 'Canon in D', meta: 'Pachelbel · Hard · 5:10', trail: 'New', initial: 'C', tint: '#1F3533', ink: '#4FD1C5', bg: '#25252A', ring: 'none', trailInk: '#A3A09A' }
+      ],
+      chips: [
+        { label: 'Connected', bg: 'rgba(95,208,138,.14)', fg: '#5FD08A', dot: '#5FD08A' },
+        { label: '12-day streak', bg: '#3A3226', fg: '#F2A93B', dot: '#F2A93B' },
+        { label: 'Offline', bg: 'rgba(242,201,76,.14)', fg: '#F2C94C', dot: '#F2C94C' },
+        { label: 'Sync failed', bg: 'rgba(255,90,95,.14)', fg: '#FF5A5F', dot: '#FF5A5F' },
+        { label: 'Intermediate', bg: '#25252A', fg: '#A3A09A', dot: '#7AA7FF' },
+        { label: 'Wait mode', bg: '#25252A', fg: '#A3A09A', dot: '#4FD1C5' }
+      ],
+      rings: [
+        { label: 'Accuracy', value: '92%', dash: '231 252', color: '#F2A93B' },
+        { label: 'Timing', value: '78%', dash: '196 252', color: '#7AA7FF' },
+        { label: 'Goal', value: '9/15', dash: '151 252', color: '#5FD08A' }
+      ],
+      week: hs.map((h, i) => ({ h: Math.round(h * 1.6) + 'px', l: ls[i], v: i === 6 ? '' : String(Math.round(h / 6)), c: i === 6 ? '#3A3A41' : (i === 3 ? '#F2A93B' : '#8A6A3A'), valInk: i === 3 ? '#F2F0EC' : '#A3A09A' })),
+      skels: [{ w1: '70%', w2: '40%' }, { w1: '55%', w2: '30%' }, { w1: '80%', w2: '45%' }]
+    };
+  }
+}
+</script>
+</body>
+</html>

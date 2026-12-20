@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kit — controls</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button,input{font-family:inherit}
+</style>
+</helmet>
+<div style="width:1920px;height:1080px;box-sizing:border-box;padding:44px 56px;background:#141416;color:#F2F0EC;font-family:Inter,system-ui,sans-serif;font-size:20px;display:flex;flex-direction:column;gap:28px">
+<header style="display:flex;align-items:baseline;gap:16px"><h1 style="margin:0;font-family:Sora;font-size:36px;font-weight:700;letter-spacing:-.02em">Controls</h1><span style="font-size:18px;color:#A3A09A">Studio Stage kit · 1920×1080 virtual px · Dark</span></header>
+
+<div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;flex:1;min-height:0">
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:18px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Buttons · states</span>
+<div style="display:grid;grid-template-columns:120px repeat(6,minmax(0,1fr));gap:12px 12px;align-items:center">
+<span></span>
+<sc-for list="{{stateNames}}" as="s" hint-placeholder-count="6"><span style="font-size:16px;color:#A3A09A;text-align:center">{{s}}</span></sc-for>
+<sc-for list="{{buttonRows}}" as="row" hint-placeholder-count="24">
+<span style="font-size:18px;color:#A3A09A;{{row.labelStyle}}">{{row.label}}</span>
+</sc-for>
+</div>
+<div style="display:grid;grid-template-columns:120px repeat(6,minmax(0,1fr));gap:14px 12px;align-items:center;margin-top:-6px">
+<sc-for list="{{cells}}" as="c" hint-placeholder-count="28">
+<sc-if value="{{c.isLabel}}" hint-placeholder-val="{{false}}"><span style="font-size:18px;color:#A3A09A">{{c.text}}</span></sc-if>
+<sc-if value="{{c.isButton}}" hint-placeholder-val="{{true}}"><button style="{{c.style}}">{{c.text}}</button></sc-if>
+</sc-for>
+</div>
+
+<div style="height:1px;background:#2E2E34;margin:6px 0"></div>
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Sizes, icons, loading</span>
+<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+<button style="height:56px;padding:0 28px;border:0;border-radius:12px;background:#F2A93B;color:#1A1200;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px"><svg width="20" height="20" viewBox="0 0 24 24" fill="#1A1200" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>Start · 56</button>
+<button style="height:48px;padding:0 22px;border:0;border-radius:12px;background:#F2A93B;color:#1A1200;font-size:20px;font-weight:600">Resume · 48</button>
+<button style="height:44px;padding:0 18px;border:0;border-radius:12px;background:#F2A93B;color:#1A1200;font-size:18px;font-weight:600">Retry · 44</button>
+<button style="height:48px;padding:0 22px;border:0;border-radius:12px;background:#F2A93B;color:#1A1200;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" opacity=".9"/></svg>Saving…</button>
+<button aria-label="Settings" style="width:48px;height:48px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+<button aria-label="Close" style="width:48px;height:48px;border:0;border-radius:12px;background:none;color:#A3A09A;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+<button aria-label="Play" style="width:56px;height:56px;border:0;border-radius:50%;background:#F2A93B;display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="#1A1200" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg></button>
+</div>
+<p style="margin:auto 0 0;font-size:16px;color:#A3A09A;line-height:1.4">Hover lightens 120 ms · pressed scales to 0.98 for 90 ms · focus ring 2 px amber with a 2 px gap, shown only after keyboard input · disabled is 40 % opacity, no hover · hit area never below 44 px.</p>
+</section>
+
+<section style="background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:20px">
+<span style="font-size:16px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A">Inputs</span>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px">
+<label style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Nickname</span><input value="Midnight Keys" aria-label="Nickname" style="height:48px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;font-size:20px;padding:0 16px;outline:none"></label>
+<label style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Nickname · focused</span><input value="Midnight Ke" aria-label="Nickname focused" style="height:48px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;font-size:20px;padding:0 16px;outline:none;box-shadow:0 0 0 2px #141416,0 0 0 4px #F2A93B"></label>
+<label style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Song folder · error</span><input value="/media/usb/songs" aria-label="Song folder" style="height:48px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;font-size:20px;padding:0 16px;outline:none;box-shadow:inset 0 0 0 2px #FF5A5F"><span style="font-size:16px;color:#FF5A5F">This folder can’t be read.</span></label>
+<label style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Search</span><span style="height:44px;border-radius:999px;background:#25252A;display:flex;align-items:center;gap:10px;padding:0 16px;color:#A3A09A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input placeholder="Search songs, lessons…" aria-label="Search" style="flex:1;border:0;background:none;color:#F2F0EC;font:inherit;font-size:18px;outline:none"></span></label>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start">
+<div style="display:flex;flex-direction:column;gap:12px">
+<span style="font-size:18px;color:#A3A09A">Toggle</span>
+<sc-for list="{{toggles}}" as="t" hint-placeholder-count="3"><div style="display:flex;align-items:center;gap:12px;opacity:{{t.op}}"><span style="width:52px;height:30px;border-radius:999px;background:{{t.track}};position:relative;flex-shrink:0"><span style="position:absolute;top:3px;left:{{t.x}};width:24px;height:24px;border-radius:50%;background:{{t.thumb}}"></span></span><span style="font-size:18px">{{t.label}}</span></div></sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<span style="font-size:18px;color:#A3A09A">Checkbox</span>
+<sc-for list="{{checks}}" as="k" hint-placeholder-count="3"><div style="display:flex;align-items:center;gap:12px"><span style="width:24px;height:24px;border-radius:8px;background:{{k.bg}};box-shadow:{{k.ring}};display:flex;align-items:center;justify-content:center;flex-shrink:0"><span style="color:#1A1200;font-size:16px;font-weight:700;line-height:1">{{k.mark}}</span></span><span style="font-size:18px">{{k.label}}</span></div></sc-for>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<span style="font-size:18px;color:#A3A09A">Radio</span>
+<sc-for list="{{radios}}" as="r" hint-placeholder-count="3"><div style="display:flex;align-items:center;gap:12px"><span style="width:24px;height:24px;border-radius:50%;box-shadow:{{r.ring}};display:flex;align-items:center;justify-content:center;flex-shrink:0"><span style="width:12px;height:12px;border-radius:50%;background:{{r.dot}}"></span></span><span style="font-size:18px">{{r.label}}</span></div></sc-for>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Segmented</span>
+<div role="group" aria-label="Mode" style="display:flex;padding:4px;border-radius:14px;background:#25252A;gap:4px">
+<sc-for list="{{segments}}" as="g" hint-placeholder-count="3"><button style="flex:1;height:44px;border:0;border-radius:10px;font-size:18px;font-weight:600;background:{{g.bg}};color:{{g.fg}}">{{g.label}}</button></sc-for>
+</div></div>
+
+<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;align-items:end">
+<div style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;justify-content:space-between"><span style="font-size:18px;color:#A3A09A">Speed</span><span style="font-size:18px;font-weight:600">85 %</span></div>
+<div style="height:44px;display:flex;align-items:center;position:relative"><span style="position:absolute;left:0;right:0;height:6px;border-radius:3px;background:#2E2E34"></span><span style="position:absolute;left:0;width:62%;height:6px;border-radius:3px;background:#F2A93B"></span><span style="position:absolute;left:calc(62% - 12px);width:24px;height:24px;border-radius:50%;background:#F2F0EC;box-shadow:0 0 0 4px rgba(242,169,59,.35)"></span></div></div>
+<div style="display:flex;flex-direction:column;gap:10px"><span style="font-size:18px;color:#A3A09A">Tempo</span>
+<div style="display:flex;align-items:center;height:48px;border-radius:12px;background:#25252A"><button aria-label="Slower" style="width:48px;height:48px;border:0;background:none;color:#F2F0EC;font-size:24px">−</button><span style="flex:1;text-align:center;font-weight:600">120 BPM</span><button aria-label="Faster" style="width:48px;height:48px;border:0;background:none;color:#F2F0EC;font-size:24px">+</button></div></div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:18px;color:#A3A09A">Select</span>
+<button style="height:48px;border:0;border-radius:12px;background:#25252A;color:#F2F0EC;font-size:20px;padding:0 16px;display:flex;align-items:center;justify-content:space-between">Digital Piano (USB MIDI)<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const states = ['Default', 'Hover', 'Pressed', 'Focused', 'Disabled', 'Loading'];
+    const kinds = [
+      { label: 'Primary', base: 'background:#F2A93B;color:#1A1200;border:0;', hover: 'background:#FFC46B;color:#1A1200;border:0;', text: 'Resume' },
+      { label: 'Secondary', base: 'background:none;color:#F2F0EC;border:1px solid #3A3A41;', hover: 'background:#2B2B31;color:#F2F0EC;border:1px solid #3A3A41;', text: 'Settings' },
+      { label: 'Ghost', base: 'background:none;color:#F2A93B;border:0;', hover: 'background:#3A3226;color:#F2A93B;border:0;', text: 'Library' },
+      { label: 'Danger', base: 'background:#FF5A5F;color:#1A0505;border:0;', hover: 'background:#FF7A7E;color:#1A0505;border:0;', text: 'Delete' }
+    ];
+    const common = 'height:48px;width:100%;border-radius:12px;font-size:18px;font-weight:600;';
+    const cells = [];
+    kinds.forEach((k) => {
+      cells.push({ isLabel: true, isButton: false, text: k.label });
+      states.forEach((s) => {
+        let st = common + k.base;
+        let text = k.text;
+        if (s === 'Hover') st = common + k.hover;
+        if (s === 'Pressed') st = common + k.hover + 'transform:scale(.98);filter:brightness(.92);';
+        if (s === 'Focused') st = common + k.base + 'box-shadow:0 0 0 2px #1E1E22,0 0 0 4px #F2A93B;';
+        if (s === 'Disabled') st = common + k.base + 'opacity:.4;';
+        if (s === 'Loading') text = '• • •';
+        cells.push({ isLabel: false, isButton: true, text, style: st });
+      });
+    });
+    return {
+      stateNames: states,
+      buttonRows: [],
+      cells,
+      toggles: [
+        { label: 'Off', track: '#2E2E34', thumb: '#A3A09A', x: '3px', op: 1 },
+        { label: 'On', track: '#F2A93B', thumb: '#1A1200', x: '25px', op: 1 },
+        { label: 'Disabled', track: '#2E2E34', thumb: '#A3A09A', x: '3px', op: 0.4 }
+      ],
+      checks: [
+        { label: 'Left hand', bg: 'transparent', ring: 'inset 0 0 0 2px #77746E', mark: '' },
+        { label: 'Right hand', bg: '#F2A93B', ring: 'none', mark: '✓' },
+        { label: 'Some tracks', bg: '#F2A93B', ring: 'none', mark: '–' }
+      ],
+      radios: [
+        { label: 'Both hands', ring: 'inset 0 0 0 2px #F2A93B', dot: '#F2A93B' },
+        { label: 'Left only', ring: 'inset 0 0 0 2px #77746E', dot: 'transparent' },
+        { label: 'Right only', ring: 'inset 0 0 0 2px #77746E', dot: 'transparent' }
+      ],
+      segments: [
+        { label: 'Watch', bg: 'transparent', fg: '#A3A09A' },
+        { label: 'Practice', bg: '#F2A93B', fg: '#1A1200' },
+        { label: 'Perform', bg: 'transparent', fg: '#A3A09A' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
