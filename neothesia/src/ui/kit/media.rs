@@ -6,12 +6,12 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 use super::button::{lerp, with_alpha};
 use super::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, skeleton_alpha};
 use super::id::WidgetId;
-use super::images::{CoverState, paint_generated_cover_extended};
+use super::images::{CoverState, paint_generated_cover_corners};
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    WHITE, clear_clip, draw_image_cover, draw_rounded_rectangle, draw_shadow,
-    draw_styled_ellipsized, set_clip, text_width,
+    WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_corners,
+    draw_shadow, draw_styled_ellipsized, pop_clip, push_clip, text_width,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
@@ -89,33 +89,27 @@ pub fn visible_meta(props: &MediaCardProps, avail: f32) -> usize {
     props.meta.len()
 }
 
-/// Cut the card's cover into a top-rounded strip: the rounded shape runs `CARD` px below
-/// the clip so only the top corners show.
+/// The cover in the card's top rounded corners.
 fn paint_cover(img: Rect, props: &MediaCardProps) {
+    let top = [radius::CARD, radius::CARD, 0.0, 0.0];
     match props.cover {
         Some(CoverState::Ready(handle)) => {
-            set_clip(img.x, img.y, img.w, img.h);
-            draw_image_cover(handle, img.x, img.y, img.w, img.h + radius::CARD, radius::CARD, WHITE);
-            clear_clip();
+            draw_image_cover_corners(handle, img.x, img.y, img.w, img.h, top, WHITE);
         }
         Some(CoverState::Loading) => {
-            paint_generated_cover_extended(img, radius::CARD, radius::CARD, props.seed);
+            paint_generated_cover_corners(img, top, props.seed);
             // The skeleton pulse: the surface washes over the cover as the alpha dips.
             let wash = (1.0 - skeleton_alpha(input::now())).clamp(0.0, 1.0);
-            set_clip(img.x, img.y, img.w, img.h);
-            draw_rounded_rectangle(
+            draw_rounded_rectangle_corners(
                 img.x,
                 img.y,
                 img.w,
-                img.h + radius::CARD,
-                radius::CARD,
+                img.h,
+                top,
                 with_alpha(c(theme().surface_hover), wash),
             );
-            clear_clip();
         }
-        Some(CoverState::Missing) | None => {
-            paint_generated_cover_extended(img, radius::CARD, radius::CARD, props.seed);
-        }
+        Some(CoverState::Missing) | None => paint_generated_cover_corners(img, top, props.seed),
     }
 }
 
@@ -174,14 +168,16 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
     }
     if let Some(v) = props.progress {
         let strip = Rect::new(rect.x, rect.bottom() - PROGRESS_H, rect.w, PROGRESS_H);
-        set_clip(strip.x, strip.y, strip.w, strip.h);
-        let up = radius::CARD;
-        draw_rounded_rectangle(strip.x, strip.y - up, strip.w, strip.h + up, radius::CARD, c(p.track));
+        // The card's own rounded shape, cut down to the strip, so the bottom corners match.
+        push_clip(strip.x, strip.y, strip.w, strip.h);
+        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, c(p.track));
+        pop_clip();
         let w = strip.w * v.clamp(0.0, 1.0);
         if w > 0.0 {
-            draw_rounded_rectangle(strip.x, strip.y - up, w, strip.h + up, radius::CARD, c(p.accent));
+            push_clip(strip.x, strip.y, w, strip.h);
+            draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, c(p.accent));
+            pop_clip();
         }
-        clear_clip();
     }
     if visual.focused {
         paint_focus_ring(rect, radius::CARD, c(p.bg));
@@ -234,6 +230,43 @@ mod tests {
         assert_eq!(visible_meta(&props, two + 1.0), 2);
         assert_eq!(visible_meta(&props, chip_width("Easy", false)), 1);
         assert_eq!(visible_meta(&props, 10.0), 0);
+    }
+
+    #[test]
+    fn a_card_inside_a_clip_leaves_it_unchanged_and_stays_within_it() {
+        use crate::gfx;
+        let outer = Rect::new(0.0, 0.0, 300.0, 200.0);
+        let props = MediaCardProps {
+            title: "Clair de Lune",
+            subtitle: Some("Debussy"),
+            meta: &META,
+            trailing: Some("4:52"),
+            progress: Some(0.5),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            gfx::begin_frame(ui.ctx());
+            gfx::set_virtual_camera();
+            gfx::push_clip(outer.x, outer.y, outer.w, outer.h);
+            paint_media_card(Rect::new(20.0, 20.0, 400.0, 360.0), Visual::default(), &props);
+            // Anything drawn now must still be inside the outer clip.
+            gfx::draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            gfx::pop_clip();
+            gfx::end_frame();
+        });
+        out.textures_delta.clear();
+        let outer_e = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 200.0));
+        assert!(out.shapes.len() > 5);
+        for s in &out.shapes {
+            // A fully clipped-out strip has an empty (inverted) rect, which draws nothing.
+            let empty = s.clip_rect.width() <= 0.0 || s.clip_rect.height() <= 0.0;
+            assert!(empty || outer_e.contains_rect(s.clip_rect), "{:?}", s.clip_rect);
+        }
     }
 
     #[test]

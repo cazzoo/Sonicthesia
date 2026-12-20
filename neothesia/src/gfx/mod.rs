@@ -106,6 +106,8 @@ struct Frame {
     shake: (f32, f32),
     /// Shapes outside this rectangle (egui points) are cut off.
     clip: Rect,
+    /// Clips saved by [`push_clip`], restored by [`pop_clip`].
+    clip_stack: Vec<Rect>,
     /// Shapes drawn since the clip last changed.
     shapes: Vec<Shape>,
 }
@@ -145,6 +147,7 @@ pub fn begin_frame(ctx: &egui::Context) {
             virtual_on: false,
             shake: (0.0, 0.0),
             clip: screen,
+            clip_stack: Vec::new(),
             shapes: Vec::with_capacity(f.as_ref().map_or(1024, |f| f.shapes.capacity())),
         })
     });
@@ -170,6 +173,32 @@ pub fn set_clip(x: f32, y: f32, w: f32, h: f32) {
             Transform::IDENTITY
         };
         f.clip = rect(&t, x, y, w.max(0.0), h.max(0.0)).intersect(f.screen);
+    });
+}
+
+/// Narrow the clip to `x, y, w, h` intersected with the current clip, until the matching
+/// [`pop_clip`]. Unlike [`set_clip`] it nests, so widgets can clip without disturbing a
+/// scroll area around them.
+pub fn push_clip(x: f32, y: f32, w: f32, h: f32) {
+    with_frame(|f| {
+        f.flush();
+        let t = if f.virtual_on {
+            f.transform.shaken(f.shake.0, f.shake.1)
+        } else {
+            Transform::IDENTITY
+        };
+        f.clip_stack.push(f.clip);
+        f.clip = rect(&t, x, y, w.max(0.0), h.max(0.0)).intersect(f.clip);
+    });
+}
+
+/// Restore the clip that was current before the last [`push_clip`].
+pub fn pop_clip() {
+    with_frame(|f| {
+        f.flush();
+        if let Some(prev) = f.clip_stack.pop() {
+            f.clip = prev;
+        }
     });
 }
 
@@ -281,12 +310,26 @@ fn corner(t: &Transform, radius: f32) -> egui::CornerRadius {
     egui::CornerRadius::same((radius * t.scale).round().clamp(0.0, 255.0) as u8)
 }
 
+fn corners(t: &Transform, [nw, ne, se, sw]: [f32; 4]) -> egui::CornerRadius {
+    let r = |v: f32| (v * t.scale).round().clamp(0.0, 255.0) as u8;
+    egui::CornerRadius { nw: r(nw), ne: r(ne), se: r(se), sw: r(sw) }
+}
+
 /// A filled rectangle with rounded corners (`radius` in drawing units).
 pub fn draw_rounded_rectangle(x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
     }
     paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), corner(t, radius), color.to_egui())));
+}
+
+/// A filled rectangle with a radius per corner: `[top-left, top-right, bottom-right,
+/// bottom-left]`, in drawing units.
+pub fn draw_rounded_rectangle_corners(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], color: Color) {
+    if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), corners(t, radii), color.to_egui())));
 }
 
 /// A soft drop shadow under a rounded rectangle (black, `s.alpha` opacity).
@@ -354,7 +397,14 @@ pub fn cover_uv(iw: f32, ih: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
 
 /// Fill a rounded rectangle with `img`, centre-cropped to cover it. `tint` multiplies the
 /// pixels (white leaves them unchanged).
+#[allow(dead_code)] // the spec'd all-corners form; the media card uses the per-corner one
 pub fn draw_image_cover(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) {
+    draw_image_cover_corners(img, x, y, w, h, [radius; 4], tint);
+}
+
+/// [`draw_image_cover`] with a radius per corner: `[top-left, top-right, bottom-right,
+/// bottom-left]`.
+pub fn draw_image_cover_corners(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], tint: Color) {
     if w <= 0.0 || h <= 0.0 || tint.a <= 0.0 {
         return;
     }
@@ -363,7 +413,7 @@ pub fn draw_image_cover(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radiu
     let uv = Rect::from_min_max(pos2(u0, v0), pos2(u1, v1));
     paint(|t, s| {
         s.push(
-            egui::epaint::RectShape::filled(rect(t, x, y, w, h), corner(t, radius), tint.to_egui())
+            egui::epaint::RectShape::filled(rect(t, x, y, w, h), corners(t, radii), tint.to_egui())
                 .with_texture(img.0.id(), uv)
                 .into(),
         )
@@ -569,6 +619,30 @@ mod tests {
         // Half-size window: 8 virtual px right is 4 points, 4 up is 2 points.
         assert!((rects[1].min.x - rects[0].min.x - 4.0).abs() < 0.01);
         assert!((rects[1].min.y - rects[0].min.y + 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn push_clip_nests_and_pop_restores() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera();
+            set_clip(0.0, 0.0, 400.0, 400.0);
+            push_clip(100.0, 100.0, 1000.0, 100.0);
+            draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            pop_clip();
+            draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            end_frame();
+        });
+        out.textures_delta.clear();
+        let clips: Vec<Rect> = out.shapes.iter().map(|s| s.clip_rect).collect();
+        // Half-size window: virtual px are halved.
+        assert_eq!(clips[0], Rect::from_min_max(pos2(50.0, 50.0), pos2(200.0, 100.0)));
+        assert_eq!(clips[1], Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)));
     }
 
     #[test]

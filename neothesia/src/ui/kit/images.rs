@@ -9,7 +9,7 @@ use image::RgbaImage;
 use neothesia_core::design::studio::NOTE_PALETTE;
 
 use super::button::{lerp, with_alpha};
-use crate::gfx::{self, Color, ImageHandle, clear_clip, draw_rounded_rectangle, set_clip};
+use crate::gfx::{self, Color, ImageHandle, draw_rounded_rectangle, draw_rounded_rectangle_corners, pop_clip, push_clip};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -99,6 +99,8 @@ pub struct ImageCache {
     tick: u64,
     max_textures: usize,
     requests: Sender<PathBuf>,
+    /// Decoded images taken from the worker, waiting for their upload slot.
+    pending: std::collections::VecDeque<(PathBuf, Result<RgbaImage, String>)>,
     results: Receiver<(PathBuf, Result<RgbaImage, String>)>,
 }
 
@@ -127,6 +129,7 @@ impl ImageCache {
             tick: 0,
             max_textures: max_textures.max(1),
             requests,
+            pending: Default::default(),
             results,
         }
     }
@@ -165,9 +168,10 @@ impl ImageCache {
         max_uploads: usize,
         mut upload: impl FnMut(&Path, RgbaImage) -> CoverState,
     ) {
+        self.pending.extend(self.results.try_iter());
         let mut uploaded = 0;
         while uploaded < max_uploads {
-            let Ok((path, decoded)) = self.results.try_recv() else { break };
+            let Some((path, decoded)) = self.pending.pop_front() else { break };
             // The entry may have been evicted while it decoded.
             let Some(entry) = self.entries.get_mut(&path) else { continue };
             entry.0 = match decoded {
@@ -205,6 +209,10 @@ impl ImageCache {
     pub(crate) fn insert_for_test(&mut self, path: &Path, state: CoverState) {
         self.tick += 1;
         self.entries.insert(path.to_path_buf(), (state, self.tick));
+    }
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> usize {
+        self.pending.len()
     }
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -263,24 +271,24 @@ pub fn cover_seed(seed: &str) -> (usize, Vec<NoteBar>) {
 /// A deterministic cover for `seed`: a tinted background with falling note bars, clipped to
 /// `rect`, whose corners are rounded by `radius`.
 pub fn paint_generated_cover(rect: Rect, radius: f32, seed: &str) {
-    paint_generated_cover_extended(rect, radius, 0.0, seed);
+    paint_generated_cover_corners(rect, [radius; 4], seed);
 }
 
-/// Like [`paint_generated_cover`], but the rounded shape continues `extend` px below `rect`
-/// and is cut off at `rect`'s bottom edge: only the top corners look rounded.
-pub(super) fn paint_generated_cover_extended(rect: Rect, radius: f32, extend: f32, seed: &str) {
+/// [`paint_generated_cover`] with a radius per corner: `[top-left, top-right, bottom-right,
+/// bottom-left]`.
+pub fn paint_generated_cover_corners(rect: Rect, radii: [f32; 4], seed: &str) {
     let p = theme();
     let (index, bars) = cover_seed(seed);
     let accent: Color = NOTE_PALETTE[index].into();
-    set_clip(rect.x, rect.y, rect.w, rect.h);
-    draw_rounded_rectangle(
+    draw_rounded_rectangle_corners(
         rect.x,
         rect.y,
         rect.w,
-        rect.h + extend,
-        radius,
+        rect.h,
+        radii,
         lerp(c(p.surface_raised), accent, 0.18),
     );
+    push_clip(rect.x, rect.y, rect.w, rect.h);
     for b in bars {
         let w = b.w * rect.w;
         draw_rounded_rectangle(
@@ -288,11 +296,11 @@ pub(super) fn paint_generated_cover_extended(rect: Rect, radius: f32, extend: f3
             rect.y + b.y * rect.h,
             w,
             b.len * rect.h,
-            (w / 2.0).min(radius),
+            w / 2.0,
             with_alpha(accent, b.alpha),
         );
     }
-    clear_clip();
+    pop_clip();
 }
 
 #[cfg(test)]
@@ -456,12 +464,23 @@ mod tests {
         for p in &paths {
             cache.request(p);
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        // Wait (bounded) until the worker has queued all six results.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cache.queued() < 6 && std::time::Instant::now() < deadline {
+            cache.poll_with(0, |_, _| CoverState::Missing);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(cache.queued(), 6, "worker did not finish in time");
         let mut n = 0;
         cache.poll_with(UPLOADS_PER_FRAME, |_, _| {
             n += 1;
             CoverState::Missing
         });
         assert_eq!(n, UPLOADS_PER_FRAME);
+        cache.poll_with(UPLOADS_PER_FRAME, |_, _| {
+            n += 1;
+            CoverState::Missing
+        });
+        assert_eq!(n, 6);
     }
 }
