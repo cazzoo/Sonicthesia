@@ -47,6 +47,8 @@ pub fn focus(id: WidgetId) {
     FOCUS.with_borrow_mut(|f| {
         f.focused = Some(id);
         f.requested_at = f.frame;
+        // A programmatic focus wins over the blur of a press in the same frame.
+        f.press_hit = true;
     });
 }
 

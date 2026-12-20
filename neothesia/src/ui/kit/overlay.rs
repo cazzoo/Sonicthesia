@@ -33,6 +33,8 @@ use crate::ui::theme::{c, theme};
 const DIALOG_W: f32 = 520.0;
 const DIALOG_PAD: f32 = 32.0;
 const ICON_TILE: f32 = 52.0;
+/// Opening progress at which a dialog's content starts to draw.
+const CONTENT_FROM: f32 = 0.6;
 const DIALOG_SCALE_FROM: f32 = 0.98;
 const BODY_MAX_LINES: usize = 6;
 const TITLE_MAX_LINES: usize = 2;
@@ -183,7 +185,7 @@ pub fn dialog_buttons(panel: Rect, spec: &DialogSpec) -> (Rect, Option<Rect>) {
 
 /// The panel, icon and text of a dialog at opening progress `t` (0..=1); the buttons are
 /// painted separately.
-fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32) {
+fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
     let p = theme();
     let k = DIALOG_SCALE_FROM + (1.0 - DIALOG_SCALE_FROM) * t;
     let shell = panel.centered(panel.w * k, panel.h * k);
@@ -198,6 +200,9 @@ fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32) {
     draw_rounded_rectangle(shell.x, shell.y, shell.w, shell.h, radius::HERO, with_alpha(c(p.surface_raised), t));
     draw_rounded_rectangle_lines(shell.x, shell.y, shell.w, shell.h, radius::HERO, 1.0, with_alpha(c(p.border), t));
 
+    if !content {
+        return;
+    }
     let text = dialog_text(spec);
     let x = panel.x + DIALOG_PAD;
     let mut y = panel.y + DIALOG_PAD;
@@ -222,7 +227,7 @@ fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32) {
 
 /// A complete dialog in the given button states, for the gallery.
 pub fn paint_dialog(panel: Rect, spec: &DialogSpec, primary: Visual, secondary: Visual) {
-    paint_dialog_body(panel, spec, 1.0);
+    paint_dialog_body(panel, spec, 1.0, true);
     let (pk, sk) = dialog_kinds(spec);
     let (pr, sr) = dialog_buttons(panel, spec);
     paint_button(pr, primary, &dialog_button_props(&spec.primary, pk));
@@ -419,7 +424,10 @@ impl Overlays {
         first
     }
 
-    pub fn open_dialog(&mut self, spec: DialogSpec) {
+    pub fn open_dialog(&mut self, mut spec: DialogSpec) {
+        if spec.danger {
+            spec.secondary.get_or_insert_with(|| "Cancel".to_string());
+        }
         self.push(Kind::Dialog(spec), None);
     }
 
@@ -533,8 +541,12 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
         paint_dialog(panel, spec, Visual::default(), Visual::default());
         return None;
     }
-    paint_dialog_body(panel, spec, t);
+    paint_dialog_body(panel, spec, t, t >= CONTENT_FROM);
     let mut result = None;
+    if t < CONTENT_FROM {
+        // The shell fades in first; content (and its buttons) appear once it is mostly there.
+        return None;
+    }
     if button(open.button_id(DialogButton::Primary), pr, &dialog_button_props(&spec.primary, pk)).clicked {
         result = Some(OverlayResult::DialogPrimary);
     }
@@ -542,11 +554,6 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
         && button(open.button_id(DialogButton::Secondary), r, &dialog_button_props(label, sk)).clicked
     {
         result = Some(OverlayResult::DialogSecondary);
-    }
-    if t < 1.0 {
-        // Fade the buttons in: cover them with the panel colour.
-        let row = Rect::new(panel.x + DIALOG_PAD - 8.0, pr.y - 8.0, panel.w - 2.0 * DIALOG_PAD + 16.0, pr.h + 16.0);
-        draw_rectangle(row.x, row.y, row.w, row.h, with_alpha(c(p.surface_raised), 1.0 - t));
     }
     let ptr = input::pointer();
     if result.is_none() && !open.fresh && ptr.pressed && !panel.contains(ptr.pos.0, ptr.pos.1) && !spec.danger {
@@ -1073,5 +1080,56 @@ mod tests {
         assert!(label.ends_with('\u{2026}'), "{label}");
         let avail = row.w - 2.0 * MENU_ITEM_PAD - text_width("Ctrl+Shift+K", TextStyle::Caption) - 16.0;
         assert!(text_width(&label, TextStyle::Small) <= avail + 0.5);
+    }
+
+    #[test]
+    fn outside_press_dismissal_restores_focus_to_opener() {
+        with_reduce_motion(true, || {
+            // Menu.
+            let mut ov = Overlays::default();
+            run(&mut ov, FrameInput::default());
+            focus(page_id());
+            run(&mut ov, FrameInput::default());
+            ov.open_menu(MenuSpec {
+                anchor: Rect::new(1200.0, 300.0, 100.0, 48.0),
+                items: items(3),
+            });
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, FrameInput::default());
+            let (_, res) = run(&mut ov, press(600.0, 700.0));
+            assert_eq!(res, Some(OverlayResult::MenuDismissed));
+            assert_eq!(focused(), Some(page_id()));
+            run(&mut ov, release(600.0, 700.0));
+            assert_eq!(focused(), Some(page_id()));
+
+            // Non-danger dialog, scrim press.
+            crate::ui::kit::reset();
+            let mut ov = Overlays::default();
+            run(&mut ov, FrameInput::default());
+            focus(page_id());
+            run(&mut ov, FrameInput::default());
+            ov.open_dialog(dialog(false));
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, FrameInput::default());
+            let (_, res) = run(&mut ov, press(5.0, 5.0));
+            assert_eq!(res, Some(OverlayResult::DialogDismissed));
+            assert_eq!(focused(), Some(page_id()));
+        });
+    }
+
+    #[test]
+    fn danger_dialog_without_secondary_gets_cancel_and_focuses_it() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            ov.open_dialog(DialogSpec {
+                secondary: None,
+                ..dialog(true)
+            });
+            run(&mut ov, FrameInput::default());
+            assert_eq!(
+                focused(),
+                Some(ov.top_button_id(DialogButton::Secondary))
+            );
+        });
     }
 }
