@@ -492,7 +492,7 @@ impl SongSelectedPage {
         mouse_pressed: bool,
         mouse_down: bool,
     ) -> SongSelectedInteraction {
-        clear_background(Color::new(0.055, 0.055, 0.075, 1.0));
+        clear_background(Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255));
 
         if self.render_hero_section(mx, my, mouse_pressed) {
             return SongSelectedInteraction::NavigateBack;

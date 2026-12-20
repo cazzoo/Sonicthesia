@@ -451,7 +451,7 @@ impl SongLibraryPage {
             content_x + 250.0,
             footer_y + 36.0,
             12.0,
-            Color::new(0.973, 0.961, 0.992, 1.0),
+            Color::from_rgba(colors::ON_SURFACE.0, colors::ON_SURFACE.1, colors::ON_SURFACE.2, 255),
         );
     }
 
@@ -462,7 +462,7 @@ impl SongLibraryPage {
         mouse_pressed: bool,
         mouse_down: bool,
     ) -> SongLibraryInteraction {
-        clear_background(Color::new(0.055, 0.055, 0.075, 1.0));
+        clear_background(Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255));
 
         let layout = self.layout();
         let stats = self.compute_stats();

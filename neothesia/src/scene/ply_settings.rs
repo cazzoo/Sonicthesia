@@ -381,7 +381,7 @@ impl PlyScene for PlySettingsScene {
     }
 
     fn render(&mut self, ctx: &mut Context) {
-        clear_background(Color::new(0.055, 0.055, 0.075, 1.0));
+        clear_background(Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255));
 
         let screen_w = vw();
         let screen_h = vh();

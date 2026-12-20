@@ -19,7 +19,7 @@ impl ProgressBar {
             width,
             height: 6.0,
             progress: 0.0,
-            color: Color::new(0.373, 0.620, 1.0, 1.0),
+            color: Color::from_rgba(colors::SECONDARY.0, colors::SECONDARY.1, colors::SECONDARY.2, 255),
             show_percentage: false,
         }
     }
@@ -118,7 +118,7 @@ impl ProgressRing {
             radius,
             progress: 0.0,
             stroke_width: 4.0,
-            color: Color::new(0.859, 0.565, 1.0, 1.0),
+            color: Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255),
         }
     }
 
@@ -188,7 +188,7 @@ impl ProgressRing {
             self.x - text_width / 2.0,
             self.y + 4.0,
             12.0,
-            Color::new(0.973, 0.961, 0.992, 1.0),
+            Color::from_rgba(colors::ON_SURFACE.0, colors::ON_SURFACE.1, colors::ON_SURFACE.2, 255),
         );
     }
 }

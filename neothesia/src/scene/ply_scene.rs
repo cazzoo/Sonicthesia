@@ -524,7 +524,7 @@ impl PlyPlayingScene {
     // ─── Top Bar Layout Constants ───
 
     // ─── Design System Colors (Sonic Obsidian) ───
-    const COLOR_BACKGROUND: Color = Color::new(0.055, 0.055, 0.075, 1.0); // #0e0e13
+    const COLOR_BACKGROUND: Color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255); //
 
     fn speed_multiplier(&self) -> f32 {
         self.speed_multiplier
@@ -1551,7 +1551,7 @@ impl PlyScene for PlyFreeplayScene {
     }
 
     fn render(&mut self, _ctx: &mut Context) {
-        clear_background(Color::new(0.055, 0.055, 0.075, 1.0));
+        clear_background(Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255));
         let screen_w = vw();
         let screen_h = vh();
         let (mx, my) = vmouse();
@@ -1765,12 +1765,12 @@ impl PlyScoreScene {
     /// Get grade color (purple for high grades)
     fn grade_color(&self) -> Color {
         match self.score_data.grade.as_str() {
-            "S" => Color::from_rgba(219, 144, 255, 255), // primary #db90ff
-            "A" | "A+" => Color::from_rgba(219, 144, 255, 255),
-            "B" => Color::from_rgba(95, 158, 255, 255), // secondary
+            "S" => Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255), // primary
+            "A" | "A+" => Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255),
+            "B" => Color::from_rgba(colors::SECONDARY.0, colors::SECONDARY.1, colors::SECONDARY.2, 255), // secondary
             "C" => Color::from_rgba(100, 200, 120, 255),
             "D" => Color::from_rgba(220, 160, 80, 255),
-            _ => Color::from_rgba(255, 110, 128, 255), // tertiary
+            _ => Color::from_rgba(colors::TERTIARY.0, colors::TERTIARY.1, colors::TERTIARY.2, 255), // tertiary
         }
     }
 
@@ -1809,7 +1809,7 @@ impl PlyScoreScene {
     /// Draw an accuracy progress bar
     fn draw_accuracy_bar(x: f32, y: f32, w: f32, h: f32, pct: f32, color: &Color) {
         // Background
-        draw_rectangle(x, y, w, h, Color::from_rgba(37, 37, 44, 255));
+        draw_rectangle(x, y, w, h, Color::from_rgba(colors::SURFACE_CONTAINER_HIGHEST.0, colors::SURFACE_CONTAINER_HIGHEST.1, colors::SURFACE_CONTAINER_HIGHEST.2, 255));
         // Fill
         draw_rectangle(x, y, w * pct.min(1.0), h, *color);
     }
@@ -1907,20 +1907,20 @@ impl PlyScene for PlyScoreScene {
         use crate::gfx::prelude::*;
 
         // Sonic Obsidian Design System Colors
-        let bg_color = Color::from_rgba(14, 14, 19, 255); // #0e0e13
-        let surface_low = Color::from_rgba(19, 19, 24, 255); // #131318
-        let surface = Color::from_rgba(25, 25, 31, 255); // #19191f
-        let surface_high = Color::from_rgba(37, 37, 44, 255); // #25252c
+        let bg_color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255); //
+        let surface_low = Color::from_rgba(colors::SURFACE_CONTAINER_LOW.0, colors::SURFACE_CONTAINER_LOW.1, colors::SURFACE_CONTAINER_LOW.2, 255); //
+        let surface = Color::from_rgba(colors::SURFACE_CONTAINER.0, colors::SURFACE_CONTAINER.1, colors::SURFACE_CONTAINER.2, 255); //
+        let surface_high = Color::from_rgba(colors::SURFACE_CONTAINER_HIGHEST.0, colors::SURFACE_CONTAINER_HIGHEST.1, colors::SURFACE_CONTAINER_HIGHEST.2, 255); //
         let surface_bright = Color::from_rgba(44, 43, 51, 255); // #2c2b33
 
-        let primary = Color::from_rgba(219, 144, 255, 255); // #db90ff
-        let primary_dim = Color::from_rgba(210, 119, 255, 255); // #d277ff
-        let secondary = Color::from_rgba(95, 158, 255, 255); // #5f9eff
-        let tertiary = Color::from_rgba(255, 110, 128, 255); // #ff6e80
+        let primary = Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255); //
+        let primary_dim = Color::from_rgba(colors::PRIMARY_DIM.0, colors::PRIMARY_DIM.1, colors::PRIMARY_DIM.2, 255); //
+        let secondary = Color::from_rgba(colors::SECONDARY.0, colors::SECONDARY.1, colors::SECONDARY.2, 255); //
+        let tertiary = Color::from_rgba(colors::TERTIARY.0, colors::TERTIARY.1, colors::TERTIARY.2, 255); //
 
-        let on_surface = Color::from_rgba(248, 245, 253, 255); // #f8f5fd
-        let on_surface_var = Color::from_rgba(172, 170, 177, 255); // #acaab1
-        let error = Color::from_rgba(255, 110, 132, 255); // #ff6e84
+        let on_surface = Color::from_rgba(colors::ON_SURFACE.0, colors::ON_SURFACE.1, colors::ON_SURFACE.2, 255); //
+        let on_surface_var = Color::from_rgba(colors::ON_SURFACE_VARIANT.0, colors::ON_SURFACE_VARIANT.1, colors::ON_SURFACE_VARIANT.2, 255); //
+        let error = Color::from_rgba(colors::ERROR.0, colors::ERROR.1, colors::ERROR.2, 255); //
 
         clear_background(bg_color);
 
@@ -2005,7 +2005,7 @@ impl PlyScene for PlyScoreScene {
                 badge_y,
                 badge_w,
                 24.0,
-                Color::from_rgba(219, 144, 255, 40),
+                Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 40),
             );
             draw_rectangle_lines(
                 badge_x,
@@ -2013,7 +2013,7 @@ impl PlyScene for PlyScoreScene {
                 badge_w,
                 24.0,
                 1.0,
-                Color::from_rgba(219, 144, 255, 80),
+                Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 80),
             );
             self.draw_body(
                 "NEW PERSONAL BEST!",
@@ -2065,7 +2065,7 @@ impl PlyScene for PlyScoreScene {
             }
             if let Some((level, into, cost)) = self.level_bar {
                 let bar_y = (xp_y + xp_h - 22.0).max(ly);
-                draw_rectangle(left_x + 20.0, bar_y, left_col_w - 40.0, 6.0, Color::from_rgba(37, 37, 44, 255));
+                draw_rectangle(left_x + 20.0, bar_y, left_col_w - 40.0, 6.0, Color::from_rgba(colors::SURFACE_CONTAINER_HIGHEST.0, colors::SURFACE_CONTAINER_HIGHEST.1, colors::SURFACE_CONTAINER_HIGHEST.2, 255));
                 draw_rectangle(
                     left_x + 20.0,
                     bar_y,
@@ -2285,9 +2285,9 @@ impl PlyScene for PlyScoreScene {
             let (h, bar_color) = match slice {
                 Some(acc) => (
                     (chart_h * acc).max(2.0),
-                    if *acc < 0.6 { error } else { Color::from_rgba(219, 144, 255, 160) },
+                    if *acc < 0.6 { error } else { Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 160) },
                 ),
-                None => (2.0, Color::from_rgba(172, 170, 177, 60)),
+                None => (2.0, Color::from_rgba(colors::ON_SURFACE_VARIANT.0, colors::ON_SURFACE_VARIANT.1, colors::ON_SURFACE_VARIANT.2, 60)),
             };
             draw_rectangle(
                 bar_x,
@@ -2321,7 +2321,7 @@ impl PlyScene for PlyScoreScene {
         // PLAY AGAIN button (gradient style)
         let play_again_hover = Self::is_mouse_in_rect(right_x, btn_y, right_col_w, btn_h);
         let play_again_color = if play_again_hover {
-            Color::from_rgba(211, 123, 255, 255) // brighter on hover
+            Color::from_rgba(colors::PRIMARY_CONTAINER.0, colors::PRIMARY_CONTAINER.1, colors::PRIMARY_CONTAINER.2, 255) // brighter on hover
         } else {
             primary
         };
@@ -2349,7 +2349,7 @@ impl PlyScene for PlyScoreScene {
             right_col_w,
             btn_h,
             1.0,
-            Color::from_rgba(72, 71, 77, 50),
+            Color::from_rgba(colors::OUTLINE_VARIANT.0, colors::OUTLINE_VARIANT.1, colors::OUTLINE_VARIANT.2, 50),
         );
         self.draw_headline(
             "NEXT SONG",
