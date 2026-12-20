@@ -26,11 +26,10 @@ impl MidiParser for MidiFileParser {
     ) -> Result<crate::song_library::models::SongMetadata, ParseError> {
         let midi = midi_file::MidiFile::new(path).map_err(ParseError::MidiError)?;
 
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Unknown")
-            .to_string();
+        let name = crate::create::store::recordings_dir()
+            .and_then(|dir| crate::create::store::library_title(path, &dir))
+            .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+            .unwrap_or_else(|| "Unknown".to_string());
 
         let duration_secs = midi.measures.last().map(|d| d.as_secs()).unwrap_or(0) as u32;
 

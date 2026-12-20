@@ -1,0 +1,168 @@
+# Community server
+
+Self-hostable server for sharing songs (MIDI) and courses with the Neothesia community page.
+It stores metadata in SQLite and files on disk. No email, names or raw IP addresses are stored
+or logged; the IP is only used as a salted hash, with a salt that is random per day and kept in
+memory.
+
+## Run
+
+From the repository root:
+
+```sh
+cargo run --release -p community-server -- --config community.toml serve
+```
+
+or with Docker (build from the repository root):
+
+```sh
+docker build -f community-server/Dockerfile -t community-server .
+docker run -p 8080:8080 -v community-data:/data community-server
+```
+
+Put it behind a reverse proxy that terminates TLS, and set `real_ip_header` so account and
+download limits see the player and not the proxy. Set it only when a proxy you control is in front:
+with `x-forwarded-for` the server uses the rightmost entry, the one your proxy appended (proxies
+add the peer address to whatever the client sent, so earlier entries are client-chosen). With two
+chained proxies, use a header the last proxy overwrites, such as `x-real-ip`. Without a proxy,
+leave it unset: otherwise any client can choose its own address.
+
+## Configuration
+
+A TOML file (`--config`, default `community.toml`; a missing file means defaults). See
+`community.example.toml`. These environment variables override it:
+
+- `COMMUNITY_BIND` address to listen on, for example `0.0.0.0:8080`
+- `COMMUNITY_DATA_DIR` where `community.db` and `files/` live
+- `COMMUNITY_TAKEDOWN_CONTACT` text shown to rights holders (`GET /v1/info`)
+- `PADDLE_API_KEY` Paddle API key (secret; env only, never written to files or logged)
+- `PADDLE_WEBHOOK_SECRET` Paddle notification secret (secret; env only)
+
+### Minute credits and Paddle
+
+Players buy minutes of transcription. Keys in the TOML file: `free_minutes` (default 3, granted
+once per account at its first `GET /v1/credits`), `paddle_env` (`sandbox`, the default, or `live`)
+and one `[[packs]]` table per pack (`id`, `minutes`, `paddle_price_id`, `price_label`). The
+server stores no payment or personal data: the Paddle transaction only carries the player key
+and the pack id. In Paddle, point the notification destination at `POST /v1/paddle/webhook` and
+subscribe to `transaction.completed` and `adjustment.created`/`adjustment.updated`. A purchase
+is credited once per transaction, and only if our own `POST /v1/credits/checkout` created that
+transaction (its id is stored with the player and pack) and the paid item is that pack's
+`paddle_price_id`; anything else is ignored, so a payment made through Paddle some other way is
+never credited (grant those by hand with the admin command). An approved refund takes back
+`ceil(credited x refunded amount / amount paid)` of the minutes, a chargeback takes the rest, once
+per adjustment and never more than the purchase gave in total (a balance may still go negative if
+the minutes were already used, which only blocks new jobs). Reversed chargebacks are not
+handled; grant the minutes back by hand.
+
+`[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, 20 uploads per key per day,
+60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
+block uploads, 20 reports per account per day). Only a created account counts against the
+per-address account limit, so mistyped or taken nicknames do not use it up. Reports (and uploads)
+need an existing, non-banned account. The download counter counts each address once per day. The
+upload and account counters and the replay cache are in memory and reset on restart. A generated
+lesson may expand to at most 4000 notes.
+
+### Transcription
+
+`POST /v1/transcriptions` (signed, body = 16 kHz mono 16-bit WAV, at most 10 minutes and 20 MB; this
+route alone accepts a 21 MB body) queues a job and reserves its cost: ceil(minutes), at least 1,
+worked out by the server from the audio. It answers `{ id, cost_minutes, position }`. An optional
+`X-Upload-Id` header (letters, digits, `-`, at most 64) makes it safe to repeat: the same player
+and id within 24 hours gets the first job back and is charged once, so a client that lost the
+answer can send again.
+`GET /v1/transcriptions/{id}` gives `queued`, `running`, `done` (with the notes) or `failed`;
+`DELETE` cancels a queued job. A failed or cancelled job is refunded and its audio deleted; the
+audio is deleted when any job ends, results after 24 hours. Jobs left over from a stop are failed
+and refunded at the next start; audio files without a job are deleted at start.
+
+Keys: `model_path` and `model_sha256` (the model is used only if the file's sha256 matches;
+otherwise transcription is unavailable and everything else runs), `transcribe_workers` (default 1,
+one model run at a time per worker) and `queue_max` (default 20 waiting jobs; more get `busy`).
+A build without the default `ai` feature never has a model.
+
+## AI transcription
+
+Launch prerequisites:
+
+1. Confirm the licence of the checkpoint (Zenodo record 4034264) allows a paid service. Do this
+   before converting or shipping anything.
+2. Build the model with `tools/convert-model/` (see its README). It prints the sha256 of the
+   `.rten` file.
+3. Set `model_path` and `model_sha256` in the config. The server checks the hash before loading;
+   a missing file, a mismatch or a load error logs "AI transcription unavailable: <reason>" and the
+   rest of the server runs normally (`transcription_available` is false in `GET /v1/credits`).
+4. If `rten-convert` cannot convert the model, the fallback is the `ort` runtime (a follow-up, not
+   built).
+
+Test locally without Paddle by giving yourself minutes: `community-server admin credits-grant ...`.
+
+## Paddle setup
+
+1. Create a Paddle account (start in the sandbox; `paddle_env = "sandbox"`).
+2. Create one product and price per minute pack and put each price id in a `[[packs]]` table.
+3. Set the default payment link, or approve the domain, in Paddle's checkout settings. Only
+   checkouts started by the game (through this server) are credited.
+4. Add a notification destination: URL `https://<your host>/v1/paddle/webhook`, events
+   `transaction.completed`, `adjustment.created` and `adjustment.updated`.
+5. Export `PADDLE_API_KEY` and `PADDLE_WEBHOOK_SECRET` in the server's environment. They are never
+   read from files or logged.
+
+## Admin commands
+
+They work on the same data dir as the server and can run while it is up
+(in Docker: `docker exec <container> community-server admin ...`).
+
+```sh
+community-server admin reports                      # open reports
+community-server admin hide song <id>               # reversible
+community-server admin unhide song <id>
+community-server admin takedown song <id> --reason copyright --note "claim 123"
+community-server admin takedown course alice/scales --reason offensive
+community-server admin ban <nickname>
+community-server admin unban <nickname>            # also lifts an upload block
+community-server admin scores <nickname>            # a player's stored best scores
+community-server admin scores-remove <nickname> [--song <id>]
+community-server admin credits <nickname>            # minute balance
+community-server admin credits-grant <nickname> <minutes> [--note "support"]   # negative removes
+```
+
+`scores-remove` deletes the stored scores, all of them or one song's. Banned players and deleted
+accounts are already hidden from boards, the feed, search and profiles, so removal is only for
+cleaning up a bad score.
+
+`takedown` keeps the record (id, hash, title, uploader, times, reason, note) but deletes the file
+and closes the item's reports. The file's hash is struck, so the same file is refused when
+uploaded again, alone or inside a course. A third copyright takedown for one uploader blocks
+their uploads.
+
+## API
+
+Everything is under `/v1`. Writes are signed (headers `X-Key`, `X-Time`, `X-Sig`; see the
+`community-proto` crate). Errors are `{ "code": ..., "message": ... }`.
+
+Leaderboards and friends:
+
+- `POST /v1/scores` (signed): submit a run; only the best score per player and song is kept.
+  At most 30 per key per hour. Implausible scores get `invalid_score`.
+- `GET /v1/scores/{song_id}?scope=all|following`: top 10 and, when signed, the caller's entry.
+  `following` needs a signature.
+- `PUT /v1/players/me/stats` (signed): level and streaks.
+- `POST|DELETE /v1/follows/{nickname}` (signed), `GET /v1/follows` (signed): one-way follows,
+  at most 500 per player.
+- `GET /v1/players?q=`: up to 20 matches, prefix matches first. `GET /v1/players/{nickname}`:
+  profile with the five best scores.
+- `GET /v1/feed` (signed): followed players' best scores from the last 14 days, newest first.
+
+Rank is 1 plus the number of players with a strictly higher score; ties share a rank, earliest
+first. Scores carry no title; song titles shown come from live shared songs only.
+
+## Pointing the game at a server
+
+The game has no address setting.
+
+- Development: start this server, then run the game with `--community-local`
+  (`cargo run --release -- --community-local`); it uses `http://localhost:8080`.
+- Release: build the game with the address built in:
+  `SONICTHESIA_COMMUNITY_URL=https://community.example.org cargo build --release`.
+  A build without it has no community features.

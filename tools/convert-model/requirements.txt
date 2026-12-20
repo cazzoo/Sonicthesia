@@ -1,0 +1,6 @@
+torch
+numpy
+librosa
+piano_transcription_inference
+onnx
+rten-convert

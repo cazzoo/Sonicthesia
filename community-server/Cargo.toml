@@ -1,0 +1,47 @@
+[package]
+name = "community-server"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "community_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "community-server"
+path = "src/main.rs"
+
+[features]
+# The real transcription model (rten). Without it the server always reports transcription unavailable.
+default = ["ai"]
+ai = ["dep:neothesia-ai", "dep:rten"]
+
+[dependencies]
+neothesia-ai = { path = "../neothesia-ai", default-features = false, features = ["inference"], optional = true }
+rten = { workspace = true, optional = true }
+community-proto.workspace = true
+course-model.workspace = true
+midi-file.workspace = true
+
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "time"] }
+multer = "3"
+futures-util = "0.3"
+rusqlite = { version = "0.30", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+toml = "0.8"
+clap = { version = "4", features = ["derive"] }
+sha2 = "0.10"
+data-encoding = "2"
+rand = "0.8"
+log.workspace = true
+env_logger.workspace = true
+hmac = "0.12"
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
+http-body-util = "0.1"
+midly.workspace = true
