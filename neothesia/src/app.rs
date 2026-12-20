@@ -60,16 +60,17 @@ impl Sonicthesia {
         };
         let mut app = Self {
             context,
-            current_scene: if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
-                Box::new(crate::scene::kit_gallery::KitGalleryScene::new())
-            } else {
-                Box::new(PlySongLibraryScene::new())
-            },
+            current_scene: Box::new(PlySongLibraryScene::new()),
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
             song_playing: false,
         };
+        if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
+            // Dev only: start on the Kit gallery instead of the Library or a song page.
+            app.set_scene(Box::new(crate::scene::kit_gallery::KitGalleryScene::new()));
+            return app;
+        }
         match song {
             Some(song) => {
                 app.history.leave(Some(Route::Library), None);

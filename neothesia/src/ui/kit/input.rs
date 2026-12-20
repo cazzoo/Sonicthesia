@@ -61,9 +61,26 @@ thread_local! {
     static PREV_DOWN: Cell<bool> = const { Cell::new(false) };
 }
 
-/// A clone of this frame's input.
+/// A clone of this frame's input. Kit queries are valid only between `kit::begin_frame`
+/// and `kit::end_frame` (a scene's render).
 pub fn input() -> FrameInput {
+    debug_assert!(
+        in_frame(),
+        "kit::input() called outside begin_frame/end_frame"
+    );
     INPUT.with_borrow(|i| i.clone())
+}
+
+thread_local! {
+    static IN_FRAME: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn in_frame() -> bool {
+    IN_FRAME.with(|f| f.get())
+}
+
+pub(super) fn set_in_frame(on: bool) {
+    IN_FRAME.with(|f| f.set(on));
 }
 
 pub(super) fn set(input: FrameInput) {
@@ -73,10 +90,11 @@ pub(super) fn set(input: FrameInput) {
 /// Read this frame's input from `gfx`; "released" comes from the previous frame's `down`.
 pub(super) fn capture() -> FrameInput {
     let down = gfx::is_mouse_button_down(MouseButton::Left);
-    let released = PREV_DOWN.with(|p| p.replace(down)) && !down;
+    let pressed = gfx::is_mouse_button_pressed(MouseButton::Left);
+    let released = released(PREV_DOWN.with(|p| p.replace(down)), pressed, down);
     FrameInput {
         pointer: crate::virtual_resolution::vmouse(),
-        primary_pressed: gfx::is_mouse_button_pressed(MouseButton::Left),
+        primary_pressed: pressed,
         primary_down: down,
         primary_released: released,
         keys: ALL_KEYS
@@ -110,4 +128,23 @@ pub(super) fn key_pressed(key: KeyCode) -> bool {
 
 pub(super) fn shift() -> bool {
     INPUT.with_borrow(|i| i.shift)
+}
+
+/// A tap can press and release within one frame (`pressed` but not `down`).
+fn released(prev_down: bool, pressed: bool, down: bool) -> bool {
+    (prev_down || pressed) && !down
+}
+
+#[cfg(test)]
+mod tests {
+    use super::released;
+
+    #[test]
+    fn release_includes_same_frame_tap() {
+        assert!(released(true, false, false));
+        assert!(released(false, true, false));
+        assert!(!released(false, false, false));
+        assert!(!released(true, false, true));
+        assert!(!released(false, true, true));
+    }
 }

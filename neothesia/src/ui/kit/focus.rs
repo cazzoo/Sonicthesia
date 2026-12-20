@@ -24,6 +24,8 @@ struct Focus {
     claimed: Vec<KeyCode>,
     consumed: Vec<KeyCode>,
     frame: u64,
+    /// A primary press landed on a focusable widget this frame.
+    press_hit: bool,
     /// Frame of the last programmatic `focus` call; its widget may appear a frame later.
     requested_at: u64,
 }
@@ -62,8 +64,13 @@ pub fn claim_keys(id: WidgetId, keys: &[KeyCode]) {
     });
 }
 
-/// True once if `key` was pressed this frame and nobody consumed it yet.
+/// True once if `key` was pressed this frame and nobody consumed it yet. Valid only between
+/// `kit::begin_frame` and `kit::end_frame`.
 pub fn consume(key: KeyCode) -> bool {
+    debug_assert!(
+        input::in_frame(),
+        "kit::consume() called outside begin_frame/end_frame"
+    );
     if !input::key_pressed(key) {
         return false;
     }
@@ -86,6 +93,7 @@ pub(super) fn focus_by_click(id: WidgetId) {
     FOCUS.with_borrow_mut(|f| {
         f.focused = Some(id);
         f.keyboard = false;
+        f.press_hit = true;
     });
 }
 
@@ -95,6 +103,7 @@ pub(super) fn begin_frame() {
         f.order.clear();
         f.claimed.clear();
         f.consumed.clear();
+        f.press_hit = false;
         f.frame += 1;
         if pressed {
             f.keyboard = false;
@@ -132,6 +141,7 @@ fn spatial_next(entries: &[Entry], from: Entry, key: KeyCode) -> Option<WidgetId
 pub(super) fn end_frame(modal: Option<Layer>) {
     let shift = input::shift();
     let key = |k: KeyCode| input::key_pressed(k);
+    let pressed = input::pointer().pressed;
     FOCUS.with_borrow_mut(|f| {
         let free =
             |f: &Focus, k: KeyCode| key(k) && !f.claimed.contains(&k) && !f.consumed.contains(&k);
@@ -172,6 +182,10 @@ pub(super) fn end_frame(modal: Option<Layer>) {
             }
         }
 
+        // A press that hit no focusable widget blurs, like a browser.
+        if pressed && !f.press_hit {
+            f.focused = None;
+        }
         let drawn = f
             .focused
             .is_some_and(|id| f.order.iter().any(|e| e.id == id));

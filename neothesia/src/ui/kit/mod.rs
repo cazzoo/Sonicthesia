@@ -32,6 +32,7 @@ pub fn begin_frame() {
 /// Start a frame with the given input (tests and the gallery).
 pub fn begin_frame_with(frame: FrameInput) {
     input::set(frame);
+    input::set_in_frame(true);
     anim::begin_frame();
     interact::begin_frame();
     focus::begin_frame();
@@ -43,6 +44,7 @@ pub fn end_frame() {
     focus::end_frame(interact::prev_modal_layer());
     anim::end_frame();
     interact::end_frame();
+    input::set_in_frame(false);
 }
 
 /// Forget focus, tweens, scroll and overlays (scene change).

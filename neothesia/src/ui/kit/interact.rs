@@ -168,7 +168,10 @@ pub fn interact(id: WidgetId, rect: Rect, enabled: bool, focusable: bool) -> Res
         PRESSED_ON.with(|p| p.set(None));
     }
     let focused = focusable && focus::is_focused(id);
-    if focused && (focus::consume(KeyCode::Enter) || focus::consume(KeyCode::Space)) {
+    // A widget under a modal layer gets no keyboard activation and shows no ring.
+    let under_modal = prev_modal_layer().is_some_and(|m| layer < m);
+    if focused && !under_modal && (focus::consume(KeyCode::Enter) || focus::consume(KeyCode::Space))
+    {
         clicked = true;
     }
 
@@ -176,7 +179,7 @@ pub fn interact(id: WidgetId, rect: Rect, enabled: bool, focusable: bool) -> Res
     let visual = Visual {
         hover,
         pressed: pressed_here && ptr.down && enabled,
-        focused: focused && focus::keyboard_mode(),
+        focused: focused && focus::keyboard_mode() && !under_modal,
         disabled: !enabled,
         selected: false,
     };
@@ -231,12 +234,57 @@ mod tests {
         assert!(!r.visual.focused, "the ring shows from the frame after");
         let r = one(FrameInput::default(), true);
         assert!(r.visual.focused && r.focused);
-        let r = one(press(500.0, 500.0), true);
-        assert!(!r.visual.focused);
-        assert_eq!(focused(), Some(w), "a press elsewhere keeps focus");
         let r = one(press(10.0, 10.0), true);
         assert!(!r.visual.focused);
+        assert_eq!(focused(), Some(w), "a press on the widget keeps focus");
+    }
+
+    #[test]
+    fn press_on_blank_clears_focus() {
+        let w = WidgetId::new("w");
+        one(FrameInput::default(), true);
+        one(keys(&[KeyCode::Tab]), true);
         assert_eq!(focused(), Some(w));
+        let r = one(press(500.0, 500.0), true);
+        assert_eq!(focused(), None);
+        assert!(!r.visual.focused);
+    }
+
+    #[test]
+    fn single_frame_tap_clicks_and_clears_latch() {
+        let tap = FrameInput {
+            primary_pressed: true,
+            primary_released: true,
+            primary_down: false,
+            ..at(10.0, 10.0)
+        };
+        one(FrameInput::default(), true);
+        assert!(one(tap, true).clicked);
+        // Press on blank space, release over the widget: no click.
+        one(press(500.0, 500.0), true);
+        assert!(!one(release(10.0, 10.0), true).clicked);
+    }
+
+    #[test]
+    fn widget_under_modal_ignores_enter_and_shows_no_ring() {
+        let w = WidgetId::new("w");
+        let draw = |input: FrameInput| {
+            let mut out = Response::default();
+            frame(input, || {
+                out = interact(w, R, true, true);
+                with_layer(Layer::Overlay, || {
+                    modal_rect(Rect::new(0.0, 100.0, 50.0, 50.0))
+                });
+            });
+            out
+        };
+        draw(FrameInput::default());
+        draw(keys(&[KeyCode::Tab]));
+        // The modal rect exists from the previous frame on; focus the page button anyway.
+        focus(w);
+        let r = draw(keys(&[KeyCode::Enter]));
+        assert!(!r.clicked);
+        assert!(!r.visual.focused);
     }
 
     #[test]
