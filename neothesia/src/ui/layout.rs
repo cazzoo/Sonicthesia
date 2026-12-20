@@ -199,6 +199,40 @@ mod tests {
     }
 
     #[test]
+    fn split_left_and_right_partition_width() {
+        let r = Rect::new(0., 0., 100., 50.);
+        let (a, b) = r.split_left(30.);
+        assert_eq!((a.w, b.w), (30., 70.));
+        assert_eq!((a.x, b.x), (0., 30.));
+        let (a, b) = r.split_right(30.);
+        assert_eq!((a.w, b.w), (30., 70.));
+        assert_eq!((a.x, b.x), (70., 0.));
+    }
+
+    #[test]
+    fn split_bottom_partitions_height() {
+        let (a, b) = Rect::new(0., 0., 100., 50.).split_bottom(20.);
+        assert_eq!(a, Rect::new(0., 30., 100., 20.));
+        assert_eq!(b, Rect::new(0., 0., 100., 30.));
+    }
+
+    #[test]
+    fn contains_includes_edges_excludes_outside() {
+        let r = Rect::new(10., 10., 20., 20.);
+        // Near edges are inside, far edges are not (half-open).
+        assert!(r.contains(10., 10.) && r.contains(20., 20.) && r.contains(29.9, 29.9));
+        assert!(!r.contains(30., 20.) && !r.contains(20., 30.) && !r.contains(9.9, 20.));
+    }
+
+    #[test]
+    fn centered_places_child_in_middle() {
+        assert_eq!(
+            Rect::new(0., 0., 100., 100.).centered(20., 10.),
+            Rect::new(40., 45., 20., 10.)
+        );
+    }
+
+    #[test]
     fn oversized_split_clamps() {
         let (taken, rest) = Rect::new(0., 0., 100., 100.).split_top(150.);
         assert!(close(taken.h, 100.) && close(rest.h, 0.));

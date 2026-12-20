@@ -21,6 +21,12 @@ pub enum KeyCode {
     Delete,
     Backspace,
     Z,
+    Tab,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    T,
 }
 
 impl KeyCode {
@@ -41,6 +47,12 @@ impl KeyCode {
             KeyCode::Delete => Key::Delete,
             KeyCode::Backspace => Key::Backspace,
             KeyCode::Z => Key::Z,
+            KeyCode::Tab => Key::Tab,
+            KeyCode::Home => Key::Home,
+            KeyCode::End => Key::End,
+            KeyCode::PageUp => Key::PageUp,
+            KeyCode::PageDown => Key::PageDown,
+            KeyCode::T => Key::T,
         }
     }
 }
@@ -65,6 +77,8 @@ struct Input {
     pressed: Vec<Key>,
     buttons_pressed: Vec<PointerButton>,
     buttons_down: Vec<PointerButton>,
+    /// Keys currently held.
+    keys_down: Vec<Key>,
     pointer: egui::Pos2,
     /// Wheel movement in notches (+y is away from the user).
     wheel: egui::Vec2,
@@ -125,6 +139,8 @@ pub(super) fn capture(ctx: &egui::Context) {
                     _ => {}
                 }
             }
+            s.keys_down.clear();
+            s.keys_down.extend(i.keys_down.iter().copied());
             s.buttons_down.clear();
             for b in [
                 PointerButton::Primary,
@@ -149,6 +165,11 @@ pub(super) fn capture(ctx: &egui::Context) {
 
 pub fn is_key_pressed(key: KeyCode) -> bool {
     INPUT.with_borrow(|s| s.pressed.contains(&key.to_egui()))
+}
+
+/// The key is held down right now (key repeat does not matter).
+pub fn is_key_down(key: KeyCode) -> bool {
+    INPUT.with_borrow(|s| s.keys_down.contains(&key.to_egui()))
 }
 
 /// Printable text typed (or pasted) this frame.
@@ -204,5 +225,11 @@ mod tests {
         assert_eq!(KeyCode::L.to_egui(), Key::L);
         assert_eq!(KeyCode::W.to_egui(), Key::W);
         assert_eq!(KeyCode::M.to_egui(), Key::M);
+        assert_eq!(KeyCode::Tab.to_egui(), Key::Tab);
+        assert_eq!(KeyCode::Home.to_egui(), Key::Home);
+        assert_eq!(KeyCode::End.to_egui(), Key::End);
+        assert_eq!(KeyCode::PageUp.to_egui(), Key::PageUp);
+        assert_eq!(KeyCode::PageDown.to_egui(), Key::PageDown);
+        assert_eq!(KeyCode::T.to_egui(), Key::T);
     }
 }

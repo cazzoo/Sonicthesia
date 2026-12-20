@@ -1,12 +1,22 @@
 //! The active UI theme, readable from any thread.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use neothesia_core::design::studio::{Palette, Rgba, ThemeKind};
 
 use crate::gfx::Color;
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Animations snap to their end state when this is on.
+pub fn reduce_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed)
+}
+
+pub fn set_reduce_motion(on: bool) {
+    REDUCE_MOTION.store(on, Ordering::Relaxed);
+}
 
 fn to_u8(k: ThemeKind) -> u8 {
     match k {
@@ -99,6 +109,14 @@ mod tests {
             resolve_theme("dark", Some("high_contrast"), true),
             ThemeKind::HighContrast
         );
+    }
+
+    #[test]
+    fn reduce_motion_flag_round_trips() {
+        let prev = reduce_motion();
+        set_reduce_motion(true);
+        assert!(reduce_motion());
+        set_reduce_motion(prev);
     }
 
     #[test]

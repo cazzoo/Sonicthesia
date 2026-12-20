@@ -278,6 +278,21 @@ pub mod size {
     pub const RAIL_BELOW_WIDTH: f32 = 1600.0;
 }
 
+/// Elevation shadows. The colour is always black; `alpha` is its opacity (0..=1).
+pub mod shadow {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Shadow {
+        pub y: f32,
+        pub blur: f32,
+        pub alpha: f32,
+    }
+
+    /// Popovers, menus and dialogs.
+    pub const POPOVER: Shadow = Shadow { y: 16.0, blur: 48.0, alpha: 0.50 };
+    /// Cards in the Light theme.
+    pub const CARD_LIGHT: Shadow = Shadow { y: 1.0, blur: 3.0, alpha: 0.06 };
+}
+
 pub mod motion {
     pub const HOVER_MS: u32 = 120;
     pub const PRESS_MS: u32 = 90;
@@ -351,6 +366,13 @@ mod tests {
             let r = contrast_ratio(p.on_accent, p.accent);
             assert!(r >= 4.5, "{kind:?}: on_accent on accent = {r:.2}");
         }
+    }
+
+    #[test]
+    fn shadow_tokens_match_spec() {
+        use shadow::{CARD_LIGHT, POPOVER};
+        assert_eq!((POPOVER.y, POPOVER.blur, POPOVER.alpha), (16.0, 48.0, 0.50));
+        assert_eq!((CARD_LIGHT.y, CARD_LIGHT.blur, CARD_LIGHT.alpha), (1.0, 3.0, 0.06));
     }
 
     #[test]

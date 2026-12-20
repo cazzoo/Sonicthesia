@@ -289,6 +289,56 @@ pub fn draw_rounded_rectangle(x: f32, y: f32, w: f32, h: f32, radius: f32, color
     paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), corner(t, radius), color.to_egui())));
 }
 
+/// A soft drop shadow under a rounded rectangle (black, `s.alpha` opacity).
+pub fn draw_shadow(x: f32, y: f32, w: f32, h: f32, radius: f32, s: neothesia_core::design::studio::shadow::Shadow) {
+    if w <= 0.0 || h <= 0.0 || s.alpha <= 0.0 {
+        return;
+    }
+    paint(|t, shapes| {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, (s.y * t.scale).round().clamp(-128.0, 127.0) as i8],
+            blur: (s.blur * t.scale).round().clamp(0.0, 255.0) as u8,
+            spread: 0,
+            color: egui::Color32::from_black_alpha((s.alpha.clamp(0.0, 1.0) * 255.0).round() as u8),
+        };
+        shapes.push(shadow.as_shape(rect(t, x, y, w, h), corner(t, radius)).into());
+    });
+}
+
+/// A stroked circular arc with round ends. Angles in radians, 0 points right and
+/// positive sweeps clockwise on screen (y grows downwards).
+pub fn draw_arc(cx: f32, cy: f32, r: f32, start_rad: f32, sweep_rad: f32, thickness: f32, color: Color) {
+    if r <= 0.0 || thickness <= 0.0 || sweep_rad == 0.0 || color.a <= 0.0 {
+        return;
+    }
+    let points = arc_points(start_rad, sweep_rad)
+        .into_iter()
+        .map(|(c, s)| (cx + r * c, cy + r * s))
+        .collect::<Vec<_>>();
+    paint(|t, shapes| {
+        let pts: Vec<Pos2> = points.iter().map(|&(x, y)| t.apply(x, y)).collect();
+        let mut path = egui::epaint::PathShape::line(pts, Stroke::new(thickness * t.scale, color.to_egui()));
+        path.stroke.kind = egui::StrokeKind::Middle;
+        shapes.push(path.into());
+        // Round ends.
+        let cap = thickness * t.scale / 2.0;
+        for &(x, y) in [points.first(), points.last()].into_iter().flatten() {
+            shapes.push(Shape::circle_filled(t.apply(x, y), cap, color.to_egui()));
+        }
+    });
+}
+
+/// Unit-circle points (cos, sin) along an arc: at least 64 segments per full turn.
+fn arc_points(start: f32, sweep: f32) -> Vec<(f32, f32)> {
+    let segments = ((sweep.abs() / std::f32::consts::TAU) * 64.0).ceil().max(2.0) as usize;
+    (0..=segments)
+        .map(|i| {
+            let a = start + sweep * i as f32 / segments as f32;
+            (a.cos(), a.sin())
+        })
+        .collect()
+}
+
 /// A rounded outline drawn inside the rectangle.
 pub fn draw_rounded_rectangle_lines(x: f32, y: f32, w: f32, h: f32, radius: f32, thickness: f32, color: Color) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
@@ -485,5 +535,24 @@ mod tests {
         // Half-size window: 10 virtual px is 5 points.
         assert_eq!(rects[0].corner_radius, egui::CornerRadius::same(5));
         assert_eq!(rects[1].corner_radius, egui::CornerRadius::same(5));
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn full_turn_arc_has_at_least_64_segments() {
+        let pts = arc_points(0.0, std::f32::consts::TAU);
+        assert!(pts.len() > 64, "{}", pts.len());
+        assert_eq!(pts[0], (1.0, 0.0));
+    }
+
+    #[test]
+    fn quarter_arc_ends_at_bottom() {
+        let pts = arc_points(0.0, std::f32::consts::FRAC_PI_2);
+        let (c, s) = *pts.last().unwrap();
+        assert!(c.abs() < 1e-5 && (s - 1.0).abs() < 1e-5);
     }
 }

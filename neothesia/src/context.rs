@@ -110,6 +110,9 @@ impl Context {
             std::env::var("SONICTHESIA_THEME").ok().as_deref(),
             std::env::var("SONICTHESIA_DEV_THEMES").as_deref() == Ok("1"),
         ));
+        crate::ui::theme::set_reduce_motion(
+            std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1"),
+        );
 
         let song_library_db = SongLibraryDatabase::with_default_path().unwrap_or_else(|e| {
             log::error!(
