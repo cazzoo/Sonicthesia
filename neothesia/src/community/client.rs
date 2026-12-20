@@ -14,7 +14,10 @@ use std::time::Duration;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Bodies larger than this get the longer upload timeout.
 const UPLOAD_SLOW_FROM: usize = 256 * 1024;
-pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Time allowed to send a body: 30 s plus the size at 64 KiB/s (about 0.5 Mbit/s).
+pub fn upload_timeout(len: usize) -> Duration {
+    Duration::from_secs(30 + len as u64 / (64 * 1024))
+}
 const MAX_DOWNLOAD: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,9 +117,25 @@ impl Client {
         content_type: Option<&str>,
         body: &[u8],
     ) -> ClientResult<Vec<u8>> {
+        self.send_with(method, path, sign, content_type, body, &[])
+    }
+
+    /// `send` with extra request headers.
+    fn send_with(
+        &self,
+        method: &str,
+        path: &str,
+        sign: bool,
+        content_type: Option<&str>,
+        body: &[u8],
+        extra: &[(&'static str, &str)],
+    ) -> ClientResult<Vec<u8>> {
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
         let url = format!("{}{}", self.base, path);
         let mut headers: Vec<(&str, String)> = Vec::new();
+        for (k, v) in extra {
+            headers.push((*k, v.to_string()));
+        }
         if sign {
             let id = self.identity.as_ref().ok_or_else(|| {
                 ClientError::Api(ApiError {
@@ -150,7 +169,7 @@ impl Client {
                 }
                 if body.len() > UPLOAD_SLOW_FROM {
                     // A recording is megabytes: give a slow connection time.
-                    r.config().timeout_global(Some(UPLOAD_TIMEOUT)).build().send(body)
+                    r.config().timeout_global(Some(upload_timeout(body.len()))).build().send(body)
                 } else {
                     r.send(body)
                 }
@@ -298,9 +317,18 @@ impl Client {
         Self::json(&self.send("POST", "/v1/credits/checkout", true, Some("application/json"), &body)?)
     }
 
-    /// Queue a transcription of this 16 kHz mono WAV.
-    pub fn start_transcription(&self, wav: &[u8]) -> ClientResult<JobCreated> {
-        Self::json(&self.send("POST", "/v1/transcriptions", true, Some("audio/wav"), wav)?)
+    /// Queue a transcription of this 16 kHz mono WAV. A repeated `upload_id` gets the first job
+    /// back instead of charging again.
+    pub fn start_transcription(&self, wav: &[u8], upload_id: &str) -> ClientResult<JobCreated> {
+        let bytes = self.send_with(
+            "POST",
+            "/v1/transcriptions",
+            true,
+            Some("audio/wav"),
+            wav,
+            &[("X-Upload-Id", upload_id)],
+        )?;
+        Self::json(&bytes)
     }
 
     pub fn job(&self, id: &str) -> ClientResult<JobState> {

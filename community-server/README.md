@@ -46,8 +46,14 @@ and one `[[packs]]` table per pack (`id`, `minutes`, `paddle_price_id`, `price_l
 server stores no payment or personal data: the Paddle transaction only carries the player key
 and the pack id. In Paddle, point the notification destination at `POST /v1/paddle/webhook` and
 subscribe to `transaction.completed` and `adjustment.created`/`adjustment.updated`. A purchase
-is credited once per transaction; an approved refund or chargeback takes back the minutes that
-transaction gave, once per adjustment (a balance may go negative, which only blocks new jobs).
+is credited once per transaction, and only if our own `POST /v1/credits/checkout` created that
+transaction (its id is stored with the player and pack) and the paid item is that pack's
+`paddle_price_id`; anything else is ignored, so a payment made through Paddle some other way is
+never credited (grant those by hand with the admin command). An approved refund takes back
+`ceil(credited x refunded amount / amount paid)` of the minutes, a chargeback takes the rest, once
+per adjustment and never more than the purchase gave in total (a balance may still go negative if
+the minutes were already used, which only blocks new jobs). Reversed chargebacks are not
+handled; grant the minutes back by hand.
 
 `[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
@@ -61,11 +67,14 @@ lesson may expand to at most 4000 notes.
 
 `POST /v1/transcriptions` (signed, body = 16 kHz mono 16-bit WAV, at most 10 minutes and 20 MB; this
 route alone accepts a 21 MB body) queues a job and reserves its cost: ceil(minutes), at least 1,
-worked out by the server from the audio. It answers `{ id, cost_minutes, position }`.
+worked out by the server from the audio. It answers `{ id, cost_minutes, position }`. An optional
+`X-Upload-Id` header (letters, digits, `-`, at most 64) makes it safe to repeat: the same player
+and id within 24 hours gets the first job back and is charged once, so a client that lost the
+answer can send again.
 `GET /v1/transcriptions/{id}` gives `queued`, `running`, `done` (with the notes) or `failed`;
 `DELETE` cancels a queued job. A failed or cancelled job is refunded and its audio deleted; the
 audio is deleted when any job ends, results after 24 hours. Jobs left over from a stop are failed
-and refunded at the next start.
+and refunded at the next start; audio files without a job are deleted at start.
 
 Keys: `model_path` and `model_sha256` (the model is used only if the file's sha256 matches;
 otherwise transcription is unavailable and everything else runs), `transcribe_workers` (default 1,
@@ -92,7 +101,8 @@ Test locally without Paddle by giving yourself minutes: `community-server admin 
 
 1. Create a Paddle account (start in the sandbox; `paddle_env = "sandbox"`).
 2. Create one product and price per minute pack and put each price id in a `[[packs]]` table.
-3. Set the default payment link, or approve the domain, in Paddle's checkout settings.
+3. Set the default payment link, or approve the domain, in Paddle's checkout settings. Only
+   checkouts started by the game (through this server) are credited.
 4. Add a notification destination: URL `https://<your host>/v1/paddle/webhook`, events
    `transaction.completed`, `adjustment.created` and `adjustment.updated`.
 5. Export `PADDLE_API_KEY` and `PADDLE_WEBHOOK_SECRET` in the server's environment. They are never

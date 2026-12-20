@@ -18,7 +18,8 @@ use crate::context::Context;
 use crate::create::doc::EditDoc;
 use crate::create::take::Metre;
 use crate::create::transcribe::{
-    IMPORT_BPM, JobFile, MAX_SECS, TranscribeState, cost_minutes, disabled_reason, notes_to_take,
+    IMPORT_BPM, JobFile, TranscribeState, cost_minutes, disabled_reason, new_upload_id, notes_to_take,
+    prepare_audio, recording_full, start_retryable, truncate_recording,
 };
 use crate::gfx::prelude::*;
 use crate::scene::community::nickname_form::{NickAction, NicknameForm};
@@ -32,8 +33,8 @@ pub const UNAVAILABLE: &str = "AI transcription isn't available on this server";
 /// Blocks of microphone audio waiting for the page; more are dropped (and counted).
 const TAP_BLOCKS: usize = 512;
 
-/// A file decoded on a worker thread: 16 kHz mono samples, or why not.
-type Import = Receiver<Result<Vec<f32>, String>>;
+/// Audio resampled and encoded on a thread: its seconds and the WAV, or why not.
+type Prepared = Receiver<Result<(f32, Vec<u8>), String>>;
 
 pub struct TranscribePanel {
     state: TranscribeState,
@@ -45,12 +46,11 @@ pub struct TranscribePanel {
     job: Option<JobFile>,
     last_poll: Instant,
     polling: bool,
-    starting: bool,
     tap: Arc<AudioTap>,
     audio_rx: Option<Receiver<(Vec<f32>, u32)>>,
     recorded: Vec<f32>,
     rate: u32,
-    import: Option<Import>,
+    prepare: Option<Prepared>,
     message: Option<String>,
     dir: Option<PathBuf>,
     resumed: bool,
@@ -73,12 +73,11 @@ impl TranscribePanel {
             job: None,
             last_poll: Instant::now(),
             polling: false,
-            starting: false,
             tap: ctx.midi_input.mic_tap(),
             audio_rx: None,
             recorded: Vec::new(),
             rate: 0,
-            import: None,
+            prepare: None,
             message: None,
             dir,
             resumed: false,
@@ -108,7 +107,7 @@ impl TranscribePanel {
     pub fn update(&mut self, ctx: &mut Context) -> Option<EditDoc> {
         server_url()?;
         self.drain_audio();
-        self.drain_import();
+        self.drain_prepare();
         let now = Instant::now();
         let mut opened = None;
 
@@ -131,8 +130,16 @@ impl TranscribePanel {
         if !self.resumed {
             self.resumed = true;
             if let Some(job) = self.dir.as_deref().and_then(JobFile::load) {
-                self.state = TranscribeState::Queued(0);
-                self.job = Some(job);
+                if job.id.is_empty() {
+                    // The answer to the upload was lost: send the saved audio again; the upload
+                    // id makes the server hand back the first job instead of charging twice.
+                    self.job = Some(job);
+                    self.state = TranscribeState::Uploading;
+                    self.resend_upload(ctx);
+                } else {
+                    self.state = TranscribeState::Queued(0);
+                    self.job = Some(job);
+                }
             }
         }
         if !self.credits_in_flight && self.last_credits.is_none_or(|t| now.duration_since(t) >= CREDITS_EVERY) {
@@ -152,11 +159,22 @@ impl TranscribePanel {
         opened
     }
 
+    fn resend_upload(&mut self, ctx: &mut Context) {
+        let (Some(job), Some(dir)) = (&self.job, &self.dir) else { return };
+        ctx.community.submit(Request::ResumeTranscription {
+            upload_id: job.upload_id.clone(),
+            path: JobFile::audio_path(dir),
+        });
+    }
+
     fn apply(&mut self, response: Response) -> Option<EditDoc> {
         match response {
             Response::Credits(c) => {
                 self.credits_in_flight = false;
                 self.credits = Some(c);
+            }
+            Response::CheckoutUrl(url) if !url.starts_with("https://") => {
+                self.message = Some("The server sent a checkout address that is not safe to open".to_string());
             }
             Response::CheckoutUrl(url) => match webbrowser::open(&url) {
                 Ok(()) => {
@@ -167,10 +185,11 @@ impl TranscribePanel {
                 Err(_) => self.message = Some("Could not open your browser".to_string()),
             },
             Response::JobStarted(created) => {
-                self.starting = false;
-                let job = JobFile { id: created.id, started_at: unix_now() };
+                let upload_id = self.job.as_ref().map(|j| j.upload_id.clone()).unwrap_or_default();
+                let job = JobFile { id: created.id, upload_id, started_at: unix_now() };
                 if let Some(dir) = &self.dir {
                     job.save(dir);
+                    let _ = std::fs::remove_file(JobFile::audio_path(dir));
                 }
                 self.job = Some(job);
                 self.state.created(created.position);
@@ -206,27 +225,36 @@ impl TranscribePanel {
                     form.apply_error(&error);
                 }
             }
-            Response::Failed { error, .. } => self.on_error(&error),
+            Response::Failed { op, error } => self.on_error(op, &error),
             _ => {}
         }
         None
     }
 
-    fn on_error(&mut self, error: &ClientError) {
-        self.credits_in_flight = false;
+    /// Each failure belongs to the request that made it, so a failed balance refresh can never
+    /// be taken for a failed upload (or the other way round).
+    fn on_error(&mut self, op: Op, error: &ClientError) {
         let text = user_message(error);
-        if self.starting {
-            self.starting = false;
-            self.state.failed(text);
-        } else if self.polling {
-            self.polling = false;
-            // A job the server no longer knows is over; no answer is retried at the next poll.
-            if matches!(error, ClientError::Api(e) if e.code == community_proto::api::ApiErrorCode::NotFound) {
-                self.forget_job();
-                self.state.failed("The server no longer has this transcription".to_string());
+        match op {
+            Op::TranscribeCredits => self.credits_in_flight = false,
+            Op::TranscribeStart => {
+                if start_retryable(error) && self.job.as_ref().is_some_and(|j| j.id.is_empty()) {
+                    // Keep the saved audio and upload id: Try again cannot charge twice.
+                    self.state.failed(text);
+                } else {
+                    self.forget_job();
+                    self.state.failed(text);
+                }
             }
-        } else {
-            self.message = Some(text);
+            Op::TranscribeJob => {
+                self.polling = false;
+                // A job the server no longer knows is over; no answer is retried at the next poll.
+                if matches!(error, ClientError::Api(e) if e.code == community_proto::api::ApiErrorCode::NotFound) {
+                    self.forget_job();
+                    self.state.failed("The server no longer has this transcription".to_string());
+                }
+            }
+            _ => self.message = Some(text),
         }
     }
 
@@ -239,33 +267,27 @@ impl TranscribePanel {
 
     fn drain_audio(&mut self) {
         let Some(rx) = &self.audio_rx else { return };
-        let mut over = false;
         while let Ok((block, rate)) = rx.try_recv() {
             self.rate = rate;
             self.recorded.extend_from_slice(&block);
-            over |= self.recorded.len() as f32 / rate.max(1) as f32 > MAX_SECS;
         }
-        if over {
+        if recording_full(self.recorded.len(), self.rate) {
             self.message = Some("Recordings stop after 10 minutes".to_string());
             self.stop_recording();
         }
     }
 
-    fn drain_import(&mut self) {
-        let Some(rx) = &self.import else { return };
+    fn drain_prepare(&mut self) {
+        let Some(rx) = &self.prepare else { return };
         match rx.try_recv() {
-            Ok(Ok(samples)) => {
-                self.import = None;
-                self.state.set_audio(&samples, community_proto::wav::SAMPLE_RATE);
-            }
-            Ok(Err(e)) => {
-                self.import = None;
-                self.state.failed(e);
+            Ok(result) => {
+                self.prepare = None;
+                self.state.prepared(result);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.import = None;
-                self.state.failed("Could not read that file".to_string());
+                self.prepare = None;
+                self.state.prepared(Err("Could not read that file".to_string()));
             }
         }
     }
@@ -282,9 +304,21 @@ impl TranscribePanel {
     fn stop_recording(&mut self) {
         self.drain_audio_final();
         self.stop_listening();
-        let samples = std::mem::take(&mut self.recorded);
+        let mut samples = std::mem::take(&mut self.recorded);
         let rate = self.rate;
-        self.state.set_audio(&samples, rate);
+        // Exactly 10 minutes at most, so what auto-stopped is always uploadable.
+        truncate_recording(&mut samples, rate);
+        self.state.start_preparing();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.prepare = Some(rx);
+        // Resampling and encoding minutes of audio never run on the frame thread.
+        let spawned = std::thread::Builder::new().name("audio-prepare".into()).spawn(move || {
+            let _ = tx.send(prepare_audio(&samples, rate));
+        });
+        if spawned.is_err() {
+            self.prepare = None;
+            self.state.prepared(Err("Could not prepare the audio".to_string()));
+        }
     }
 
     fn drain_audio_final(&mut self) {
@@ -305,19 +339,22 @@ impl TranscribePanel {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        self.import = Some(rx);
+        self.prepare = Some(rx);
+        self.state.start_preparing();
         self.message = None;
         let spawned = std::thread::Builder::new().name("audio-import".into()).spawn(move || {
             let result = (|| {
                 let bytes = std::fs::read(&path).map_err(|_| "Could not read that file".to_string())?;
                 let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-                neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
-                    .map_err(|_| "That audio file could not be decoded".to_string())
+                let samples = neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
+                    .map_err(|_| "That audio file could not be decoded".to_string())?;
+                prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)
             })();
             let _ = tx.send(result);
         });
         if spawned.is_err() {
-            self.import = None;
+            self.prepare = None;
+            self.state.prepared(Err("Could not read that file".to_string()));
         }
     }
 
@@ -380,6 +417,14 @@ impl TranscribePanel {
                 if let TranscribeState::Failed(reason) = &self.state {
                     ply_fonts::draw_body(reason, x, row + 24.0, 20.0, rgb(colors::ERROR));
                     row += 44.0;
+                    // An upload without an answer: the saved audio goes again under the same id.
+                    if self.job.as_ref().is_some_and(|j| j.id.is_empty())
+                        && ui::button("Try again", x, row, 200.0, 48.0, true, click)
+                    {
+                        self.state = TranscribeState::Uploading;
+                        self.resend_upload(ctx);
+                    }
+                    row += 64.0;
                 }
                 self.render_sources(ctx, x, row, click);
             }
@@ -399,6 +444,9 @@ impl TranscribePanel {
                     self.stop_recording();
                 }
             }
+            TranscribeState::Preparing => {
+                ply_fonts::draw_body("Preparing audio…", x, row + 30.0, 24.0, rgb(colors::ON_SURFACE));
+            }
             TranscribeState::Ready { secs, .. } => {
                 let cost = cost_minutes(secs);
                 ply_fonts::draw_body(
@@ -415,8 +463,14 @@ impl TranscribePanel {
                     ui::body(reason, x + 240.0, row + 94.0, 18.0);
                 }
                 if go && let Some(wav) = self.state.begin_upload() {
-                    self.starting = true;
-                    ctx.community.submit(Request::StartTranscription(wav));
+                    let upload_id = new_upload_id();
+                    let job = JobFile { id: String::new(), upload_id: upload_id.clone(), started_at: unix_now() };
+                    let keep = self.dir.as_deref().map(|d| {
+                        job.save(d);
+                        JobFile::audio_path(d)
+                    });
+                    self.job = Some(job);
+                    ctx.community.submit(Request::StartTranscription { upload_id, wav, keep });
                 }
                 if ui::button("Choose other audio", x, row + 130.0, 260.0, 48.0, false, click) {
                     self.state.reset();
@@ -458,7 +512,7 @@ impl TranscribePanel {
         if !mic_ready {
             draw_rectangle(x, y, 200.0, 56.0, Color::new(0.0, 0.0, 0.0, 0.5));
         }
-        let loading = self.import.is_some();
+        let loading = self.prepare.is_some();
         if ui::button("Import file", x + 220.0, y, 220.0, 56.0, false, if loading { off } else { click }) {
             self.import_file();
         }

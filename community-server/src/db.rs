@@ -109,6 +109,24 @@ CREATE TABLE IF NOT EXISTS jobs(
     created_at INTEGER NOT NULL,
     finished_at INTEGER
 );
+-- Transactions our own checkout created. Only these are ever credited.
+CREATE TABLE IF NOT EXISTS checkouts(
+    txn_id TEXT PRIMARY KEY,
+    player_key TEXT NOT NULL,
+    pack_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    paid_total INTEGER,
+    credited_secs INTEGER NOT NULL DEFAULT 0,
+    taken_secs INTEGER NOT NULL DEFAULT 0
+);
+-- Upload ids: a repeated (player, upload id) returns the first job instead of charging again.
+CREATE TABLE IF NOT EXISTS uploads(
+    player_key TEXT NOT NULL,
+    upload_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(player_key, upload_id)
+);
 CREATE INDEX IF NOT EXISTS jobs_player ON jobs(player_key);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS ledger_player ON credit_ledger(player_key);

@@ -363,7 +363,7 @@ fn transcription_job_persisted_and_resumed() {
     }
     let samples: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
     let wav = crate::create::transcribe::audio_to_upload(&samples, 16_000).unwrap();
-    st.submit(Request::StartTranscription(wav));
+    st.submit(Request::StartTranscription { upload_id: "u-1".into(), wav, keep: None });
     let id = match take(&mut st).as_slice() {
         [Response::JobStarted(j)] => {
             assert_eq!(j.cost_minutes, 1);
@@ -371,7 +371,7 @@ fn transcription_job_persisted_and_resumed() {
         }
         _ => panic!("job not started"),
     };
-    JobFile { id: id.clone(), started_at: 1 }.save(&dir);
+    JobFile { id: id.clone(), upload_id: "u-1".into(), started_at: 1 }.save(&dir);
 
     // The game is closed and opened again: the job is found by its id.
     drop(st);

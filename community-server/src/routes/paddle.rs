@@ -22,23 +22,24 @@ fn bad() -> ApiFail {
 /// Check `Paddle-Signature: ts=<unix>;h1=<hex>` where
 /// `h1 = HMAC-SHA256(secret, "<ts>:<raw body>")`.
 pub fn verify(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
-    let mut ts = None;
+    let mut ts_raw = None;
     let mut hashes = Vec::new();
     for part in header.split(';') {
         match part.trim().split_once('=') {
-            Some(("ts", v)) => ts = v.parse::<i64>().ok(),
+            Some(("ts", v)) => ts_raw = Some(v),
             Some(("h1", v)) => hashes.push(v.to_ascii_lowercase()),
             _ => {}
         }
     }
-    let Some(ts) = ts else { return false };
+    let Some(ts_raw) = ts_raw else { return false };
+    let Ok(ts) = ts_raw.parse::<i64>() else { return false };
     if (now - ts).abs() > TOLERANCE_SECS {
         return false;
     }
     hashes.iter().any(|h| {
         let Ok(expected) = data_encoding::HEXLOWER.decode(h.as_bytes()) else { return false };
         let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else { return false };
-        mac.update(ts.to_string().as_bytes());
+        mac.update(ts_raw.as_bytes());
         mac.update(b":");
         mac.update(body);
         mac.verify_slice(&expected).is_ok()
@@ -47,6 +48,20 @@ pub fn verify(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
 
 fn valid_key(k: &str) -> bool {
     k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Paddle sends amounts as strings of minor units.
+fn amount(v: &serde_json::Value) -> Option<i64> {
+    v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_i64())
+}
+
+/// Whether one of the paid items is the pack's own configured price.
+fn paid_price_matches(data: &serde_json::Value, price_id: &str) -> bool {
+    data["items"].as_array().is_some_and(|items| {
+        items.iter().any(|i| {
+            i["price"]["id"].as_str() == Some(price_id) || i["price_id"].as_str() == Some(price_id)
+        })
+    })
 }
 
 pub async fn webhook(
@@ -66,25 +81,27 @@ pub async fn webhook(
     let now = state.now();
     match event["event_type"].as_str().unwrap_or("") {
         "transaction.completed" => {
-            let (Some(txn), Some(key), Some(pack_id)) = (
-                data["id"].as_str(),
-                data["custom_data"]["player_key"].as_str(),
-                data["custom_data"]["pack_id"].as_str(),
-            ) else {
-                log::warn!("transaction without our custom data ignored");
+            let Some(txn) = data["id"].as_str() else {
                 return Ok(StatusCode::OK);
             };
-            let Some(pack) = state.config.packs.iter().find(|p| p.id == pack_id) else {
-                log::error!("paid transaction {txn} names unknown pack '{pack_id}'");
-                return Ok(StatusCode::OK);
-            };
-            if !valid_key(key) {
-                log::error!("paid transaction {txn} has an invalid player key");
-                return Ok(StatusCode::OK);
-            }
-            let secs = i64::from(pack.minutes) * 60;
             state.with_db(|c| {
-                credits::add_entry(c, key, secs, credits::PURCHASE, Some(txn), now)?;
+                // Only transactions our own checkout created are credited, using the stored
+                // player and pack, never the payload's custom data.
+                let Some((key, pack_id)) = credits::checkout_of(c, txn)? else {
+                    log::warn!("transaction {txn} was not created by our checkout, ignored");
+                    return Ok(());
+                };
+                let Some(pack) = state.config.packs.iter().find(|p| p.id == pack_id) else {
+                    log::error!("paid transaction {txn} names unknown pack '{pack_id}'");
+                    return Ok(());
+                };
+                if !valid_key(&key) || !paid_price_matches(data, &pack.paddle_price_id) {
+                    log::error!("paid transaction {txn} does not match its pack, ignored");
+                    return Ok(());
+                }
+                let secs = i64::from(pack.minutes) * 60;
+                let total = amount(&data["details"]["totals"]["total"]);
+                credits::credit_purchase(c, txn, &key, secs, total, now)?;
                 Ok(())
             })?;
         }
@@ -101,10 +118,9 @@ pub async fn webhook(
             else {
                 return Ok(StatusCode::OK);
             };
+            let total = amount(&data["totals"]["total"]);
             state.with_db(|c| {
-                if let Some((key, secs)) = credits::purchase_of(c, txn)? {
-                    credits::add_entry(c, &key, -secs, reason, Some(adj), now)?;
-                } else {
+                if credits::apply_adjustment(c, txn, adj, reason, total, now)?.is_none() {
                     log::warn!("adjustment {adj} for a transaction we did not credit");
                 }
                 Ok(())

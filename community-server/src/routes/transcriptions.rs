@@ -6,10 +6,11 @@ use crate::routes::scores::live_account;
 use crate::transcribe::{self, MAX_SECS, MAX_WAV_BYTES, SILENCE_DBFS};
 use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use community_proto::api::ApiErrorCode;
 use community_proto::credits::{JobCreated, JobState};
 use community_proto::wav;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 fn internal() -> ApiFail {
     ApiFail::new(ApiErrorCode::Unknown, "internal error")
@@ -26,10 +27,39 @@ fn check_room(c: &Connection, key: &str, cost_secs: i64, queue_max: usize) -> Ap
     Ok(())
 }
 
+/// The job of an earlier upload with this id, as the first answer was.
+fn existing_upload(c: &Connection, key: &str, upload_id: &str) -> ApiResult<Option<JobCreated>> {
+    let row: Option<(String, i64, i64)> = c
+        .query_row(
+            "SELECT j.id, j.cost_secs, j.position_seq FROM uploads u JOIN jobs j ON j.id = u.job_id
+             WHERE u.player_key = ?1 AND u.upload_id = ?2",
+            params![key, upload_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, cost_secs, seq)) = row else { return Ok(None) };
+    let position = transcribe::position(c, seq)?;
+    Ok(Some(JobCreated { id, cost_minutes: (cost_secs / 60) as u32, position }))
+}
+
+/// A client-chosen upload id: short, plain characters.
+fn upload_id(headers: &HeaderMap) -> Option<String> {
+    let v = headers.get("x-upload-id")?.to_str().ok()?;
+    (!v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then(|| v.to_string())
+}
+
 pub async fn create(
     State(state): State<AppState>,
+    headers: HeaderMap,
     SignedUpload(s): SignedUpload,
 ) -> ApiResult<Json<JobCreated>> {
+    let upload = upload_id(&headers);
+    if let Some(u) = &upload {
+        if let Some(job) = state.with_db(|c| existing_upload(c, &s.key, u))? {
+            return Ok(Json(job));
+        }
+    }
     // 1. available
     if !state.transcription_available() {
         return Err(ApiFail::new(
@@ -75,6 +105,12 @@ pub async fn create(
     let path_str = path.to_string_lossy().to_string();
     let reserved = state.with_db(|c| {
         let tx = c.unchecked_transaction()?;
+        // A parallel request with the same upload id may have won while this one validated.
+        if let Some(u) = &upload {
+            if let Some(job) = existing_upload(&tx, &s.key, u)? {
+                return Ok(Err(job));
+            }
+        }
         check_room(&tx, &s.key, cost_secs, queue_max)?;
         let seq: i64 =
             tx.query_row("SELECT COALESCE(MAX(position_seq), 0) + 1 FROM jobs", [], |r| r.get(0))?;
@@ -84,12 +120,22 @@ pub async fn create(
             params![id, s.key, seq, cost_secs, path_str, now],
         )?;
         credits::add_entry(&tx, &s.key, -cost_secs, credits::JOB, Some(&id), now)?;
+        if let Some(u) = &upload {
+            tx.execute(
+                "INSERT INTO uploads(player_key, upload_id, job_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![s.key, u, id, now],
+            )?;
+        }
         let position = transcribe::position(&tx, seq)?;
         tx.commit()?;
-        Ok(position)
+        Ok(Ok(position))
     });
     let position = match reserved {
-        Ok(p) => p,
+        Ok(Ok(p)) => p,
+        Ok(Err(job)) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Ok(Json(job));
+        }
         Err(e) => {
             let _ = tokio::fs::remove_file(&path).await;
             return Err(e);

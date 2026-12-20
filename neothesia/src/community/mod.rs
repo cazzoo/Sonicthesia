@@ -38,8 +38,14 @@ pub enum Op {
     /// Sending level and streaks.
     Stats,
     Players,
-    /// Credits, checkout and transcription jobs.
-    Transcribe,
+    /// The minute balance.
+    TranscribeCredits,
+    /// A checkout page.
+    TranscribeCheckout,
+    /// Uploading audio to start a job.
+    TranscribeStart,
+    /// Polling or cancelling a job.
+    TranscribeJob,
 }
 
 /// The song of a board: a local file (fingerprinted on the worker) or a known id.
@@ -81,8 +87,11 @@ pub enum Request {
     Credits,
     /// A checkout page for this pack id.
     Checkout(String),
-    /// Queue a transcription of this WAV.
-    StartTranscription(Vec<u8>),
+    /// Queue a transcription of this WAV. A repeated `upload_id` never charges twice. With
+    /// `keep`, the WAV is first saved there so a lost answer can be retried after a restart.
+    StartTranscription { upload_id: String, wav: Vec<u8>, keep: Option<PathBuf> },
+    /// Send the WAV saved at `path` again under the same `upload_id`.
+    ResumeTranscription { upload_id: String, path: PathBuf },
     JobState(String),
     CancelJob(String),
 }
@@ -155,7 +164,10 @@ impl Response {
                 | Response::JobStarted(_)
                 | Response::Job { .. }
                 | Response::Failed {
-                    op: Op::Transcribe,
+                    op: Op::TranscribeCredits
+                        | Op::TranscribeCheckout
+                        | Op::TranscribeStart
+                        | Op::TranscribeJob,
                     ..
                 }
         )
@@ -360,6 +372,13 @@ struct Worker {
 }
 
 impl Worker {
+    fn start_transcription(&self, wav: &[u8], upload_id: &str) -> Response {
+        match self.client.start_transcription(wav, upload_id) {
+            Ok(j) => Response::JobStarted(j),
+            Err(error) => Response::Failed { op: Op::TranscribeStart, error },
+        }
+    }
+
     fn handle(&mut self, req: Request) -> Response {
         match req {
             Request::Info => match self.client.info() {
@@ -464,23 +483,33 @@ impl Worker {
             },
             Request::Credits => match self.client.credits() {
                 Ok(c) => Response::Credits(c),
-                Err(error) => Response::Failed { op: Op::Transcribe, error },
+                Err(error) => Response::Failed { op: Op::TranscribeCredits, error },
             },
             Request::Checkout(pack) => match self.client.checkout(&pack) {
                 Ok(c) => Response::CheckoutUrl(c.checkout_url),
-                Err(error) => Response::Failed { op: Op::Transcribe, error },
+                Err(error) => Response::Failed { op: Op::TranscribeCheckout, error },
             },
-            Request::StartTranscription(wav) => match self.client.start_transcription(&wav) {
-                Ok(j) => Response::JobStarted(j),
-                Err(error) => Response::Failed { op: Op::Transcribe, error },
+            Request::StartTranscription { upload_id, wav, keep } => {
+                if let Some(path) = keep {
+                    // Saved before sending: if the answer is lost, the same audio can be re-sent.
+                    let _ = crate::create::store::write_atomic(&path, &wav);
+                }
+                self.start_transcription(&wav, &upload_id)
+            }
+            Request::ResumeTranscription { upload_id, path } => match std::fs::read(&path) {
+                Ok(wav) => self.start_transcription(&wav, &upload_id),
+                Err(_) => Response::Failed {
+                    op: Op::TranscribeStart,
+                    error: ClientError::BadResponse("the saved audio is gone".into()),
+                },
             },
             Request::JobState(id) => match self.client.job(&id) {
                 Ok(state) => Response::Job { id, state },
-                Err(error) => Response::Failed { op: Op::Transcribe, error },
+                Err(error) => Response::Failed { op: Op::TranscribeJob, error },
             },
             Request::CancelJob(id) => match self.client.cancel_job(&id) {
                 Ok(state) => Response::Job { id, state },
-                Err(error) => Response::Failed { op: Op::Transcribe, error },
+                Err(error) => Response::Failed { op: Op::TranscribeJob, error },
             },
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,

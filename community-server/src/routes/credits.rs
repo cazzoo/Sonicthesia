@@ -45,8 +45,9 @@ pub async fn checkout(State(state): State<AppState>, s: Signed) -> ApiResult<Jso
         ApiFail::new(ApiErrorCode::TranscriptionUnavailable, "purchases are not available")
     })?;
     let custom = CustomData { player_key: s.key.clone(), pack_id: pack.id.clone() };
+    let pack_id = pack.id.clone();
     // The provider call blocks, so it runs off the async runtime.
-    let url = tokio::task::spawn_blocking(move || {
+    let created = tokio::task::spawn_blocking(move || {
         payments.create_checkout(&pack.paddle_price_id, &custom)
     })
     .await
@@ -55,5 +56,11 @@ pub async fn checkout(State(state): State<AppState>, s: Signed) -> ApiResult<Jso
         log::error!("checkout failed: {e}");
         ApiFail::new(ApiErrorCode::Unknown, "could not start the checkout, try again later")
     })?;
-    Ok(Json(Checkout { checkout_url: url }))
+    // Only transactions recorded here are ever credited by the webhook.
+    let now = state.now();
+    state.with_db(|c| {
+        credits::record_checkout(c, &created.txn_id, &s.key, &pack_id, now)?;
+        Ok(())
+    })?;
+    Ok(Json(Checkout { checkout_url: created.url }))
 }

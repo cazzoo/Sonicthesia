@@ -12,9 +12,17 @@ pub struct CustomData {
     pub pack_id: String,
 }
 
+/// What the provider created: its transaction id and the page to pay on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutCreated {
+    pub txn_id: String,
+    pub url: String,
+}
+
 pub trait Payments: Send + Sync {
-    /// Create a checkout for `price_id` and return its URL. Blocking.
-    fn create_checkout(&self, price_id: &str, custom: &CustomData) -> Result<String, String>;
+    /// Create a checkout for `price_id`. Blocking.
+    fn create_checkout(&self, price_id: &str, custom: &CustomData)
+    -> Result<CheckoutCreated, String>;
 }
 
 pub struct PaddleClient {
@@ -34,7 +42,11 @@ impl PaddleClient {
 }
 
 impl Payments for PaddleClient {
-    fn create_checkout(&self, price_id: &str, custom: &CustomData) -> Result<String, String> {
+    fn create_checkout(
+        &self,
+        price_id: &str,
+        custom: &CustomData,
+    ) -> Result<CheckoutCreated, String> {
         let body = serde_json::json!({
             "items": [{ "price_id": price_id, "quantity": 1 }],
             "custom_data": custom,
@@ -49,10 +61,13 @@ impl Payments for PaddleClient {
             .body_mut()
             .read_json()
             .map_err(|e| format!("payment provider answer unreadable: {e}"))?;
-        v["data"]["checkout"]["url"]
+        let url = v["data"]["checkout"]["url"]
             .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| "payment provider gave no checkout url".to_string())
+            .ok_or_else(|| "payment provider gave no checkout url".to_string())?;
+        let txn_id = v["data"]["id"]
+            .as_str()
+            .ok_or_else(|| "payment provider gave no transaction id".to_string())?;
+        Ok(CheckoutCreated { txn_id: txn_id.to_string(), url: url.to_string() })
     }
 }
 
@@ -64,11 +79,19 @@ pub struct MockPayments {
 }
 
 impl Payments for MockPayments {
-    fn create_checkout(&self, price_id: &str, custom: &CustomData) -> Result<String, String> {
+    fn create_checkout(
+        &self,
+        price_id: &str,
+        custom: &CustomData,
+    ) -> Result<CheckoutCreated, String> {
         if self.fail {
             return Err("mock failure".into());
         }
-        self.calls.lock().unwrap().push((price_id.to_string(), custom.clone()));
-        Ok(format!("https://checkout.test/pay?price={price_id}"))
+        let mut calls = self.calls.lock().unwrap();
+        calls.push((price_id.to_string(), custom.clone()));
+        Ok(CheckoutCreated {
+            txn_id: format!("txn_mock_{}", calls.len()),
+            url: format!("https://checkout.test/pay?price={price_id}"),
+        })
     }
 }

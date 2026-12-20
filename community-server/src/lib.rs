@@ -121,6 +121,12 @@ impl AppState {
             Ok(n) => log::warn!("{n} unfinished transcription job(s) failed and refunded at startup"),
             Err(e) => log::error!("startup job recovery failed: {e}"),
         }
+        // After recovery no job needs its audio, so any file left in the folder is an orphan.
+        if let Ok(dir) = std::fs::read_dir(config.audio_dir()) {
+            for f in dir.flatten() {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
         Ok(AppState {
             db: Arc::new(Mutex::new(conn)),
             config: Arc::new(config),

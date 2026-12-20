@@ -204,6 +204,7 @@ pub fn recover_leftovers(c: &Connection, now: i64) -> rusqlite::Result<usize> {
 
 /// Delete finished jobs (and with them their results) older than 24 hours.
 pub fn cleanup_expired(c: &Connection, now: i64) -> rusqlite::Result<usize> {
+    c.execute("DELETE FROM uploads WHERE created_at < ?1", params![now - RESULT_TTL_SECS])?;
     c.execute(
         "DELETE FROM jobs WHERE state IN ('done', 'failed', 'cancelled') AND finished_at < ?1",
         params![now - RESULT_TTL_SECS],

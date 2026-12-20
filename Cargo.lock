@@ -2620,6 +2620,7 @@ dependencies = [
  "profiling",
  "puffin",
  "puffin_http",
+ "rand_core",
  "rfd",
  "ron",
  "rusqlite",

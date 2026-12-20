@@ -63,7 +63,25 @@ impl TestApp {
         body: Vec<u8>,
         ip: [u8; 4],
     ) -> (StatusCode, Vec<u8>) {
+        self.raw_h(method, path, id, time, content_type, body, ip, &[]).await
+    }
+
+    /// Like `raw`, with extra request headers.
+    pub async fn raw_h(
+        &self,
+        method: &str,
+        path: &str,
+        id: Option<&Identity>,
+        time: Option<i64>,
+        content_type: Option<&str>,
+        body: Vec<u8>,
+        ip: [u8; 4],
+        extra: &[(&str, &str)],
+    ) -> (StatusCode, Vec<u8>) {
         let mut req = Request::builder().method(method).uri(path);
+        for (k, v) in extra {
+            req = req.header(*k, *v);
+        }
         if let Some(id) = id {
             let h = id.sign_request(method, path.split('?').next().unwrap(), time.unwrap_or(self.now()), &body);
             req = req

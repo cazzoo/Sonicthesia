@@ -418,3 +418,30 @@ async fn missing_model_is_unavailable_not_fatal() {
     let (st, _) = t.get_json("/v1/info").await;
     assert_eq!(st, axum::http::StatusCode::OK);
 }
+
+#[tokio::test]
+async fn repeated_upload_id_returns_same_job_and_charges_once() {
+    let t = app(FakeTranscriber { delay: Duration::from_millis(50), ..Default::default() }, |_| {});
+    let a = t.account("alice").await;
+    grant(&t, &a, 10);
+    let before = bal(&t, &a);
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        t.advance(1);
+        let (s, b) = t
+            .raw_h("POST", "/v1/transcriptions", Some(&a), None, Some("audio/wav"), tone_wav(1.0), [10, 0, 0, 1], &[("x-upload-id", "abc-123")])
+            .await;
+        assert_eq!(s, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        ids.push(v["id"].as_str().unwrap().to_string());
+    }
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(before - bal(&t, &a), 60);
+    assert_eq!(ledger(&t, "job"), 1);
+    // another id is another job
+    let (_, b) = t
+        .raw_h("POST", "/v1/transcriptions", Some(&a), Some(t.now() + 1), Some("audio/wav"), tone_wav(1.0), [10, 0, 0, 1], &[("x-upload-id", "other")])
+        .await;
+    let v: Value = serde_json::from_slice(&b).unwrap();
+    assert_ne!(v["id"].as_str().unwrap(), ids[0]);
+}
