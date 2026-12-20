@@ -136,6 +136,7 @@ Sora (headings and display; OFL) and Inter (everything else; OFL) are bundled as
    - Buttons: Primary, Secondary (outline), Ghost, Danger, Icon, each with optional icon and loading spinner.
    - Inputs: TextField, SearchField, Toggle, Checkbox, Radio, Segmented control, Slider (with value), Dropdown/Select, Stepper.
    - Display: Card, ListRow (icon, title, subtitle, trailing), Pill/StatusChip, Badge, Avatar, ProgressBar, ProgressRing, StarRating, Bar chart (weekly), Empty state (icon, title, text, action), Skeleton.
+   - Media: MediaCard (a cover image on top, cover-fit and cropped, then title, subtitle, meta and an optional progress bar). Images load off the UI thread; until then, or when a song has no image, the card shows a generated cover (a note-palette tint with a falling-note pattern, the same for the same song every time).
    - Overlay: Dialog (title, body, up to two actions; Escape closes), Confirm dialog, Popover/Menu, Tooltip, Toast (info, success, warning, error; stacked bottom-right; auto-dismiss 4 s, errors stay until closed).
    - Containers: ScrollArea (wheel, drag, keyboard, scrollbar on hover, clipped), Tabs, Sidebar, PageHeader (title, optional subtitle, actions).
 6. **Focus and input.** A focus manager per scene: Tab and Shift+Tab move through focusable widgets in draw order, arrow keys move within lists and grids, Enter or Space activates. The focus ring shows only after keyboard input. Add the KeyCodes this needs (Tab, Home, End, PageUp/Down, letters for type-to-search) to `gfx/input.rs`.
@@ -172,7 +173,7 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 - *First-run setup* (shown once; restartable from Settings): 1) Welcome. 2) Connect your keyboard: lists MIDI inputs live, with "Use microphone" and "Use computer keyboard" alternatives. 3) Choose song folder(s), with "Use the included songs" as the default. 4) Sound check: play a note, see it light up and hear it, with an output choice. 5) Done → Home. Every step can be skipped.
 
 **Batch 1: Library and song details.**
-- *Library*: PageHeader with search, filters (difficulty, length, source: My folders, Included, Community downloads), sort, and grid/list toggle. Song tiles show a note-palette tint, title, composer, difficulty, length and best score. Empty states for no folders, no results and still scanning (live scan progress).
+- *Library*: PageHeader with search, filters (difficulty, length, source: My folders, Included, Community downloads), sort, and grid/list toggle. Song tiles are MediaCards: the song's cover image where one exists (an image with the MIDI file's name, or `cover`/`folder` in its folder; later, community downloads), otherwise the generated cover; then title, composer, difficulty, length and best score. Asked for by the user after the 0b mockups. Empty states for no folders, no results and still scanning (live scan progress).
 - *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (segmented: Watch, Practice/wait, Perform), hands (Both, Left, Right), speed, loop range on a mini timeline, track list with colour and instrument, and that song's leaderboard.
 
 **Batch 2: score and progress.**
