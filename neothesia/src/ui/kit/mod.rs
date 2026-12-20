@@ -12,6 +12,8 @@ pub mod icon;
 pub mod id;
 pub mod input;
 pub mod interact;
+pub mod text_input;
+pub mod toggle;
 
 #[allow(unused_imports)] // consumed by the components of later tasks
 pub use anim::tween;

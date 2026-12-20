@@ -9,6 +9,8 @@ use super::button::{
 };
 use super::icon::Icon;
 use super::interact::Visual;
+use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
+use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
 use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -125,8 +127,14 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
     );
     for (rect, title) in section_rects(page, area).into_iter().zip(page.sections()) {
         let body = section(title, rect);
-        if page == GalleryPage::Controls && *title == "Buttons" {
-            buttons_section(body);
+        if page == GalleryPage::Controls {
+            match *title {
+                "Buttons" => buttons_section(body),
+                "Toggles" => toggles_section(body),
+                "Text fields" => text_fields_section(body),
+                "Selection" => selection_section(body),
+                _ => {}
+            }
         }
     }
 }
@@ -230,6 +238,106 @@ fn buttons_section(body: Rect) {
     );
     x += 48.0 + 16.0;
     paint_play_button_static(Rect::new(x, y, 56.0, 56.0), idle);
+}
+
+/// A muted column heading, like the mockup's "Toggle" / "Checkbox" captions.
+fn heading(text: &str, x: f32, y: f32) {
+    draw_styled(text, x, y, TextStyle::Small, c(theme().text_muted));
+}
+
+/// The Toggles section: off, on, disabled, and on with the focus ring.
+fn toggles_section(body: Rect) {
+    heading("Toggle", body.x, body.y);
+    let focus = Visual {
+        focused: true,
+        ..Visual::default()
+    };
+    let disabled = Visual {
+        disabled: true,
+        ..Visual::default()
+    };
+    let rows = [
+        ("Off", Visual::default(), 0.0),
+        ("On", Visual::default(), 1.0),
+        ("Disabled", disabled, 0.0),
+        ("On \u{b7} focused", focus, 1.0),
+    ];
+    let mut y = body.y + 36.0;
+    for (label, visual, knob) in rows {
+        paint_toggle(Rect::new(body.x, y, 320.0, 44.0), visual, knob, label);
+        y += 56.0;
+    }
+}
+
+/// The Text fields section: default, focused, error and the search field.
+fn text_fields_section(body: Rect) {
+    let col_w = (body.w - space::S24) / 2.0;
+    let x2 = body.x + col_w + space::S24;
+    let focus = Visual {
+        focused: true,
+        ..Visual::default()
+    };
+    let field = |text: &'static str| TextFieldProps {
+        text,
+        placeholder: "Search songs, lessons\u{2026}",
+        caret: false,
+        error: None,
+    };
+    let cell = |label: &str, x: f32, y: f32| {
+        heading(label, x, y);
+        Rect::new(x, y + 32.0, col_w, 48.0)
+    };
+    let r = cell("Nickname", body.x, body.y);
+    paint_text_field(r, Visual::default(), &field("Midnight Keys"));
+    let r = cell("Nickname \u{b7} focused", x2, body.y);
+    paint_text_field(r, focus, &TextFieldProps { caret: true, ..field("Midnight Ke") });
+    let y2 = body.y + 128.0;
+    let r = cell("Song folder \u{b7} error", body.x, y2);
+    paint_text_field(
+        r,
+        Visual::default(),
+        &TextFieldProps {
+            error: Some("This folder can\u{2019}t be read."),
+            ..field("/media/usb/songs")
+        },
+    );
+    let r = cell("Search", x2, y2);
+    let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
+    paint_search_field(r, Visual::default(), &field(""));
+    let r = cell("Search \u{b7} with text", body.x, y2 + 128.0);
+    let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
+    paint_search_field(r, focus, &TextFieldProps { caret: true, ..field("piano") });
+}
+
+/// The Selection section: checkbox and radio columns. The space below is kept for the
+/// segmented control, slider and stepper (Task 5).
+fn selection_section(body: Rect) {
+    let col_w = (body.w - space::S24) / 2.0;
+    let x2 = body.x + col_w + space::S24;
+    heading("Checkbox", body.x, body.y);
+    let checks = [
+        ("Left hand", Check::Off, Visual::default()),
+        ("Right hand", Check::On, Visual::default()),
+        ("Some tracks", Check::Mixed, Visual::default()),
+        ("Disabled", Check::On, Visual { disabled: true, ..Visual::default() }),
+    ];
+    let mut y = body.y + 32.0;
+    for (label, state, visual) in checks {
+        paint_checkbox(Rect::new(body.x, y, col_w, 44.0), visual, state, label);
+        y += 44.0;
+    }
+    heading("Radio", x2, body.y);
+    let radios = [
+        ("Both hands", true, Visual::default()),
+        ("Left only", false, Visual::default()),
+        ("Right only", false, Visual::default()),
+        ("Disabled", false, Visual { disabled: true, ..Visual::default() }),
+    ];
+    let mut y = body.y + 32.0;
+    for (label, selected, visual) in radios {
+        paint_radio(Rect::new(x2, y, col_w, 44.0), visual, selected, label);
+        y += 44.0;
+    }
 }
 
 #[cfg(test)]
