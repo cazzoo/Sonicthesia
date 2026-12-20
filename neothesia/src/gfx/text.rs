@@ -202,8 +202,17 @@ fn layout(
     font: Font,
     size_px: f32,
     color: egui::Color32,
+    letter_spacing_px: f32,
 ) -> Arc<egui::Galley> {
-    ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), FontId::new(size_px, font.family()), color))
+    let format = egui::TextFormat {
+        font_id: FontId::new(size_px, font.family()),
+        color,
+        extra_letter_spacing: letter_spacing_px,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), format);
+    job.wrap.max_width = f32::INFINITY;
+    ctx.fonts_mut(|f| f.layout_job(job))
 }
 
 /// Distance from the galley's top to the first row's baseline.
@@ -226,6 +235,19 @@ fn dimensions(galley: &egui::Galley, scale: f32) -> TextDimensions {
 
 /// Draw `text` with its baseline at `y`.
 fn draw(text: &str, x: f32, y: f32, size: f32, font: Font, color: Color) -> TextDimensions {
+    draw_spaced(text, x, y, size, font, color, 0.0)
+}
+
+/// [`draw`] with `spacing` extra virtual px after every character.
+pub(super) fn draw_spaced(
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    font: Font,
+    color: Color,
+    spacing: f32,
+) -> TextDimensions {
     if text.is_empty() || size <= 0.0 {
         return TextDimensions::default();
     }
@@ -233,7 +255,7 @@ fn draw(text: &str, x: f32, y: f32, size: f32, font: Font, color: Color) -> Text
     paint(|t: &Transform, shapes| {
         let ctx = context();
         let c = color.to_egui();
-        let galley = layout(&ctx, text, font, size * t.scale, c);
+        let galley = layout(&ctx, text, font, size * t.scale, c, spacing * t.scale);
         let base = baseline(&galley);
         let pos = t.apply(x, y) - egui::vec2(0.0, base);
         dims = dimensions(&galley, t.scale);
@@ -269,6 +291,11 @@ pub fn measure_text(text: &str, font: Option<&Font>, font_size: u16, scale: f32)
 }
 
 pub fn measure(text: &str, font: Font, size: f32) -> TextDimensions {
+    measure_spaced(text, font, size, 0.0)
+}
+
+/// [`measure`] with `spacing` extra virtual px after every character.
+pub(super) fn measure_spaced(text: &str, font: Font, size: f32, spacing: f32) -> TextDimensions {
     if text.is_empty() || size <= 0.0 {
         return TextDimensions::default();
     }
@@ -282,7 +309,14 @@ pub fn measure(text: &str, font: Font, size: f32) -> TextDimensions {
             }
         })
     });
-    let galley = layout(&context(), text, font, size * t.scale, egui::Color32::WHITE);
+    let galley = layout(
+        &context(),
+        text,
+        font,
+        size * t.scale,
+        egui::Color32::WHITE,
+        spacing * t.scale,
+    );
     dimensions(&galley, t.scale)
 }
 

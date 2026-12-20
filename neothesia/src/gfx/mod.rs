@@ -15,10 +15,12 @@
 mod color;
 mod input;
 mod text;
+mod text_style;
 
 pub use color::*;
 pub use input::*;
 pub use text::*;
+pub use text_style::*;
 
 use std::cell::RefCell;
 use std::time::Instant;
