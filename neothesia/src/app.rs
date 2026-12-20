@@ -439,6 +439,8 @@ impl Sonicthesia {
         crate::virtual_resolution::setup_camera();
 
         crate::ui::kit::begin_frame();
+        // Inside the gfx frame: texture uploads need its egui context.
+        self.context.images.poll();
         self.current_scene.render(&mut self.context);
         self.context.toast.render();
         let now = get_time();

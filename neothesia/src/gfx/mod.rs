@@ -305,6 +305,71 @@ pub fn draw_shadow(x: f32, y: f32, w: f32, h: f32, radius: f32, s: neothesia_cor
     });
 }
 
+/// A texture uploaded with [`upload_image`]; dropping the last clone frees it.
+#[derive(Clone)]
+pub struct ImageHandle(egui::TextureHandle);
+
+impl ImageHandle {
+    pub fn size(&self) -> (u32, u32) {
+        let [w, h] = self.0.resolution();
+        (w as u32, h as u32)
+    }
+}
+
+/// Upload straight-alpha RGBA pixels as a texture with linear filtering.
+///
+/// Needs the egui context of the current frame, so it returns `None` outside a gfx frame
+/// (between [`begin_frame`] and [`end_frame`]) or when `rgba` is not `w * h * 4` bytes.
+pub fn upload_image(name: &str, rgba: &[u8], w: u32, h: u32) -> Option<ImageHandle> {
+    if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    let mut out = None;
+    with_frame(|f| {
+        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba);
+        out = Some(ImageHandle(f.painter.ctx().load_texture(
+            name,
+            image,
+            egui::TextureOptions::LINEAR,
+        )));
+    });
+    out
+}
+
+/// The UV rectangle (u0, v0, u1, v1) that centre-crops an `iw`x`ih` image to the aspect
+/// ratio of a `w`x`h` rectangle.
+pub fn cover_uv(iw: f32, ih: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return (0.0, 0.0, 1.0, 1.0);
+    }
+    let (image_aspect, rect_aspect) = (iw / ih, w / h);
+    if image_aspect > rect_aspect {
+        let f = rect_aspect / image_aspect;
+        ((1.0 - f) / 2.0, 0.0, (1.0 + f) / 2.0, 1.0)
+    } else {
+        let f = image_aspect / rect_aspect;
+        (0.0, (1.0 - f) / 2.0, 1.0, (1.0 + f) / 2.0)
+    }
+}
+
+/// Fill a rounded rectangle with `img`, centre-cropped to cover it. `tint` multiplies the
+/// pixels (white leaves them unchanged).
+pub fn draw_image_cover(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) {
+    if w <= 0.0 || h <= 0.0 || tint.a <= 0.0 {
+        return;
+    }
+    let (iw, ih) = img.size();
+    let (u0, v0, u1, v1) = cover_uv(iw as f32, ih as f32, w, h);
+    let uv = Rect::from_min_max(pos2(u0, v0), pos2(u1, v1));
+    paint(|t, s| {
+        s.push(
+            egui::epaint::RectShape::filled(rect(t, x, y, w, h), corner(t, radius), tint.to_egui())
+                .with_texture(img.0.id(), uv)
+                .into(),
+        )
+    });
+}
+
 /// A stroked circular arc with round ends. Angles in radians, 0 points right and
 /// positive sweeps clockwise on screen (y grows downwards).
 pub fn draw_arc(cx: f32, cy: f32, r: f32, start_rad: f32, sweep_rad: f32, thickness: f32, color: Color) {
@@ -504,6 +569,43 @@ mod tests {
         // Half-size window: 8 virtual px right is 4 points, 4 up is 2 points.
         assert!((rects[1].min.x - rects[0].min.x - 4.0).abs() < 0.01);
         assert!((rects[1].min.y - rects[0].min.y + 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn cover_uv_centre_crops_to_the_rect_aspect() {
+        // A wide image into a square: the middle half of the width.
+        let (u0, v0, u1, v1) = cover_uv(200.0, 100.0, 50.0, 50.0);
+        assert_eq!((v0, v1), (0.0, 1.0));
+        assert!((u0 - 0.25).abs() < 1e-6 && (u1 - 0.75).abs() < 1e-6);
+        // A tall image into a wide rect: the middle of the height.
+        let (u0, v0, u1, v1) = cover_uv(100.0, 200.0, 100.0, 50.0);
+        assert_eq!((u0, u1), (0.0, 1.0));
+        assert!((v0 - 0.375).abs() < 1e-6 && (v1 - 0.625).abs() < 1e-6);
+        assert_eq!(cover_uv(100.0, 100.0, 10.0, 10.0), (0.0, 0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn upload_outside_a_frame_is_none_and_a_cover_is_a_textured_rect() {
+        assert!(upload_image("x", &[0; 16], 2, 2).is_none());
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera();
+            assert!(upload_image("bad", &[0; 3], 2, 2).is_none());
+            let img = upload_image("t", &[255; 16], 2, 2).expect("uploaded");
+            assert_eq!(img.size(), (2, 2));
+            draw_image_cover(&img, 0.0, 0.0, 100.0, 50.0, 10.0, WHITE);
+            end_frame();
+        });
+        out.textures_delta.clear();
+        let textured = out.shapes.iter().any(|s| {
+            matches!(&s.shape, Shape::Rect(r) if r.brush.is_some() && r.corner_radius == egui::CornerRadius::same(5))
+        });
+        assert!(textured);
     }
 
     #[test]

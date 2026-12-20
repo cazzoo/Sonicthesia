@@ -13,7 +13,9 @@ use super::display::{
 };
 use super::icon::Icon;
 use super::id::WidgetId;
+use super::images::{CoverState, paint_generated_cover};
 use super::interact::Visual;
+use super::media::{MediaCardProps, media_card_height, paint_media_card};
 use super::progress::{bar_chart_week, progress_bar, progress_ring};
 use super::segmented::{paint_segmented, paint_slider, paint_stepper_body};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
@@ -79,6 +81,7 @@ impl GalleryPage {
 const HINT: &str = "PgUp / PgDn page    T theme    Esc back";
 const TITLE_H: f32 = 72.0;
 const SECTION_H: f32 = 450.0;
+const MEDIA_CARDS_H: f32 = 560.0;
 
 /// A surface card with an overline title; returns the area inside the padding below it.
 pub fn section(title: &str, rect: Rect) -> Rect {
@@ -112,6 +115,11 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
         area.w - 2.0 * space::PAGE_X,
         area.h - space::PAGE_TOP - TITLE_H - space::S40,
     );
+    if page == GalleryPage::Media {
+        // Full-width sections: four cards across, then a row of generated covers.
+        let (top, rest) = body.split_top(MEDIA_CARDS_H);
+        return vec![top, rest.split_top(space::CARD_GAP).1];
+    }
     if page == GalleryPage::Display {
         // Column-major: two cards per column, the top one fixed.
         const TOPS: [f32; 3] = [440.0, 440.0, 440.0];
@@ -163,6 +171,13 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+        if page == GalleryPage::Media {
+            match *title {
+                "Cover cards" => cover_cards_section(body),
+                "Generated covers" => generated_covers_section(body),
+                _ => {}
+            }
+        }
         if page == GalleryPage::Controls {
             match *title {
                 "Buttons" => buttons_section(body),
@@ -172,6 +187,107 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+    }
+}
+
+/// A gradient from two palette colours, generated in code so the gallery needs no image file.
+fn gradient_rgba(w: u32, h: u32) -> Vec<u8> {
+    use neothesia_core::design::studio::NOTE_PALETTE;
+    let (a, b) = (NOTE_PALETTE[4], NOTE_PALETTE[1]);
+    let mix = |x: u8, y: u8, t: f32| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for py in 0..h {
+        for px in 0..w {
+            let t = (px as f32 / w as f32 + py as f32 / h as f32) / 2.0;
+            out.extend_from_slice(&[mix(a.r, b.r, t), mix(a.g, b.g, t), mix(a.b, b.b, t), 255]);
+        }
+    }
+    out
+}
+
+thread_local! {
+    /// The gallery's gradient texture. A texture belongs to one egui context, so
+    /// [`forget_images`] (called from `kit::reset`) drops it when the context may change.
+    static GRADIENT: std::cell::RefCell<Option<crate::gfx::ImageHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Forget the gallery's cached texture.
+pub fn forget_images() {
+    GRADIENT.with_borrow_mut(|g| *g = None);
+}
+
+/// The Cover cards section: a ready image, loading, missing, and a long title.
+///
+/// The image is generated in code and uploaded once with `upload_image`, which only works
+/// inside a gfx frame (`draw_gallery` is called inside one).
+fn cover_cards_section(body: Rect) {
+    let image = GRADIENT
+        .with_borrow_mut(|g| {
+            if g.is_none() {
+                *g = crate::gfx::upload_image("kit gallery gradient", &gradient_rgba(256, 160), 256, 160);
+            }
+            g.clone()
+        })
+        .map(CoverState::Ready);
+    let loading = CoverState::Loading;
+    let missing = CoverState::Missing;
+    let ready = image.as_ref().unwrap_or(&missing);
+    let meta: [(&str, ChipTone); 2] = [("Easy", ChipTone::Success), ("Piano", ChipTone::Neutral)];
+    let cards = [
+        MediaCardProps {
+            cover: Some(ready),
+            seed: "Clair de Lune",
+            title: "Clair de Lune",
+            subtitle: Some("Debussy"),
+            meta: &meta,
+            trailing: Some("4:52"),
+            progress: Some(0.6),
+            ..MediaCardProps::default()
+        },
+        MediaCardProps {
+            cover: Some(&loading),
+            seed: "The Entertainer",
+            title: "The Entertainer",
+            subtitle: Some("Joplin"),
+            meta: &meta,
+            trailing: Some("3:05"),
+            ..MediaCardProps::default()
+        },
+        MediaCardProps {
+            cover: Some(&missing),
+            seed: "Gymnop\u{e9}die No. 1",
+            title: "Gymnop\u{e9}die No. 1",
+            subtitle: Some("Satie"),
+            meta: &meta,
+            trailing: Some("3:10"),
+            ..MediaCardProps::default()
+        },
+        MediaCardProps {
+            cover: None,
+            seed: "Nocturne",
+            title: "Nocturne in E-flat major, Op. 9 No. 2 \u{2014} Chopin",
+            subtitle: Some("Frederic Chopin, arranged for solo piano"),
+            meta: &[("Intermediate", ChipTone::Warning), ("Piano", ChipTone::Neutral), ("Romantic", ChipTone::Info)],
+            trailing: Some("4:31"),
+            ..MediaCardProps::default()
+        },
+    ];
+    let cols = body.columns(&[1.0; 4], space::CARD_GAP);
+    for (col, (props, state)) in cols.iter().zip(cards.iter().zip(["Ready", "Loading", "Missing", "Long title"])) {
+        draw_styled(state, col.x, col.y, TextStyle::Small, c(theme().text_muted));
+        let top = col.y + TextStyle::Small.spec().line_height + space::S8;
+        let rect = Rect::new(col.x, top, col.w, media_card_height(col.w, props));
+        paint_media_card(rect, Visual::default(), props);
+    }
+}
+
+/// The Generated covers section: three seeds.
+fn generated_covers_section(body: Rect) {
+    let seeds = ["Clair de Lune", "The Entertainer", "Gymnop\u{e9}die No. 1"];
+    let cols = body.columns(&[1.0; 3], space::CARD_GAP);
+    for (col, seed) in cols.iter().zip(seeds) {
+        let rect = Rect::new(col.x, col.y, col.w, (col.w / 3.0).min(body.h));
+        paint_generated_cover(rect, radius::CARD, seed);
     }
 }
 

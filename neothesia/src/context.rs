@@ -68,6 +68,9 @@ pub struct Context {
 
     pub toast: ToastManager,
 
+    /// Cover images: decoded off-thread, uploaded by `images.poll()` once per frame.
+    pub images: crate::ui::kit::images::ImageCache,
+
     /// Mode chosen for the current play session (used for retry/resume)
     pub session: crate::common::SessionConfig,
 
@@ -172,6 +175,7 @@ impl Context {
             resume_playback_time: None,
             resume_song: None,
             toast: ToastManager::new(),
+            images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),
             session: crate::common::SessionConfig::default(),
             lesson: None,
             practice_queue: Vec::new(),
