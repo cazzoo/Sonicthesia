@@ -98,14 +98,26 @@ pub fn bar_heights(minutes: [u32; 7], max_h: f32) -> [f32; 7] {
     })
 }
 
+/// Bar heights for the week: days after `today` have no data, so they are stubs and do
+/// not count toward the scale.
+pub fn week_heights(minutes: [u32; 7], max_h: f32, today: usize) -> [f32; 7] {
+    let mut masked = minutes;
+    for (i, m) in masked.iter_mut().enumerate() {
+        if i > today {
+            *m = 0;
+        }
+    }
+    bar_heights(masked, max_h)
+}
+
 /// Seven bars with the minutes above and the day below. Days up to `today` are `accent_soft`,
-/// today is `accent`, later days are `track` (and show no value).
+/// today is `accent`, later days are a `track` stub (and show no value).
 pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], today: usize) {
     let p = theme();
     let style = TextStyle::Caption;
     let line = style.spec().line_height;
     let max_h = (rect.h - 2.0 * (line + CHART_TEXT_GAP)).max(STUB_H);
-    let heights = bar_heights(minutes, max_h);
+    let heights = week_heights(minutes, max_h, today);
     let cols = rect.columns(&[1.0; 7], CHART_GAP);
     let base = rect.bottom() - line - CHART_TEXT_GAP;
     for (i, col) in cols.iter().enumerate() {
@@ -151,6 +163,14 @@ mod tests {
         assert_eq!(h[6], STUB_H);
         assert_eq!(bar_heights([0; 7], 150.0), [STUB_H; 7]);
         assert!(bar_heights([1, 0, 0, 0, 0, 0, 1000], 100.0)[0] >= STUB_H);
+    }
+
+    #[test]
+    fn future_days_are_stubs_and_do_not_affect_scale() {
+        let h = week_heights([10, 5, 0, 0, 0, 99, 40], 100.0, 1);
+        assert_eq!(h[0], 100.0);
+        assert_eq!(h[1], 50.0);
+        assert_eq!(h[2..], [STUB_H; 5]);
     }
 
     #[test]
