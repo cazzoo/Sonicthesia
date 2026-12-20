@@ -56,6 +56,7 @@ impl Model {
             sound,
             community_server,
             share_scores,
+            ui_theme,
         } = config;
 
         Self {
@@ -71,6 +72,7 @@ impl Model {
             sound: Some(sound),
             community_server,
             share_scores,
+            ui_theme,
         }
     }
 
@@ -82,6 +84,7 @@ impl Model {
             sound,
             community_server: self.community_server,
             share_scores: self.share_scores,
+            ui_theme: self.ui_theme,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -121,6 +124,7 @@ pub struct Config {
     sound: SoundConfigV1,
     community_server: Option<String>,
     share_scores: bool,
+    ui_theme: String,
 }
 
 impl Default for Config {
@@ -141,6 +145,15 @@ impl Config {
 
     pub fn set_share_scores(&mut self, on: bool) {
         self.share_scores = on;
+    }
+
+    /// Saved UI theme id; resolve it with the app's theme resolver (unknown ids mean Dark).
+    pub fn ui_theme(&self) -> &str {
+        &self.ui_theme
+    }
+
+    pub fn set_ui_theme(&mut self, id: String) {
+        self.ui_theme = id;
     }
 
     pub fn piano_range(&self) -> std::ops::RangeInclusive<u8> {
@@ -814,6 +827,15 @@ mod tests {
         cfg.set_share_scores(false);
         assert!(!cfg.share_scores());
         assert!(!parse("(share_scores: false)").share_scores());
+    }
+
+    #[test]
+    fn config_round_trips_ui_theme() {
+        assert_eq!(parse("(waterfall: V1(animation_speed: 400.0))").ui_theme(), "dark");
+        let mut cfg = Config::from_model_default();
+        cfg.set_ui_theme("light".into());
+        assert_eq!(parse("(ui_theme: \"light\")").ui_theme(), "light");
+        assert_eq!(cfg.ui_theme(), "light");
     }
 
     #[test]

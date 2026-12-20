@@ -33,10 +33,17 @@ pub struct Model {
     /// Send ranked scores to the community server.
     #[serde(default = "default_share_scores")]
     pub share_scores: bool,
+    /// UI theme id (`"dark"`, `"light"`, `"high_contrast"`).
+    #[serde(default = "default_ui_theme")]
+    pub ui_theme: String,
 }
 
 fn default_share_scores() -> bool {
     true
+}
+
+fn default_ui_theme() -> String {
+    "dark".to_string()
 }
 
 impl Default for Model {
@@ -54,6 +61,7 @@ impl Default for Model {
             sound: Default::default(),
             community_server: Default::default(),
             share_scores: true,
+            ui_theme: default_ui_theme(),
         }
     }
 }

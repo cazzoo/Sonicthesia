@@ -32,12 +32,25 @@ impl Color {
     }
 }
 
+impl From<neothesia_core::design::studio::Rgba> for Color {
+    fn from(c: neothesia_core::design::studio::Rgba) -> Self {
+        Self::from_rgba(c.r, c.g, c.b, c.a)
+    }
+}
+
 pub const WHITE: Color = Color::new(1.0, 1.0, 1.0, 1.0);
 pub const YELLOW: Color = Color::new(0.99, 0.98, 0.0, 1.0);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_from_rgba() {
+        use neothesia_core::design::studio::Rgba;
+        let c = Color::from(Rgba::hex(0xF2A93B));
+        assert_eq!((c.r, c.g, c.b, c.a), (242.0 / 255.0, 169.0 / 255.0, 59.0 / 255.0, 1.0));
+    }
 
     #[test]
     fn hex_and_bytes() {

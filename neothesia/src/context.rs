@@ -105,6 +105,11 @@ impl Drop for Context {
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
+        crate::ui::theme::set_theme_kind(crate::ui::theme::resolve_theme(
+            config.ui_theme(),
+            std::env::var("SONICTHESIA_THEME").ok().as_deref(),
+            std::env::var("SONICTHESIA_DEV_THEMES").as_deref() == Ok("1"),
+        ));
 
         let song_library_db = SongLibraryDatabase::with_default_path().unwrap_or_else(|e| {
             log::error!(
