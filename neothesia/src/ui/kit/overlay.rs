@@ -545,7 +545,17 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
     let mut result = None;
     if t < CONTENT_FROM {
         // The shell fades in first; content (and its buttons) appear once it is mostly there.
-        return None;
+        // The buttons still take part in focus and keyboard, so Enter and Tab behave the same.
+        let mut result = None;
+        if interact(open.button_id(DialogButton::Primary), pr, true, true).clicked {
+            result = Some(OverlayResult::DialogPrimary);
+        }
+        if let Some(r) = sr
+            && interact(open.button_id(DialogButton::Secondary), r, true, true).clicked
+        {
+            result = Some(OverlayResult::DialogSecondary);
+        }
+        return result;
     }
     if button(open.button_id(DialogButton::Primary), pr, &dialog_button_props(&spec.primary, pk)).clicked {
         result = Some(OverlayResult::DialogPrimary);
@@ -1130,6 +1140,29 @@ mod tests {
                 focused(),
                 Some(ov.top_button_id(DialogButton::Secondary))
             );
+        });
+    }
+
+    #[test]
+    fn focus_and_enter_work_during_the_open_tween() {
+        with_reduce_motion(false, || {
+            let mut ov = Overlays::default();
+            ov.open_confirm(dialog(true));
+            let cancel = ov.top_button_id(DialogButton::Secondary);
+            let mut now = 100.0;
+            for _ in 0..6 {
+                run(&mut ov, timed(FrameInput::default(), now));
+                assert_eq!(focused(), Some(cancel));
+                now += 0.04;
+            }
+            assert!(now - 100.0 > 0.18);
+            // Enter mid-tween.
+            let mut ov = Overlays::default();
+            ov.open_confirm(dialog(true));
+            run(&mut ov, timed(FrameInput::default(), 200.0));
+            run(&mut ov, timed(FrameInput::default(), 200.02));
+            let (_, res) = run(&mut ov, timed(keys(&[crate::gfx::KeyCode::Enter]), 200.04));
+            assert_eq!(res, Some(OverlayResult::DialogSecondary));
         });
     }
 }
