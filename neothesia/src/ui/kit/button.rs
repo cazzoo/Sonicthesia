@@ -208,6 +208,17 @@ pub fn paint_button(rect: Rect, visual: Visual, props: &ButtonProps) {
     paint_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, props);
 }
 
+/// `rect` grown around its centre to at least the minimum hit area.
+fn hit_rect(rect: Rect) -> Rect {
+    let (w, h) = (rect.w.max(size::HIT_MIN), rect.h.max(size::HIT_MIN));
+    Rect::new(
+        rect.x + (rect.w - w) / 2.0,
+        rect.y + (rect.h - h) / 2.0,
+        w,
+        h,
+    )
+}
+
 /// An interactive button. A loading or disabled button ignores clicks.
 pub fn button(id: WidgetId, rect: Rect, props: &ButtonProps) -> Response {
     let mut res = interact(id, rect, props.enabled && !props.loading, true);
@@ -229,7 +240,7 @@ pub fn icon_button(
     _label: &str,
     kind: ButtonKind,
 ) -> Response {
-    let res = interact(id, rect, true, true);
+    let res = interact(id, hit_rect(rect), true, true);
     let press = tween(
         id.with("press"),
         res.visual.pressed as u32 as f32,
@@ -258,7 +269,7 @@ fn paint_icon_button(rect: Rect, visual: Visual, press: f32, icon: Icon, kind: B
 /// A round amber play button centred at (`cx`, `cy`).
 pub fn play_button(id: WidgetId, cx: f32, cy: f32, diameter: f32) -> Response {
     let rect = Rect::new(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter);
-    let res = interact(id, rect, true, true);
+    let res = interact(id, hit_rect(rect), true, true);
     let press = tween(
         id.with("press"),
         res.visual.pressed as u32 as f32,
@@ -370,5 +381,57 @@ mod tests {
                 assert!(ratio >= 4.5, "{kind:?}: {ratio}");
             });
         }
+    }
+
+    fn tap_at(draw: impl Fn() -> Response, x: f32, y: f32) -> bool {
+        let mut clicked = false;
+        frame(FrameInput::default(), || {
+            draw();
+        });
+        frame(press(x, y), || {
+            draw();
+        });
+        frame(release(x, y), || clicked = draw().clicked);
+        clicked
+    }
+
+    #[test]
+    fn small_icon_button_has_44px_hit_area() {
+        let id = WidgetId::new("ib");
+        let r = Rect::new(100.0, 100.0, 32.0, 32.0);
+        let draw = || icon_button(id, r, Icon::Close, "Close", ButtonKind::Ghost);
+        // 20 px from the centre (116, 116): outside the 32 px rect, inside 44 px.
+        assert!(tap_at(draw, 136.0, 116.0));
+        assert!(!tap_at(draw, 116.0 + 23.0, 116.0));
+    }
+
+    #[test]
+    fn small_play_button_has_44px_hit_area() {
+        let id = WidgetId::new("pb");
+        let draw = || play_button(id, 116.0, 116.0, 32.0);
+        assert!(tap_at(draw, 136.0, 116.0));
+        assert!(!tap_at(draw, 139.0, 116.0));
+    }
+
+    #[test]
+    fn loading_button_ignores_enter() {
+        let id = WidgetId::new("lb");
+        let r = Rect::new(0.0, 0.0, 200.0, 48.0);
+        let idle = props("Go");
+        let busy = ButtonProps {
+            loading: true,
+            ..props("Go")
+        };
+        frame(FrameInput::default(), || {
+            button(id, r, &idle);
+        });
+        frame(keys(&[crate::gfx::KeyCode::Tab]), || {
+            button(id, r, &idle);
+        });
+        let mut clicked = false;
+        frame(keys(&[crate::gfx::KeyCode::Enter]), || {
+            clicked = button(id, r, &busy).clicked;
+        });
+        assert!(!clicked);
     }
 }
