@@ -14,6 +14,7 @@ use super::display::{
 use super::icon::Icon;
 use super::id::WidgetId;
 use super::interact::Visual;
+use super::progress::{bar_chart_week, progress_bar, progress_ring};
 use super::segmented::{paint_segmented, paint_slider, paint_stepper_body};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
 use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
@@ -157,7 +158,9 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 "Chips, badges, avatars" => chips_section(body),
                 "Empty state" => empty_section(body),
                 "Loading \u{b7} skeleton" => skeleton_section(body),
-                _ => {} // Progress and Bar chart: Task 7
+                "Progress" => progress_section(body),
+                "Bar chart" => chart_section(body),
+                _ => {}
             }
         }
         if page == GalleryPage::Controls {
@@ -481,6 +484,51 @@ fn empty_section(body: Rect) {
         "Add a folder with MIDI files, or start with the songs that come with Sonicthesia.",
         Some("Add folder"),
         Some("Use included songs"),
+    );
+}
+
+fn progress_section(body: Rect) {
+    let bar_h = TextStyle::Body.spec().line_height + 10.0 + 6.0;
+    progress_bar(
+        Rect::new(body.x, body.y, body.w, bar_h),
+        34.0 / 82.0,
+        ChipTone::Accent,
+        Some("Bar 34 of 82"),
+        Some("41 %"),
+    );
+    let y2 = body.y + bar_h + space::S24;
+    progress_bar(
+        Rect::new(body.x, y2, body.w, bar_h),
+        212.0 / 540.0,
+        ChipTone::Info,
+        Some("Scanning song folders\u{2026}"),
+        Some("212 / 540"),
+    );
+    let d = 96.0;
+    let cell = body.w / 3.0;
+    let cy = y2 + bar_h + space::S32 + d / 2.0;
+    let rings = [
+        ("92%", 0.92, ChipTone::Accent, "Accuracy"),
+        ("78%", 0.78, ChipTone::Info, "Timing"),
+        ("9/15", 9.0 / 15.0, ChipTone::Success, "Goal"),
+    ];
+    for (i, (text, value, tone, caption)) in rings.into_iter().enumerate() {
+        progress_ring(body.x + cell * (i as f32 + 0.5), cy, d, value, tone, text, Some(caption));
+    }
+}
+
+fn chart_section(body: Rect) {
+    let p = theme();
+    draw_styled("This week", body.x, body.y, TextStyle::Body, c(p.text_muted));
+    let total = "62 min";
+    let w = text_width(total, TextStyle::Body);
+    draw_styled(total, body.right() - w, body.y, TextStyle::Body, c(p.text_muted));
+    let top = TextStyle::Body.spec().line_height + space::S12;
+    bar_chart_week(
+        Rect::new(body.x, body.y + top, body.w, body.h - top),
+        [7, 12, 9, 15, 5, 11, 0],
+        ["M", "T", "W", "T", "F", "S", "S"],
+        3,
     );
 }
 

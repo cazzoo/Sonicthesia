@@ -1,0 +1,163 @@
+//! Progress components: a thin progress bar, a progress ring and the weekly bar chart.
+
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use neothesia_core::design::studio::{TextStyle, radius, space};
+
+use super::display::{ChipTone, tone_color};
+use crate::gfx::{
+    draw_arc, draw_rounded_rectangle, draw_styled, draw_styled_ellipsized, ellipsize,
+    text_width,
+};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, theme};
+
+const BAR_H: f32 = 6.0;
+const BAR_LABEL_GAP: f32 = 10.0;
+const RING_STROKE: f32 = 10.0;
+const STUB_H: f32 = 4.0;
+const CHART_GAP: f32 = 14.0;
+const CHART_TEXT_GAP: f32 = space::S8;
+
+/// The value limited to 0..=1; NaN counts as 0.
+fn clamp01(value: f32) -> f32 {
+    if value.is_nan() { 0.0 } else { value.clamp(0.0, 1.0) }
+}
+
+/// A 6 px track with a filled value. With a label or value text, a text row sits above it;
+/// `rect.y` is the top of that row (or of the track when there is no text).
+pub fn progress_bar(
+    rect: Rect,
+    value: f32,
+    tone: ChipTone,
+    label: Option<&str>,
+    value_text: Option<&str>,
+) {
+    let p = theme();
+    let style = TextStyle::Body;
+    let mut y = rect.y;
+    if label.is_some() || value_text.is_some() {
+        let line = style.spec().line_height;
+        let value_w = value_text.map_or(0.0, |t| text_width(t, TextStyle::BodyStrong));
+        if let Some(t) = value_text {
+            draw_styled(t, rect.right() - value_w, y, TextStyle::BodyStrong, c(p.text));
+        }
+        if let Some(t) = label {
+            let gap = if value_text.is_some() { space::S12 } else { 0.0 };
+            draw_styled_ellipsized(t, rect.x, y, (rect.w - value_w - gap).max(0.0), style, c(p.text_muted));
+        }
+        y += line + BAR_LABEL_GAP;
+    }
+    draw_rounded_rectangle(rect.x, y, rect.w, BAR_H, radius::FULL, c(p.track));
+    let w = rect.w * clamp01(value);
+    if w > 0.0 {
+        draw_rounded_rectangle(rect.x, y, w.max(BAR_H.min(rect.w)), BAR_H, radius::FULL, tone_color(tone));
+    }
+}
+
+/// The clockwise sweep in radians for `value` (clamped to 0..=1).
+pub fn ring_sweep(value: f32) -> f32 {
+    clamp01(value) * TAU
+}
+
+/// A ring of diameter `d` centred at (`cx`, `cy`); 10 px stroke from 12 o'clock, clockwise.
+/// The text is centred in it and the optional caption sits below.
+pub fn progress_ring(
+    cx: f32,
+    cy: f32,
+    d: f32,
+    value: f32,
+    tone: ChipTone,
+    center_text: &str,
+    caption: Option<&str>,
+) {
+    let p = theme();
+    let r = (d - RING_STROKE) / 2.0;
+    // Both colours are opaque, so the round end caps of `draw_arc` do not double-paint.
+    draw_arc(cx, cy, r, 0.0, TAU, RING_STROKE, c(p.track));
+    draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), RING_STROKE, tone_color(tone));
+    let style = TextStyle::H3;
+    let inner = (d - 2.0 * RING_STROKE - 4.0).max(0.0);
+    let text = ellipsize(center_text, style, inner);
+    let w = text_width(&text, style);
+    draw_styled(&text, cx - w / 2.0, cy - style.spec().line_height / 2.0, style, c(p.text));
+    if let Some(caption) = caption {
+        let cap = TextStyle::Caption;
+        let max_w = d + 2.0 * space::S12;
+        let text = ellipsize(caption, cap, max_w);
+        let w = text_width(&text, cap);
+        draw_styled(&text, cx - w / 2.0, cy + d / 2.0 + space::S8, cap, c(p.text_muted));
+    }
+}
+
+/// Bar heights for `minutes`, scaled to the maximum (floor 1). Zero days are a 4 px stub.
+pub fn bar_heights(minutes: [u32; 7], max_h: f32) -> [f32; 7] {
+    let max = minutes.iter().copied().max().unwrap_or(0).max(1) as f32;
+    minutes.map(|m| {
+        if m == 0 { STUB_H } else { (m as f32 / max * max_h).max(STUB_H) }
+    })
+}
+
+/// Seven bars with the minutes above and the day below. Days up to `today` are `accent_soft`,
+/// today is `accent`, later days are `track` (and show no value).
+pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], today: usize) {
+    let p = theme();
+    let style = TextStyle::Caption;
+    let line = style.spec().line_height;
+    let max_h = (rect.h - 2.0 * (line + CHART_TEXT_GAP)).max(STUB_H);
+    let heights = bar_heights(minutes, max_h);
+    let cols = rect.columns(&[1.0; 7], CHART_GAP);
+    let base = rect.bottom() - line - CHART_TEXT_GAP;
+    for (i, col) in cols.iter().enumerate() {
+        let h = heights[i];
+        let fill = match i.cmp(&today) {
+            std::cmp::Ordering::Less => c(p.accent_soft),
+            std::cmp::Ordering::Equal => c(p.accent),
+            std::cmp::Ordering::Greater => c(p.track),
+        };
+        let r = radius::CHIP.min(h / 2.0);
+        draw_rounded_rectangle(col.x, base - h, col.w, h, r, fill);
+        let centered = |text: &str, y: f32, color| {
+            let text = ellipsize(text, style, col.w);
+            let w = text_width(&text, style);
+            draw_styled(&text, col.x + (col.w - w) / 2.0, y, style, color);
+        };
+        if i <= today {
+            let ink = if i == today { c(p.text) } else { c(p.text_muted) };
+            centered(&minutes[i].to_string(), base - h - CHART_TEXT_GAP - line, ink);
+        }
+        centered(day_labels[i], base + CHART_TEXT_GAP, c(p.text_muted));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::TAU;
+
+    #[test]
+    fn progress_clamps_out_of_range() {
+        assert_eq!(clamp01(-0.5), 0.0);
+        assert_eq!(clamp01(0.4), 0.4);
+        assert_eq!(clamp01(7.0), 1.0);
+        assert_eq!(clamp01(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn bar_heights_scale_to_max_and_handle_all_zero() {
+        let h = bar_heights([7, 12, 9, 15, 5, 11, 0], 150.0);
+        assert_eq!(h[3], 150.0);
+        assert!((h[1] - 120.0).abs() < 1e-3);
+        assert_eq!(h[6], STUB_H);
+        assert_eq!(bar_heights([0; 7], 150.0), [STUB_H; 7]);
+        assert!(bar_heights([1, 0, 0, 0, 0, 0, 1000], 100.0)[0] >= STUB_H);
+    }
+
+    #[test]
+    fn ring_sweep_matches_value() {
+        assert_eq!(ring_sweep(0.0), 0.0);
+        assert!((ring_sweep(0.5) - TAU / 2.0).abs() < 1e-6);
+        assert!((ring_sweep(1.0) - TAU).abs() < 1e-6);
+        assert!((ring_sweep(1.4) - TAU).abs() < 1e-6);
+    }
+}
