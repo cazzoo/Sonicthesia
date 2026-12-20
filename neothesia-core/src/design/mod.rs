@@ -3,6 +3,8 @@
 //! This module provides all design tokens (colors, typography, spacing, effects)
 //! used throughout the Neothesia UI, following the "Sonic Obsidian" design system.
 
+pub mod studio;
+
 /// Color palette for the Sonic Obsidian theme
 pub mod colors {
     /// Background color (deep black void)
