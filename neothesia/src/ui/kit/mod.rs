@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod button;
+pub mod display;
 pub mod focus;
 pub mod gallery;
 pub mod icon;

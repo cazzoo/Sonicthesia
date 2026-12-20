@@ -1,0 +1,546 @@
+//! Display components: cards, list rows, chips, badges, avatars, star ratings, empty states
+//! and loading skeletons.
+
+use std::borrow::Cow;
+use std::f32::consts::{PI, TAU};
+
+use neothesia_core::design::studio::shadow::{self, Shadow};
+use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius, space};
+
+use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, lerp, with_alpha};
+use super::icon::{Icon, draw_icon};
+use super::id::WidgetId;
+use super::input;
+use super::interact::{Response, Visual, interact, paint_focus_ring};
+use crate::gfx::{
+    Color, Vec2, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_triangle, ellipsize,
+    text_width, wrap_lines,
+};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, reduce_motion, theme, theme_kind};
+
+const DISABLED_ALPHA: f32 = 0.4;
+
+// ---------------------------------------------------------------- cards
+
+/// The shadow a card gets on `kind`: only the Light theme has one.
+pub fn card_shadow(kind: ThemeKind) -> Option<Shadow> {
+    (kind == ThemeKind::Light).then_some(shadow::CARD_LIGHT)
+}
+
+/// A `surface` card. With `elevated_light` it gets the Light theme's hairline shadow.
+pub fn paint_card(rect: Rect, elevated_light: bool) {
+    if elevated_light && let Some(s) = card_shadow(theme_kind()) {
+        draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CARD, s);
+    }
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, c(theme().surface));
+}
+
+/// A card with an overline title; returns the content rect inside the card padding.
+pub fn card_section(rect: Rect, overline: &str) -> Rect {
+    paint_card(rect, true);
+    let inner = rect.inset(space::CARD_PAD);
+    let title = ellipsize(overline, TextStyle::Overline, inner.w);
+    draw_styled(&title, inner.x, inner.y, TextStyle::Overline, c(theme().text_muted));
+    inner.split_top(20.0 + space::S16).1
+}
+
+// ---------------------------------------------------------------- list row
+
+#[derive(Clone, Copy, Debug)]
+pub enum Leading {
+    None,
+    Icon(Icon),
+    /// An initial on a tile tinted with `NOTE_PALETTE[index % 8]`.
+    Initial(char, usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ListRowProps<'a> {
+    pub leading: Leading,
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub trailing: Option<&'a str>,
+    pub selected: bool,
+    pub enabled: bool,
+}
+
+impl Default for ListRowProps<'_> {
+    fn default() -> Self {
+        ListRowProps {
+            leading: Leading::None,
+            title: "",
+            subtitle: None,
+            trailing: None,
+            selected: false,
+            enabled: true,
+        }
+    }
+}
+
+pub const ROW_H: f32 = 64.0;
+const ROW_PAD: f32 = 14.0;
+const TILE: f32 = 44.0;
+const ROW_GAP: f32 = 16.0;
+
+/// Where the parts of a row go.
+#[derive(Clone, Copy, Debug)]
+pub struct RowLayout {
+    pub tile: Option<Rect>,
+    pub text_x: f32,
+    pub text_w: f32,
+    pub trail_w: f32,
+}
+
+pub fn row_layout(rect: Rect, props: &ListRowProps) -> RowLayout {
+    let mut x = rect.x + ROW_PAD;
+    let tile = match props.leading {
+        Leading::None => None,
+        _ => {
+            let t = Rect::new(x, rect.y + (rect.h - TILE) / 2.0, TILE, TILE);
+            x += TILE + ROW_GAP;
+            Some(t)
+        }
+    };
+    let trail_w = props
+        .trailing
+        .map_or(0.0, |t| text_width(t, TextStyle::BodyStrong));
+    let right = rect.right() - ROW_PAD - trail_w - if trail_w > 0.0 { ROW_GAP } else { 0.0 };
+    RowLayout {
+        tile,
+        text_x: x,
+        text_w: (right - x).max(0.0),
+        trail_w,
+    }
+}
+
+/// The title as drawn: ellipsized to the text column.
+pub fn row_title<'a>(props: &ListRowProps<'a>, text_w: f32) -> Cow<'a, str> {
+    ellipsize(props.title, TextStyle::BodyStrong, text_w)
+}
+
+fn note_color(index: usize) -> Color {
+    c(NOTE_PALETTE[index % NOTE_PALETTE.len()])
+}
+
+/// A row in a given visual state.
+pub fn paint_list_row(rect: Rect, visual: Visual, props: &ListRowProps) {
+    let p = theme();
+    let alpha = if props.enabled && !visual.disabled { 1.0 } else { DISABLED_ALPHA };
+    let hover = if alpha < 1.0 { 0.0 } else { visual.hover };
+    let bg = lerp(c(p.surface_raised), c(p.surface_hover), hover);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(bg, alpha));
+    if props.selected {
+        let r = rect.inset(0.5);
+        draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, radius::CONTROL - 0.5, 1.0, with_alpha(c(p.accent), alpha));
+    }
+    let lay = row_layout(rect, props);
+    if let Some(t) = lay.tile {
+        match props.leading {
+            Leading::Initial(ch, idx) => {
+                let ink = note_color(idx);
+                draw_rounded_rectangle(t.x, t.y, t.w, t.h, 10.0, with_alpha(lerp(c(p.surface_raised), ink, 0.14), alpha));
+                let s = ch.to_string();
+                let w = text_width(&s, TextStyle::H3);
+                draw_styled(&s, t.x + (t.w - w) / 2.0, t.y + (t.h - 28.0) / 2.0, TextStyle::H3, with_alpha(ink, alpha));
+            }
+            Leading::Icon(icon) => {
+                draw_rounded_rectangle(t.x, t.y, t.w, t.h, 10.0, with_alpha(c(p.accent_soft), alpha));
+                draw_icon(icon, t.x + t.w / 2.0, t.y + t.h / 2.0, 24.0, with_alpha(c(p.accent_text), alpha));
+            }
+            _ => {}
+        }
+    }
+    let title = row_title(props, lay.text_w);
+    let (title_h, sub_h) = (28.0, 20.0);
+    let block = title_h + if props.subtitle.is_some() { sub_h } else { 0.0 };
+    let top = rect.y + (rect.h - block) / 2.0;
+    draw_styled(&title, lay.text_x, top, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
+    if let Some(sub) = props.subtitle {
+        let sub = ellipsize(sub, TextStyle::Caption, lay.text_w);
+        draw_styled(&sub, lay.text_x, top + title_h, TextStyle::Caption, with_alpha(c(p.text_muted), alpha));
+    }
+    if let Some(t) = props.trailing {
+        let x = rect.right() - ROW_PAD - lay.trail_w;
+        draw_styled(t, x, rect.y + (rect.h - 28.0) / 2.0, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
+    }
+    if visual.focused && alpha == 1.0 {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+}
+
+/// An interactive list row.
+pub fn list_row(id: WidgetId, rect: Rect, props: &ListRowProps) -> Response {
+    let mut res = interact(id, rect, props.enabled, true);
+    res.visual.disabled = !props.enabled;
+    res.visual.selected = props.selected;
+    paint_list_row(rect, res.visual, props);
+    res
+}
+
+// ---------------------------------------------------------------- chips and badges
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChipTone {
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+    Info,
+}
+
+/// The text (and dot, ring) colour of a tone.
+pub fn tone_color(tone: ChipTone) -> Color {
+    let p = theme();
+    c(match tone {
+        ChipTone::Neutral => p.text_muted,
+        ChipTone::Accent => p.accent_text,
+        ChipTone::Success => p.success,
+        ChipTone::Warning => p.warning,
+        ChipTone::Danger => p.danger,
+        ChipTone::Info => p.info,
+    })
+}
+
+/// The fill of a tone: a raised or soft surface, or the token at 14%.
+fn tone_fill(tone: ChipTone) -> Color {
+    let p = theme();
+    match tone {
+        ChipTone::Neutral => c(p.surface_raised),
+        ChipTone::Accent => c(p.accent_soft),
+        _ => with_alpha(tone_color(tone), 0.14),
+    }
+}
+
+pub const CHIP_H: f32 = 36.0;
+pub const CHIP_MAX_W: f32 = 240.0;
+const CHIP_PAD: f32 = 14.0;
+const DOT: f32 = 8.0;
+const DOT_GAP: f32 = 8.0;
+
+fn chip_extras(dot: bool) -> f32 {
+    2.0 * CHIP_PAD + if dot { DOT + DOT_GAP } else { 0.0 }
+}
+
+/// The label as drawn, ellipsized so the chip stays within `CHIP_MAX_W`.
+pub fn chip_label(label: &str, dot: bool) -> Cow<'_, str> {
+    ellipsize(label, TextStyle::Caption, CHIP_MAX_W - chip_extras(dot))
+}
+
+pub fn chip_width(label: &str, dot: bool) -> f32 {
+    chip_extras(dot) + text_width(&chip_label(label, dot), TextStyle::Caption)
+}
+
+/// Draw a chip with its top-left at `origin`; returns the rect it covers.
+pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect {
+    let rect = Rect::new(origin.0, origin.1, chip_width(label, dot), CHIP_H);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::FULL, tone_fill(tone));
+    let fg = tone_color(tone);
+    let mut x = rect.x + CHIP_PAD;
+    if dot {
+        draw_circle(x + DOT / 2.0, rect.y + rect.h / 2.0, DOT / 2.0, fg);
+        x += DOT + DOT_GAP;
+    }
+    draw_styled(&chip_label(label, dot), x, rect.y + (CHIP_H - 20.0) / 2.0, TextStyle::Caption, fg);
+    rect
+}
+
+const BADGE_H: f32 = 28.0;
+
+/// The count as shown: "99+" above 99.
+pub fn badge_text(n: u32) -> String {
+    if n > 99 { "99+".to_string() } else { n.to_string() }
+}
+
+pub fn badge_width(n: u32) -> f32 {
+    (text_width(&badge_text(n), TextStyle::Caption) + 16.0).max(BADGE_H)
+}
+
+/// A round count badge centred at (`cx`, `cy`).
+pub fn badge_count(cx: f32, cy: f32, n: u32) {
+    let p = theme();
+    let (w, text) = (badge_width(n), badge_text(n));
+    draw_rounded_rectangle(cx - w / 2.0, cy - BADGE_H / 2.0, w, BADGE_H, radius::FULL, c(p.accent));
+    let tw = text_width(&text, TextStyle::Caption);
+    draw_styled(&text, cx - tw / 2.0, cy - 10.0, TextStyle::Caption, c(p.on_accent));
+}
+
+/// A text badge such as "NEW" with its top-left at (`x`, `y`); returns the rect it covers.
+pub fn badge_label(x: f32, y: f32, text: &str) -> Rect {
+    let p = theme();
+    let label = ellipsize(text, TextStyle::Caption, CHIP_MAX_W - 20.0);
+    let rect = Rect::new(x, y, text_width(&label, TextStyle::Caption) + 20.0, BADGE_H);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.accent_soft));
+    draw_styled(&label, rect.x + 10.0, rect.y + 4.0, TextStyle::Caption, c(p.accent_text));
+    rect
+}
+
+// ---------------------------------------------------------------- avatar and stars
+
+const RING_W: f32 = 2.0;
+const RING_GAP: f32 = 3.0;
+
+/// A round avatar with initials only, centred at (`cx`, `cy`). `ring` adds a 2 px ring in the
+/// tone colour, separated by a 3 px gap in the surface colour.
+pub fn avatar(cx: f32, cy: f32, d: f32, initials: &str, palette_index: usize, ring: Option<ChipTone>) {
+    let p = theme();
+    let ink = note_color(palette_index);
+    if let Some(tone) = ring {
+        draw_circle_lines(cx, cy, d / 2.0 + RING_GAP / 2.0, RING_GAP, c(p.surface));
+        draw_circle_lines(cx, cy, d / 2.0 + RING_GAP + RING_W / 2.0, RING_W, tone_color(tone));
+    }
+    draw_circle(cx, cy, d / 2.0, lerp(c(p.surface_raised), ink, 0.18));
+    let text = ellipsize(initials, TextStyle::BodyStrong, d - 8.0);
+    let w = text_width(&text, TextStyle::BodyStrong);
+    draw_styled(&text, cx - w / 2.0, cy - 14.0, TextStyle::BodyStrong, ink);
+}
+
+fn star_points(cx: f32, cy: f32, r: f32) -> [(f32, f32); 10] {
+    std::array::from_fn(|i| {
+        let rr = if i % 2 == 0 { r } else { r * 0.45 };
+        let a = -PI / 2.0 + i as f32 * TAU / 10.0;
+        (cx + rr * a.cos(), cy + rr * a.sin())
+    })
+}
+
+/// `of` stars in a row from (`x`, `y`) (top-left), each `size` px with a 4 px gap, `filled`
+/// of them in `accent`, the rest outlined in `border`.
+pub fn star_rating(x: f32, y: f32, size: f32, filled: u8, of: u8) {
+    let p = theme();
+    for i in 0..of {
+        let cx = x + size / 2.0 + i as f32 * (size + space::S4);
+        let cy = y + size / 2.0;
+        let pts = star_points(cx, cy + size * 0.04, size / 2.0);
+        if i < filled {
+            for k in 0..10 {
+                let (a, b) = (pts[k], pts[(k + 1) % 10]);
+                draw_triangle(Vec2::new(cx, cy), Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), c(p.accent));
+            }
+        } else {
+            for k in 0..10 {
+                let (a, b) = (pts[k], pts[(k + 1) % 10]);
+                draw_line(a.0, a.1, b.0, b.1, 2.0, c(p.border));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- empty state
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct EmptyStateResponse {
+    pub primary: bool,
+    pub secondary: bool,
+}
+
+const EMPTY_ICON_TILE: f32 = 72.0;
+const BODY_MAX_W: f32 = 420.0;
+const BTN_GAP: f32 = 12.0;
+
+struct EmptyLayout {
+    tile_y: f32,
+    title_y: f32,
+    body_y: f32,
+    body: Vec<String>,
+    primary: Option<Rect>,
+    secondary: Option<Rect>,
+}
+
+fn empty_layout(rect: Rect, title: &str, body: &str, primary: Option<&str>, secondary: Option<&str>) -> EmptyLayout {
+    let lines = wrap_lines(body, TextStyle::Body, BODY_MAX_W.min(rect.w), None);
+    let _ = title;
+    let btn = |l: &str| button_width(&ButtonProps { label: l, size: ButtonSize::Medium, ..ButtonProps::default() });
+    let ws = [primary.map(btn), secondary.map(btn)];
+    let has_btn = ws.iter().any(Option::is_some);
+    let btn_h = ButtonSize::Medium.height();
+    let total = EMPTY_ICON_TILE
+        + 20.0 + 32.0
+        + 14.0 + lines.len() as f32 * 28.0
+        + if has_btn { 20.0 + btn_h } else { 0.0 };
+    let top = rect.y + ((rect.h - total) / 2.0).max(0.0);
+    let body_y = top + EMPTY_ICON_TILE + 20.0 + 32.0 + 14.0;
+    let by = body_y + lines.len() as f32 * 28.0 + 20.0;
+    let row_w: f32 = ws.iter().flatten().sum::<f32>() + if ws.iter().all(Option::is_some) { BTN_GAP } else { 0.0 };
+    let mut x = rect.x + (rect.w - row_w) / 2.0;
+    let mut place = |w: Option<f32>| {
+        w.map(|w| {
+            let r = Rect::new(x, by, w, btn_h);
+            x += w + BTN_GAP;
+            r
+        })
+    };
+    let (pr, sr) = (place(ws[0]), place(ws[1]));
+    EmptyLayout {
+        tile_y: top,
+        title_y: top + EMPTY_ICON_TILE + 20.0,
+        body_y,
+        body: lines,
+        primary: pr,
+        secondary: sr,
+    }
+}
+
+/// The rects of the primary and secondary buttons of an empty state (tests, tooling).
+pub fn empty_button_rects(
+    rect: Rect,
+    title: &str,
+    body: &str,
+    primary: Option<&str>,
+    secondary: Option<&str>,
+) -> (Rect, Option<Rect>) {
+    let l = empty_layout(rect, title, body, primary, secondary);
+    match (l.primary, l.secondary) {
+        (Some(p), s) => (p, s),
+        (None, Some(s)) => (s, None),
+        (None, None) => (Rect::new(rect.x, rect.y, 0.0, 0.0), None),
+    }
+}
+
+/// Centred icon tile, title, wrapped body (at most 420 px wide) and up to two buttons.
+pub fn empty_state(
+    id: WidgetId,
+    rect: Rect,
+    icon: Icon,
+    title: &str,
+    body: &str,
+    primary: Option<&str>,
+    secondary: Option<&str>,
+) -> EmptyStateResponse {
+    let p = theme();
+    let l = empty_layout(rect, title, body, primary, secondary);
+    let cx = rect.x + rect.w / 2.0;
+    draw_rounded_rectangle(cx - EMPTY_ICON_TILE / 2.0, l.tile_y, EMPTY_ICON_TILE, EMPTY_ICON_TILE, 20.0, c(p.accent_soft));
+    draw_icon(icon, cx, l.tile_y + EMPTY_ICON_TILE / 2.0, 34.0, c(p.accent_text));
+    let t = ellipsize(title, TextStyle::H2, rect.w);
+    draw_styled(&t, cx - text_width(&t, TextStyle::H2) / 2.0, l.title_y, TextStyle::H2, c(p.text));
+    for (i, line) in l.body.iter().enumerate() {
+        let w = text_width(line, TextStyle::Body);
+        draw_styled(line, cx - w / 2.0, l.body_y + i as f32 * 28.0, TextStyle::Body, c(p.text_muted));
+    }
+    let mut out = EmptyStateResponse::default();
+    if let (Some(label), Some(r)) = (primary, l.primary) {
+        let props = ButtonProps { label, kind: ButtonKind::Primary, ..ButtonProps::default() };
+        out.primary = button(id.with("primary"), r, &props).clicked;
+    }
+    if let (Some(label), Some(r)) = (secondary, l.secondary) {
+        let props = ButtonProps { label, kind: ButtonKind::Secondary, ..ButtonProps::default() };
+        out.secondary = button(id.with("secondary"), r, &props).clicked;
+    }
+    out
+}
+
+// ---------------------------------------------------------------- skeleton
+
+/// Skeleton opacity at `now` seconds: 0.55..=1.0, once per second; 1.0 when reduce motion is on.
+pub fn skeleton_alpha(now: f64) -> f32 {
+    if reduce_motion() {
+        return 1.0;
+    }
+    0.775 + 0.225 * (TAU * now.rem_euclid(1.0) as f32).cos()
+}
+
+/// A loading row: a tile and two text bars. `widths` are fractions (0..=1) of the text column.
+pub fn skeleton_row(rect: Rect, widths: (f32, f32)) {
+    let p = theme();
+    let a = skeleton_alpha(input::now());
+    let tile = Rect::new(rect.x, rect.y + (rect.h - TILE) / 2.0, TILE, TILE);
+    draw_rounded_rectangle(tile.x, tile.y, tile.w, tile.h, 10.0, with_alpha(c(p.surface_hover), a));
+    let x = tile.right() + ROW_GAP;
+    let w = (rect.right() - x).max(0.0);
+    let y = rect.y + (rect.h - (16.0 + 8.0 + 12.0)) / 2.0;
+    draw_rounded_rectangle(x, y, w * widths.0.clamp(0.0, 1.0), 16.0, 6.0, with_alpha(c(p.surface_hover), a));
+    draw_rounded_rectangle(x, y + 24.0, w * widths.1.clamp(0.0, 1.0), 12.0, 6.0, with_alpha(c(p.surface_raised), a));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::*;
+    use super::*;
+    use crate::gfx::text_width;
+    use crate::ui::layout::Rect;
+    use crate::ui::theme::{with_reduce_motion, with_theme};
+    use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
+
+    #[test]
+    fn chip_long_label_ellipsized_and_width_capped() {
+        let long = "A very long chip label that goes on and on and on and on and on";
+        let w = chip_width(long, true);
+        assert!(w <= CHIP_MAX_W, "{w}");
+        let shown = chip_label(long, true);
+        assert!(shown.ends_with('\u{2026}'));
+        assert!(chip_width("OK", false) < chip_width("OK", true));
+        assert!(chip_width("OK", false) < 100.0);
+    }
+
+    #[test]
+    fn badge_caps_at_99_plus() {
+        assert_eq!(badge_text(3), "3");
+        assert_eq!(badge_text(99), "99");
+        assert_eq!(badge_text(100), "99+");
+        assert_eq!(badge_text(4000), "99+");
+        assert!(badge_width(100) >= badge_width(3));
+        assert!(badge_width(3) >= 28.0);
+    }
+
+    #[test]
+    fn list_row_title_ellipsized() {
+        let rect = Rect::new(0.0, 0.0, 420.0, 64.0);
+        let props = ListRowProps {
+            title: "Prelude in C major, BWV 846 \u{2014} The Well-Tempered Clavier",
+            trailing: Some("87 %"),
+            leading: Leading::Initial('P', 1),
+            ..ListRowProps::default()
+        };
+        let lay = row_layout(rect, &props);
+        let shown = row_title(&props, lay.text_w);
+        assert!(shown.ends_with('\u{2026}'));
+        assert!(text_width(&shown, TextStyle::BodyStrong) <= lay.text_w);
+        assert!(lay.text_x + lay.text_w <= rect.right());
+    }
+
+    #[test]
+    fn empty_state_buttons_report_clicks() {
+        let id = WidgetId::new("empty");
+        let r = Rect::new(0.0, 0.0, 800.0, 500.0);
+        let draw = || {
+            empty_state(id, r, Icon::Folder, "No songs yet", "Add a folder.", Some("Add folder"), Some("Use included songs"))
+        };
+        let (pb, sb) = empty_button_rects(r, "No songs yet", "Add a folder.", Some("Add folder"), Some("Use included songs"));
+        let (px, py) = (pb.x + 5.0, pb.y + 5.0);
+        let (sx, sy) = (sb.unwrap().x + 5.0, sb.unwrap().y + 5.0);
+        let mut got = EmptyStateResponse::default();
+        frame(at(px, py), || { draw(); });
+        frame(press(px, py), || { draw(); });
+        frame(release(px, py), || got = draw());
+        assert!(got.primary && !got.secondary);
+        frame(at(sx, sy), || { draw(); });
+        frame(press(sx, sy), || { draw(); });
+        frame(release(sx, sy), || got = draw());
+        assert!(got.secondary && !got.primary);
+    }
+
+    #[test]
+    fn card_shadow_only_on_light() {
+        assert_eq!(card_shadow(ThemeKind::Light), Some(shadow::CARD_LIGHT));
+        assert_eq!(card_shadow(ThemeKind::Dark), None);
+        assert_eq!(card_shadow(ThemeKind::HighContrast), None);
+        with_theme(ThemeKind::Light, || paint_card(Rect::new(0.0, 0.0, 100.0, 80.0), true));
+    }
+
+    #[test]
+    fn skeleton_pulses_unless_reduce_motion() {
+        assert!((skeleton_alpha(0.0) - 1.0).abs() < 1e-3);
+        assert!((skeleton_alpha(0.5) - 0.55).abs() < 1e-3);
+        with_reduce_motion(true, || assert_eq!(skeleton_alpha(0.5), 1.0));
+    }
+
+    #[test]
+    fn tone_colors_follow_tokens() {
+        use crate::ui::theme::{c, theme};
+        assert_eq!(tone_color(ChipTone::Success), c(theme().success));
+        assert_eq!(tone_color(ChipTone::Accent), c(theme().accent_text));
+        assert_eq!(tone_color(ChipTone::Neutral), c(theme().text_muted));
+    }
+}

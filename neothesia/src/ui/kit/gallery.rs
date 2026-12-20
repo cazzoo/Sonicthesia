@@ -7,12 +7,17 @@ use super::button::{
     ButtonKind, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
     paint_play_button_static,
 };
+use super::display::{
+    ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
+    empty_state, paint_list_row, skeleton_row, star_rating,
+};
 use super::icon::Icon;
+use super::id::WidgetId;
 use super::interact::Visual;
 use super::segmented::{paint_segmented, paint_slider, paint_stepper_body};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
 use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
+use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -54,11 +59,15 @@ impl GalleryPage {
     fn sections(self) -> &'static [&'static str] {
         match self {
             GalleryPage::Controls => &["Buttons", "Toggles", "Text fields", "Selection"],
+            // Three columns, as in the mockup: rows and chips; progress and chart (Task 7);
+            // empty state and skeleton.
             GalleryPage::Display => &[
-                "Cards and rows",
-                "Chips and badges",
-                "Avatars and stars",
+                "List rows",
+                "Chips, badges, avatars",
                 "Progress",
+                "Bar chart",
+                "Empty state",
+                "Loading \u{b7} skeleton",
             ],
             GalleryPage::Media => &["Cover cards", "Generated covers"],
             GalleryPage::Overlays => &["Dialogs", "Menus and tooltips", "Toasts", "Navigation"],
@@ -102,6 +111,20 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
         area.w - 2.0 * space::PAGE_X,
         area.h - space::PAGE_TOP - TITLE_H - space::S40,
     );
+    if page == GalleryPage::Display {
+        // Column-major: two cards per column, the top one fixed.
+        const TOPS: [f32; 3] = [440.0, 440.0, 440.0];
+        let cols = body.columns(&[1.0, 1.0, 1.0], space::CARD_GAP);
+        return cols
+            .iter()
+            .zip(TOPS)
+            .flat_map(|(col, top)| {
+                let (a, rest) = col.split_top(top);
+                let b = rest.split_top(space::CARD_GAP).1;
+                [a, b]
+            })
+            .collect();
+    }
     body.grid(
         2,
         SECTION_H,
@@ -128,6 +151,15 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
     );
     for (rect, title) in section_rects(page, area).into_iter().zip(page.sections()) {
         let body = section(title, rect);
+        if page == GalleryPage::Display {
+            match *title {
+                "List rows" => list_rows_section(body),
+                "Chips, badges, avatars" => chips_section(body),
+                "Empty state" => empty_section(body),
+                "Loading \u{b7} skeleton" => skeleton_section(body),
+                _ => {} // Progress and Bar chart: Task 7
+            }
+        }
         if page == GalleryPage::Controls {
             match *title {
                 "Buttons" => buttons_section(body),
@@ -364,6 +396,108 @@ fn controls_row(at: Rect) {
         idle,
         Icon::Plus,
         ButtonKind::Ghost,
+    );
+}
+
+/// Four list rows (default, hover, selected, disabled) and a caption.
+fn list_rows_section(body: Rect) {
+    let rows = [
+        ("Gymnop\u{e9}die No. 1", "Erik Satie \u{b7} Easy \u{b7} 3:05", "92 %", 0, false, 0.0, true),
+        (
+            "Prelude in C major, BWV 846 \u{2014} The Well-Tempered Clavier",
+            "J. S. Bach \u{b7} Medium \u{b7} 2:20",
+            "87 %",
+            1,
+            false,
+            1.0,
+            true,
+        ),
+        ("F\u{fc}r Elise", "Beethoven \u{b7} Medium \u{b7} 2:55", "74 %", 2, true, 0.0, true),
+        ("Canon in D", "Pachelbel \u{b7} Hard \u{b7} 5:10", "New", 3, false, 0.0, false),
+    ];
+    let mut y = body.y;
+    for (title, sub, trail, idx, selected, hover, enabled) in rows {
+        let props = ListRowProps {
+            leading: Leading::Initial(title.chars().next().unwrap_or('?'), idx),
+            title,
+            subtitle: Some(sub),
+            trailing: Some(trail),
+            selected,
+            enabled,
+        };
+        let visual = Visual { hover, selected, disabled: !enabled, ..Visual::default() };
+        paint_list_row(Rect::new(body.x, y, body.w, 64.0), visual, &props);
+        y += 64.0 + space::S12;
+    }
+    draw_wrapped(
+        "Default \u{b7} hover \u{b7} selected (amber hairline) \u{b7} disabled. Long titles end in \u{201c}\u{2026}\u{201d}.",
+        body.x,
+        y + space::S4,
+        body.w,
+        TextStyle::Caption,
+        c(theme().text_muted),
+        Some(2),
+    );
+}
+
+/// Chips in every tone, then a badge, avatars with and without ring, and stars.
+fn chips_section(body: Rect) {
+    let chips = [
+        ("Connected", ChipTone::Success, true),
+        ("12-day streak", ChipTone::Accent, true),
+        ("Offline", ChipTone::Warning, true),
+        ("Sync failed", ChipTone::Danger, true),
+        ("Intermediate", ChipTone::Neutral, true),
+        ("Wait mode", ChipTone::Info, true),
+    ];
+    let (mut x, mut y) = (body.x, body.y);
+    for (label, tone, dot) in chips {
+        let w = chip_width(label, dot);
+        if x + w > body.right() {
+            x = body.x;
+            y += 36.0 + 10.0;
+        }
+        chip((x, y), label, tone, dot);
+        x += w + 10.0;
+    }
+    y += 36.0 + space::S24;
+    badge_count(body.x + 14.0, y + 24.0, 3);
+    badge_count(body.x + 14.0 + 56.0, y + 24.0, 128);
+    let r = badge_label(body.x + 130.0, y + 10.0, "NEW");
+    avatar(r.right() + 40.0, y + 24.0, 48.0, "MK", 0, None);
+    avatar(r.right() + 40.0 + 80.0, y + 24.0, 48.0, "AL", 1, Some(ChipTone::Success));
+    y += 48.0 + space::S24;
+    star_rating(body.x, y, 24.0, 2, 3);
+    star_rating(body.x + 140.0, y, 24.0, 5, 5);
+    star_rating(body.x + 340.0, y, 24.0, 0, 3);
+}
+
+fn empty_section(body: Rect) {
+    empty_state(
+        WidgetId::new("gallery.empty"),
+        body,
+        Icon::Folder,
+        "No songs yet",
+        "Add a folder with MIDI files, or start with the songs that come with Sonicthesia.",
+        Some("Add folder"),
+        Some("Use included songs"),
+    );
+}
+
+fn skeleton_section(body: Rect) {
+    let mut y = body.y;
+    for widths in [(0.7, 0.4), (0.55, 0.3), (0.8, 0.45)] {
+        skeleton_row(Rect::new(body.x, y, body.w, 64.0), widths);
+        y += 64.0 + space::S12;
+    }
+    draw_wrapped(
+        "Shown after 300 ms; pulse stops with Reduce motion.",
+        body.x,
+        body.bottom() - 24.0,
+        body.w,
+        TextStyle::Caption,
+        c(theme().text_muted),
+        Some(1),
     );
 }
 
