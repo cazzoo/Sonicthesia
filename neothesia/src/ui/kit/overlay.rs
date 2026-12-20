@@ -1,0 +1,1077 @@
+//! Overlays: the host that owns dialogs and menus, plus select and tooltip.
+//!
+//! A scene owns one [`Overlays`], opens overlays from its event handling, calls
+//! [`Overlays::handle_escape`] before its own Escape handling, and calls
+//! [`Overlays::draw`] last in its render. Overlay rects block the page from the next
+//! frame on (see `interact`), so the page ignores pointer, Enter, Space, Tab and arrows
+//! while one is open. Call [`tooltip`] after the page content so it paints on top.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use neothesia_core::design::studio::shadow::{POPOVER, Shadow};
+use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
+
+use super::anim::tween;
+use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, paint_button, with_alpha};
+use super::focus;
+use super::icon::{Icon, draw_icon};
+use super::id::WidgetId;
+use super::input;
+use super::interact::{
+    Layer, Visual, current_layer, interact, modal_rect, paint_focus_ring,
+    prev_modal_layer, with_layer,
+};
+use crate::gfx::{
+    KeyCode, VIRTUAL_H, VIRTUAL_W, draw_line, draw_rectangle, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width,
+    wrap_lines,
+};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, theme};
+
+const DIALOG_W: f32 = 520.0;
+const DIALOG_PAD: f32 = 32.0;
+const ICON_TILE: f32 = 52.0;
+const DIALOG_SCALE_FROM: f32 = 0.98;
+const BODY_MAX_LINES: usize = 6;
+const TITLE_MAX_LINES: usize = 2;
+
+pub const MENU_MIN_W: f32 = 260.0;
+pub const MENU_MAX_W: f32 = 420.0;
+const MENU_PAD: f32 = 8.0;
+const MENU_ITEM_PAD: f32 = 12.0;
+const MENU_GAP: f32 = 8.0;
+const SEPARATOR_H: f32 = 9.0;
+const DISABLED_ALPHA: f32 = 0.4;
+
+pub const TOOLTIP_MAX_W: f32 = 320.0;
+const TOOLTIP_PAD_X: f32 = 12.0;
+const TOOLTIP_PAD_Y: f32 = 8.0;
+const TOOLTIP_GAP: f32 = 12.0;
+const TOOLTIP_DELAY: f64 = 0.5;
+const TOOLTIP_STALE: f64 = 0.5;
+const TOOLTIP_LINES: usize = 3;
+
+fn canvas() -> Rect {
+    Rect::new(0.0, 0.0, VIRTUAL_W, VIRTUAL_H)
+}
+
+// ---------------------------------------------------------------- specs
+
+#[derive(Clone, Debug)]
+pub struct DialogSpec {
+    pub title: String,
+    pub body: String,
+    pub primary: String,
+    pub secondary: Option<String>,
+    pub danger: bool,
+    pub icon: Option<Icon>,
+}
+
+/// A dialog that asks before something destructive: `danger` is forced on, and it always
+/// has a Cancel button, which gets the focus.
+pub type ConfirmSpec = DialogSpec;
+
+#[derive(Clone, Debug)]
+pub struct MenuItem {
+    pub label: String,
+    pub shortcut: Option<String>,
+    pub danger: bool,
+    pub separator_before: bool,
+    pub enabled: bool,
+}
+
+impl MenuItem {
+    pub fn new(label: &str) -> Self {
+        MenuItem {
+            label: label.to_string(),
+            shortcut: None,
+            danger: false,
+            separator_before: false,
+            enabled: true,
+        }
+    }
+
+    pub fn shortcut(mut self, shortcut: &str) -> Self {
+        self.shortcut = Some(shortcut.to_string());
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn separator(mut self) -> Self {
+        self.separator_before = true;
+        self
+    }
+
+    pub fn disabled(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MenuSpec {
+    pub anchor: Rect,
+    pub items: Vec<MenuItem>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OverlayResult {
+    DialogPrimary,
+    DialogSecondary,
+    DialogDismissed,
+    MenuChose(usize),
+    MenuDismissed,
+}
+
+// ---------------------------------------------------------------- dialog geometry and paint
+
+struct DialogText {
+    title: Vec<String>,
+    body: Vec<String>,
+    height: f32,
+}
+
+fn dialog_text(spec: &DialogSpec) -> DialogText {
+    let inner_w = DIALOG_W - 2.0 * DIALOG_PAD;
+    let title = wrap_lines(&spec.title, TextStyle::H2, inner_w, Some(TITLE_MAX_LINES));
+    let body = wrap_lines(&spec.body, TextStyle::Body, inner_w, Some(BODY_MAX_LINES));
+    let mut h = 2.0 * DIALOG_PAD + size::CONTROL;
+    if spec.icon.is_some() {
+        h += ICON_TILE + space::S16;
+    }
+    h += title.len() as f32 * TextStyle::H2.spec().line_height + space::S16;
+    if !body.is_empty() {
+        h += body.len() as f32 * TextStyle::Body.spec().line_height + space::S16;
+    }
+    h += space::S8;
+    DialogText { title, body, height: h }
+}
+
+/// The dialog panel, centred in `canvas`.
+pub fn dialog_rect(canvas: Rect, spec: &DialogSpec) -> Rect {
+    canvas.centered(DIALOG_W, dialog_text(spec).height)
+}
+
+fn dialog_kinds(spec: &DialogSpec) -> (ButtonKind, ButtonKind) {
+    let primary = if spec.danger { ButtonKind::Danger } else { ButtonKind::Primary };
+    (primary, ButtonKind::Secondary)
+}
+
+fn dialog_button_props<'a>(label: &'a str, kind: ButtonKind) -> ButtonProps<'a> {
+    ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() }
+}
+
+/// Button rects of a dialog: the primary one is rightmost, the secondary to its left.
+pub fn dialog_buttons(panel: Rect, spec: &DialogSpec) -> (Rect, Option<Rect>) {
+    let (pk, sk) = dialog_kinds(spec);
+    let y = panel.bottom() - DIALOG_PAD - size::CONTROL;
+    let inner_w = panel.w - 2.0 * DIALOG_PAD;
+    let pw = button_width(&dialog_button_props(&spec.primary, pk)).min(inner_w);
+    let prim = Rect::new(panel.right() - DIALOG_PAD - pw, y, pw, size::CONTROL);
+    let sec = spec.secondary.as_ref().map(|label| {
+        let sw = button_width(&dialog_button_props(label, sk)).min((inner_w - pw - space::S12).max(0.0));
+        Rect::new(prim.x - space::S12 - sw, y, sw, size::CONTROL)
+    });
+    (prim, sec)
+}
+
+/// The panel, icon and text of a dialog at opening progress `t` (0..=1); the buttons are
+/// painted separately.
+fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32) {
+    let p = theme();
+    let k = DIALOG_SCALE_FROM + (1.0 - DIALOG_SCALE_FROM) * t;
+    let shell = panel.centered(panel.w * k, panel.h * k);
+    draw_shadow(
+        shell.x,
+        shell.y,
+        shell.w,
+        shell.h,
+        radius::HERO,
+        Shadow { alpha: POPOVER.alpha * t, ..POPOVER },
+    );
+    draw_rounded_rectangle(shell.x, shell.y, shell.w, shell.h, radius::HERO, with_alpha(c(p.surface_raised), t));
+    draw_rounded_rectangle_lines(shell.x, shell.y, shell.w, shell.h, radius::HERO, 1.0, with_alpha(c(p.border), t));
+
+    let text = dialog_text(spec);
+    let x = panel.x + DIALOG_PAD;
+    let mut y = panel.y + DIALOG_PAD;
+    if let Some(icon) = spec.icon {
+        let tone = if spec.danger { p.danger } else { p.accent };
+        draw_rounded_rectangle(x, y, ICON_TILE, ICON_TILE, radius::CONTROL, with_alpha(c(tone), 0.14 * t));
+        draw_icon(icon, x + ICON_TILE / 2.0, y + ICON_TILE / 2.0, 26.0, with_alpha(c(tone), t));
+        y += ICON_TILE + space::S16;
+    }
+    let lh = TextStyle::H2.spec().line_height;
+    for line in &text.title {
+        draw_styled(line, x, y, TextStyle::H2, with_alpha(c(p.text), t));
+        y += lh;
+    }
+    y += space::S16;
+    let blh = TextStyle::Body.spec().line_height;
+    for line in &text.body {
+        draw_styled(line, x, y, TextStyle::Body, with_alpha(c(p.text_muted), t));
+        y += blh;
+    }
+}
+
+/// A complete dialog in the given button states, for the gallery.
+pub fn paint_dialog(panel: Rect, spec: &DialogSpec, primary: Visual, secondary: Visual) {
+    paint_dialog_body(panel, spec, 1.0);
+    let (pk, sk) = dialog_kinds(spec);
+    let (pr, sr) = dialog_buttons(panel, spec);
+    paint_button(pr, primary, &dialog_button_props(&spec.primary, pk));
+    if let (Some(r), Some(label)) = (sr, spec.secondary.as_deref()) {
+        paint_button(r, secondary, &dialog_button_props(label, sk));
+    }
+}
+
+// ---------------------------------------------------------------- menu geometry and paint
+
+/// Label (ellipsized to fit a row of width `row_w`) and shortcut text of a menu item.
+pub(crate) fn menu_label_text(item: &MenuItem, row_w: f32) -> (String, Option<String>) {
+    let mut avail = row_w - 2.0 * MENU_ITEM_PAD;
+    let shortcut = item.shortcut.as_ref().map(|s| {
+        let s = ellipsize(s, TextStyle::Caption, (avail / 3.0).max(0.0)).into_owned();
+        avail -= text_width(&s, TextStyle::Caption) + space::S16;
+        s
+    });
+    let label = ellipsize(&item.label, TextStyle::Small, avail.max(0.0)).into_owned();
+    (label, shortcut)
+}
+
+fn menu_content_width(items: &[MenuItem]) -> f32 {
+    let widest = items
+        .iter()
+        .map(|i| {
+            let sc = i.shortcut.as_ref().map_or(0.0, |s| {
+                text_width(s, TextStyle::Caption) + space::S16
+            });
+            text_width(&i.label, TextStyle::Small) + sc
+        })
+        .fold(0.0, f32::max);
+    widest + 2.0 * MENU_ITEM_PAD + 2.0 * MENU_PAD
+}
+
+pub fn menu_height(items: &[MenuItem]) -> f32 {
+    let seps = items.iter().filter(|i| i.separator_before).count();
+    2.0 * MENU_PAD + items.len() as f32 * size::HIT_MIN + seps as f32 * SEPARATOR_H
+}
+
+/// Below `anchor`, or above it when it does not fit, clamped to the canvas. `min_width`
+/// is the narrowest allowed (a select's menu is as wide as its field).
+pub fn menu_rect(anchor: Rect, items: &[MenuItem], min_width: f32) -> Rect {
+    let w = menu_content_width(items)
+        .max(min_width)
+        .min(MENU_MAX_W.max(min_width))
+        .min(VIRTUAL_W);
+    let h = menu_height(items).min(VIRTUAL_H);
+    let below = anchor.bottom() + MENU_GAP;
+    let y = if below + h <= VIRTUAL_H {
+        below
+    } else {
+        anchor.y - MENU_GAP - h
+    };
+    let x = anchor.x.clamp(0.0, VIRTUAL_W - w);
+    Rect::new(x, y.clamp(0.0, VIRTUAL_H - h), w, h)
+}
+
+/// One 44 px row per item inside the menu padding.
+pub fn menu_item_rects(menu: Rect, items: &[MenuItem]) -> Vec<Rect> {
+    let mut y = menu.y + MENU_PAD;
+    items
+        .iter()
+        .map(|i| {
+            if i.separator_before {
+                y += SEPARATOR_H;
+            }
+            let r = Rect::new(menu.x + MENU_PAD, y, menu.w - 2.0 * MENU_PAD, size::HIT_MIN);
+            y += size::HIT_MIN;
+            r
+        })
+        .collect()
+}
+
+/// An open menu with `active` highlighted.
+pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
+    let p = theme();
+    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, POPOVER);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_hover));
+    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
+    for (i, (item, row)) in items.iter().zip(menu_item_rects(rect, items)).enumerate() {
+        let a = if item.enabled { 1.0 } else { DISABLED_ALPHA };
+        if item.separator_before {
+            let y = row.y - SEPARATOR_H / 2.0;
+            draw_line(row.x, y, row.right(), y, 1.0, c(p.border));
+        }
+        if active == Some(i) && item.enabled {
+            draw_rounded_rectangle(row.x, row.y, row.w, row.h, radius::CHIP, c(p.accent_soft));
+        }
+        let fg = if item.danger { p.danger } else { p.text };
+        let (label, shortcut) = menu_label_text(item, row.w);
+        let ty = row.y + (row.h - TextStyle::Small.spec().line_height) / 2.0;
+        draw_styled(&label, row.x + MENU_ITEM_PAD, ty, TextStyle::Small, with_alpha(c(fg), a));
+        if let Some(s) = shortcut {
+            let sw = text_width(&s, TextStyle::Caption);
+            let sy = row.y + (row.h - TextStyle::Caption.spec().line_height) / 2.0;
+            draw_styled(&s, row.right() - MENU_ITEM_PAD - sw, sy, TextStyle::Caption, with_alpha(c(p.text_muted), a));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the host
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DialogButton {
+    Primary,
+    Secondary,
+}
+
+enum Kind {
+    Dialog(DialogSpec),
+    Menu {
+        spec: MenuSpec,
+        min_width: f32,
+        active: usize,
+        last_ptr: (f32, f32),
+    },
+}
+
+struct Open {
+    serial: u64,
+    kind: Kind,
+    /// The widget focused when this opened; focus returns to it on close.
+    restore: Option<WidgetId>,
+    /// The select that opened this menu, if any.
+    owner: Option<WidgetId>,
+    /// No draw has happened yet: the click that opened it must not also dismiss it.
+    fresh: bool,
+}
+
+impl Open {
+    fn base(&self) -> WidgetId {
+        WidgetId::new("kit.overlay").with(self.serial)
+    }
+
+    fn button_id(&self, which: DialogButton) -> WidgetId {
+        self.base().with(match which {
+            DialogButton::Primary => "primary",
+            DialogButton::Secondary => "secondary",
+        })
+    }
+
+    fn item_id(&self, i: usize) -> WidgetId {
+        self.base().with("item").with(i)
+    }
+
+    /// Opening progress 0..=1 over `PANEL_MS`.
+    fn progress(&self) -> f32 {
+        let id = self.base().with("open");
+        if self.fresh {
+            tween(id, 0.0, motion::PANEL_MS);
+        }
+        tween(id, 1.0, motion::PANEL_MS)
+    }
+}
+
+/// The overlays of one scene: a stack, drawn bottom to top; only the top one takes input.
+#[derive(Default)]
+pub struct Overlays {
+    stack: Vec<Open>,
+    next_serial: u64,
+    /// A result from `handle_escape`, reported by the next `draw`.
+    pending: Option<OverlayResult>,
+    /// A select's chosen index, waiting for that select to pick it up.
+    chosen: Option<(WidgetId, usize)>,
+}
+
+fn first_enabled(items: &[MenuItem]) -> usize {
+    items.iter().position(|i| i.enabled).unwrap_or(0)
+}
+
+impl Overlays {
+    fn push(&mut self, kind: Kind, owner: Option<WidgetId>) -> WidgetId {
+        self.next_serial += 1;
+        let open = Open {
+            serial: self.next_serial,
+            kind,
+            restore: focus::focused(),
+            owner,
+            fresh: true,
+        };
+        let first = match &open.kind {
+            Kind::Dialog(spec) => {
+                if spec.danger && spec.secondary.is_some() {
+                    open.button_id(DialogButton::Secondary)
+                } else {
+                    open.button_id(DialogButton::Primary)
+                }
+            }
+            Kind::Menu { active, .. } => open.item_id(*active),
+        };
+        focus::focus(first);
+        self.stack.push(open);
+        first
+    }
+
+    pub fn open_dialog(&mut self, spec: DialogSpec) {
+        self.push(Kind::Dialog(spec), None);
+    }
+
+    /// A destructive-action dialog: danger, a Cancel button, focus on Cancel.
+    pub fn open_confirm(&mut self, mut spec: ConfirmSpec) {
+        spec.danger = true;
+        spec.secondary.get_or_insert_with(|| "Cancel".to_string());
+        self.push(Kind::Dialog(spec), None);
+    }
+
+    pub fn open_menu(&mut self, spec: MenuSpec) {
+        self.open_menu_for(None, spec, MENU_MIN_W);
+    }
+
+    fn open_menu_for(&mut self, owner: Option<WidgetId>, spec: MenuSpec, min_width: f32) {
+        let active = first_enabled(&spec.items);
+        self.push(
+            Kind::Menu { spec, min_width, active, last_ptr: input::pointer().pos },
+            owner,
+        );
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    #[cfg(test)]
+    fn depth(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Close the top overlay on Escape and say so; false when nothing is open, so the scene
+    /// goes Back. The closed overlay's dismissal is reported by the next `draw`.
+    pub fn handle_escape(&mut self) -> bool {
+        if self.stack.is_empty() || !focus::consume(KeyCode::Escape) {
+            return false;
+        }
+        if let Some(open) = self.stack.pop() {
+            self.pending = match (&open.kind, open.owner) {
+                (Kind::Dialog(_), _) => Some(OverlayResult::DialogDismissed),
+                (Kind::Menu { .. }, None) => Some(OverlayResult::MenuDismissed),
+                (Kind::Menu { .. }, Some(_)) => None,
+            };
+            if let Some(id) = open.restore {
+                focus::focus(id);
+            }
+        }
+        true
+    }
+
+    /// Draw every open overlay; the top one takes input. Returns what the user chose.
+    pub fn draw(&mut self) -> Option<OverlayResult> {
+        let mut result = self.pending.take();
+        let mut stack = std::mem::take(&mut self.stack);
+        let n = stack.len();
+        let mut closed = false;
+        with_layer(Layer::Overlay, || {
+            for (i, open) in stack.iter_mut().enumerate() {
+                let top = i + 1 == n;
+                let r = match &open.kind {
+                    Kind::Dialog(_) => draw_dialog(open, top),
+                    Kind::Menu { .. } => draw_menu(open, top),
+                };
+                open.fresh = false;
+                if let Some(r) = r {
+                    closed = true;
+                    match (&open.owner, r) {
+                        (Some(owner), OverlayResult::MenuChose(k)) => self.chosen = Some((*owner, k)),
+                        (Some(_), _) => {}
+                        (None, r) => result = Some(r),
+                    }
+                }
+            }
+        });
+        if closed
+            && let Some(id) = stack.pop().and_then(|open| open.restore)
+        {
+            focus::focus(id);
+        }
+        self.stack = stack;
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn top_button_id(&self, which: DialogButton) -> WidgetId {
+        self.stack.last().unwrap().button_id(which)
+    }
+
+    #[cfg(test)]
+    fn top_menu_rect(&self) -> Option<Rect> {
+        match &self.stack.last()?.kind {
+            Kind::Menu { spec, min_width, .. } => Some(menu_rect(spec.anchor, &spec.items, *min_width)),
+            Kind::Dialog(_) => None,
+        }
+    }
+}
+
+fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
+    let Kind::Dialog(spec) = &open.kind else {
+        return None;
+    };
+    let p = theme();
+    let t = open.progress();
+    let area = canvas();
+    draw_rectangle(area.x, area.y, area.w, area.h, with_alpha(c(p.scrim), t));
+    modal_rect(area);
+    let panel = dialog_rect(area, spec);
+    let (pk, sk) = dialog_kinds(spec);
+    let (pr, sr) = dialog_buttons(panel, spec);
+    if !top {
+        paint_dialog(panel, spec, Visual::default(), Visual::default());
+        return None;
+    }
+    paint_dialog_body(panel, spec, t);
+    let mut result = None;
+    if button(open.button_id(DialogButton::Primary), pr, &dialog_button_props(&spec.primary, pk)).clicked {
+        result = Some(OverlayResult::DialogPrimary);
+    }
+    if let (Some(r), Some(label)) = (sr, spec.secondary.as_deref())
+        && button(open.button_id(DialogButton::Secondary), r, &dialog_button_props(label, sk)).clicked
+    {
+        result = Some(OverlayResult::DialogSecondary);
+    }
+    if t < 1.0 {
+        // Fade the buttons in: cover them with the panel colour.
+        let row = Rect::new(panel.x + DIALOG_PAD - 8.0, pr.y - 8.0, panel.w - 2.0 * DIALOG_PAD + 16.0, pr.h + 16.0);
+        draw_rectangle(row.x, row.y, row.w, row.h, with_alpha(c(p.surface_raised), 1.0 - t));
+    }
+    let ptr = input::pointer();
+    if result.is_none() && !open.fresh && ptr.pressed && !panel.contains(ptr.pos.0, ptr.pos.1) && !spec.danger {
+        result = Some(OverlayResult::DialogDismissed);
+    }
+    result
+}
+
+fn draw_menu(open: &mut Open, top: bool) -> Option<OverlayResult> {
+    let fresh = open.fresh;
+    let ids: Vec<WidgetId> = match &open.kind {
+        Kind::Menu { spec, .. } => (0..spec.items.len()).map(|i| open.item_id(i)).collect(),
+        Kind::Dialog(_) => return None,
+    };
+    let Kind::Menu { spec, min_width, active, last_ptr } = &mut open.kind else {
+        return None;
+    };
+    // The full-canvas block keeps the page from seeing the click that dismisses the menu.
+    // It has no visible scrim.
+    modal_rect(canvas());
+    let rect = menu_rect(spec.anchor, &spec.items, *min_width);
+    let rows = menu_item_rects(rect, &spec.items);
+    let n = spec.items.len();
+    let ptr = input::pointer();
+    let mut result = None;
+
+    if top {
+        // Up and Down walk the enabled items, wrapping.
+        for (key, step) in [(KeyCode::Down, 1isize), (KeyCode::Up, -1)] {
+            if focus::consume(key) && n > 0 {
+                let mut k = *active;
+                for _ in 0..n {
+                    k = (k as isize + step).rem_euclid(n as isize) as usize;
+                    if spec.items[k].enabled {
+                        *active = k;
+                        break;
+                    }
+                }
+                focus::focus(ids[*active]);
+            }
+        }
+        // Tab moved focus within the menu: follow it.
+        if focus::keyboard_mode()
+            && let Some(k) = ids.iter().position(|id| focus::is_focused(*id))
+        {
+            *active = k;
+        }
+        let moved = ptr.pos != *last_ptr;
+        *last_ptr = ptr.pos;
+        for (i, (row, id)) in rows.iter().zip(&ids).enumerate() {
+            let enabled = spec.items[i].enabled;
+            let res = interact(*id, *row, enabled, true);
+            if res.hovered && moved && enabled {
+                *active = i;
+                focus::focus(*id);
+            }
+            if res.clicked {
+                result = Some(OverlayResult::MenuChose(i));
+            }
+        }
+        if result.is_none() && !fresh && ptr.pressed && !rect.contains(ptr.pos.0, ptr.pos.1) {
+            result = Some(OverlayResult::MenuDismissed);
+        }
+    }
+    paint_menu(rect, &spec.items, Some(*active));
+    result
+}
+
+// ---------------------------------------------------------------- select
+
+/// A closed select field in a given state; `open` highlights its border.
+pub fn paint_select(rect: Rect, visual: Visual, label: &str, open: bool) {
+    let p = theme();
+    let a = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
+    let bg = super::button::lerp(c(p.surface_raised), c(p.surface_hover), visual.hover);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(bg, a));
+    let border = if open { c(p.accent) } else { c(p.border) };
+    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, with_alpha(border, a));
+    if visual.focused && !visual.disabled {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+    let pad = 20.0;
+    let icon_w = 20.0;
+    let text = ellipsize(label, TextStyle::Body, (rect.w - 2.0 * pad - icon_w - space::S12).max(0.0));
+    let ty = rect.y + (rect.h - TextStyle::Body.spec().line_height) / 2.0;
+    draw_styled(&text, rect.x + pad, ty, TextStyle::Body, with_alpha(c(p.text), a));
+    draw_icon(
+        Icon::ChevronDown,
+        rect.right() - pad - icon_w / 2.0,
+        rect.y + rect.h / 2.0,
+        icon_w,
+        with_alpha(c(p.text_muted), a),
+    );
+}
+
+/// A select field. Clicking it opens a menu of `options` below (or above) it; the chosen
+/// index is returned once, on the frame after the menu closes. `overlays` is the scene's
+/// host, drawn last in the scene's render.
+pub fn select(
+    id: WidgetId,
+    rect: Rect,
+    options: &[&str],
+    selected: usize,
+    overlays: &mut Overlays,
+) -> Option<usize> {
+    let res = interact(id, rect, true, true);
+    let open = overlays.stack.iter().any(|o| o.owner == Some(id));
+    let label = options.get(selected).copied().unwrap_or("");
+    paint_select(rect, res.visual, label, open);
+    if res.clicked && !open {
+        let items = options.iter().map(|o| MenuItem::new(o)).collect();
+        overlays.open_menu_for(Some(id), MenuSpec { anchor: rect, items }, rect.w);
+        // Start on the current choice.
+        if let Some(Open { kind: Kind::Menu { active, .. }, .. }) = overlays.stack.last_mut() {
+            *active = selected.min(options.len().saturating_sub(1));
+        }
+        if let Some(last) = overlays.stack.last() {
+            focus::focus(last.item_id(selected.min(options.len().saturating_sub(1))));
+        }
+    }
+    match overlays.chosen {
+        Some((owner, k)) if owner == id => {
+            overlays.chosen = None;
+            Some(k)
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- tooltip
+
+struct Hover {
+    since: f64,
+    last: f64,
+}
+
+thread_local! {
+    static HOVERS: RefCell<HashMap<WidgetId, Hover>> = RefCell::new(HashMap::new());
+}
+
+pub(super) fn reset() {
+    HOVERS.with_borrow_mut(|h| h.clear());
+}
+
+/// Where a tooltip for `anchor` goes: above it, or below when there is no room, clamped to
+/// the canvas, at most 320 px wide and 3 lines.
+pub fn tooltip_rect(anchor: Rect, text: &str) -> Rect {
+    let lines = wrap_lines(text, TextStyle::Caption, TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X, Some(TOOLTIP_LINES));
+    let widest = lines.iter().map(|l| text_width(l, TextStyle::Caption)).fold(0.0, f32::max);
+    let w = (widest + 2.0 * TOOLTIP_PAD_X).min(TOOLTIP_MAX_W);
+    let h = lines.len() as f32 * TextStyle::Caption.spec().line_height + 2.0 * TOOLTIP_PAD_Y;
+    let above = anchor.y - TOOLTIP_GAP - h;
+    let y = if above >= 0.0 { above } else { anchor.bottom() + TOOLTIP_GAP };
+    let x = (anchor.x + (anchor.w - w) / 2.0).clamp(0.0, VIRTUAL_W - w);
+    Rect::new(x, y.clamp(0.0, VIRTUAL_H - h), w, h)
+}
+
+/// A tooltip bubble at `rect` (from [`tooltip_rect`]): `text` colour with `bg` text.
+pub fn paint_tooltip(rect: Rect, text: &str) {
+    let p = theme();
+    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CHIP, POPOVER);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.text));
+    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CHIP, 1.0, c(p.border));
+    draw_wrapped(
+        text,
+        rect.x + TOOLTIP_PAD_X,
+        rect.y + TOOLTIP_PAD_Y,
+        rect.w - 2.0 * TOOLTIP_PAD_X,
+        TextStyle::Caption,
+        c(p.bg),
+        Some(TOOLTIP_LINES),
+    );
+}
+
+/// Show `text` for the widget `id` drawn at `anchor`: after 500 ms of hover, or at once
+/// while `id` has keyboard focus. Call it every frame, after the page content. Returns
+/// whether the tooltip was drawn.
+pub fn tooltip(id: WidgetId, anchor: Rect, text: &str) -> bool {
+    let ptr = input::pointer();
+    let now = input::now();
+    let under_modal = prev_modal_layer().is_some_and(|m| current_layer() < m);
+    let hovered = !under_modal && anchor.contains(ptr.pos.0, ptr.pos.1);
+    let waited = HOVERS.with_borrow_mut(|map| {
+        if !hovered {
+            map.remove(&id);
+            return false;
+        }
+        let e = map.entry(id).or_insert(Hover { since: now, last: now });
+        if now - e.last > TOOLTIP_STALE {
+            e.since = now;
+        }
+        e.last = now;
+        now - e.since >= TOOLTIP_DELAY
+    });
+    let by_keyboard = !under_modal && focus::is_focused(id) && focus::keyboard_mode();
+    if waited || by_keyboard {
+        paint_tooltip(tooltip_rect(anchor, text), text);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::*;
+    use super::super::*;
+    use super::*;
+    use crate::gfx::{VIRTUAL_H, VIRTUAL_W};
+    use crate::ui::layout::Rect;
+    use crate::ui::theme::with_reduce_motion;
+
+    const PAGE_BTN: Rect = Rect::new(100.0, 100.0, 200.0, 48.0);
+
+    fn page_id() -> WidgetId {
+        WidgetId::new("page-button")
+    }
+
+    fn timed(mut input: FrameInput, now: f64) -> FrameInput {
+        input.now = now;
+        input
+    }
+
+    fn tap(x: f32, y: f32) -> FrameInput {
+        FrameInput {
+            primary_pressed: true,
+            primary_released: true,
+            ..at(x, y)
+        }
+    }
+
+    /// One frame: a page button, then the overlays. Returns (page clicked, overlay result).
+    fn run(ov: &mut Overlays, input: FrameInput) -> (bool, Option<OverlayResult>) {
+        let (mut clicked, mut res) = (false, None);
+        frame(input, || {
+            clicked = button::button(
+                page_id(),
+                PAGE_BTN,
+                &button::ButtonProps {
+                    label: "Page",
+                    ..Default::default()
+                },
+            )
+            .clicked;
+            res = ov.draw();
+        });
+        (clicked, res)
+    }
+
+    fn dialog(danger: bool) -> DialogSpec {
+        DialogSpec {
+            title: "Remove it?".into(),
+            body: "This cannot be undone.".into(),
+            primary: "Remove".into(),
+            secondary: Some("Cancel".into()),
+            danger,
+            icon: None,
+        }
+    }
+
+    fn items(n: usize) -> Vec<MenuItem> {
+        (0..n).map(|i| MenuItem::new(&format!("Item {i}"))).collect()
+    }
+
+    #[test]
+    fn dialog_blocks_page_pointer_and_tab() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            run(&mut ov, FrameInput::default());
+            ov.open_dialog(dialog(true));
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, FrameInput::default());
+            let (clicked, _) = run(&mut ov, tap(150.0, 120.0));
+            assert!(!clicked, "the page button under the scrim must not click");
+            for _ in 0..6 {
+                run(&mut ov, keys(&[crate::gfx::KeyCode::Tab]));
+                run(&mut ov, FrameInput::default());
+                assert_ne!(focused(), Some(page_id()));
+            }
+        });
+    }
+
+    #[test]
+    fn escape_closes_top_overlay_only_and_restores_focus() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            run(&mut ov, FrameInput::default());
+            focus(page_id());
+            run(&mut ov, FrameInput::default());
+            ov.open_dialog(dialog(false));
+            run(&mut ov, FrameInput::default());
+            ov.open_menu(MenuSpec {
+                anchor: Rect::new(800.0, 300.0, 100.0, 48.0),
+                items: items(3),
+            });
+            run(&mut ov, FrameInput::default());
+            let mut closed = false;
+            frame(keys(&[crate::gfx::KeyCode::Escape]), || {
+                closed = ov.handle_escape();
+                ov.draw();
+            });
+            assert!(closed);
+            assert!(ov.is_open(), "the dialog under the menu stays");
+            assert_eq!(ov.depth(), 1);
+            run(&mut ov, FrameInput::default());
+            frame(keys(&[crate::gfx::KeyCode::Escape]), || {
+                assert!(ov.handle_escape());
+                ov.draw();
+            });
+            assert!(!ov.is_open());
+            run(&mut ov, FrameInput::default());
+            assert_eq!(focused(), Some(page_id()));
+            frame(keys(&[crate::gfx::KeyCode::Escape]), || {
+                assert!(!ov.handle_escape(), "nothing open: the scene goes Back");
+            });
+        });
+    }
+
+    #[test]
+    fn confirm_focuses_safe_choice() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            ov.open_confirm(DialogSpec {
+                secondary: None,
+                ..dialog(false)
+            });
+            run(&mut ov, FrameInput::default());
+            let id = ov.top_button_id(DialogButton::Secondary);
+            assert_eq!(focused(), Some(id), "confirm always has a Cancel");
+
+            let mut plain = Overlays::default();
+            plain.open_dialog(dialog(false));
+            run(&mut plain, FrameInput::default());
+            assert_eq!(focused(), Some(plain.top_button_id(DialogButton::Primary)));
+        });
+    }
+
+    #[test]
+    fn danger_dialog_ignores_scrim_click() {
+        with_reduce_motion(true, || {
+            let mut danger = Overlays::default();
+            danger.open_confirm(dialog(true));
+            run(&mut danger, FrameInput::default());
+            run(&mut danger, FrameInput::default());
+            let (_, res) = run(&mut danger, tap(5.0, 5.0));
+            assert_eq!(res, None);
+            assert!(danger.is_open());
+
+            let mut plain = Overlays::default();
+            plain.open_dialog(dialog(false));
+            run(&mut plain, FrameInput::default());
+            run(&mut plain, FrameInput::default());
+            let (_, res) = run(&mut plain, tap(5.0, 5.0));
+            assert_eq!(res, Some(OverlayResult::DialogDismissed));
+            assert!(!plain.is_open());
+        });
+    }
+
+    #[test]
+    fn dialog_buttons_report_their_choice() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            ov.open_dialog(dialog(false));
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, FrameInput::default());
+            let panel = dialog_rect(canvas(), &dialog(false));
+            let (_, sec) = dialog_buttons(panel, &dialog(false));
+            let sec = sec.unwrap();
+            let (x, y) = (sec.x + 10.0, sec.y + 10.0);
+            run(&mut ov, press(x, y));
+            let (_, res) = run(&mut ov, release(x, y));
+            assert_eq!(res, Some(OverlayResult::DialogSecondary));
+        });
+    }
+
+    #[test]
+    fn menu_flips_above_near_bottom() {
+        let anchor = Rect::new(400.0, 1000.0, 200.0, 48.0);
+        let items = items(5);
+        let r = menu_rect(anchor, &items, MENU_MIN_W);
+        assert!(r.bottom() <= anchor.y, "flipped above: {r:?}");
+        let low = menu_rect(Rect::new(400.0, 100.0, 200.0, 48.0), &items, MENU_MIN_W);
+        assert!(low.y >= 148.0, "below the anchor when it fits");
+    }
+
+    #[test]
+    fn menu_clamped_inside_canvas_horizontally() {
+        let items = items(3);
+        for x in [-50.0, 1900.0] {
+            let r = menu_rect(Rect::new(x, 200.0, 100.0, 48.0), &items, MENU_MIN_W);
+            assert!(r.x >= 0.0 && r.right() <= VIRTUAL_W, "{r:?}");
+            assert!(r.y >= 0.0 && r.bottom() <= VIRTUAL_H, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn menu_outside_click_dismisses_without_passthrough() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            run(&mut ov, FrameInput::default());
+            ov.open_menu(MenuSpec {
+                anchor: Rect::new(1200.0, 300.0, 100.0, 48.0),
+                items: items(3),
+            });
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, FrameInput::default());
+            // Press on the page button, which lies outside the menu.
+            let (c1, res) = run(&mut ov, press(150.0, 120.0));
+            assert_eq!(res, Some(OverlayResult::MenuDismissed));
+            assert!(!c1);
+            assert!(!ov.is_open());
+            // The release lands on the page button a frame later: still no click.
+            let (c2, _) = run(&mut ov, release(150.0, 120.0));
+            assert!(!c2, "the dismissing click must not reach the page");
+        });
+    }
+
+    #[test]
+    fn menu_enter_chooses_the_active_item() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            ov.open_menu(MenuSpec {
+                anchor: Rect::new(1200.0, 300.0, 100.0, 48.0),
+                items: items(4),
+            });
+            run(&mut ov, FrameInput::default());
+            run(&mut ov, keys(&[crate::gfx::KeyCode::Down]));
+            run(&mut ov, FrameInput::default());
+            let (_, res) = run(&mut ov, keys(&[crate::gfx::KeyCode::Enter]));
+            assert_eq!(res, Some(OverlayResult::MenuChose(1)));
+        });
+    }
+
+    #[test]
+    fn select_returns_chosen_index() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            let id = WidgetId::new("sel");
+            let field = Rect::new(1000.0, 200.0, 400.0, 48.0);
+            let opts = ["A", "B", "C"];
+            let mut out = None;
+            let mut step = |ov: &mut Overlays, input: FrameInput| {
+                frame(input, || {
+                    out = select(id, field, &opts, 0, ov);
+                    ov.draw();
+                });
+                out
+            };
+            step(&mut ov, FrameInput::default());
+            step(&mut ov, press(1100.0, 220.0));
+            step(&mut ov, release(1100.0, 220.0));
+            assert!(ov.is_open(), "clicking the field opens its menu");
+            step(&mut ov, FrameInput::default());
+            let menu = ov.top_menu_rect().unwrap();
+            assert_eq!(menu.w, field.w, "a select's menu is as wide as the field");
+            let r = menu_item_rects(menu, &items(3))[2];
+            let (x, y) = (r.x + 20.0, r.y + 10.0);
+            step(&mut ov, press(x, y));
+            step(&mut ov, release(x, y));
+            let got = step(&mut ov, FrameInput::default());
+            assert_eq!(got, Some(2));
+            assert!(!ov.is_open());
+            assert_eq!(step(&mut ov, FrameInput::default()), None, "reported once");
+        });
+    }
+
+    #[test]
+    fn tooltip_after_500ms_hover_or_on_focus() {
+        let id = WidgetId::new("tip");
+        let anchor = Rect::new(500.0, 500.0, 48.0, 48.0);
+        let shown = |input: FrameInput| {
+            let mut s = false;
+            frame(input, || s = tooltip(id, anchor, "Loop this section"));
+            s
+        };
+        assert!(!shown(timed(at(510.0, 510.0), 10.0)));
+        assert!(!shown(timed(at(510.0, 510.0), 10.2)));
+        assert!(!shown(timed(at(510.0, 510.0), 10.4)));
+        assert!(shown(timed(at(510.0, 510.0), 10.55)));
+        assert!(!shown(timed(at(0.0, 0.0), 10.6)), "leaving hides it");
+        assert!(!shown(timed(at(510.0, 510.0), 10.7)), "hover restarts");
+
+        // Keyboard focus shows it at once.
+        crate::ui::kit::reset();
+        let w = |input: FrameInput| {
+            frame(input, || {
+                interact(id, anchor, true, true);
+            });
+        };
+        w(FrameInput::default());
+        w(keys(&[crate::gfx::KeyCode::Tab]));
+        assert!(shown(timed(FrameInput::default(), 20.0)));
+    }
+
+    #[test]
+    fn tooltip_stays_inside_canvas_and_wraps() {
+        let long = "Loop this section of the song and keep playing it until you stop it again, \
+                    whatever happens, for as long as you like, over and over and over again";
+        for anchor in [
+            Rect::new(0.0, 0.0, 48.0, 48.0),
+            Rect::new(1900.0, 1050.0, 48.0, 48.0),
+        ] {
+            let r = tooltip_rect(anchor, long);
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= VIRTUAL_W && r.bottom() <= VIRTUAL_H);
+            assert!(r.w <= TOOLTIP_MAX_W);
+        }
+        let above = tooltip_rect(Rect::new(500.0, 500.0, 48.0, 48.0), "Hi");
+        assert!(above.bottom() <= 500.0, "above when there is room");
+        let below = tooltip_rect(Rect::new(500.0, 0.0, 48.0, 48.0), "Hi");
+        assert!(below.y >= 48.0, "below when there is none above");
+    }
+
+    #[test]
+    fn menu_long_labels_ellipsized() {
+        use crate::gfx::text_width;
+        use neothesia_core::design::studio::TextStyle;
+        let long = "An extremely long menu label that can never fit in any menu we draw at all";
+        let item = MenuItem::new(long).shortcut("Ctrl+Shift+K");
+        let list = vec![item.clone()];
+        let r = menu_rect(Rect::new(100.0, 100.0, 100.0, 48.0), &list, MENU_MIN_W);
+        assert!(r.w <= MENU_MAX_W, "menu width is capped: {}", r.w);
+        let row = menu_item_rects(r, &list)[0];
+        let (label, _) = menu_label_text(&item, row.w);
+        assert!(label.ends_with('\u{2026}'), "{label}");
+        let avail = row.w - 2.0 * MENU_ITEM_PAD - text_width("Ctrl+Shift+K", TextStyle::Caption) - 16.0;
+        assert!(text_width(&label, TextStyle::Small) <= avail + 0.5);
+    }
+}

@@ -14,6 +14,7 @@ pub mod id;
 pub mod images;
 pub mod input;
 pub mod media;
+pub mod overlay;
 pub mod interact;
 pub mod progress;
 pub mod segmented;
@@ -64,6 +65,7 @@ pub fn reset() {
     focus::reset();
     interact::reset();
     segmented::grabs_reset();
+    overlay::reset();
     gallery::forget_images();
 }
 

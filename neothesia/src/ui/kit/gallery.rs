@@ -4,7 +4,7 @@
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::button::{
-    ButtonKind, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
+    ButtonKind, with_alpha, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
     paint_play_button_static,
 };
 use super::display::{
@@ -12,6 +12,10 @@ use super::display::{
     empty_state, paint_list_row, skeleton_row, star_rating,
 };
 use super::icon::Icon;
+use super::overlay::{
+    DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
+    paint_select, paint_tooltip, tooltip_rect,
+};
 use super::id::WidgetId;
 use super::images::{CoverState, paint_generated_cover};
 use super::interact::Visual;
@@ -73,7 +77,15 @@ impl GalleryPage {
                 "Loading \u{b7} skeleton",
             ],
             GalleryPage::Media => &["Cover cards", "Generated covers"],
-            GalleryPage::Overlays => &["Dialogs", "Menus and tooltips", "Toasts", "Navigation"],
+            // Three columns, as in the mockup: dialog; menu/tooltip/select and toasts (Task 10);
+            // page header and tabs, sidebar items and scroll (Task 11).
+            GalleryPage::Overlays => &[
+                "Dialogs",
+                "Menus and tooltips",
+                "Toasts",
+                "Page header and tabs",
+                "Sidebar items and scroll",
+            ],
         }
     }
 }
@@ -134,6 +146,21 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
             })
             .collect();
     }
+    if page == GalleryPage::Overlays {
+        const MENUS_H: f32 = 500.0;
+        const HEADER_H: f32 = 260.0;
+        let cols = body.columns(&[1.25, 1.0, 1.0], space::CARD_GAP);
+        let gap = space::CARD_GAP;
+        let (menus, toasts) = cols[1].split_top(MENUS_H);
+        let (header, sidebar) = cols[2].split_top(HEADER_H);
+        return vec![
+            cols[0],
+            menus,
+            toasts.split_top(gap).1,
+            header,
+            sidebar.split_top(gap).1,
+        ];
+    }
     body.grid(
         2,
         SECTION_H,
@@ -171,6 +198,13 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+        if page == GalleryPage::Overlays {
+            match *title {
+                "Dialogs" => dialogs_section(rect, body),
+                "Menus and tooltips" => menus_section(body),
+                _ => {}
+            }
+        }
         if page == GalleryPage::Media {
             match *title {
                 "Cover cards" => cover_cards_section(body),
@@ -188,6 +222,72 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
             }
         }
     }
+}
+
+/// A destructive-action dialog over a faux page and the scrim, as in the mockup. `card` is
+/// the whole section card, which the scrim covers.
+fn dialogs_section(card: Rect, body: Rect) {
+    let p = theme();
+    for i in 0..4 {
+        let y = body.y + i as f32 * (64.0 + 14.0);
+        draw_rounded_rectangle(
+            body.x,
+            y,
+            body.w,
+            64.0,
+            radius::CONTROL,
+            with_alpha(c(p.surface_raised), 0.5),
+        );
+    }
+    draw_rounded_rectangle(card.x, card.y, card.w, card.h, radius::CARD, c(p.scrim));
+    let spec = DialogSpec {
+        title: "Remove \u{201c}F\u{fc}r Elise\u{201d}?".into(),
+        body: "Your scores and practice history for this song are kept. You can add it back \
+               from its folder at any time."
+            .into(),
+        primary: "Remove".into(),
+        secondary: Some("Cancel".into()),
+        danger: true,
+        icon: Some(Icon::Trash),
+    };
+    let panel = dialog_rect(card, &spec);
+    let focused = Visual { focused: true, ..Visual::default() };
+    paint_dialog(panel, &spec, Visual::default(), focused);
+}
+
+/// An open menu, a tooltip over an icon button, and a closed select.
+fn menus_section(body: Rect) {
+    heading("Menu", body.x, body.y);
+    let items = vec![
+        MenuItem::new("Play").shortcut("Enter"),
+        MenuItem::new("Practice hands").shortcut("P"),
+        MenuItem::new("Add to playlist"),
+        MenuItem::new("Show in folder"),
+        MenuItem::new("Remove\u{2026}").shortcut("Del").danger().separator(),
+    ];
+    let menu = Rect::new(body.x, body.y + 30.0, MENU_MIN_W, menu_height(&items));
+    paint_menu(menu, &items, Some(0));
+
+    let x2 = menu.right() + space::S24;
+    heading("Tooltip", x2, body.y);
+    let btn = Rect::new(x2 + 70.0, body.y + 110.0, 48.0, 48.0);
+    paint_icon_button_static(btn, Visual::default(), Icon::Loop, ButtonKind::Secondary);
+    let text = "Loop this section \u{b7} L";
+    paint_tooltip(tooltip_rect(btn, text), text);
+    draw_wrapped(
+        "After 500 ms hover, or at once on keyboard focus.",
+        x2,
+        btn.bottom() + space::S24,
+        body.right() - x2,
+        TextStyle::Caption,
+        c(theme().text_muted),
+        Some(3),
+    );
+
+    let y = menu.bottom() + space::S24;
+    heading("Select", body.x, y);
+    let field = Rect::new(body.x, y + 30.0, body.w, 48.0);
+    paint_select(field, Visual::default(), "Digital Piano (USB MIDI)", false);
 }
 
 /// A gradient from two palette colours, generated in code so the gallery needs no image file.
