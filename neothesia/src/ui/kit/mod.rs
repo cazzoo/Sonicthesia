@@ -41,6 +41,7 @@ pub fn begin_frame_with(frame: FrameInput) {
     anim::begin_frame();
     interact::begin_frame();
     focus::begin_frame();
+    segmented::grabs_begin_frame();
 }
 
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
@@ -49,6 +50,7 @@ pub fn end_frame() {
     focus::end_frame(interact::prev_modal_layer());
     anim::end_frame();
     interact::end_frame();
+    segmented::grabs_end_frame();
     input::set_in_frame(false);
 }
 
@@ -57,6 +59,7 @@ pub fn reset() {
     anim::reset();
     focus::reset();
     interact::reset();
+    segmented::grabs_reset();
 }
 
 #[cfg(test)]

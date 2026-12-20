@@ -2,6 +2,8 @@
 //! focus stop that claims its arrow keys while focused; the stepper's two buttons are
 //! separate icon buttons.
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
@@ -132,15 +134,41 @@ pub fn slider_track(rect: Rect) -> Rect {
     Rect::new(r.x + KNOB / 2.0, r.y, (r.w - KNOB).max(1.0), r.h)
 }
 
-/// `value` snapped to `step` from the range start and clamped into the range.
-fn snap(value: f32, range: &RangeInclusive<f32>, step: f32) -> f32 {
-    let (lo, hi) = (*range.start(), *range.end());
-    let v = if step > 0.0 {
-        lo + ((value - lo) / step).round() * step
-    } else {
-        value
-    };
-    v.clamp(lo, hi)
+/// The value at grid index `idx` from the range start, clamped into the range.
+fn value_at(idx: f32, range: &RangeInclusive<f32>, step: f32) -> f32 {
+    (*range.start() + idx * step).clamp(*range.start(), *range.end())
+}
+
+/// The grid index nearest to `value`.
+fn index_of(value: f32, range: &RangeInclusive<f32>, step: f32) -> f32 {
+    ((value - *range.start()) / step).round()
+}
+
+thread_local! {
+    /// Distance from the knob centre to the pointer at the start of a drag, per slider.
+    static GRABS: RefCell<Grabs> = RefCell::new(Grabs::default());
+}
+
+#[derive(Default)]
+struct Grabs {
+    map: HashMap<WidgetId, f32>,
+    touched: HashSet<WidgetId>,
+}
+
+pub(super) fn grabs_begin_frame() {
+    GRABS.with_borrow_mut(|g| g.touched.clear());
+}
+
+/// Drop grab offsets of sliders that were not drawn this frame.
+pub(super) fn grabs_end_frame() {
+    GRABS.with_borrow_mut(|g| {
+        let Grabs { map, touched } = &mut *g;
+        map.retain(|id, _| touched.contains(id));
+    });
+}
+
+pub(super) fn grabs_reset() {
+    GRABS.with_borrow_mut(|g| *g = Grabs::default());
 }
 
 /// A slider showing `fraction` (0..=1) of its track, with `label` at the left and the
@@ -219,18 +247,41 @@ pub fn slider(
     let hit = Rect::new(rect.x, t.y, rect.w, t.h);
     let mut res = interact(id, hit, true, true);
     let before = *value;
-    *value = snap(*value, &range, step);
     let (lo, hi) = (*range.start(), *range.end());
+    let mut next = before;
 
     // `interact` keeps the press latched on this id until release, so `pressed` is the drag
     // (the pointer may be anywhere); a single-frame tap has no latch but is inside.
     let ptr = input::input();
-    let dragging = res.visual.pressed || (res.hovered && ptr.primary_pressed);
-    if dragging && hi > lo {
-        let f = ((ptr.pointer.0 - t.x) / t.w).clamp(0.0, 1.0);
-        *value = snap(lo + f * (hi - lo), &range, step);
-    }
-    if res.focused {
+    let started = res.hovered && ptr.primary_pressed;
+    let dragging = res.visual.pressed || started;
+    GRABS.with_borrow_mut(|g| {
+        g.touched.insert(id);
+        if !dragging {
+            g.map.remove(&id);
+            return;
+        }
+        if started {
+            // Grabbing the knob keeps the value; a press elsewhere on the track jumps.
+            let f = if hi > lo {
+                (before - lo) / (hi - lo)
+            } else {
+                0.0
+            };
+            let off = ptr.pointer.0 - (t.x + t.w * f.clamp(0.0, 1.0));
+            g.map
+                .insert(id, if off.abs() <= KNOB / 2.0 { off } else { 0.0 });
+            if off.abs() <= KNOB / 2.0 {
+                return;
+            }
+        }
+        let off = g.map.get(&id).copied().unwrap_or(0.0);
+        if hi > lo && step > 0.0 {
+            let f = ((ptr.pointer.0 - off - t.x) / t.w).clamp(0.0, 1.0);
+            next = value_at(index_of(lo + f * (hi - lo), &range, step), &range, step);
+        }
+    });
+    if res.focused && step > 0.0 {
         focus::claim_keys(
             id,
             &[
@@ -254,8 +305,14 @@ pub fn slider(
             delta += PAGE_STEPS;
         }
         if delta != 0.0 {
-            *value = snap(*value + delta * step, &range, step);
+            next = value_at(index_of(next, &range, step) + delta, &range, step);
         }
+    }
+    // Only a move of at least half a step counts, so the caller's value is never rewritten
+    // by rounding noise.
+    let changed = (next - before).abs() > step / 2.0;
+    if changed {
+        *value = next;
     }
     let fraction = if hi > lo {
         (*value - lo) / (hi - lo)
@@ -263,7 +320,7 @@ pub fn slider(
         0.0
     };
     paint_slider(rect, res.visual, fraction, label, &format(*value));
-    res.clicked = *value != before;
+    res.clicked = changed;
     res
 }
 
@@ -517,5 +574,55 @@ mod tests {
         draw(press(24.0, 24.0), &mut v);
         draw(release(24.0, 24.0), &mut v);
         assert_eq!(v, 61);
+    }
+
+    #[test]
+    fn press_on_knob_off_centre_keeps_value() {
+        reset();
+        let mut v = 100.0;
+        let range = 0.0..=200.0;
+        let t = slider_track(SLIDER);
+        let y = t.y + t.h / 2.0;
+        let kx = t.x + t.w / 2.0;
+        slider_frame(FrameInput::default(), &mut v, range.clone());
+        slider_frame(press(kx + 10.0, y), &mut v, range.clone());
+        assert_eq!(v, 100.0, "grabbing the knob off centre does not move it");
+        let held = |x| FrameInput {
+            primary_down: true,
+            ..at(x, y)
+        };
+        slider_frame(held(kx + 30.0), &mut v, range.clone());
+        let expect = 100.0 + 20.0 / t.w * 200.0;
+        assert!((v - expect).abs() <= 2.5, "{v} vs {expect} (step 5)");
+    }
+
+    #[test]
+    fn fractional_step_no_spurious_change() {
+        reset();
+        let mut v = 0.95f32;
+        let range = 0.5..=1.5;
+        let draw = |input: FrameInput, v: &mut f32| {
+            let mut out = Response::default();
+            frame(input, || {
+                out = slider(
+                    WidgetId::new("f"),
+                    SLIDER,
+                    v,
+                    range.clone(),
+                    0.05,
+                    "X",
+                    |_| String::new(),
+                );
+            });
+            out
+        };
+        let r = draw(FrameInput::default(), &mut v);
+        assert_eq!(v.to_bits(), 0.95f32.to_bits());
+        assert!(!r.clicked);
+        draw(keys(&[KeyCode::Tab]), &mut v);
+        draw(FrameInput::default(), &mut v);
+        let r = draw(keys(&[KeyCode::Right]), &mut v);
+        assert!(r.clicked);
+        assert!((v - 1.0).abs() < 1e-6, "{v}");
     }
 }
