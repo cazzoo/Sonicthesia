@@ -72,3 +72,4 @@ tempfile = "3"
 community-server = { path = "../community-server" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 axum = "0.8"
+egui_kittest = { version = "0.38", features = ["wgpu"] }
