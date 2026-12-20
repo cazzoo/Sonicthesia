@@ -1,0 +1,230 @@
+# Full app UI/UX redesign: "Studio Stage" (design)
+
+## Intent
+
+Redesign every screen of Sonicthesia so it looks modern and finished and is easy to use. A new learner should open the app, connect a keyboard and be playing within a minute, without getting lost. Requested: "full app UI/UX redesign … nice looking, modern, user friendly, best-in-class UI/UX".
+
+The user chose a **new visual direction** instead of refining "Sonic Obsidian". Of three Home-screen directions (Studio, Daylight, Stage), they liked Studio and Stage and approved the merge, **Studio Stage**. Reference mockup: design canvas "Sonicthesia redesign — visual directions", artboard *A + C · Studio Stage — merged* (https://claude.ai/artifact/ADMsT6enCpA9evLHCE2vQf). A copy is in `design/studio-stage/home.dc.html` (drawn at 1440×900; multiply by 4/3 for virtual px). It's approved as the direction; Home's final 1920×1080 mockup is drawn at the start of batch 0c.
+
+**Working rule from the user:** Opus does the design and coordination (specs, mockups, plans, reviews). The build tasks go to subagents on **Sonnet** (screen and component work) or **Haiku** (mechanical work: replacing literals with tokens, renames, moving files, running checks).
+
+## Goals
+
+- One visual language across every screen, defined by tokens that the code reads at runtime.
+- One component kit used by every screen, play HUD included. No local `button()` helpers.
+- Navigation that explains itself: a persistent left sidebar, Back and Escape that behave the same everywhere, no dead ends.
+- A new **Home** page as the landing screen, plus a **first-run setup**.
+- Layouts that fit: no clipped or overflowing text, and long names end in "…".
+- Keyboard use: Tab and arrow focus, Enter to activate, Escape to go back, a visible focus ring.
+- Light and High-contrast themes that recolour the **whole app**, not only the piano.
+- Short, purposeful motion (hover, press, page change) that can be turned off.
+- Every state designed: empty, loading, error, no device, offline.
+
+## Non-goals
+
+- No changes to the audio, MIDI, scoring, course or community logic beyond what the screens need to show.
+- No new features beyond Home and the first-run setup. Existing features are re-laid out, not extended.
+- No switch to native egui widgets or another UI framework.
+- Not a phone or touch-first layout (window widths from 1366 px up).
+
+## Anti-goals (a failure even if it works)
+
+- Any regression in the play view's latency, readability or HUD behaviour shipped in #61.
+- A screen that looks redesigned but still mixes old and new widgets.
+- Decoration that costs clarity: glows, gradients and blur used as style instead of to signal something.
+- Text below 4.5:1 contrast (3:1 for 24 px+ in mockup scale), or colour as the only signal.
+
+## Constraints (from the code today)
+
+- UI is **eframe/egui 0.38**, drawn by hand through a macroquad-style shim (`neothesia/src/gfx/`): `draw_rectangle`, `draw_rounded_rectangle(_lines)`, `draw_circle`, `draw_line`, `draw_triangle`, `draw_text_ex`, `measure_text`, `set_clip`. No layout engine. Screens are `PlyScene`s, switched by `NeothesiaEvent` in `app.rs`, with page history in `nav.rs`.
+- Fixed **1920×1080 virtual canvas**, letterboxed (`gfx::Transform::letterbox`, `virtual_resolution.rs`).
+- Tokens live in `neothesia-core/src/design/mod.rs` as `const` tuples, so they can't change at runtime.
+- Fonts embedded: Space Grotesk and Inter **Regular only** (`assets/fonts/`, `gfx/text.rs`).
+- Widgets live in four places: `ui/components/*` (including `settings_ui.rs`), `scene/play_hud/widgets.rs`, `courses/lesson_scene.rs` (`ui::button`) and `mic_calibration_scene.rs` (`button()`).
+- Hardcoded values: about 450 colour literals and about 800 draw calls with literal pixel positions.
+- Tests check logic only. There are no screenshot tests and no headless render.
+- `ply_scene.rs` (2,523 lines) holds Playing, Free Play and Score together.
+
+## Approaches
+
+### Visual direction (picked by the user)
+
+1. *Studio*: warm dark, a single amber accent, calm cards. Restful for long sessions.
+2. *Daylight*: light and friendly, cobalt, colour-coded tiles. The most welcoming, but the play screen would need its own dark mode.
+3. *Stage*: bold dark, lime, an icon rail, a big hero over falling notes. The most distinctive, with fewer labels.
+4. **Studio Stage (chosen):** Studio's palette, labelled sidebar and cards, plus Stage's hero, status pills and weekly chart. The user liked A and C and approved the merge.
+
+### How to build it
+
+1. **Rewrite every screen at once.** Rejected: too large to review, and the app would be half-broken for a long time.
+2. **Move to native egui widgets and layouts.** Rejected: it fights the custom look, and the play view and 4,700 lines of settings would all be rewritten under a different model.
+3. **Foundation first, then screens in batches (chosen).** Build runtime theme tokens, a shared component kit, layout helpers, focus and overlays on the existing shim. Then move screens over batch by batch, each from an approved mockup. Every batch ships working, so old and new never mix inside one screen.
+
+## Visual language
+
+### Scale
+
+Batch mockups are drawn at **1920×1080**, 1:1 with the app's virtual pixels. Every value below is in virtual px. (The Home reference was drawn at 1440×900; multiply by 4/3 to get virtual px.)
+
+### Colour tokens
+
+Semantic names; each theme fills all of them.
+
+| Token | Dark (default) | Light | High contrast |
+|---|---|---|---|
+| `bg` | #141416 | #F6F4F0 | #000000 |
+| `sidebar` | #19191C | #FFFFFF | #000000 |
+| `surface` (cards) | #1E1E22 | #FFFFFF | #0D0D0D |
+| `surface_raised` (rows in cards, inputs) | #25252A | #F0EDE7 | #1A1A1A |
+| `surface_hover` | #2B2B31 | #E8E4DC | #262626 |
+| `border` (outline buttons, dividers when needed) | #3A3A41 | #DDD8CF | #FFFFFF |
+| `track` (progress/slider track) | #2E2E34 | #E3DED4 | #4D4D4D |
+| `text` | #F2F0EC | #1B1A17 | #FFFFFF |
+| `text_muted` | #A3A09A | #5F5B54 | #E0E0E0 |
+| `accent` (fills: primary button, progress, selection) | #F2A93B | #F2A93B | #FFC233 |
+| `accent_hover` | #FFC46B | #E0952A | #FFD466 |
+| `on_accent` | #1A1200 | #1A1200 | #000000 |
+| `accent_text` (accent-coloured text/links/icons) | #F2A93B | #8F5300 | #FFC233 |
+| `accent_soft` (selected-row tint, avatar bg) | #3A3226 | #FBE9CC | #3D2E00 |
+| `success` | #5FD08A | #1B7F47 | #66FF99 |
+| `warning` | #F2C94C | #8A6A00 | #FFE14D |
+| `danger` | #FF5A5F | #C62828 | #FF6666 |
+| `info` | #7AA7FF | #2B59C4 | #99BBFF |
+| `focus_ring` | #F2A93B | #8F5300 | #FFFFFF |
+| `scrim` (behind dialogs) | #000000 at 60% | #1B1A17 at 40% | #000000 at 80% |
+
+**Note palette** (falling notes, track colours, song icons), shared by all themes and set apart by lightness as well as hue: amber #F2A93B, blue #7AA7FF, coral #FF7A59, teal #4FD1C5, violet #B49CFF, lime #B8E05A, pink #FF8FB1, sand #E6D3A3. The existing piano themes stay selectable for the keyboard and waterfall. The new default piano theme uses this palette.
+
+### Type
+
+Sora (headings and display; OFL) and Inter (everything else; OFL) are bundled as static TTFs: Sora 600/700/800, Inter 400/500/600. JetBrains Mono is dropped; numbers use Inter's tabular figures where available, otherwise Inter as is.
+
+| Style | Font | Size / line | Use |
+|---|---|---|---|
+| `display` | Sora 800, −4% tracking | 72 / 74 | Hero titles (Home, song page, score) |
+| `h1` | Sora 700, −2% | 36 / 44 | Page titles |
+| `h2` | Sora 700 | 26 / 32 | Card and section titles |
+| `h3` | Sora 600 | 22 / 28 | Sub-sections, dialog titles |
+| `body` | Inter 400 | 20 / 28 | Default text |
+| `body_strong` | Inter 600 | 20 / 28 | Row titles, buttons |
+| `small` | Inter 400/500 | 18 / 24 | Metadata, secondary text |
+| `caption` | Inter 500 | 16 / 20 | Chart labels, hints. **Minimum size.** |
+| `overline` | Inter 600, +12%, uppercase | 16 / 20 | Small section labels ("CONTINUE") |
+
+### Spacing, size, shape
+
+- Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64.
+- Page padding 56 left and right, 44 top. Gap between cards 24. Card padding 28.
+- Controls: primary 56 high, standard 48, compact/pill 44. Hit area at least 44 even if drawn smaller.
+- Sidebar 300 wide (expanded) or 104 (rail). It collapses to the rail when the virtual width is under 1600.
+- Radius: 8 for chips and checkboxes, 12 for buttons, inputs and rows, 18 for cards, 24 for hero panels, fully round for pills and avatars.
+- Elevation: on dark, cards are separated by surface tone alone, with no shadows. Popovers, menus and dialogs get a shadow (0, 16, 48 blur, black 50%) and a `border` hairline. Light theme cards get a faint shadow (0, 1, 3, black 6%).
+- Icons: one stroke icon set at 2 px stroke, 24 px grid (bootstrap-icons as now, or hand-drawn SVG paths; builder's call), drawn in `text_muted` or `accent_text`, never emoji.
+
+### Motion
+
+- Hover 120 ms, press 90 ms (scale 0.98), panel and popover 180 ms, page change 220 ms (fade plus 16 px slide in the direction of travel). Ease-out cubic.
+- A **Reduce motion** setting (default: off) removes slides and scaling and keeps only instant state changes. Play-view effects follow it too: screen shake off, flash dimmed.
+
+## Foundation (batch 0)
+
+1. **Runtime theme.** A `Theme` struct (colour tokens, note palette, type styles, metrics) replaces the `const` modules. It's chosen in settings (Dark, Light, High contrast; Follow system if egui exposes it) and read through one accessor, e.g. `theme()`. The old `design::colors` names stay as deprecated aliases only until their callers have moved.
+2. **Fonts.** Bundle Sora and the Inter weights above. Extend `gfx::text::Font` to cover them, and add one `text(style, …)` API that takes a type style.
+3. **Layout helpers** on the shim: `Rect` splitting (rows, columns, insets, a gap-aware grid), alignment, `measure_wrapped` and `draw_wrapped`, and `ellipsize(text, style, max_w)`. No full layout engine.
+4. **Window fill.** The virtual height stays 1080, and the virtual width follows the window's aspect ratio (at least 1440), so non-16:9 windows have no letterbox bars. Layouts must work for virtual widths from 1440 to 2560. **The play view keeps its 16:9 letterbox** until batch 6 checks it.
+5. **Component kit** (`ui/kit/`), each one drawing hover, pressed, focused and disabled states from tokens:
+   - Buttons: Primary, Secondary (outline), Ghost, Danger, Icon, each with optional icon and loading spinner.
+   - Inputs: TextField, SearchField, Toggle, Checkbox, Radio, Segmented control, Slider (with value), Dropdown/Select, Stepper.
+   - Display: Card, ListRow (icon, title, subtitle, trailing), Pill/StatusChip, Badge, Avatar, ProgressBar, ProgressRing, StarRating, Bar chart (weekly), Empty state (icon, title, text, action), Skeleton.
+   - Overlay: Dialog (title, body, up to two actions; Escape closes), Confirm dialog, Popover/Menu, Tooltip, Toast (info, success, warning, error; stacked bottom-right; auto-dismiss 4 s, errors stay until closed).
+   - Containers: ScrollArea (wheel, drag, keyboard, scrollbar on hover, clipped), Tabs, Sidebar, PageHeader (title, optional subtitle, actions).
+6. **Focus and input.** A focus manager per scene: Tab and Shift+Tab move through focusable widgets in draw order, arrow keys move within lists and grids, Enter or Space activates. The focus ring shows only after keyboard input. Add the KeyCodes this needs (Tab, Home, End, PageUp/Down, letters for type-to-search) to `gfx/input.rs`.
+7. **Shell and navigation** (below), with page transitions.
+8. **Screenshot harness.** A way to render any scene to PNG at 1920×1080 without a window (e.g. `egui_kittest` with wgpu, or an offscreen egui pass), with fixture data. It's used to review every batch and to keep golden images of key screens. If it isn't feasible, batches are reviewed from manual screenshots and the plan says so.
+9. **Retire Sonic Obsidian.** `design/DESIGN_SYSTEM.md` is replaced by `design/STUDIO_STAGE.md` (this visual language section plus the kit). Old mockups move to `design/archive/`.
+
+## Navigation and information architecture
+
+Sidebar (top to bottom): logo, **Home**, **Library**, **Learn**, **Create**, **Community**, then a spacer, a **device status card** (keyboard name and state; click opens Devices settings), **Profile**, **Settings**.
+
+| Sidebar item | Contains (current routes) |
+|---|---|
+| Home | New page (below) |
+| Library | Library list → Song details (`Route::Library`, `Route::Song`) |
+| Learn | Tabs: *Today* (`Route::Practice`) and *Courses* (`Route::Courses`, course path, lesson cards) |
+| Create | `Route::Create` |
+| Community | `Route::Community` (leaderboards and friends inside) |
+| Profile | `Route::Profile` |
+| Settings | `Route::Settings` |
+
+- **Free Play** isn't a sidebar item. It's reached from a "Free play" button in the Library header and a Home quick action. It keeps `Route::FreePlay`.
+- The sidebar shows on every page. Playing, score, lesson cards, mic calibration and the first-run setup are full-screen with no sidebar; their own top bar has a Back/close control.
+- **Back:** each page has a Back arrow in its PageHeader when history isn't empty. Escape does the same everywhere: it closes the top overlay first (popover, dialog), then goes back. In the play view, Escape pauses; pressing it again, or using the pause menu, leaves. A sidebar click navigates but doesn't clear history.
+- Selecting the current sidebar item again scrolls that page to the top.
+- A new `Route::Home` becomes the start page and the fallback for Back. The first-run setup isn't a route.
+
+## Screens and batches
+
+Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → plan → build (Sonnet/Haiku) → Opus review → screenshots → merge. Each batch moves every screen it touches fully onto the kit.
+
+**Batch 0: foundation, shell, Home, first-run.**
+- *Home* (as the reference mockup): greeting and date, status pills (device, streak), search (opens Library with the query). The hero "Continue" panel shows the last song, its bar position and progress over falling-note art, with Resume and Practice settings. With no history it becomes a "Pick your first song" panel with three suggested songs. Below are three cards: *Today's practice* (from the course schedule; Start session), *This week* (minutes per day, level and XP), *Recently played* (four rows with best score). Quick actions: Free play, Open library.
+- *First-run setup* (shown once; restartable from Settings): 1) Welcome. 2) Connect your keyboard: lists MIDI inputs live, with "Use microphone" and "Use computer keyboard" alternatives. 3) Choose song folder(s), with "Use the included songs" as the default. 4) Sound check: play a note, see it light up and hear it, with an output choice. 5) Done → Home. Every step can be skipped.
+
+**Batch 1: Library and song details.**
+- *Library*: PageHeader with search, filters (difficulty, length, source: My folders, Included, Community downloads), sort, and grid/list toggle. Song tiles show a note-palette tint, title, composer, difficulty, length and best score. Empty states for no folders, no results and still scanning (live scan progress).
+- *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (segmented: Watch, Practice/wait, Perform), hands (Both, Left, Right), speed, loop range on a mini timeline, track list with colour and instrument, and that song's leaderboard.
+
+**Batch 2: score and progress.**
+- *Score* (post-song): accuracy ring, stars, XP gained, streak, a timing chart (early/late), the hardest bars with "Practice these bars" (opens Song details with the loop range set), the coach advice panel and leaderboard placement. Actions: Retry, Next in course or Back to song.
+- *Profile*: level, XP bar, streak calendar, achievements grid (locked and unlocked), stats and history.
+- *Leaderboard* and *coach* panels rebuilt with the kit.
+
+**Batch 3: Learn.**
+- *Today* tab: the session plan with time per item, Start session, and the streak.
+- *Courses* tab: course cards with progress. *Course page*: a lesson path (vertical, current lesson highlighted, locked lessons shown).
+- *Lesson / drill cards*: full-screen, one idea per card, with big Continue and Back controls.
+
+**Batch 4: Create and Community.**
+- *Create*: projects list and record/transcribe entry, with the piano roll, record, transcribe and save form restyled onto the kit (no workflow changes).
+- *Community*: browse/search shared songs, player profiles, share form, nickname form, friends and leaderboards, with offline and error states.
+
+**Batch 5: Settings and mic calibration.**
+- *Settings*: page with an inner left list (General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility, About), each a stack of grouped cards made of kit rows (label, help text, control on the right). Appearance holds the app theme, piano theme and reduce motion. Accessibility holds high contrast, reduce motion and text size (100/115/130%, scaling the type tokens). Changes apply immediately; risky ones (reset, delete) get a confirm dialog.
+- *Mic calibration*: full-screen step flow with a live level meter, using the kit.
+
+**Batch 6: play view and Free Play adoption.**
+- The play HUD moves to the kit and tokens (`play_hud/widgets.rs` removed). Layout, behaviour and #61's interactions stay as they are; only colours, type and widgets change. Check whether window fill can apply to the play view without hurting readability. Free Play gets the same HUD treatment. `ply_scene.rs` is split into playing, free play and score files (behaviour unchanged).
+
+## Process and roles
+
+- **Opus (this session):** specs, mockups, plans, task breakdown, code review of every batch, screenshot review, final say on visual quality.
+- **Sonnet subagents:** implementing kit components, scenes and the screenshot harness. Each gets a self-contained task from the plan, with file paths, the mockup and the token names.
+- **Haiku subagents:** mechanical work: replacing colour and size literals with tokens, renames, moving the old mockups, running `cargo fmt`, `clippy` and `test`, and collecting screenshots.
+- Each batch: mockups in `design/studio-stage/<batch>/` (HTML copied from the canvas, plus PNGs from the harness after build), committed with the batch.
+- Done for a batch means: builds, `cargo test` and `clippy` clean, no colour or pixel literals left in the touched screens outside tokens, keyboard path works, screenshots match the mockup, reviewed by Opus.
+
+## Decisions made after the builder review (Opus's calls, open to correction)
+
+1. **Batch 0 is split** into three shippable steps:
+   - **0a:** theme, fonts, text and layout helpers, and a screenshot-harness spike.
+   - **0b:** component kit, focus manager, overlays, and a dev-only **Kit gallery** scene that shows every component in every state. The gallery is what 0b's screenshots and review use.
+   - **0c:** shell (sidebar, PageHeader, transitions, Back rules), Home and first-run.
+
+   "Ships working" before any screen uses the kit means: the app runs unchanged, tests and clippy pass, and the gallery renders.
+2. **Screenshots: harness first, fallback second.** 0a spikes an offscreen render (egui_kittest/wgpu or similar). If it fails, the fallback is the real app under Xvfb with software GL, captured from the X display, run by a Haiku subagent. Either way, screenshots come from this environment, not from the user.
+3. **Old tokens during the migration.** The old `design::colors` names become `const` aliases of the **Dark** theme's values in 0a. The whole app moves to the Studio Stage palette at once (purple becomes amber), while old widgets stay until their batch. Light and High contrast are hidden behind a dev flag until batch 5, and every batch is checked in all three themes before merge.
+4. **Window fill is per scene.** A scene opts in to the flexible width once it is migrated. Scenes not yet migrated, and the play view, stay letterboxed at 16:9.
+5. **Data the new screens need.** Scoring already has timing (early/late) and accuracy. Progress has active seconds and XP. Two things are missing, and adding them is allowed as "what the screens need to show": **practice seconds per calendar day** (for This week) and **last song plus position** (for Resume). Both go into the existing progress store in 0c, with a migration-safe default. "Hardest bars" comes from the coach analysis if it exposes per-bar errors, otherwise from the run's per-note results, computed at display time.
+6. **Navigation.** Home is the history root: Back is hidden there, and finishing or skipping first-run clears the history and lands on Home. Free Play opened from the Library pushes Library, so Back returns there.
+7. **Fonts.** Static OFL TTFs from the google/fonts repository on GitHub, with their OFL text in `assets/fonts/`. Tracking uses egui's `TextFormat::extra_letter_spacing`; if that isn't usable through the shim, the tracking is dropped.
+8. **Follow system theme** ships only if egui 0.38 exposes the system theme to the app. Otherwise there are three fixed themes.
+9. **Play view in Light theme.** The play view stays on dark stage surfaces in Dark and Light (a stage is dark, and the note palette is tuned for it). High contrast uses its own black stage. In light chrome, note colours appear only as tints behind dark ink (song icons, track chips), never as text on light backgrounds.
+
+## Left to the builder
+
+- The exact Rust shape of `Theme`, the kit API (builder or function style) and the focus manager, as long as one kit serves every screen.
+- The icon source (existing bootstrap-icons font or path icons).
+- How the screenshot harness renders offscreen.
+- Splitting large files further where it helps.
+- Fixture data for screenshots.
