@@ -5,8 +5,10 @@
 //! widget is not drawn for a frame, and forgotten by [`reset`] on a scene change.
 
 pub mod anim;
+pub mod button;
 pub mod focus;
 pub mod gallery;
+pub mod icon;
 pub mod id;
 pub mod input;
 pub mod interact;
@@ -18,10 +20,10 @@ pub use focus::{claim_keys, consume, focus, focused, is_focused, keyboard_mode};
 #[allow(unused_imports)]
 pub use id::WidgetId;
 #[allow(unused_imports)]
-pub use input::{input, FrameInput};
+pub use input::{FrameInput, input};
 #[allow(unused_imports)]
 pub use interact::{
-    block_rect, interact, modal_rect, paint_focus_ring, with_layer, Layer, Response, Visual,
+    Layer, Response, Visual, block_rect, interact, modal_rect, paint_focus_ring, with_layer,
 };
 
 /// Capture this frame's input from `gfx` and start the frame.

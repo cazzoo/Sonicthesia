@@ -1,0 +1,374 @@
+//! Buttons: primary, secondary, ghost and danger, in three sizes, plus icon and play buttons.
+
+use std::f32::consts::TAU;
+
+use neothesia_core::design::studio::{Rgba, TextStyle, contrast_ratio, motion, radius, size};
+
+use super::anim::tween;
+use super::icon::{Icon, draw_icon};
+use super::id::WidgetId;
+use super::input;
+use super::interact::{Response, Visual, interact, paint_focus_ring};
+use crate::gfx::{
+    Color, WHITE, draw_arc, draw_rounded_rectangle, draw_rounded_rectangle_lines,
+    draw_styled, ellipsize, text_width,
+};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, reduce_motion, theme};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ButtonKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ButtonSize {
+    Large,
+    Medium,
+    Small,
+}
+
+impl ButtonSize {
+    pub fn height(self) -> f32 {
+        match self {
+            ButtonSize::Large => size::CONTROL_PRIMARY,
+            ButtonSize::Medium => size::CONTROL,
+            ButtonSize::Small => size::CONTROL_COMPACT,
+        }
+    }
+
+    fn text_style(self) -> TextStyle {
+        match self {
+            ButtonSize::Small => TextStyle::Small,
+            _ => TextStyle::BodyStrong,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ButtonProps<'a> {
+    pub label: &'a str,
+    pub kind: ButtonKind,
+    pub size: ButtonSize,
+    pub icon: Option<Icon>,
+    pub loading: bool,
+    pub enabled: bool,
+}
+
+impl Default for ButtonProps<'_> {
+    fn default() -> Self {
+        ButtonProps {
+            label: "",
+            kind: ButtonKind::Primary,
+            size: ButtonSize::Medium,
+            icon: None,
+            loading: false,
+            enabled: true,
+        }
+    }
+}
+
+const PAD_X: f32 = 20.0;
+const ICON_GAP: f32 = 10.0;
+const ICON_SIZE: f32 = 20.0;
+const DISABLED_ALPHA: f32 = 0.4;
+
+/// Pressed buttons darken a little, like the mockup's `brightness(.92)`.
+const PRESS_BRIGHTNESS: f32 = 0.92;
+
+fn lerp(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color::new(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t,
+    )
+}
+
+fn with_alpha(col: Color, k: f32) -> Color {
+    Color::new(col.r, col.g, col.b, col.a * k)
+}
+
+fn darken(col: Color, k: f32) -> Color {
+    Color::new(col.r * k, col.g * k, col.b * k, col.a)
+}
+
+/// The text colour on a danger button: `on_accent`, or `bg` when that is too faint on
+/// `danger` (WCAG 4.5:1).
+pub fn danger_text() -> Rgba {
+    let p = theme();
+    if contrast_ratio(p.on_accent, p.danger) >= 4.5 {
+        p.on_accent
+    } else {
+        p.bg
+    }
+}
+
+/// Width of a button with this label and icon (or spinner).
+pub fn button_width(props: &ButtonProps) -> f32 {
+    let icon = if props.icon.is_some() || props.loading {
+        ICON_SIZE + ICON_GAP
+    } else {
+        0.0
+    };
+    2.0 * PAD_X + icon + text_width(props.label, props.size.text_style())
+}
+
+/// Background, optional outline and foreground of a kind at `hover` (0..=1).
+fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
+    let p = theme();
+    match kind {
+        ButtonKind::Primary => (
+            lerp(c(p.accent), c(p.accent_hover), hover),
+            None,
+            c(p.on_accent),
+        ),
+        ButtonKind::Secondary => (
+            with_alpha(c(p.surface_hover), hover),
+            Some(c(p.border)),
+            c(p.text),
+        ),
+        ButtonKind::Ghost => (with_alpha(c(p.surface_hover), hover), None, c(p.text)),
+        ButtonKind::Danger => (
+            lerp(c(p.danger), WHITE, 0.2 * hover),
+            None,
+            c(danger_text()),
+        ),
+    }
+}
+
+/// `rect` scaled around its centre for a press of depth `press` (0..=1).
+fn pressed_rect(rect: Rect, press: f32) -> Rect {
+    let k = 1.0 - (1.0 - motion::PRESS_SCALE) * press;
+    rect.centered(rect.w * k, rect.h * k)
+}
+
+/// Fill, outline and focus ring of a button-like shape; returns the foreground colour and
+/// the (pressed-scaled) rect to put content in.
+fn paint_shape(
+    rect: Rect,
+    visual: Visual,
+    press: f32,
+    kind: ButtonKind,
+    corner: f32,
+) -> (Rect, Color) {
+    let alpha = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
+    let (bg, outline, fg) = kind_colors(kind, if visual.disabled { 0.0 } else { visual.hover });
+    let shade = 1.0 - (1.0 - PRESS_BRIGHTNESS) * press;
+    let r = pressed_rect(rect, press);
+    let bg = with_alpha(darken(bg, shade), alpha);
+    draw_rounded_rectangle(r.x, r.y, r.w, r.h, corner, bg);
+    if let Some(o) = outline {
+        draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, corner, 1.0, with_alpha(o, alpha));
+    }
+    if visual.focused && !visual.disabled {
+        paint_focus_ring(rect, corner, c(theme().surface));
+    }
+    (r, with_alpha(fg, alpha))
+}
+
+fn paint_spinner(cx: f32, cy: f32, color: Color) {
+    let start = if reduce_motion() {
+        0.0
+    } else {
+        TAU * ((input::now() % 0.8) / 0.8) as f32
+    };
+    draw_arc(cx, cy, ICON_SIZE / 2.0 - 2.0, start, TAU * 0.75, 3.0, color);
+}
+
+fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps) {
+    let (r, fg) = paint_shape(rect, visual, press, props.kind, radius::CONTROL);
+    let style = props.size.text_style();
+    let lead = props.loading || props.icon.is_some();
+    let lead_w = if lead { ICON_SIZE + ICON_GAP } else { 0.0 };
+    let label = ellipsize(props.label, style, (r.w - 2.0 * PAD_X - lead_w).max(0.0));
+    let content_w = lead_w + text_width(&label, style);
+    let x = r.x + (r.w - content_w) / 2.0;
+    let cy = r.y + r.h / 2.0;
+    if props.loading {
+        paint_spinner(x + ICON_SIZE / 2.0, cy, fg);
+    } else if let Some(icon) = props.icon {
+        draw_icon(icon, x + ICON_SIZE / 2.0, cy, ICON_SIZE, fg);
+    }
+    draw_styled(
+        &label,
+        x + lead_w,
+        cy - style.spec().line_height / 2.0,
+        style,
+        fg,
+    );
+}
+
+/// Draw a button in the given visual state.
+pub fn paint_button(rect: Rect, visual: Visual, props: &ButtonProps) {
+    paint_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, props);
+}
+
+/// An interactive button. A loading or disabled button ignores clicks.
+pub fn button(id: WidgetId, rect: Rect, props: &ButtonProps) -> Response {
+    let mut res = interact(id, rect, props.enabled && !props.loading, true);
+    res.visual.disabled = !props.enabled;
+    let press = tween(
+        id.with("press"),
+        res.visual.pressed as u32 as f32,
+        motion::PRESS_MS,
+    );
+    paint_with_press(rect, res.visual, press, props);
+    res
+}
+
+/// A square button with an icon. `label` names it for tooltips and screen readers.
+pub fn icon_button(
+    id: WidgetId,
+    rect: Rect,
+    icon: Icon,
+    _label: &str,
+    kind: ButtonKind,
+) -> Response {
+    let res = interact(id, rect, true, true);
+    let press = tween(
+        id.with("press"),
+        res.visual.pressed as u32 as f32,
+        motion::PRESS_MS,
+    );
+    paint_icon_button(rect, res.visual, press, icon, kind);
+    res
+}
+
+/// An icon button in a given visual state.
+pub fn paint_icon_button_static(rect: Rect, visual: Visual, icon: Icon, kind: ButtonKind) {
+    paint_icon_button(
+        rect,
+        visual,
+        if visual.pressed { 1.0 } else { 0.0 },
+        icon,
+        kind,
+    );
+}
+
+fn paint_icon_button(rect: Rect, visual: Visual, press: f32, icon: Icon, kind: ButtonKind) {
+    let (r, fg) = paint_shape(rect, visual, press, kind, radius::CONTROL);
+    draw_icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 22.0, fg);
+}
+
+/// A round amber play button centred at (`cx`, `cy`).
+pub fn play_button(id: WidgetId, cx: f32, cy: f32, diameter: f32) -> Response {
+    let rect = Rect::new(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter);
+    let res = interact(id, rect, true, true);
+    let press = tween(
+        id.with("press"),
+        res.visual.pressed as u32 as f32,
+        motion::PRESS_MS,
+    );
+    paint_play_button(rect, res.visual, press);
+    res
+}
+
+/// A play button in a given visual state.
+pub fn paint_play_button_static(rect: Rect, visual: Visual) {
+    paint_play_button(rect, visual, if visual.pressed { 1.0 } else { 0.0 });
+}
+
+fn paint_play_button(rect: Rect, visual: Visual, press: f32) {
+    let (r, fg) = paint_shape(rect, visual, press, ButtonKind::Primary, rect.w / 2.0);
+    // The triangle's centroid sits left of its bounding box; nudge it right to look centred.
+    draw_icon(
+        Icon::Play,
+        r.x + r.w / 2.0 + r.w * 0.04,
+        r.y + r.h / 2.0,
+        r.w * 0.4,
+        fg,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::*;
+    use super::super::*;
+    use super::*;
+    use crate::ui::theme::with_theme;
+    use neothesia_core::design::studio::ThemeKind;
+
+    fn props(label: &str) -> ButtonProps<'_> {
+        ButtonProps {
+            label,
+            ..ButtonProps::default()
+        }
+    }
+
+    #[test]
+    fn button_width_grows_with_label() {
+        let short = button_width(&props("Go"));
+        let long = button_width(&props("Resume the last song"));
+        assert!(long > short);
+        let with_icon = button_width(&ButtonProps {
+            icon: Some(Icon::Play),
+            ..props("Go")
+        });
+        assert_eq!(with_icon, short + ICON_SIZE + ICON_GAP);
+    }
+
+    #[test]
+    fn long_label_is_ellipsized_within_rect() {
+        let label = "A very long button label that cannot possibly fit";
+        let style = ButtonSize::Medium.text_style();
+        let rect_w = 160.0;
+        let shown = ellipsize(label, style, rect_w - 2.0 * PAD_X);
+        assert!(shown.ends_with('\u{2026}'));
+        assert!(text_width(&shown, style) <= rect_w - 40.0);
+        // With an icon the budget shrinks by the icon and its gap.
+        let with_icon = ellipsize(label, style, rect_w - 2.0 * PAD_X - ICON_SIZE - ICON_GAP);
+        assert!(text_width(&with_icon, style) <= rect_w - 40.0 - ICON_SIZE - ICON_GAP);
+    }
+
+    fn click_once(p: &ButtonProps) -> bool {
+        let id = WidgetId::new("b");
+        let r = Rect::new(0.0, 0.0, 200.0, 48.0);
+        let mut clicked = false;
+        frame(FrameInput::default(), || {
+            button(id, r, p);
+        });
+        frame(press(10.0, 10.0), || {
+            button(id, r, p);
+        });
+        frame(release(10.0, 10.0), || {
+            clicked = button(id, r, p).clicked;
+        });
+        clicked
+    }
+
+    #[test]
+    fn enabled_button_clicks() {
+        assert!(click_once(&props("Go")));
+    }
+
+    #[test]
+    fn loading_button_does_not_click() {
+        assert!(!click_once(&ButtonProps {
+            loading: true,
+            ..props("Go")
+        }));
+    }
+
+    #[test]
+    fn disabled_button_does_not_click() {
+        assert!(!click_once(&ButtonProps {
+            enabled: false,
+            ..props("Go")
+        }));
+    }
+
+    #[test]
+    fn danger_text_meets_contrast_in_all_themes() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            with_theme(kind, || {
+                let ratio = contrast_ratio(danger_text(), theme().danger);
+                assert!(ratio >= 4.5, "{kind:?}: {ratio}");
+            });
+        }
+    }
+}

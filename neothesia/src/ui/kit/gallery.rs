@@ -1,9 +1,15 @@
 //! The dev-only Kit gallery: every component in every state, on the active theme. Each
 //! component task adds its sections to the page it belongs to.
 
-use neothesia_core::design::studio::{radius, space, TextStyle};
+use neothesia_core::design::studio::{TextStyle, radius, space};
 
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled};
+use super::button::{
+    ButtonKind, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
+    paint_play_button_static,
+};
+use super::icon::Icon;
+use super::interact::Visual;
+use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -59,7 +65,7 @@ impl GalleryPage {
 
 const HINT: &str = "PgUp / PgDn page    T theme    Esc back";
 const TITLE_H: f32 = 72.0;
-const SECTION_H: f32 = 400.0;
+const SECTION_H: f32 = 450.0;
 
 /// A surface card with an overline title; returns the area inside the padding below it.
 pub fn section(title: &str, rect: Rect) -> Rect {
@@ -118,8 +124,112 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
         c(p.text_muted),
     );
     for (rect, title) in section_rects(page, area).into_iter().zip(page.sections()) {
-        let _body = section(title, rect);
+        let body = section(title, rect);
+        if page == GalleryPage::Controls && *title == "Buttons" {
+            buttons_section(body);
+        }
     }
+}
+
+/// The Buttons section: kinds by states, then sizes, an icon-only row and a play button.
+fn buttons_section(body: Rect) {
+    const STATES: [&str; 6] = [
+        "Default", "Hover", "Pressed", "Focused", "Disabled", "Loading",
+    ];
+    const KINDS: [(&str, &str, ButtonKind); 4] = [
+        ("Primary", "Play", ButtonKind::Primary),
+        ("Secondary", "Save", ButtonKind::Secondary),
+        ("Ghost", "Open", ButtonKind::Ghost),
+        ("Danger", "Delete", ButtonKind::Danger),
+    ];
+    let p = theme();
+    let label_w = 120.0;
+    let gap = 12.0;
+    let col_w = (body.w - label_w - 6.0 * gap) / 6.0;
+    let col_x = |i: usize| body.x + label_w + gap + i as f32 * (col_w + gap);
+    for (i, name) in STATES.iter().enumerate() {
+        let w = text_width(name, TextStyle::Caption);
+        draw_styled(
+            name,
+            col_x(i) + (col_w - w) / 2.0,
+            body.y,
+            TextStyle::Caption,
+            c(p.text_muted),
+        );
+    }
+    let mut y = body.y + 28.0;
+    for (name, text, kind) in KINDS {
+        draw_styled(name, body.x, y + 12.0, TextStyle::Small, c(p.text_muted));
+        for i in 0..STATES.len() {
+            let visual = Visual {
+                hover: if i == 1 || i == 2 { 1.0 } else { 0.0 },
+                pressed: i == 2,
+                focused: i == 3,
+                disabled: i == 4,
+                selected: false,
+            };
+            let props = ButtonProps {
+                label: if i == 5 { "Go" } else { text },
+                kind,
+                loading: i == 5,
+                ..ButtonProps::default()
+            };
+            paint_button(Rect::new(col_x(i), y, col_w, 48.0), visual, &props);
+        }
+        y += 48.0 + 8.0;
+    }
+    y += 4.0;
+    draw_rounded_rectangle(body.x, y, body.w, 1.0, 0.0, c(p.border));
+    y += 12.0;
+    draw_styled(
+        "Sizes, icons, loading",
+        body.x,
+        y,
+        TextStyle::Overline,
+        c(p.text_muted),
+    );
+    y += 28.0;
+    let mut x = body.x;
+    let idle = Visual::default();
+    let sized = [
+        (
+            "Start \u{b7} 56",
+            ButtonSize::Large,
+            Some(Icon::Play),
+            false,
+        ),
+        ("Resume \u{b7} 48", ButtonSize::Medium, None, false),
+        ("Retry \u{b7} 44", ButtonSize::Small, None, false),
+        ("Saving\u{2026}", ButtonSize::Medium, None, true),
+    ];
+    for (label, size, icon, loading) in sized {
+        let props = ButtonProps {
+            label,
+            size,
+            icon,
+            loading,
+            ..ButtonProps::default()
+        };
+        let w = button_width(&props);
+        let h = size.height();
+        paint_button(Rect::new(x, y + (56.0 - h) / 2.0, w, h), idle, &props);
+        x += w + 16.0;
+    }
+    paint_icon_button_static(
+        Rect::new(x, y + 4.0, 48.0, 48.0),
+        idle,
+        Icon::Settings,
+        ButtonKind::Secondary,
+    );
+    x += 48.0 + 16.0;
+    paint_icon_button_static(
+        Rect::new(x, y + 4.0, 48.0, 48.0),
+        idle,
+        Icon::Close,
+        ButtonKind::Ghost,
+    );
+    x += 48.0 + 16.0;
+    paint_play_button_static(Rect::new(x, y, 56.0, 56.0), idle);
 }
 
 #[cfg(test)]
