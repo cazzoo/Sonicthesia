@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use egui::{FontData, FontDefinitions, FontFamily, FontId, Shape};
 
+use neothesia_core::design::studio;
+
 use super::{Color, Transform, paint};
 
 const SPACE_GROTESK: &[u8] = include_bytes!(concat!(
@@ -19,6 +21,22 @@ const INTER: &[u8] = include_bytes!(concat!(
     "/../assets/fonts/Inter-Regular.ttf"
 ));
 
+macro_rules! font_bytes {
+    ($file:literal) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/fonts/",
+            $file
+        ))
+    };
+}
+
+const SORA_600: &[u8] = font_bytes!("Sora-SemiBold.ttf");
+const SORA_700: &[u8] = font_bytes!("Sora-Bold.ttf");
+const SORA_800: &[u8] = font_bytes!("Sora-ExtraBold.ttf");
+const INTER_500: &[u8] = font_bytes!("Inter-Medium.ttf");
+const INTER_600: &[u8] = font_bytes!("Inter-SemiBold.ttf");
+
 /// Which typeface to draw with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
@@ -26,6 +44,11 @@ pub enum Font {
     Headline,
     /// Inter, for everything else.
     Body,
+    Sora600,
+    Sora700,
+    Sora800,
+    Inter500,
+    Inter600,
 }
 
 impl Font {
@@ -33,7 +56,28 @@ impl Font {
         match self {
             Font::Headline => FontFamily::Name("headline".into()),
             Font::Body => FontFamily::Proportional,
+            Font::Sora600 => FontFamily::Name("sora-600".into()),
+            Font::Sora700 => FontFamily::Name("sora-700".into()),
+            Font::Sora800 => FontFamily::Name("sora-800".into()),
+            Font::Inter500 => FontFamily::Name("inter-500".into()),
+            Font::Inter600 => FontFamily::Name("inter-600".into()),
         }
+    }
+}
+
+/// The bundled font nearest to `weight` in `family`.
+pub fn font_for(family: studio::Family, weight: u16) -> Font {
+    match family {
+        studio::Family::Sora => match weight {
+            ..=650 => Font::Sora600,
+            651..=750 => Font::Sora700,
+            _ => Font::Sora800,
+        },
+        studio::Family::Inter => match weight {
+            ..=450 => Font::Body,
+            451..=550 => Font::Inter500,
+            _ => Font::Inter600,
+        },
     }
 }
 
@@ -50,6 +94,17 @@ pub fn font_definitions() -> FontDefinitions {
     defs.font_data
         .insert("Inter".into(), Arc::new(FontData::from_static(INTER)));
 
+    for (name, bytes) in [
+        ("Sora-SemiBold", SORA_600),
+        ("Sora-Bold", SORA_700),
+        ("Sora-ExtraBold", SORA_800),
+        ("Inter-Medium", INTER_500),
+        ("Inter-SemiBold", INTER_600),
+    ] {
+        defs.font_data
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
+    }
+
     // egui's defaults: [Ubuntu-Light, egui-icons, NotoEmoji, emoji-icon-font].
     let fallbacks = defs.families[&FontFamily::Proportional].clone();
     let with_fallbacks = |first: &[&str]| -> Vec<String> {
@@ -63,6 +118,23 @@ pub fn font_definitions() -> FontDefinitions {
         FontFamily::Name("headline".into()),
         with_fallbacks(&["SpaceGrotesk", "Inter"]),
     );
+    for (family, first) in [
+        ("sora-600", "Sora-SemiBold"),
+        ("sora-700", "Sora-Bold"),
+        ("sora-800", "Sora-ExtraBold"),
+    ] {
+        defs.families.insert(
+            FontFamily::Name(family.into()),
+            with_fallbacks(&[first, "Inter"]),
+        );
+    }
+    for (family, first) in [
+        ("inter-500", "Inter-Medium"),
+        ("inter-600", "Inter-SemiBold"),
+    ] {
+        defs.families
+            .insert(FontFamily::Name(family.into()), with_fallbacks(&[first]));
+    }
     defs.families
         .insert(FontFamily::Proportional, with_fallbacks(&["Inter"]));
     defs
@@ -131,9 +203,7 @@ fn layout(
     size_px: f32,
     color: egui::Color32,
 ) -> Arc<egui::Galley> {
-    ctx.fonts_mut(|f| {
-        f.layout_no_wrap(text.to_owned(), FontId::new(size_px, font.family()), color)
-    })
+    ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), FontId::new(size_px, font.family()), color))
 }
 
 /// Distance from the galley's top to the first row's baseline.
@@ -141,13 +211,7 @@ fn baseline(galley: &egui::Galley) -> f32 {
     galley
         .rows
         .first()
-        .map(|r| {
-            r.pos.y
-                + r.row
-                    .glyphs
-                    .first()
-                    .map_or(r.row.size.y * 0.8, |g| g.pos.y)
-        })
+        .map(|r| r.pos.y + r.row.glyphs.first().map_or(r.row.size.y * 0.8, |g| g.pos.y))
         .unwrap_or(0.0)
 }
 
@@ -197,7 +261,11 @@ pub fn draw_text_ex(text: &str, x: f32, y: f32, params: TextParams) -> TextDimen
 
 /// Measure `text` as [`draw_text_ex`] would draw it.
 pub fn measure_text(text: &str, font: Option<&Font>, font_size: u16, scale: f32) -> TextDimensions {
-    measure(text, font.copied().unwrap_or(Font::Body), font_size as f32 * scale)
+    measure(
+        text,
+        font.copied().unwrap_or(Font::Body),
+        font_size as f32 * scale,
+    )
 }
 
 pub fn measure(text: &str, font: Font, size: f32) -> TextDimensions {
@@ -265,6 +333,57 @@ mod tests {
             });
             assert!(missing.is_empty(), "{family:?} has no glyph for: {missing}");
         }
+    }
+
+    const NEW_FONTS: [Font; 5] = [
+        Font::Sora600,
+        Font::Sora700,
+        Font::Sora800,
+        Font::Inter500,
+        Font::Inter600,
+    ];
+
+    #[test]
+    fn new_fonts_are_registered() {
+        for f in NEW_FONTS {
+            assert!(measure("Clair de Lune", f, 72.0).width > 0.0, "{f:?}");
+        }
+    }
+
+    #[test]
+    fn weights_differ() {
+        assert_ne!(
+            measure("Clair de Lune", Font::Sora800, 72.0).width,
+            measure("Clair de Lune", Font::Inter600, 72.0).width
+        );
+        assert_ne!(
+            measure("Clair de Lune", Font::Sora600, 72.0).width,
+            measure("Clair de Lune", Font::Sora800, 72.0).width
+        );
+        assert_ne!(
+            measure("Clair de Lune", Font::Body, 72.0).width,
+            measure("Clair de Lune", Font::Inter600, 72.0).width
+        );
+    }
+
+    #[test]
+    fn font_for_maps_weights() {
+        use studio::Family::{Inter, Sora};
+        assert_eq!(font_for(Sora, 800), Font::Sora800);
+        assert_eq!(font_for(Sora, 600), Font::Sora600);
+        assert_eq!(font_for(Sora, 700), Font::Sora700);
+        assert_eq!(font_for(Inter, 400), Font::Body);
+        assert_eq!(font_for(Inter, 500), Font::Inter500);
+        assert_eq!(font_for(Inter, 600), Font::Inter600);
+    }
+
+    #[test]
+    fn fallback_glyphs_have_width() {
+        assert!(measure("★", Font::Sora700, 40.0).width > 0.0);
+        assert!(
+            measure("Für Elise \u{591c}\u{66f2}", Font::Inter500, 40.0).width
+                > measure("Für Elise", Font::Inter500, 40.0).width
+        );
     }
 
     #[test]
