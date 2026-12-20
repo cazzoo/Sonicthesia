@@ -15,11 +15,13 @@
 mod color;
 mod input;
 mod text;
+#[allow(dead_code)] // consumed by the redesigned screens in later batches
 mod text_style;
 
 pub use color::*;
 pub use input::*;
 pub use text::*;
+#[allow(unused_imports)] // consumed by the redesigned screens in later batches
 pub use text_style::*;
 
 use std::cell::RefCell;

@@ -363,17 +363,38 @@ mod tests {
     fn type_scale_matches_spec() {
         let d = TextStyle::Display.spec();
         assert_eq!(
-            (d.family, d.weight, d.size, d.line_height, d.tracking_em, d.uppercase),
+            (
+                d.family,
+                d.weight,
+                d.size,
+                d.line_height,
+                d.tracking_em,
+                d.uppercase
+            ),
             (Family::Sora, 800, 72.0, 74.0, -0.04, false)
         );
         let b = TextStyle::Body.spec();
         assert_eq!(
-            (b.family, b.weight, b.size, b.line_height, b.tracking_em, b.uppercase),
+            (
+                b.family,
+                b.weight,
+                b.size,
+                b.line_height,
+                b.tracking_em,
+                b.uppercase
+            ),
             (Family::Inter, 400, 20.0, 28.0, 0.0, false)
         );
         let o = TextStyle::Overline.spec();
         assert_eq!(
-            (o.family, o.weight, o.size, o.line_height, o.tracking_em, o.uppercase),
+            (
+                o.family,
+                o.weight,
+                o.size,
+                o.line_height,
+                o.tracking_em,
+                o.uppercase
+            ),
             (Family::Inter, 600, 16.0, 20.0, 0.12, true)
         );
         assert_eq!(TextStyle::Caption.spec().size, 16.0);

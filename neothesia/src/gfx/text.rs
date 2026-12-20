@@ -44,6 +44,7 @@ pub enum Font {
     Headline,
     /// Inter, for everything else.
     Body,
+    #[allow(dead_code)] // reached through `font_for` once screens use the new styles
     Sora600,
     Sora700,
     Sora800,
@@ -66,6 +67,7 @@ impl Font {
 }
 
 /// The bundled font nearest to `weight` in `family`.
+#[allow(dead_code)] // consumed by the redesigned screens in later batches
 pub fn font_for(family: studio::Family, weight: u16) -> Font {
     match family {
         studio::Family::Sora => match weight {
@@ -292,6 +294,20 @@ pub fn measure_text(text: &str, font: Option<&Font>, font_size: u16, scale: f32)
 
 pub fn measure(text: &str, font: Font, size: f32) -> TextDimensions {
     measure_spaced(text, font, size, 0.0)
+}
+
+/// Height of the first text row of `text` (the glyph box), in virtual px.
+#[allow(dead_code)] // consumed by `text_style`, itself unused until later batches
+pub(super) fn row_height(text: &str, font: Font, size: f32) -> f32 {
+    if text.is_empty() || size <= 0.0 {
+        return 0.0;
+    }
+    let scale = super::FRAME.with_borrow(|f| {
+        f.as_ref()
+            .map_or(1.0, |f| if f.virtual_on { f.transform.scale } else { 1.0 })
+    });
+    let galley = layout(&context(), text, font, size * scale, egui::Color32::WHITE, 0.0);
+    galley.rows.first().map_or(0.0, |r| r.row.size.y / scale)
 }
 
 /// [`measure`] with `spacing` extra virtual px after every character.

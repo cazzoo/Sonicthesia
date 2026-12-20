@@ -16,7 +16,25 @@ fn to_u8(k: ThemeKind) -> u8 {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static OVERRIDE: std::cell::Cell<Option<ThemeKind>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with `k` as this thread's theme, leaving the process-wide theme untouched.
+#[cfg(test)]
+pub fn with_theme<R>(k: ThemeKind, f: impl FnOnce() -> R) -> R {
+    let prev = OVERRIDE.with(|o| o.replace(Some(k)));
+    let r = f();
+    OVERRIDE.with(|o| o.set(prev));
+    r
+}
+
 pub fn theme_kind() -> ThemeKind {
+    #[cfg(test)]
+    if let Some(k) = OVERRIDE.with(|o| o.get()) {
+        return k;
+    }
     match ACTIVE.load(Ordering::Relaxed) {
         1 => ThemeKind::Light,
         2 => ThemeKind::HighContrast,
@@ -85,10 +103,17 @@ mod tests {
 
     #[test]
     fn active_kind_round_trips() {
-        set_theme_kind(ThemeKind::Light);
-        assert_eq!(theme_kind(), ThemeKind::Light);
-        assert_eq!(theme(), ThemeKind::Light.palette());
-        set_theme_kind(ThemeKind::Dark);
+        // No test sets the process-wide theme, so Dark is the baseline here.
         assert_eq!(theme_kind(), ThemeKind::Dark);
+        with_theme(ThemeKind::Light, || {
+            assert_eq!(theme_kind(), ThemeKind::Light);
+            assert_eq!(theme(), ThemeKind::Light.palette());
+        });
+        assert_eq!(theme_kind(), ThemeKind::Dark);
+        // The atomic itself round-trips, restored to what it was.
+        let prev = ACTIVE.load(Ordering::Relaxed);
+        set_theme_kind(ThemeKind::HighContrast);
+        assert_eq!(ACTIVE.load(Ordering::Relaxed), 2);
+        ACTIVE.store(prev, Ordering::Relaxed);
     }
 }

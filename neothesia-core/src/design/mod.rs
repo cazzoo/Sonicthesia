@@ -34,7 +34,7 @@ pub mod colors {
     /// Surface container highest (closest to user)
     pub const SURFACE_CONTAINER_HIGHEST: (u8, u8, u8) = (43, 43, 49);
 
-    /// Primary neon purple
+    /// Primary: Studio Stage accent amber
     pub const PRIMARY: (u8, u8, u8) = (242, 169, 59);
 
     /// Primary dimmed
@@ -49,7 +49,7 @@ pub mod colors {
     /// Primary fixed dim
     pub const PRIMARY_FIXED_DIM: (u8, u8, u8) = (224, 149, 42);
 
-    /// Secondary neon blue
+    /// Secondary: Studio Stage info blue
     pub const SECONDARY: (u8, u8, u8) = (122, 167, 255);
 
     /// Secondary dimmed
@@ -58,7 +58,7 @@ pub mod colors {
     /// Secondary container
     pub const SECONDARY_CONTAINER: (u8, u8, u8) = (43, 74, 128);
 
-    /// Tertiary neon pink
+    /// Tertiary: Studio Stage coral
     pub const TERTIARY: (u8, u8, u8) = (255, 122, 89);
 
     /// Tertiary dimmed
@@ -76,7 +76,7 @@ pub mod colors {
     /// On background
     pub const ON_BACKGROUND: (u8, u8, u8) = (242, 240, 236);
 
-    /// Error neon red
+    /// Error: Studio Stage danger
     pub const ERROR: (u8, u8, u8) = (255, 90, 95);
 
     /// Error dimmed
@@ -315,7 +315,6 @@ pub mod effects {
 
 /// Theme preset definitions
 pub mod themes {
-    use super::colors;
 
     /// Theme preset definition
     pub struct ThemePreset {
@@ -333,10 +332,10 @@ pub mod themes {
         id: "sonic_obsidian",
         name: "Sonic Obsidian",
         description: "The original neon dark theme",
-        primary: colors::PRIMARY,
-        secondary: colors::SECONDARY,
-        tertiary: colors::TERTIARY,
-        background: colors::BACKGROUND,
+        primary: (219, 144, 255),
+        secondary: (95, 158, 255),
+        tertiary: (255, 110, 128),
+        background: (14, 14, 19),
     };
 
     /// Classic Light theme

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use neothesia_core::design::studio::{TextStyle, TypeSpec};
 
 use super::Color;
-use super::text::{draw_spaced, font_for, measure_spaced};
+use super::text::{draw_spaced, font_for, measure_spaced, row_height};
 
 const ELLIPSIS: &str = "\u{2026}";
 
@@ -34,6 +34,15 @@ pub fn text_width(text: &str, style: TextStyle) -> f32 {
     width_of(text, &style.spec())
 }
 
+/// `(row_height, ascent)` of `style` in virtual px: the font's row box and the
+/// baseline's distance from its top.
+pub(crate) fn line_metrics(style: TextStyle) -> (f32, f32) {
+    let spec = style.spec();
+    let font = font_for(spec.family, spec.weight);
+    let ascent = measure_spaced("Hx", font, spec.size, 0.0).offset_y;
+    (row_height("Hx", font, spec.size), ascent)
+}
+
 /// Draw `text` with its glyphs vertically centred in `[top, top + line_height]`.
 /// Returns the drawn width.
 pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color) -> f32 {
@@ -44,11 +53,9 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
     let font = font_for(spec.family, spec.weight);
     let spacing = spec.tracking_em * spec.size;
     let shown = prepare(text, &spec);
-    // `offset_y` is the baseline's distance from the top of the text; the
-    // font's line box is taller than the glyphs, so centre it in the line.
-    let probe = measure_spaced("Hx", font, spec.size, 0.0);
-    let ascent = probe.offset_y;
-    let baseline = top + (spec.line_height - spec.size) / 2.0 + ascent;
+    let (row_height, ascent) = line_metrics(style);
+    // Centre the font's row box (not the em size) in the line.
+    let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
     draw_spaced(&shown, x, baseline, spec.size, font, color, spacing).width
 }
 
@@ -105,16 +112,8 @@ fn fitting_prefix(word: &str, spec: &TypeSpec, max_w: f32) -> usize {
     bounds[lo]
 }
 
-/// Greedy wrap on whitespace; words wider than `max_w` break at characters.
-/// When `max_lines` cuts text off, the last kept line is ellipsized.
-pub fn wrap_lines(
-    text: &str,
-    style: TextStyle,
-    max_w: f32,
-    max_lines: Option<usize>,
-) -> Vec<String> {
-    let spec = style.spec();
-    let mut lines: Vec<String> = Vec::new();
+/// Greedy-wrap one paragraph (no newlines) onto `lines`; empty gives one empty line.
+fn wrap_paragraph(text: &str, spec: &TypeSpec, max_w: f32, lines: &mut Vec<String>) {
     let mut current = String::new();
 
     for word in text.split_whitespace() {
@@ -125,7 +124,7 @@ pub fn wrap_lines(
             } else {
                 format!("{current} {rest}")
             };
-            if width_of(&joined, &spec) <= max_w {
+            if width_of(&joined, spec) <= max_w {
                 current = joined;
                 break;
             }
@@ -134,7 +133,7 @@ pub fn wrap_lines(
                 continue;
             }
             // A lone word too wide for a line: break it.
-            let cut = fitting_prefix(rest, &spec, max_w);
+            let cut = fitting_prefix(rest, spec, max_w);
             lines.push(rest[..cut].to_owned());
             rest = &rest[cut..];
             if rest.is_empty() {
@@ -144,6 +143,26 @@ pub fn wrap_lines(
     }
     if !current.is_empty() {
         lines.push(current);
+    } else if text.split_whitespace().next().is_none() {
+        lines.push(String::new());
+    }
+}
+
+/// Greedy wrap on whitespace and explicit newlines; words wider than `max_w` break at characters.
+/// When `max_lines` cuts text off, the last kept line is ellipsized.
+pub fn wrap_lines(
+    text: &str,
+    style: TextStyle,
+    max_w: f32,
+    max_lines: Option<usize>,
+) -> Vec<String> {
+    let spec = style.spec();
+    let mut lines: Vec<String> = Vec::new();
+    if text.is_empty() {
+        return lines;
+    }
+    for paragraph in text.split('\n') {
+        wrap_paragraph(paragraph, &spec, max_w, &mut lines);
     }
 
     if let Some(max) = max_lines
@@ -197,6 +216,18 @@ pub fn draw_styled_ellipsized(
 mod tests {
     use super::*;
     use TextStyle::{Body, Overline};
+
+    const ALL_STYLES: [TextStyle; 9] = [
+        TextStyle::Display,
+        TextStyle::H1,
+        TextStyle::H2,
+        TextStyle::H3,
+        TextStyle::Body,
+        TextStyle::BodyStrong,
+        TextStyle::Small,
+        TextStyle::Caption,
+        TextStyle::Overline,
+    ];
 
     const COPY: &str =
         "Connect your keyboard with a USB cable, then press any key to check it works.";
@@ -253,6 +284,55 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[1].ends_with('\u{2026}'), "{lines:?}");
         assert!(text_width(&lines[1], Body) <= 200.0);
+    }
+
+    #[test]
+    fn wrap_keeps_explicit_newlines() {
+        assert_eq!(
+            wrap_lines("Line one\nLine two", Body, 1000.0, None),
+            ["Line one", "Line two"]
+        );
+        assert_eq!(wrap_lines("a\n\nb", Body, 1000.0, None), ["a", "", "b"]);
+        assert_eq!(wrap_lines("a\nb\nc", Body, 1000.0, Some(2)).len(), 2);
+    }
+
+    #[test]
+    fn wrap_max_lines_zero() {
+        assert!(wrap_lines(COPY, Body, 200.0, Some(0)).is_empty());
+    }
+
+    #[test]
+    fn tracking_widens_text() {
+        let spec = Overline.spec();
+        assert!(spec.tracking_em > 0.0);
+        let flat = TypeSpec {
+            tracking_em: 0.0,
+            ..spec
+        };
+        assert!(width_of("ABC", &spec) > width_of("ABC", &flat));
+    }
+
+    #[test]
+    fn row_box_is_centred_in_line() {
+        for style in ALL_STYLES {
+            let spec = style.spec();
+            let (row_height, ascent) = line_metrics(style);
+            assert!(
+                row_height > 0.0 && ascent > 0.0 && ascent <= row_height,
+                "{style:?}"
+            );
+            // draw_styled places the baseline here; the row box spans baseline - ascent ..
+            let top = 0.0;
+            let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
+            let row_top = baseline - ascent;
+            let row_bottom = row_top + row_height;
+            let above = row_top - top;
+            let below = (top + spec.line_height) - row_bottom;
+            assert!(
+                (above - below).abs() <= 0.5,
+                "{style:?}: {above} vs {below}"
+            );
+        }
     }
 
     #[test]

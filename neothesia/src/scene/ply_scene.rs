@@ -524,7 +524,7 @@ impl PlyPlayingScene {
     // ─── Top Bar Layout Constants ───
 
     // ─── Design System Colors (Sonic Obsidian) ───
-    const COLOR_BACKGROUND: Color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255); //
+    const COLOR_BACKGROUND: Color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255);
 
     fn speed_multiplier(&self) -> f32 {
         self.speed_multiplier
@@ -1907,20 +1907,20 @@ impl PlyScene for PlyScoreScene {
         use crate::gfx::prelude::*;
 
         // Sonic Obsidian Design System Colors
-        let bg_color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255); //
-        let surface_low = Color::from_rgba(colors::SURFACE_CONTAINER_LOW.0, colors::SURFACE_CONTAINER_LOW.1, colors::SURFACE_CONTAINER_LOW.2, 255); //
-        let surface = Color::from_rgba(colors::SURFACE_CONTAINER.0, colors::SURFACE_CONTAINER.1, colors::SURFACE_CONTAINER.2, 255); //
-        let surface_high = Color::from_rgba(colors::SURFACE_CONTAINER_HIGHEST.0, colors::SURFACE_CONTAINER_HIGHEST.1, colors::SURFACE_CONTAINER_HIGHEST.2, 255); //
+        let bg_color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255);
+        let surface_low = Color::from_rgba(colors::SURFACE_CONTAINER_LOW.0, colors::SURFACE_CONTAINER_LOW.1, colors::SURFACE_CONTAINER_LOW.2, 255);
+        let surface = Color::from_rgba(colors::SURFACE_CONTAINER.0, colors::SURFACE_CONTAINER.1, colors::SURFACE_CONTAINER.2, 255);
+        let surface_high = Color::from_rgba(colors::SURFACE_CONTAINER_HIGHEST.0, colors::SURFACE_CONTAINER_HIGHEST.1, colors::SURFACE_CONTAINER_HIGHEST.2, 255);
         let surface_bright = Color::from_rgba(44, 43, 51, 255); // #2c2b33
 
-        let primary = Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255); //
-        let primary_dim = Color::from_rgba(colors::PRIMARY_DIM.0, colors::PRIMARY_DIM.1, colors::PRIMARY_DIM.2, 255); //
-        let secondary = Color::from_rgba(colors::SECONDARY.0, colors::SECONDARY.1, colors::SECONDARY.2, 255); //
-        let tertiary = Color::from_rgba(colors::TERTIARY.0, colors::TERTIARY.1, colors::TERTIARY.2, 255); //
+        let primary = Color::from_rgba(colors::PRIMARY.0, colors::PRIMARY.1, colors::PRIMARY.2, 255);
+        let primary_dim = Color::from_rgba(colors::PRIMARY_DIM.0, colors::PRIMARY_DIM.1, colors::PRIMARY_DIM.2, 255);
+        let secondary = Color::from_rgba(colors::SECONDARY.0, colors::SECONDARY.1, colors::SECONDARY.2, 255);
+        let tertiary = Color::from_rgba(colors::TERTIARY.0, colors::TERTIARY.1, colors::TERTIARY.2, 255);
 
-        let on_surface = Color::from_rgba(colors::ON_SURFACE.0, colors::ON_SURFACE.1, colors::ON_SURFACE.2, 255); //
-        let on_surface_var = Color::from_rgba(colors::ON_SURFACE_VARIANT.0, colors::ON_SURFACE_VARIANT.1, colors::ON_SURFACE_VARIANT.2, 255); //
-        let error = Color::from_rgba(colors::ERROR.0, colors::ERROR.1, colors::ERROR.2, 255); //
+        let on_surface = Color::from_rgba(colors::ON_SURFACE.0, colors::ON_SURFACE.1, colors::ON_SURFACE.2, 255);
+        let on_surface_var = Color::from_rgba(colors::ON_SURFACE_VARIANT.0, colors::ON_SURFACE_VARIANT.1, colors::ON_SURFACE_VARIANT.2, 255);
+        let error = Color::from_rgba(colors::ERROR.0, colors::ERROR.1, colors::ERROR.2, 255);
 
         clear_background(bg_color);
 
@@ -2321,7 +2321,7 @@ impl PlyScene for PlyScoreScene {
         // PLAY AGAIN button (gradient style)
         let play_again_hover = Self::is_mouse_in_rect(right_x, btn_y, right_col_w, btn_h);
         let play_again_color = if play_again_hover {
-            Color::from_rgba(colors::PRIMARY_CONTAINER.0, colors::PRIMARY_CONTAINER.1, colors::PRIMARY_CONTAINER.2, 255) // brighter on hover
+            Color::from(neothesia_core::design::studio::DARK.accent_hover) // brighter on hover
         } else {
             primary
         };
