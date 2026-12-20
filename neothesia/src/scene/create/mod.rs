@@ -4,6 +4,7 @@
 mod piano_roll;
 mod record;
 mod save_form;
+mod transcribe;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -103,6 +104,7 @@ pub fn leave_prompt(unsaved: bool, after: After) -> DraftPrompt {
 enum Mode {
     Record,
     Edit,
+    Transcribe,
 }
 
 pub struct CreateScene {
@@ -118,6 +120,7 @@ pub struct CreateScene {
     prompt: DraftPrompt,
     /// The draft found on entering; blocks recording and editing until resumed or discarded.
     guard: DraftGuard,
+    transcribe: transcribe::TranscribePanel,
     quantize_menu: bool,
     /// Edits since the last save or open.
     dirty: bool,
@@ -145,6 +148,7 @@ impl CreateScene {
             form: None,
             prompt: DraftPrompt::None,
             guard: DraftGuard::new(found_draft, open),
+            transcribe: transcribe::TranscribePanel::new(ctx, dir.clone()),
             quantize_menu: false,
             dirty: false,
             current: None,
@@ -155,6 +159,9 @@ impl CreateScene {
         };
         if let Some(path) = scene.guard.open_now() {
             scene.open_file(ctx, path);
+        } else if !scene.guard.blocked() && transcribe::has_saved_job(scene.dir.as_deref()) {
+            // A transcription was running when the game closed: go back to it.
+            scene.mode = Mode::Transcribe;
         }
         scene
     }
@@ -267,6 +274,7 @@ impl CreateScene {
 
     /// Everything that must stop before the page is left.
     fn before_leave(&mut self, ctx: &mut Context) {
+        self.transcribe.stop_listening();
         self.stop_playback(ctx);
         if self.take.is_some() {
             self.stop_take(ctx);
@@ -436,6 +444,17 @@ impl PlyScene for CreateScene {
             }
         }
 
+        if self.mode == Mode::Transcribe
+            && self.take.is_none()
+            && let Some(doc) = self.transcribe.update(ctx)
+        {
+            self.load_doc(doc);
+            self.dirty = true;
+            self.title.clear();
+            self.artist.clear();
+            self.write_draft_if_dirty();
+        }
+
         self.write_draft_if_due(now);
 
         let event = self.pending.take();
@@ -457,6 +476,7 @@ impl PlyScene for CreateScene {
         match self.mode {
             Mode::Record => self.render_record(ctx, click),
             Mode::Edit => self.render_edit(ctx, click, modal),
+            Mode::Transcribe => self.render_transcribe(ctx, click),
         }
 
         if let Some(form) = &mut self.form {
@@ -522,6 +542,18 @@ impl CreateScene {
         if ui::button("Start with an empty roll", x, y + 240.0, 300.0, 48.0, false, click) {
             let doc = EditDoc { bpm: self.settings.bpm, metre: self.settings.metre, ..EditDoc::default() };
             self.load_doc(doc);
+        }
+        if ui::button("Transcribe audio", x + 320.0, y + 240.0, 300.0, 48.0, false, click) {
+            self.mode = Mode::Transcribe;
+        }
+    }
+
+    fn render_transcribe(&mut self, ctx: &mut Context, click: (f32, f32, bool)) {
+        // The transcription panel has its own way back to Record.
+        self.transcribe.render(ctx, click);
+        if ui::button("Back to recording", 80.0, 1080.0 - 130.0, 260.0, 48.0, false, click) {
+            self.transcribe.leave();
+            self.mode = Mode::Record;
         }
     }
 

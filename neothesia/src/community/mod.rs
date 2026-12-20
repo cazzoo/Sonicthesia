@@ -38,6 +38,8 @@ pub enum Op {
     /// Sending level and streaks.
     Stats,
     Players,
+    /// Credits, checkout and transcription jobs.
+    Transcribe,
 }
 
 /// The song of a board: a local file (fingerprinted on the worker) or a known id.
@@ -75,6 +77,14 @@ pub enum Request {
     Player(String),
     Feed,
     PushStats(PlayerStats),
+    /// Minute balance and packs.
+    Credits,
+    /// A checkout page for this pack id.
+    Checkout(String),
+    /// Queue a transcription of this WAV.
+    StartTranscription(Vec<u8>),
+    JobState(String),
+    CancelJob(String),
 }
 
 pub enum Response {
@@ -108,6 +118,11 @@ pub enum Response {
     PlayerProfile(Box<PlayerProfile>),
     FeedItems(Vec<FeedItem>),
     StatsPushed,
+    Credits(community_proto::credits::Credits),
+    CheckoutUrl(String),
+    JobStarted(community_proto::credits::JobCreated),
+    /// The state of a job (also the answer to cancelling it).
+    Job { id: String, state: community_proto::credits::JobState },
     Failed { op: Op, error: ClientError },
 }
 
@@ -131,11 +146,27 @@ impl Response {
         )
     }
 
+    /// The Create page's transcription panel (and the balance line, see `is_account_page`).
+    pub fn is_transcribe(&self) -> bool {
+        matches!(
+            self,
+            Response::Credits(_)
+                | Response::CheckoutUrl(_)
+                | Response::JobStarted(_)
+                | Response::Job { .. }
+                | Response::Failed {
+                    op: Op::Transcribe,
+                    ..
+                }
+        )
+    }
+
     /// Settings > Community.
     pub fn is_account_page(&self) -> bool {
         matches!(
             self,
-            Response::Account { .. }
+            Response::Credits(_)
+                | Response::Account { .. }
                 | Response::NoAccount
                 | Response::AccountRemoved
                 | Response::Forgotten
@@ -149,6 +180,7 @@ impl Response {
     /// The community library scene.
     pub fn is_community_scene(&self) -> bool {
         !self.is_board()
+            && !self.is_transcribe()
             && !matches!(
                 self,
                 Response::FollowingList(_) | Response::FeedItems(_) | Response::Scores(_)
@@ -429,6 +461,26 @@ impl Worker {
             Request::Feed => match self.client.feed() {
                 Ok(v) => Response::FeedItems(self.with_local_feed_titles(v)),
                 Err(error) => Response::Failed { op: Op::Players, error },
+            },
+            Request::Credits => match self.client.credits() {
+                Ok(c) => Response::Credits(c),
+                Err(error) => Response::Failed { op: Op::Transcribe, error },
+            },
+            Request::Checkout(pack) => match self.client.checkout(&pack) {
+                Ok(c) => Response::CheckoutUrl(c.checkout_url),
+                Err(error) => Response::Failed { op: Op::Transcribe, error },
+            },
+            Request::StartTranscription(wav) => match self.client.start_transcription(&wav) {
+                Ok(j) => Response::JobStarted(j),
+                Err(error) => Response::Failed { op: Op::Transcribe, error },
+            },
+            Request::JobState(id) => match self.client.job(&id) {
+                Ok(state) => Response::Job { id, state },
+                Err(error) => Response::Failed { op: Op::Transcribe, error },
+            },
+            Request::CancelJob(id) => match self.client.cancel_job(&id) {
+                Ok(state) => Response::Job { id, state },
+                Err(error) => Response::Failed { op: Op::Transcribe, error },
             },
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,

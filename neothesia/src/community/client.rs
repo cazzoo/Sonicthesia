@@ -5,12 +5,16 @@ use community_proto::api::{
     ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, ScoreAck, ScoreSubmit, Scope,
     ServerInfo, ShareMeta, Sort,
 };
+use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
 use community_proto::auth::Identity;
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Bodies larger than this get the longer upload timeout.
+const UPLOAD_SLOW_FROM: usize = 256 * 1024;
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_DOWNLOAD: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,7 +148,12 @@ impl Client {
                 if let Some(ct) = content_type {
                     r = r.header("Content-Type", ct);
                 }
-                r.send(body)
+                if body.len() > UPLOAD_SLOW_FROM {
+                    // A recording is megabytes: give a slow connection time.
+                    r.config().timeout_global(Some(UPLOAD_TIMEOUT)).build().send(body)
+                } else {
+                    r.send(body)
+                }
             }
         };
         let mut resp = match result {
@@ -274,5 +283,32 @@ impl Client {
 
     pub fn feed(&self) -> ClientResult<Vec<FeedItem>> {
         Self::json(&self.send("GET", "/v1/feed", true, None, b"")?)
+    }
+}
+
+impl Client {
+    pub fn credits(&self) -> ClientResult<Credits> {
+        Self::json(&self.send("GET", "/v1/credits", true, None, b"")?)
+    }
+
+    /// The page to pay on for this pack.
+    pub fn checkout(&self, pack_id: &str) -> ClientResult<Checkout> {
+        let body = serde_json::to_vec(&CheckoutReq { pack_id: pack_id.to_string() })
+            .expect("serialises");
+        Self::json(&self.send("POST", "/v1/credits/checkout", true, Some("application/json"), &body)?)
+    }
+
+    /// Queue a transcription of this 16 kHz mono WAV.
+    pub fn start_transcription(&self, wav: &[u8]) -> ClientResult<JobCreated> {
+        Self::json(&self.send("POST", "/v1/transcriptions", true, Some("audio/wav"), wav)?)
+    }
+
+    pub fn job(&self, id: &str) -> ClientResult<JobState> {
+        Self::json(&self.send("GET", &format!("/v1/transcriptions/{}", enc(id)), true, None, b"")?)
+    }
+
+    /// Cancel a queued job; answers its state afterwards.
+    pub fn cancel_job(&self, id: &str) -> ClientResult<JobState> {
+        Self::json(&self.send("DELETE", &format!("/v1/transcriptions/{}", enc(id)), true, None, b"")?)
     }
 }

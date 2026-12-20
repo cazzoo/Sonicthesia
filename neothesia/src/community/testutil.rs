@@ -9,7 +9,34 @@ pub struct TestServer {
     pub dir: tempfile::TempDir,
 }
 
+/// Answers every job with one note, after reporting its progress.
+pub struct FakeTranscriber;
+
+impl community_server::transcribe::Transcriber for FakeTranscriber {
+    fn transcribe(
+        &self,
+        _samples: &[f32],
+        progress: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Result<Vec<community_proto::credits::TranscribedNote>, String> {
+        progress(1, 1);
+        Ok(vec![community_proto::credits::TranscribedNote {
+            pitch: 64,
+            start_secs: 0.25,
+            end_secs: 0.75,
+            velocity: 90,
+        }])
+    }
+}
+
 pub fn start_server(edit: impl FnOnce(&mut Config)) -> TestServer {
+    start_server_with(edit, |s| s)
+}
+
+/// Like `start_server`; `wrap` can add doubles (a transcriber) to the state.
+pub fn start_server_with(
+    edit: impl FnOnce(&mut Config),
+    wrap: impl FnOnce(AppState) -> AppState + Send + 'static,
+) -> TestServer {
     let dir = tempfile::tempdir().unwrap();
     let mut config = Config { data_dir: dir.path().join("server"), ..Config::default() };
     edit(&mut config);
@@ -19,7 +46,7 @@ pub fn start_server(edit: impl FnOnce(&mut Config)) -> TestServer {
         rt.block_on(async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let state = AppState::open(config).unwrap();
+            let state = wrap(AppState::open(config).unwrap());
             axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
                 .await
                 .unwrap();

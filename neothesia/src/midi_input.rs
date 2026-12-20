@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use devices::mic::{CpalCapture, MicSettings, MicStatus};
+use devices::mic::{AudioTap, CpalCapture, MicSettings, MicStatus};
 use devices::{
     DeviceEvent, DeviceId, DeviceInfo, DeviceManager, DeviceSettings, MidirBackend, MIC_ID,
 };
@@ -12,6 +12,8 @@ const PRESSURE_HISTORY_LEN: usize = 128;
 
 /// App-side adapter around the devices layer; also tracks pressure.
 pub struct MidiInputManager {
+    /// Raw microphone samples for audio transcription (nothing listens until a recording starts).
+    mic_tap: std::sync::Arc<AudioTap>,
     manager: DeviceManager<MidirBackend>,
     pressure_history: Vec<f32>,
     pressed_notes: HashSet<u8>,
@@ -54,16 +56,18 @@ impl MidiInputManager {
             legacy
         );
 
+        let mic_tap = AudioTap::new();
         let mut manager = DeviceManager::new(MidirBackend::default(), settings, legacy);
         // The microphone entry exists always; it captures only when enabled (off by default).
         let mic_enabled = manager.settings().get(&DeviceId(MIC_ID.into())).is_some_and(|s| s.enabled);
         manager.set_microphone(
-            Some(Box::new(CpalCapture::new())),
+            Some(Box::new(CpalCapture::with_tap(mic_tap.clone()))),
             mic_settings_from(config),
             mic_enabled,
         );
 
         Self {
+            mic_tap,
             manager,
             pressure_history: vec![0.0; PRESSURE_HISTORY_LEN],
             pressed_notes: HashSet::new(),
@@ -172,6 +176,10 @@ impl MidiInputManager {
         self.manager.microphone_level_db()
     }
 
+    pub fn mic_tap(&self) -> std::sync::Arc<AudioTap> {
+        self.mic_tap.clone()
+    }
+
     pub fn microphone_inputs(&self) -> Vec<String> {
         self.manager.microphone_inputs()
     }
@@ -184,7 +192,7 @@ impl MidiInputManager {
         let game_sound = self.manager.settings().get(&id).is_some_and(|s| s.game_sound);
         self.manager.set_settings(&id, DeviceSettings { enabled, game_sound });
         self.manager.set_microphone(
-            Some(Box::new(CpalCapture::new())),
+            Some(Box::new(CpalCapture::with_tap(self.mic_tap.clone()))),
             mic_settings_from(config),
             enabled,
         );

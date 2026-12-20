@@ -16,6 +16,8 @@ pub struct CommunityPage {
     confirm_delete: bool,
     message: Option<String>,
     started: bool,
+    /// Minutes left for audio transcription, once the server has said.
+    balance_secs: Option<i64>,
 }
 
 impl CommunityPage {
@@ -26,11 +28,16 @@ impl CommunityPage {
             confirm_delete: false,
             message: None,
             started: false,
+            balance_secs: None,
         }
     }
 
     /// Take the worker's answers to what this page asked.
     pub fn apply(&mut self, response: &Response) {
+        if let Response::Credits(c) = response {
+            self.balance_secs = Some(c.balance_secs);
+            return;
+        }
         match response {
             Response::Account { .. } => self.message = Some("Account restored".to_string()),
             Response::NoAccount => {
@@ -56,6 +63,9 @@ impl CommunityPage {
             if server_url().is_some() && ctx.community.has_key && ctx.community.account.is_none() {
                 ctx.community.submit(Request::RefreshAccount);
             }
+            if server_url().is_some() && ctx.community.account.is_some() {
+                ctx.community.submit(Request::Credits);
+            }
         }
         let left = x + 48.0;
         let mut top = y + 56.0;
@@ -80,6 +90,9 @@ impl CommunityPage {
         };
         ui::body("Nickname", left, top, 16.0);
         ply_fonts::draw_body(&nick, left, top + 34.0, 24.0, ui::rgb(colors::PRIMARY));
+        if let Some(secs) = self.balance_secs {
+            ui::body(&format!("Transcription minutes: {}", secs.max(0) / 60), left + 360.0, top + 34.0, 18.0);
+        }
         top += 70.0;
 
         let sharing = ctx.config.share_scores();

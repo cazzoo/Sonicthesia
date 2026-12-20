@@ -3,13 +3,72 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
-    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+    sync::{
+        Arc, Mutex, TryLockError,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
 /// Receives mono samples and the sample rate they were captured at.
 pub type AudioSink = Box<dyn FnMut(&[f32], u32) + Send>;
+
+/// Where the tap sends blocks: mono samples and their sample rate.
+pub type TapSender = SyncSender<(Vec<f32>, u32)>;
+
+/// A raw-sample tap: the capture callback copies each block of mono samples (and the sample rate)
+/// to an optional bounded channel. It never blocks the audio thread: a busy lock or a full
+/// channel drops the block and counts it.
+#[derive(Default)]
+pub struct AudioTap {
+    tx: Mutex<Option<TapSender>>,
+    dropped: AtomicUsize,
+}
+
+impl AudioTap {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Start sending blocks to `tx`.
+    pub fn attach(&self, tx: TapSender) {
+        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    }
+
+    /// Stop sending.
+    pub fn detach(&self) {
+        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// Blocks dropped so far (full channel or busy lock).
+    pub fn dropped(&self) -> usize {
+        self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Called from the audio thread.
+    pub fn offer(&self, samples: &[f32], rate: u32) {
+        let guard = match self.tx.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        };
+        if let Some(tx) = guard.as_ref() {
+            match tx.try_send((samples.to_vec(), rate)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    self.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+                // The receiver is gone: nobody listens any more.
+                Err(TrySendError::Disconnected(_)) => {}
+            }
+        }
+    }
+}
 
 /// How long `CpalCapture` waits for the capture thread to open the stream.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -81,11 +140,17 @@ struct Pending {
 pub struct CpalCapture {
     pending: Option<Pending>,
     running: Option<(Sender<()>, JoinHandle<()>)>,
+    tap: Option<Arc<AudioTap>>,
 }
 
 impl CpalCapture {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A capture that also fans every block out to `tap`.
+    pub fn with_tap(tap: Arc<AudioTap>) -> Self {
+        Self { pending: None, running: None, tap: Some(tap) }
     }
 }
 
@@ -98,6 +163,14 @@ impl Drop for CpalCapture {
 impl AudioCapture for CpalCapture {
     fn start(&mut self, device: Option<&str>, sink: AudioSink) -> Result<(), String> {
         self.stop();
+        let mut sink = sink;
+        if let Some(tap) = self.tap.clone() {
+            let mut inner = sink;
+            sink = Box::new(move |samples, rate| {
+                tap.offer(samples, rate);
+                inner(samples, rate);
+            });
+        }
         let device = device.map(str::to_owned);
         let (stop_tx, stop_rx) = channel::<()>();
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
@@ -234,6 +307,30 @@ mod tests {
         assert_eq!(s.threshold_db(), -36.0);
         s.sensitivity_db = -12.0;
         assert_eq!(s.threshold_db(), -60.0);
+    }
+
+    #[test]
+    fn mic_tap_never_blocks() {
+        let tap = AudioTap::new();
+        // No listener: nothing happens.
+        tap.offer(&[0.1; 8], 48_000);
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        tap.attach(tx);
+        let t0 = Instant::now();
+        for _ in 0..10 {
+            tap.offer(&[0.2; 480], 48_000);
+        }
+        assert!(t0.elapsed() < Duration::from_millis(500));
+        assert_eq!(tap.dropped(), 8, "the full channel drops the rest");
+        assert_eq!(rx.try_recv().unwrap().1, 48_000);
+        // A busy lock drops too, without waiting.
+        let held = tap.tx.lock().unwrap();
+        tap.offer(&[0.3; 4], 48_000);
+        drop(held);
+        assert_eq!(tap.dropped(), 9);
+        tap.detach();
+        tap.offer(&[0.3; 4], 48_000);
+        assert_eq!(tap.dropped(), 9);
     }
 
     #[test]

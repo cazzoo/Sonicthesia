@@ -22,6 +22,9 @@ neothesia-core.workspace = true
 midi-file.workspace = true
 course-model.workspace = true
 community-proto.workspace = true
+# Audio decoding only: no model runtime in the game.
+neothesia-ai = { path = "../neothesia-ai", default-features = false }
+webbrowser = "1"
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 data-encoding = "2"
 sha2 = "0.10"

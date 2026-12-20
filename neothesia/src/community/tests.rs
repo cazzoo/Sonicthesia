@@ -332,3 +332,63 @@ fn settings_community_flows_restore_forget_delete() {
     ));
     assert!(st.account.is_none());
 }
+
+#[test]
+fn transcription_job_persisted_and_resumed() {
+    use super::{CommunityState, Request, Response};
+    use crate::create::transcribe::{JobFile, notes_to_take};
+    use community_proto::credits::JobState;
+    let srv = start_server_with(|_| {}, |s| s.with_transcriber(std::sync::Arc::new(FakeTranscriber)));
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("recordings");
+    let new_state = || {
+        CommunityState::new(
+            Some(srv.url.as_str()),
+            base.path().join("l.db"),
+            Some(base.path().to_path_buf()),
+        )
+    };
+    let take = |st: &mut CommunityState| {
+        wait_for(st, |s| (!s.busy()).then_some(()));
+        st.poll_where(|r| r.is_transcribe() || r.is_account_page())
+    };
+
+    let mut st = new_state();
+    st.submit(Request::CreateAccount("alice".into()));
+    take(&mut st);
+    st.submit(Request::Credits);
+    match take(&mut st).as_slice() {
+        [Response::Credits(c)] => assert!(c.transcription_available && c.balance_secs == 180),
+        other => panic!("expected credits, got {}", other.len()),
+    }
+    let samples: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    let wav = crate::create::transcribe::audio_to_upload(&samples, 16_000).unwrap();
+    st.submit(Request::StartTranscription(wav));
+    let id = match take(&mut st).as_slice() {
+        [Response::JobStarted(j)] => {
+            assert_eq!(j.cost_minutes, 1);
+            j.id.clone()
+        }
+        _ => panic!("job not started"),
+    };
+    JobFile { id: id.clone(), started_at: 1 }.save(&dir);
+
+    // The game is closed and opened again: the job is found by its id.
+    drop(st);
+    let mut st = new_state();
+    let job = JobFile::load(&dir).expect("job file survives");
+    assert_eq!(job.id, id);
+    let notes = wait_for(&mut st, |s| {
+        s.submit(Request::JobState(job.id.clone()));
+        wait_for(s, |s| (!s.busy()).then_some(()));
+        match s.poll_where(Response::is_transcribe).into_iter().next() {
+            Some(Response::Job { state: JobState::Done { notes }, .. }) => Some(notes),
+            _ => None,
+        }
+    });
+    let take = notes_to_take(&notes);
+    assert_eq!(take.len(), 1);
+    assert_eq!((take[0].pitch, take[0].start_beats, take[0].len_beats), (64, 0.5, 1.0));
+    JobFile::clear(&dir);
+    assert!(JobFile::load(&dir).is_none());
+}
