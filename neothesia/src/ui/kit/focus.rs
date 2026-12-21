@@ -62,6 +62,11 @@ pub fn focus(id: WidgetId) {
     });
 }
 
+/// Drop focus (Escape in a search field).
+pub fn blur() {
+    FOCUS.with_borrow_mut(|f| f.focused = None);
+}
+
 /// Whether the focus ring shows: true after Tab or an arrow key, false after a click.
 pub fn keyboard_mode() -> bool {
     FOCUS.with_borrow(|f| f.keyboard)

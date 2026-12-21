@@ -116,6 +116,9 @@ fn event_for(ctx: &mut Context, action: HomeAction) -> Option<NeothesiaEvent> {
                 return open_failed(ctx);
             };
             apply_saved_session(&mut ctx.session, hand.as_deref(), mode.as_deref());
+            // `new_resumed` keeps the song's own wait mode, so take it from the restored mode.
+            let mut song = song;
+            song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
             ctx.resume_song = Some(song);
             ctx.resume_playback_time = Some(position_secs);
             Some(NeothesiaEvent::ResumeFromSettings)

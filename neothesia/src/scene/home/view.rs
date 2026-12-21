@@ -126,16 +126,6 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
         free_w,
         BUTTON_H,
     );
-    if button(
-        id("free"),
-        free_rect,
-        &btn(free, ButtonKind::Secondary, ButtonSize::Medium, None),
-    )
-    .clicked
-    {
-        action = Some(HomeAction::FreePlay);
-    }
-
     let search_w = if rail { SEARCH_W_RAIL } else { SEARCH_W };
     let search_rect = Rect::new(
         free_rect.x - space::S16 - search_w,
@@ -150,9 +140,20 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
             (!q.is_empty()).then(|| q.to_string()),
         ));
     }
+    search_escape(search_id, &mut ui.search);
     // "/" focuses the search; the frame it is typed in has already passed the field by.
     if focus::focused().is_none() && input::input().typed.contains('/') {
         focus::focus(search_id);
+    }
+
+    if button(
+        id("free"),
+        free_rect,
+        &btn(free, ButtonKind::Secondary, ButtonSize::Medium, None),
+    )
+    .clicked
+    {
+        action = Some(HomeAction::FreePlay);
     }
 
     let mut right = search_rect.x;
@@ -216,6 +217,22 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
         c(p.text),
     );
     action
+}
+
+/// Escape in the focused search clears the text, or leaves the field when it is empty. Either
+/// way the key is the field's, so the global Back does not fire.
+fn search_escape(search_id: WidgetId, search: &mut TextInput) {
+    if !focus::is_focused(search_id) {
+        return;
+    }
+    focus::claim_keys(search_id, &[crate::gfx::KeyCode::Escape]);
+    if focus::consume(crate::gfx::KeyCode::Escape) {
+        if search.text.is_empty() {
+            focus::blur();
+        } else {
+            search.text.clear();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- hero
@@ -902,6 +919,68 @@ mod tests {
             actions.last().cloned().flatten(),
             Some(HomeAction::FreePlay)
         );
+    }
+
+    fn key_frame(key: crate::gfx::KeyCode) -> FrameInput {
+        FrameInput {
+            keys: vec![key],
+            ..FrameInput::default()
+        }
+    }
+
+    #[test]
+    fn tab_goes_search_then_free_play_then_resume() {
+        use crate::gfx::KeyCode;
+        let layout = shell_layout(1920.0);
+        let data = returning();
+        let mut ui = HomeUi::new();
+        kit::reset();
+        let mut seen = Vec::new();
+        for input in [
+            FrameInput::default(),
+            key_frame(KeyCode::Tab),
+            key_frame(KeyCode::Tab),
+            key_frame(KeyCode::Tab),
+            FrameInput::default(),
+        ] {
+            frame(input, || {
+                draw(&data, &mut ui, layout.content, layout.rail);
+                seen.push(kit::focused());
+            });
+        }
+        assert_eq!(seen[2], Some(id("search")), "{seen:?}");
+        assert_eq!(seen[3], Some(id("free")), "{seen:?}");
+        assert_eq!(seen[4], Some(id("resume")), "{seen:?}");
+    }
+
+    #[test]
+    fn escape_in_a_focused_search_clears_then_blurs_and_is_never_back() {
+        use crate::gfx::KeyCode;
+        let layout = shell_layout(1920.0);
+        let data = returning();
+        let mut ui = HomeUi::new();
+        ui.search.text = "elise".into();
+        kit::reset();
+        let shell = crate::scene::ply_scene::SceneLayout::Shell(SidebarItem::Home);
+        frame(FrameInput::default(), || {
+            draw(&data, &mut ui, layout.content, layout.rail);
+        });
+        kit::focus(id("search"));
+        let run = |input: FrameInput, ui: &mut HomeUi| {
+            let mut back = true;
+            frame(input, || {
+                draw(&data, ui, layout.content, layout.rail);
+                back = crate::app::escape_goes_back(shell);
+            });
+            back
+        };
+        assert!(!run(key_frame(KeyCode::Escape), &mut ui));
+        assert_eq!(ui.search.text, "");
+        assert_eq!(kit::focused(), Some(id("search")));
+        assert!(!run(key_frame(KeyCode::Escape), &mut ui));
+        assert_eq!(kit::focused(), None);
+        // Blurred: Escape is Back again.
+        assert!(run(key_frame(KeyCode::Escape), &mut ui));
     }
 
     /// Draw `data` in a plain egui pass at virtual width `w`; returns the number of shapes.

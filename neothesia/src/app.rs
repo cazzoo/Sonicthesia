@@ -69,7 +69,7 @@ fn shows_back(route: &Route, history_len: usize) -> bool {
 /// Escape on a shell scene means Back, unless the kit overlay closed on it, a focused widget
 /// claimed it, or something consumed it earlier this frame. Call inside the kit frame, after
 /// the scene rendered.
-fn escape_goes_back(layout: crate::scene::ply_scene::SceneLayout) -> bool {
+pub(crate) fn escape_goes_back(layout: crate::scene::ply_scene::SceneLayout) -> bool {
     matches!(layout, crate::scene::ply_scene::SceneLayout::Shell(_))
         && crate::ui::kit::focus::consume_unclaimed(KeyCode::Escape)
 }
@@ -89,6 +89,14 @@ fn with_content_clip(content: Option<crate::ui::layout::Rect>, dx: f32, draw: im
     crate::gfx::clear_paint_offset();
     if content.is_some() {
         crate::gfx::pop_clip();
+    }
+}
+
+/// Resuming a song from Home is a navigation: remember Home so Back from the play view returns
+/// to it. Resuming from Settings (a paused song) is not.
+fn record_resume(history: &mut History<Route>, from: Option<Route>) {
+    if matches!(from, Some(Route::Home)) {
+        history.leave(from, None);
     }
 }
 
@@ -477,6 +485,7 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ResumeFromSettings => {
+                record_resume(&mut self.history, self.current_scene.route());
                 // Return directly to playing scene with resume state
                 let playback_gain = self.context.config.playback_gain();
                 self.context.output_manager.connection().set_gain(playback_gain);
@@ -779,6 +788,18 @@ mod tests {
                 assert!(r.min.x >= 300.0 - 0.01, "dx {dx}: {r:?}");
             }
         }
+    }
+
+    #[test]
+    fn resuming_from_home_records_home_so_back_returns_to_it() {
+        let mut h: History<Route> = History::default();
+        super::record_resume(&mut h, Some(Route::Settings));
+        super::record_resume(&mut h, None);
+        assert!(matches!(back_target(&mut h, None), Route::Home));
+        h.back(None);
+        super::record_resume(&mut h, Some(Route::Home));
+        // Back from the play view (no page) must find Home in the history.
+        assert!(matches!(h.back(None), Some(Route::Home)));
     }
 
     use super::{back_target, destination, escape_goes_back, shows_back};
