@@ -23,23 +23,45 @@ fn ron_options() -> ron::Options {
 
 impl Model {
     fn load() -> Self {
-        let config: Option<Self> = if let Some(path) = crate::utils::resources::settings_ron() {
-            if let Ok(file) = std::fs::read_to_string(path) {
-                match ron_options().from_str(&file) {
-                    Ok(config) => Some(config),
-                    Err(err) => {
-                        log::error!("{err:#?}");
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        } else {
-            None
+        let Some(path) = crate::utils::resources::settings_ron() else {
+            log::error!("settings: no settings path available, using defaults");
+            return Self::default();
         };
+        if !path.exists()
+            && let Some(legacy) = crate::utils::resources::legacy_bundled_settings_ron()
+            && legacy.exists()
+        {
+            return Self::load_from(&legacy);
+        }
+        Self::load_from(&path)
+    }
 
-        config.unwrap_or_default()
+    /// Reads settings from `path`. A missing file gives defaults. An unreadable or
+    /// unparsable file is logged, copied to `<name>.bak` so it is not lost when the
+    /// next save overwrites it, and defaults are returned.
+    fn load_from(path: &Path) -> Self {
+        let file = match std::fs::read_to_string(path) {
+            Ok(f) => f,
+            Err(err) => {
+                if path.exists() {
+                    log::error!("settings: cannot read {}: {err}", path.display());
+                }
+                return Self::default();
+            }
+        };
+        match ron_options().from_str(&file) {
+            Ok(config) => config,
+            Err(err) => {
+                log::error!("settings: cannot parse {}: {err:#?}", path.display());
+                let bak = path.with_extension("ron.bak");
+                if let Err(e) = std::fs::write(&bak, &file) {
+                    log::error!("settings: cannot write backup {}: {e}", bak.display());
+                } else {
+                    log::warn!("settings: unreadable file kept as {}", bak.display());
+                }
+                Self::default()
+            }
+        }
     }
 
     fn from_config(config: Config) -> Self {
@@ -633,17 +655,29 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let res = ron_options().to_string_pretty(
-            &Model::from_config(self.clone()),
-            ron::ser::PrettyConfig::default(),
-        );
-
-        if let Ok(s) = res
-            && let Some(path) = crate::utils::resources::settings_ron()
-        {
-            std::fs::create_dir_all(path.parent().unwrap()).ok();
-            std::fs::write(path, s).ok();
+        let Some(path) = crate::utils::resources::settings_ron() else {
+            log::error!("settings: no settings path available, not saved");
+            return;
+        };
+        if let Err(err) = self.save_to(&path) {
+            log::error!("settings: cannot save {}: {err}", path.display());
         }
+    }
+
+    fn save_to(&self, path: &Path) -> Result<(), String> {
+        let s = ron_options()
+            .to_string_pretty(
+                &Model::from_config(self.clone()),
+                ron::ser::PrettyConfig::default(),
+            )
+            .map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        // Write then rename so a crash mid-write cannot leave a truncated file.
+        let tmp = path.with_extension("ron.tmp");
+        std::fs::write(&tmp, s).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 }
 
@@ -960,5 +994,56 @@ mod tests {
         );
         let m = cfg.mic_settings("Microphone").unwrap();
         assert_eq!((m.latency_ms, m.noise_floor_db), (90.0, -60.0));
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sonic-cfg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn folders_roundtrip_through_file() {
+        let dir = temp_dir("rt");
+        let path = dir.join("nested").join("settings.ron");
+        let mut cfg = Config::from_model_default();
+        cfg.song_library.add_song_directory(PathBuf::from("/songs/public-domain"));
+        cfg.synth_config.add_soundfont_folder(PathBuf::from("/fonts/free"));
+        cfg.save_to(&path).unwrap();
+        let back = Model::load_from(&path).build();
+        assert_eq!(back.song_directories(), vec![PathBuf::from("/songs/public-domain")]);
+        assert_eq!(
+            back.synth_config.soundfont_folders(),
+            &vec![PathBuf::from("/fonts/free")]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_file_without_new_fields_keeps_folders() {
+        let dir = temp_dir("old");
+        let path = dir.join("settings.ron");
+        std::fs::write(
+            &path,
+            r#"(song_library: V1(song_directories: ["/songs/a"]), synth: V2(soundfont_folders: ["/fonts/b"], velocity_enabled: false))"#,
+        )
+        .unwrap();
+        let cfg = Model::load_from(&path).build();
+        assert_eq!(cfg.song_directories(), vec![PathBuf::from("/songs/a")]);
+        assert_eq!(cfg.synth_config.soundfont_folders().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unparsable_file_is_backed_up() {
+        let dir = temp_dir("bad");
+        let path = dir.join("settings.ron");
+        std::fs::write(&path, "(this is not valid").unwrap();
+        let cfg = Model::load_from(&path).build();
+        assert!(cfg.song_directories().is_empty());
+        let bak = std::fs::read_to_string(dir.join("settings.ron.bak")).unwrap();
+        assert_eq!(bak, "(this is not valid");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

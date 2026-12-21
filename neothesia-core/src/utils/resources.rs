@@ -57,7 +57,28 @@ pub fn settings_ron() -> Option<PathBuf> {
     return Some(PathBuf::from("./settings.ron"));
 
     #[cfg(target_os = "macos")]
+    return macos_settings_ron(home());
+}
+
+/// macOS: the settings file lives in the per-user Application Support folder. The app
+/// bundle is read-only and is replaced on every update, and `pathForResource` yields
+/// nothing for a file the bundle does not ship, so it cannot be the save location.
+pub fn macos_settings_ron(home: Option<PathBuf>) -> Option<PathBuf> {
+    home.map(|h| {
+        h.join("Library")
+            .join("Application Support")
+            .join("Neothesia")
+            .join("settings.ron")
+    })
+}
+
+/// Settings file shipped inside the app bundle by older builds (read-only fallback).
+pub fn legacy_bundled_settings_ron() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
     return bundled_resource_path("settings", "ron").map(PathBuf::from);
+
+    #[cfg(not(target_os = "macos"))]
+    return None;
 }
 
 #[cfg(target_os = "macos")]
@@ -101,5 +122,21 @@ fn bundled_resource_path(name: &str, extension: &str) -> Option<String> {
             return Some(rstr);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_settings_path_is_user_writable_and_independent_of_bundle() {
+        assert_eq!(
+            macos_settings_ron(Some(PathBuf::from("/Users/x"))),
+            Some(PathBuf::from(
+                "/Users/x/Library/Application Support/Neothesia/settings.ron"
+            ))
+        );
+        assert_eq!(macos_settings_ron(None), None);
     }
 }
