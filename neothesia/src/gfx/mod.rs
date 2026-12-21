@@ -245,6 +245,15 @@ pub fn set_virtual_camera(virtual_w: f32) {
     });
 }
 
+/// Set this frame's virtual width and pointer mapping without switching the drawing camera:
+/// call early in the frame so `update` hit-testing agrees with `render`.
+pub fn set_virtual_width(virtual_w: f32) {
+    with_frame(|f| {
+        f.virtual_w = virtual_w;
+        f.transform = Transform::fit(f.screen, virtual_w);
+    });
+}
+
 /// This frame's virtual canvas size.
 pub fn virtual_size() -> (f32, f32) {
     let w = FRAME.with_borrow(|f| f.as_ref().map_or(VIRTUAL_W, |f| f.virtual_w));
@@ -607,6 +616,53 @@ mod tests {
             let (rx, ry) = t.invert(t.apply(x, y));
             assert!((rx - x).abs() < 1e-3 && (ry - y).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn fit_round_trips_exact_4_3_and_shake_keeps_mapping() {
+        let pts = [(0.0, 0.0), (100.0, 50.0), (1440.0, 1080.0), (2000.0, 900.0)];
+        for (sw, sh) in [(2520.0, 1080.0), (1024.0, 768.0), (4000.0, 1000.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, evec2(sw, sh));
+            let t = Transform::fit(screen, virtual_width_for(sw, sh));
+            for (x, y) in pts {
+                let (rx, ry) = t.invert(t.apply(x, y));
+                assert!((rx - x).abs() < 1e-3 && (ry - y).abs() < 1e-3, "{sw}x{sh}");
+            }
+        }
+        // 4:3: width clamps to 1440; height limits the scale; centred horizontally.
+        let screen = Rect::from_min_size(Pos2::ZERO, evec2(1024.0, 768.0));
+        let t = Transform::fit(screen, 1440.0);
+        let scale = 768.0 / 1080.0;
+        assert!((t.scale - scale).abs() < 1e-6);
+        assert!((t.offset.x - (1024.0 - 1440.0 * scale) / 2.0).abs() < 1e-3);
+        assert!(t.offset.y.abs() < 1e-3);
+        // Shake moves paint only: same scale, offset shifted by exactly the shake.
+        let screen = Rect::from_min_size(Pos2::ZERO, evec2(2560.0, 1080.0));
+        let t = Transform::fit(screen, 2560.0);
+        let s = t.shaken(0.0, 0.0);
+        assert_eq!((s.scale, s.offset), (t.scale, t.offset));
+        let s = t.shaken(4.0, -2.0);
+        assert_eq!(s.scale, t.scale);
+        assert_eq!(s.offset, t.offset + evec2(4.0 * t.scale, -2.0 * t.scale));
+    }
+
+    #[test]
+    fn set_virtual_width_updates_pointer_mapping_without_camera() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(2160.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            let before = virtual_transform();
+            set_virtual_width(2160.0);
+            assert_eq!(virtual_size(), (2160.0, VIRTUAL_H));
+            assert_eq!(virtual_transform(), Transform::fit(ui.ctx().content_rect(), 2160.0));
+            assert_ne!(before, virtual_transform());
+            end_frame();
+        });
+        out.textures_delta.clear();
     }
 
     #[test]

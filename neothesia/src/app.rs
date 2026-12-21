@@ -48,6 +48,18 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     })
 }
 
+/// The virtual width a scene with `layout` gets in a `screen_w` × `screen_h` window.
+fn virtual_width_for_layout(
+    layout: crate::scene::ply_scene::SceneLayout,
+    screen_w: f32,
+    screen_h: f32,
+) -> f32 {
+    match layout {
+        crate::scene::ply_scene::SceneLayout::Letterbox => crate::gfx::VIRTUAL_W,
+        _ => crate::gfx::virtual_width_for(screen_w, screen_h),
+    }
+}
+
 impl Sonicthesia {
     fn new() -> Self {
         let context = Context::new();
@@ -81,7 +93,19 @@ impl Sonicthesia {
         app
     }
 
+    /// This frame's virtual width, from the scene's layout and the live window size. Used by
+    /// both `update` and `render`, so hit-testing and drawing agree.
+    fn frame_virtual_w(&self) -> f32 {
+        virtual_width_for_layout(
+            self.current_scene.layout(),
+            crate::gfx::screen_width(),
+            crate::gfx::screen_height(),
+        )
+    }
+
     fn update(&mut self, delta: Duration) {
+        // Before anything reads the pointer: update-time hit-testing uses the flexible width.
+        crate::gfx::set_virtual_width(self.frame_virtual_w());
         self.context.ply_input_handler.update();
         self.context.window_state.update();
         self.context.output_manager.update();
@@ -439,12 +463,7 @@ impl Sonicthesia {
 
     fn render(&mut self) {
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
-        // Chosen every frame from the live window size, so a resize applies at once.
-        let virtual_w = match self.current_scene.layout() {
-            crate::scene::ply_scene::SceneLayout::Letterbox => crate::gfx::VIRTUAL_W,
-            _ => crate::gfx::virtual_width_for(crate::gfx::screen_width(), crate::gfx::screen_height()),
-        };
-        crate::virtual_resolution::setup_camera(virtual_w);
+        crate::virtual_resolution::setup_camera(self.frame_virtual_w());
 
         crate::ui::kit::begin_frame();
         // Inside the gfx frame: texture uploads need its egui context.
@@ -593,6 +612,29 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_and_render_use_the_same_virtual_mapping() {
+        use crate::gfx::{Transform, virtual_width_for};
+        use crate::scene::ply_scene::SceneLayout;
+        use crate::ui::shell::SidebarItem;
+        let screen = egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(2400.0, 1080.0),
+        );
+        let layout = SceneLayout::Shell(SidebarItem::Home);
+        // The same helper feeds update (set_virtual_width) and render (set_camera).
+        let w_update = super::virtual_width_for_layout(layout, 2400.0, 1080.0);
+        let w_render = super::virtual_width_for_layout(layout, 2400.0, 1080.0);
+        assert_eq!(w_update, w_render);
+        assert_eq!(w_update, virtual_width_for(2400.0, 1080.0));
+        assert_ne!(w_update, 1920.0);
+        let (tu, tr) = (Transform::fit(screen, w_update), Transform::fit(screen, w_render));
+        let p = egui::pos2(1234.0, 567.0);
+        assert_eq!(tu.invert(p), tr.invert(p));
+        // Letterbox scenes stay on 1920.
+        assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
+    }
+
     use super::destination;
     use crate::NeothesiaEvent as E;
     use crate::nav::RouteKey;
