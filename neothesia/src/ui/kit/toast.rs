@@ -175,6 +175,10 @@ struct Toast {
     /// Set on the first rendered frame; `None` for toasts that stay until closed.
     deadline: Option<f64>,
     last_now: Option<f64>,
+    /// Closed or expired: fading out, removed once the fade ends.
+    closing: bool,
+    /// Rendered at least once: the enter tween has been started from 0.
+    shown: bool,
 }
 
 impl Toast {
@@ -192,6 +196,9 @@ pub struct Toasts {
     list: Vec<Toast>,
     next_id: u64,
     actions: Vec<&'static str>,
+    /// Alpha of each toast in the last render (tests).
+    #[cfg(test)]
+    last_alpha: Vec<f32>,
 }
 
 impl Toasts {
@@ -213,7 +220,7 @@ impl Toasts {
     fn push(&mut self, kind: ToastKind, message: String, action: Option<(&'static str, &'static str)>) {
         let id = self.next_id;
         self.next_id += 1;
-        self.list.push(Toast { id, kind, message, action, deadline: None, last_now: None });
+        self.list.push(Toast { id, kind, message, action, deadline: None, last_now: None, closing: false, shown: false });
         while self.list.len() > MAX_VISIBLE {
             let i = self.list.iter().position(|t| t.kind != ToastKind::Error).unwrap_or(0);
             self.list.remove(i);
@@ -247,6 +254,9 @@ impl Toasts {
         let (px, py) = input::input().pointer;
         let rects = self.rects();
         for (t, r) in self.list.iter_mut().zip(&rects) {
+            if t.closing {
+                continue;
+            }
             let dt = now - t.last_now.unwrap_or(now);
             t.last_now = Some(now);
             let deadline = match (t.kind, t.deadline) {
@@ -257,12 +267,17 @@ impl Toasts {
             };
             t.deadline = deadline;
         }
-        self.list.retain(|t| t.deadline.is_none_or(|d| now < d));
+        for t in &mut self.list {
+            if t.deadline.is_some_and(|d| now >= d) {
+                t.closing = true;
+            }
+        }
     }
 
     /// Expire, then draw and run the toasts. Call inside the kit frame, after the scene.
-    /// A toast's first frame is invisible (alpha 0) and its block rect only takes effect
-    /// from the next frame, so a press on its footprint that frame still reaches the page.
+    /// A toast fades and slides in from alpha 0 and fades out when closed or expired (it is
+    /// removed once the fade ends). Its block rect only takes effect from the next frame, so a
+    /// press on its footprint on the first (invisible) frame still reaches the page.
     pub fn render(&mut self) {
         self.step_time();
         if self.list.is_empty() {
@@ -270,12 +285,32 @@ impl Toasts {
         }
         let rects = self.rects();
         let mut remove: Vec<u64> = Vec::new();
+        let mut closed: Vec<u64> = Vec::new();
         let mut fired: Vec<&'static str> = Vec::new();
+        #[cfg(test)]
+        self.last_alpha.clear();
         with_layer(Layer::Toast, || {
-            for (t, rect) in self.list.iter().zip(&rects) {
+            for (t, rect) in self.list.iter_mut().zip(&rects) {
                 let key = WidgetId::new("kit-toast").with(t.id);
+                let id = key.with("in");
+                // Like `Open::progress`: the first frame starts from 0.
+                if !t.shown {
+                    t.shown = true;
+                    tween(id, 0.0, motion::PANEL_MS);
+                }
+                let t_in = tween(id, if t.closing { 0.0 } else { 1.0 }, motion::PANEL_MS);
+                #[cfg(test)]
+                self.last_alpha.push(t_in);
+                if t.closing {
+                    if t_in <= 0.001 {
+                        remove.push(t.id);
+                    } else {
+                        let shown = Rect::new(rect.x, rect.y + SLIDE * (1.0 - t_in), rect.w, rect.h);
+                        paint_toast_alpha(shown, t.kind, &t.message, t.action_label(), Visual::default(), t_in);
+                    }
+                    continue;
+                }
                 block_rect(*rect);
-                let t_in = tween(key.with("in"), 1.0, motion::PANEL_MS);
                 let shown = Rect::new(rect.x, rect.y + SLIDE * (1.0 - t_in), rect.w, rect.h);
                 let g = geometry(shown, t.action_label());
                 let close = interact(key.with("close"), hit_rect(g.close), true, false);
@@ -288,15 +323,24 @@ impl Toasts {
                 }
                 paint_toast_alpha(shown, t.kind, &t.message, t.action_label(), close.visual, t_in);
                 if close.clicked {
-                    remove.push(t.id);
+                    closed.push(t.id);
                 }
                 if let Some(k) = act {
                     fired.push(k);
-                    remove.push(t.id);
+                    closed.push(t.id);
                 }
             }
         });
         self.actions.extend(fired);
+        for t in &mut self.list {
+            if closed.contains(&t.id) {
+                t.closing = true;
+                // With reduce motion there is no fade: gone at once.
+                if crate::ui::theme::reduce_motion() {
+                    remove.push(t.id);
+                }
+            }
+        }
         self.list.retain(|t| !remove.contains(&t.id));
     }
 
@@ -432,6 +476,48 @@ mod tests {
             assert_eq!(clicks, 1, "first frame: the page still gets the press");
             tap(&mut t, 1.2, &mut clicks);
             assert_eq!(clicks, 1, "later frames: the toast blocks the page");
+        });
+    }
+
+    #[test]
+    fn toast_fades_in_from_zero_and_out_on_expiry() {
+        with_reduce_motion(false, || {
+            let mut t = Toasts::default();
+            t.show(ToastKind::Info, "hello");
+            run(&mut t, at_time(at(0.0, 0.0), 10.0));
+            assert!(t.last_alpha[0] < 0.01, "first frame starts at 0: {}", t.last_alpha[0]);
+            run(&mut t, at_time(at(0.0, 0.0), 10.09));
+            assert!(t.last_alpha[0] > 0.01 && t.last_alpha[0] < 1.0);
+            run(&mut t, at_time(at(0.0, 0.0), 10.5));
+            assert!((t.last_alpha[0] - 1.0).abs() < 1e-4);
+            // Expiry starts a fade-out instead of removing at once.
+            run(&mut t, at_time(at(0.0, 0.0), 14.1));
+            assert_eq!(t.len(), 1);
+            run(&mut t, at_time(at(0.0, 0.0), 14.19));
+            assert_eq!(t.len(), 1);
+            assert!(t.last_alpha[0] < 1.0 && t.last_alpha[0] > 0.0);
+            run(&mut t, at_time(at(0.0, 0.0), 14.6));
+            assert_eq!(t.len(), 0);
+        });
+    }
+
+    #[test]
+    fn closing_toast_fades_out_and_stops_blocking() {
+        with_reduce_motion(false, || {
+            let mut t = Toasts::default();
+            t.show(ToastKind::Error, "broken");
+            run(&mut t, at_time(at(0.0, 0.0), 1.0));
+            run(&mut t, at_time(at(0.0, 0.0), 2.0));
+            let r = t.close_rect(0).expect("close rect");
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            run(&mut t, at_time(press(x, y), 2.1));
+            run(&mut t, at_time(release(x, y), 2.2));
+            run(&mut t, at_time(at(0.0, 0.0), 2.28));
+            run(&mut t, at_time(at(0.0, 0.0), 2.36));
+            assert_eq!(t.len(), 1, "still fading");
+            assert!(t.last_alpha[0] < 1.0 && t.last_alpha[0] > 0.0);
+            run(&mut t, at_time(at(0.0, 0.0), 2.6));
+            assert_eq!(t.len(), 0);
         });
     }
 

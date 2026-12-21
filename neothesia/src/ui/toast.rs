@@ -70,6 +70,10 @@ mod tests {
         kit::begin_frame_with(FrameInput { now: 6.0, ..FrameInput::default() });
         m.render();
         kit::end_frame();
+        // Expiry fades out first (180 ms), then the toast is gone.
+        kit::begin_frame_with(FrameInput { now: 6.5, ..FrameInput::default() });
+        m.render();
+        kit::end_frame();
         assert_eq!(m.toasts.len(), 0);
         m.error("e");
         m.success("s");
