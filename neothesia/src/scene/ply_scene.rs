@@ -35,6 +35,7 @@ pub enum SceneLayout {
     /// Inside the app shell, on a flexible-width canvas.
     Shell(crate::ui::shell::SidebarItem),
     /// Full screen on a flexible-width canvas, without the shell.
+    #[allow(dead_code)] // constructed by the first-run scene (a later 0c task)
     FullFlex,
 }
 
