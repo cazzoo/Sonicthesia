@@ -171,6 +171,7 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 **Batch 0: foundation, shell, Home, first-run.**
 - *Home* (as the reference mockup): greeting and date, status pills (device, streak), search (opens Library with the query). The hero "Continue" panel shows the last song, its bar position and progress over falling-note art, with Resume and Practice settings. With no history it becomes a "Pick your first song" panel with three suggested songs. Below are three cards: *Today's practice* (from the course schedule; Start session), *This week* (minutes per day, level and XP), *Recently played* (four rows with best score). Quick actions: Free play, Open library.
 - *First-run setup* (shown once; restartable from Settings): 1) Welcome. 2) Connect your keyboard: lists MIDI inputs live, with "Use microphone" and "Use computer keyboard" alternatives. 3) Choose song folder(s), with "Use the included songs" as the default. 4) Sound check: play a note, see it light up and hear it, with an output choice. 5) Done → Home. Every step can be skipped.
+- *0c mockups*: `design/studio-stage/0c/` (Home, HomeFirst, HomeRail, Setup), approved 2026-12-21.
 
 **Batch 1: Library and song details.**
 - *Library*: PageHeader with search, filters (difficulty, length, source: My folders, Included, Community downloads), sort, and grid/list toggle. Song tiles are MediaCards: the song's cover image where one exists (an image with the MIDI file's name, or `cover`/`folder` in its folder; later, community downloads), otherwise the generated cover; then title, composer, difficulty, length and best score. Asked for by the user after the 0b mockups. Empty states for no folders, no results and still scanning (live scan progress).
@@ -221,6 +222,14 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 7. **Fonts.** Static OFL TTFs from the google/fonts repository on GitHub, with their OFL text in `assets/fonts/`. Tracking uses egui's `TextFormat::extra_letter_spacing`; if that isn't usable through the shim, the tracking is dropped.
 8. **Follow system theme** ships only if egui 0.38 exposes the system theme to the app. Otherwise there are three fixed themes.
 9. **Play view in Light theme.** The play view stays on dark stage surfaces in Dark and Light (a stage is dark, and the note palette is tuned for it). High contrast uses its own black stage. In light chrome, note colours appear only as tints behind dark ink (song icons, track chips), never as text on light backgrounds.
+10. **0c planning rulings** (approved by the user 2026-12-21):
+   - The shell applies only to migrated scenes: Home in 0c; first-run is full-screen; legacy scenes keep their header plus a "Home" item.
+   - "Use computer keyboard" is deferred to batch 5 (Devices); first-run step 2 shows MIDI devices and "Use microphone" only.
+   - No included songs exist yet: first-run step 3 offers "Add folder" and "Skip for now"; the "Use the included songs" default waits until songs are bundled.
+   - Practice seconds per day already exist (`streak_days.active_secs`); only the resume record (last song and position) is new storage.
+   - The Home device status card links to Settings, since no Devices sub-route exists yet.
+   - "Pick your first song" suggests the 3 shortest songs in the library; an empty library shows an "Add a song folder" empty state.
+   - Home search opens the Library with the query pre-filled via `ctx.pending_library_query`, which the Library reads once on open.
 
 ## Left to the builder
 

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>0c First-run — keyboard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;flex-direction:column;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.muted{color:#A3A09A}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #3A3A41;background:none;color:#F2F0EC}
+.btn.p{height:56px;padding:0 34px;border:0;background:#F2A93B;color:#1A1200}
+.btn.g{border-color:transparent;color:#A3A09A;font-weight:500}
+.step{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:500;color:#A3A09A}
+.sd{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;box-sizing:border-box;border:2px solid #3A3A41}
+.line{width:48px;height:2px;background:#3A3A41}
+.dev{display:flex;align-items:center;gap:18px;height:80px;padding:0 22px;border-radius:12px;background:#25252A}
+.radio{width:24px;height:24px;border-radius:50%;border:2px solid #4A4A52;box-sizing:border-box;flex-shrink:0}
+.chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:8px;font-size:16px;font-weight:600}
+.alt{flex:1;display:flex;align-items:center;gap:16px;height:80px;padding:0 22px;border-radius:12px;border:1px solid #3A3A41}
+</style>
+</helmet>
+<div class="app">
+
+<header style="height:96px;flex-shrink:0;display:flex;align-items:center;padding:0 56px;gap:24px">
+<div style="display:flex;align-items:center;gap:14px;font:700 26px Sora,sans-serif;letter-spacing:-.02em;width:320px"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#F2F0EC"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#F2F0EC" opacity=".55"/></svg>Sonicthesia</div>
+<ol aria-label="Setup steps" style="flex:1;display:flex;align-items:center;justify-content:center;gap:14px;list-style:none;margin:0;padding:0">
+<li class="step"><span class="sd" style="background:#F2A93B;border-color:#F2A93B"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="3.5"><path d="M5 12l5 5 9-10"/></svg></span>Welcome</li>
+<li class="line" aria-hidden="true" style="background:#F2A93B"></li>
+<li class="step" style="color:#F2F0EC;font-weight:600" aria-current="step"><span class="sd" style="border-color:#F2A93B;color:#F2A93B">2</span>Keyboard</li>
+<li class="line" aria-hidden="true"></li>
+<li class="step"><span class="sd">3</span>Songs</li>
+<li class="line" aria-hidden="true"></li>
+<li class="step"><span class="sd">4</span>Sound check</li>
+<li class="line" aria-hidden="true"></li>
+<li class="step"><span class="sd">5</span>Done</li>
+</ol>
+<div style="width:320px;display:flex;justify-content:flex-end"><button class="btn g">Skip setup</button></div>
+</header>
+
+<main style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,820px) minmax(0,1fr);gap:64px;padding:40px 120px 0;box-sizing:border-box">
+<section style="display:flex;flex-direction:column;gap:20px;min-width:0">
+<span style="font-size:16px;line-height:20px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#F2A93B">Step 2 of 5</span>
+<h1 style="margin:0;font:800 72px/74px Sora,sans-serif;letter-spacing:-.04em">Connect your keyboard</h1>
+<p class="muted" style="margin:0 0 12px;max-width:680px">Plug in a USB or Bluetooth MIDI keyboard. It shows up here as soon as it’s connected. Press any key to check it works.</p>
+
+<div role="radiogroup" aria-label="MIDI inputs" style="display:flex;flex-direction:column;gap:10px">
+<div class="dev" role="radio" aria-checked="true" style="box-shadow:inset 0 0 0 2px #F2A93B"><span class="radio" style="border:7px solid #F2A93B"></span><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg><div style="flex:1;min-width:0"><div style="font-weight:600">Digital Piano</div><div class="sm muted">USB MIDI · 88 keys</div></div><span class="chip" style="background:rgba(95,208,138,.14);color:#5FD08A"><span style="width:8px;height:8px;border-radius:50%;background:#5FD08A"></span>Receiving notes</span></div>
+<div class="dev" role="radio" aria-checked="false"><span class="radio"></span><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg><div style="flex:1;min-width:0"><div style="font-weight:600">MIDI Keyboard 61</div><div class="sm muted">Bluetooth</div></div><span class="chip" style="background:#2B2B31;color:#A3A09A">Connected</span></div>
+<div class="dev" style="background:none;border:1px dashed #3A3A41;height:64px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.5" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"/></svg><span class="sm muted">Looking for more devices…</span></div>
+</div>
+
+<div class="sm muted" style="margin-top:12px">No MIDI keyboard?</div>
+<div style="display:flex;gap:16px">
+<div class="alt"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg><div><div style="font-weight:600">Use microphone</div><div class="sm muted">For acoustic pianos</div></div></div>
+<div class="alt"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/></svg><div><div style="font-weight:600">Use computer keyboard</div><div class="sm muted">A S D F … play notes</div></div></div>
+</div>
+</section>
+
+<section aria-label="Key test" style="position:relative;border-radius:24px;background:#1B1B1F;overflow:hidden;margin-bottom:40px;min-width:0">
+<div style="position:absolute;left:40px;top:36px;right:40px;display:flex;justify-content:space-between;align-items:baseline"><span style="font:600 22px/28px Sora,sans-serif">Play any key</span><span class="sm muted">Last note <b style="color:#F2A93B;font-weight:600">C4</b> · velocity 82</span></div>
+<div style="position:absolute;left:40px;right:40px;top:110px;bottom:200px" aria-hidden="true">
+<sc-for list="{{fall}}" as="f" hint-placeholder-count="3"><span style="position:absolute;left:{{f.x}};width:{{f.w}};top:{{f.y}};height:{{f.h}};border-radius:8px;background:{{f.c}};opacity:{{f.o}}"></span></sc-for>
+<span style="position:absolute;left:calc(50% - 60px);width:120px;bottom:-10px;height:60px;background:radial-gradient(closest-side,rgba(242,169,59,.55),rgba(242,169,59,0))"></span>
+</div>
+<div style="position:absolute;left:40px;right:40px;bottom:40px;height:160px;display:flex;gap:3px" aria-hidden="true">
+<sc-for list="{{white}}" as="k" hint-placeholder-count="14"><span style="flex:1;border-radius:0 0 8px 8px;background:{{k.c}};position:relative"><span style="position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:16px;font-weight:600;color:#1A1200">{{k.label}}</span></span></sc-for>
+</div>
+<div style="position:absolute;left:40px;right:40px;bottom:100px;height:100px" aria-hidden="true">
+<sc-for list="{{black}}" as="b" hint-placeholder-count="10"><span style="position:absolute;left:{{b.x}};width:4.2%;top:0;height:100px;border-radius:0 0 6px 6px;background:#141416"></span></sc-for>
+</div>
+</section>
+</main>
+
+<footer style="height:112px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 120px;border-top:1px solid #26262B">
+<button class="btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg>Back</button>
+<div style="flex:1"></div>
+<button class="btn g">Skip this step</button>
+<button class="btn p">Continue<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg></button>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const names = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+    const white = [];
+    for (let i = 0; i < 14; i++) white.push({ c: i === 7 ? '#F2A93B' : '#E9E6E0', label: i === 7 ? 'C4' : (i === 0 ? 'C3' : '') });
+    const black = [];
+    [0, 1, 3, 4, 5].forEach(o => { black.push(o); });
+    const pos = [];
+    for (let oct = 0; oct < 2; oct++) [0, 1, 3, 4, 5].forEach(n => pos.push({ x: ((oct * 7 + n + 1) / 14 * 100 - 2.1).toFixed(2) + '%' }));
+    const kw = (100 / 14);
+    return {
+      white,
+      black: pos,
+      fall: [
+        { x: (7 * kw + 0.6).toFixed(2) + '%', w: (kw - 1.2).toFixed(2) + '%', y: '62%', h: '38%', c: '#F2A93B', o: 1 },
+        { x: (9 * kw + 0.6).toFixed(2) + '%', w: (kw - 1.2).toFixed(2) + '%', y: '20%', h: '26%', c: '#7AA7FF', o: 0.45 },
+        { x: (4 * kw + 0.6).toFixed(2) + '%', w: (kw - 1.2).toFixed(2) + '%', y: '4%', h: '30%', c: '#4FD1C5', o: 0.35 }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

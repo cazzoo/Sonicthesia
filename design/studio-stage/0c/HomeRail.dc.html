@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>0c Home — rail, high contrast</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+button{font-family:inherit;cursor:pointer}
+.app{width:1440px;height:1080px;display:flex;background:#000;color:#FFF;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.rail{width:104px;flex-shrink:0;background:#000;border-right:1px solid #FFF;display:flex;flex-direction:column;align-items:center;padding:36px 0 28px;box-sizing:border-box;gap:8px}
+.ri{width:72px;height:56px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#E0E0E0;position:relative}
+.ri svg{width:24px;height:24px}
+.ri.on{background:#3D2E00;color:#FFC233;box-shadow:inset 0 0 0 2px #FFC233}
+.muted{color:#E0E0E0}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.btn{height:48px;padding:0 20px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:2px solid #FFF;background:none;color:#FFF;white-space:nowrap}
+.btn.p{height:56px;padding:0 28px;border:0;background:#FFC233;color:#000}
+.card{background:#0D0D0D;border:1px solid #FFF;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px;gap:12px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#1A1A1A;white-space:nowrap}
+.tip{position:absolute;left:84px;top:50%;transform:translateY(-50%);background:#1A1A1A;border:1px solid #FFF;color:#FFF;border-radius:8px;padding:6px 12px;font-size:18px;font-weight:600;white-space:nowrap;box-shadow:0 16px 48px rgba(0,0,0,.5);z-index:2}
+</style>
+</helmet>
+<div class="app">
+
+<nav class="rail" aria-label="Main">
+<svg width="36" height="36" viewBox="0 0 26 26" aria-label="Sonicthesia" style="margin-bottom:32px"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#FFC233"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#FFF"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#FFF" opacity=".7"/></svg>
+<a class="ri on" href="#" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></a>
+<a class="ri" href="#" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span class="tip">Library</span></a>
+<a class="ri" href="#" aria-label="Learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg></a>
+<a class="ri" href="#" aria-label="Create"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg></a>
+<a class="ri" href="#" aria-label="Community"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg></a>
+<div style="flex:1"></div>
+<a class="ri" href="#" aria-label="Digital Piano, ready" style="background:#0D0D0D;box-shadow:inset 0 0 0 1px #FFF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg><span style="position:absolute;right:10px;top:10px;width:10px;height:10px;border-radius:50%;background:#66FF99"></span></a>
+<a class="ri" href="#" aria-label="Profile"><span style="width:32px;height:32px;border-radius:50%;background:#3D2E00;color:#FFC233;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">ME</span></a>
+<a class="ri" href="#" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+</nav>
+
+<main class="main">
+<header style="display:flex;align-items:center;gap:16px">
+<div style="flex:1;min-width:0"><div class="sm muted">Monday, 21 December</div><h1 style="margin:0;font:700 36px/44px Sora,sans-serif;letter-spacing:-.02em">Good evening</h1></div>
+<span style="display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;border-radius:999px;border:1px solid #FFC233;color:#FFC233;font-size:18px;font-weight:600;white-space:nowrap"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4.5 6 6 6 11a6 6 0 0 1-12 0c0-3 1.8-4.2 2.4-6 1.1 1.7 2.2 2.3 3.4 2.3C11.2 7 11.3 4.6 12 2z"/></svg>12 days</span>
+<label style="display:flex;align-items:center;gap:12px;width:300px;height:48px;padding:0 16px;border-radius:12px;border:2px solid #FFF;box-sizing:border-box;color:#E0E0E0"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Search songs, lessons…</span></label>
+<button class="btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg>Free play</button>
+</header>
+
+<section style="position:relative;height:420px;flex-shrink:0;border-radius:24px;overflow:hidden;background:#0D0D0D;border:1px solid #FFF">
+<div style="position:absolute;right:0;top:0;bottom:64px;width:540px;display:flex;gap:6px;padding:0 36px;box-sizing:border-box" aria-hidden="true">
+<sc-for list="{{lanes}}" as="l" hint-placeholder-count="12"><div style="flex:1;position:relative"><span style="position:absolute;left:0;right:0;top:{{l.top}};height:{{l.h}};border-radius:6px;background:{{l.c}};opacity:{{l.o}}"></span></div></sc-for>
+</div>
+<div style="position:absolute;right:36px;bottom:0;width:468px;height:64px;display:flex;gap:3px" aria-hidden="true">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="12"><span style="flex:1;border-radius:0 0 6px 6px;background:{{k.c}}"></span></sc-for>
+</div>
+<div style="position:absolute;right:0;top:0;bottom:0;width:640px;background:linear-gradient(90deg,#0D0D0D 0%,rgba(13,13,13,0) 34%)" aria-hidden="true"></div>
+<div style="position:relative;padding:52px 48px;display:flex;flex-direction:column;gap:16px;width:660px;box-sizing:border-box">
+<span style="font-size:16px;line-height:20px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#FFC233">Continue · bar 34 of 82</span>
+<h2 style="font:800 72px/74px Sora,sans-serif;letter-spacing:-.04em">Clair de Lune</h2>
+<div class="sm muted">Claude Debussy · Intermediate · Right hand</div>
+<div style="height:6px;border-radius:3px;background:#4D4D4D;width:440px;margin-top:12px"><div style="height:6px;border-radius:3px;background:#FFC233;width:41%"></div></div>
+<div style="display:flex;gap:16px;margin-top:20px">
+<button class="btn p"><svg width="20" height="20" viewBox="0 0 24 24" fill="#000"><path d="M7 4l13 8-13 8z"/></svg>Resume</button>
+<button class="btn" style="height:56px">Practice settings</button>
+</div>
+</div>
+</section>
+
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;flex:1;min-height:0">
+<section class="card">
+<div class="ch"><h2>Today’s practice</h2><span class="sm muted">15 min</span></div>
+<div class="row"><span style="width:26px;height:26px;flex-shrink:0;border-radius:50%;background:#FFC233;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3.5"><path d="M5 12l5 5 9-10"/></svg></span><span class="muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;text-decoration:line-through">Warm-up · C major…</span></div>
+<div class="row" style="box-shadow:inset 0 0 0 2px #FFC233"><span style="width:22px;height:22px;flex-shrink:0;border-radius:50%;border:2px solid #FFC233;box-sizing:border-box"></span><span style="flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis">Lesson 6 · Left-hand…</span></div>
+<div class="row"><span style="width:22px;height:22px;flex-shrink:0;border-radius:50%;border:2px solid #FFF;box-sizing:border-box"></span><span style="flex:1;overflow:hidden;text-overflow:ellipsis">Review · bars 20–34</span></div>
+<button class="btn" style="margin-top:auto;justify-content:center">Start session</button>
+</section>
+<section class="card">
+<div class="ch"><h2>This week</h2><span class="sm muted">62 min</span></div>
+<div style="flex:1;display:flex;align-items:flex-end;gap:10px" aria-hidden="true">
+<sc-for list="{{week}}" as="d" hint-placeholder-count="7"><div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:10px"><span style="width:100%;height:{{d.h}};border-radius:6px;background:{{d.c}}"></span><span class="cap" style="color:{{d.lc}}">{{d.l}}</span></div></sc-for>
+</div>
+<div style="display:flex;align-items:center;gap:12px;margin-top:8px"><span style="font:700 20px Sora,sans-serif;color:#FFC233">Lv 7</span><span style="flex:1;height:6px;border-radius:3px;background:#4D4D4D"><span style="display:block;height:6px;border-radius:3px;background:#FFC233;width:66%"></span></span></div>
+</section>
+<section class="card" style="gap:4px">
+<div class="ch" style="margin-bottom:10px"><h2>Recently played</h2></div>
+<sc-for list="{{songs}}" as="s" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:14px;height:64px"><span style="width:48px;height:48px;flex-shrink:0;border-radius:12px;background:{{s.tint}};color:#000;font:700 20px Sora,sans-serif;display:flex;align-items:center;justify-content:center">{{s.initial}}</span><div style="flex:1;min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{s.title}}</div><div class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{s.artist}}</div></div><span style="font-size:18px;font-weight:600">{{s.score}}</span></div>
+</sc-for>
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const pal = ['#FFC233', '#99BBFF', '#FF7A59', '#4FD1C5'];
+    const lit = [2, 5, 9];
+    const lanes = [], keys = [];
+    for (let i = 0; i < 12; i++) {
+      lanes.push({ top: (24 + ((i * 71) % 200)) + 'px', h: (48 + ((i * 49) % 80)) + 'px', c: pal[i % 4], o: lit.includes(i) ? 1 : 0.6 });
+      keys.push({ c: lit.includes(i) ? pal[i % 4] : '#FFFFFF' });
+    }
+    const hs = [60, 104, 80, 130, 8, 92, 44];
+    const ls = ['T', 'W', 'T', 'F', 'S', 'S', 'Today'];
+    return {
+      lanes, keys,
+      week: hs.map((h, i) => ({ h: h + 'px', l: ls[i], c: h <= 8 ? '#4D4D4D' : '#FFC233', lc: i === 6 ? '#FFFFFF' : '#E0E0E0' })),
+      songs: [
+        { title: 'Gymnopédie No. 1', artist: 'Erik Satie', score: '92%', initial: 'G', tint: '#FFC233' },
+        { title: 'Prelude in C major', artist: 'J. S. Bach', score: '87%', initial: 'P', tint: '#99BBFF' },
+        { title: 'Für Elise', artist: 'Ludwig van Beethoven', score: '74%', initial: 'F', tint: '#FF7A59' },
+        { title: 'Canon in D', artist: 'Johann Pachelbel', score: 'New', initial: 'C', tint: '#4FD1C5' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>0c Home — first visit, light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#e9e6e0}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#F6F4F0;color:#1B1A17;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.side{width:300px;flex-shrink:0;background:#FFFFFF;border-right:1px solid #DDD8CF;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#5F5B54;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#FBE9CC;color:#1B1A17;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#F0EDE7}
+.dot{width:10px;height:10px;border-radius:50%;background:#17703E;box-shadow:0 0 0 5px rgba(23,112,62,.14);flex-shrink:0;margin:0 6px}
+.muted{color:#5F5B54}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #DDD8CF;background:#FFFFFF;color:#1B1A17}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.card{background:#FFFFFF;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#F0EDE7}
+.media{width:264px;flex-shrink:0;border-radius:18px;overflow:hidden;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.06);border:1px solid #DDD8CF}
+.chip{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;font-size:16px;font-weight:600}
+</style>
+</helmet>
+<div class="app">
+
+<nav class="side" aria-label="Main">
+<div class="logo"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#1B1A17"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#1B1A17" opacity=".45"/></svg>Sonicthesia</div>
+<a class="nav on" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="#8F5300" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Library</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg>Learn</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>Create</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>Community</a>
+<div style="flex:1"></div>
+<div class="dev"><span class="dot"></span><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:18px;line-height:24px">Digital Piano</div><div class="cap muted">USB MIDI · ready</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5F5B54" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></div>
+<a class="nav" href="#"><span style="width:30px;height:30px;border-radius:50%;background:#FBE9CC;color:#8F5300;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">ME</span>Profile</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</a>
+</nav>
+
+<main class="main">
+<header style="display:flex;align-items:center;gap:16px">
+<div style="flex:1"><div class="sm muted">Monday, 21 December</div><h1 style="margin:0;font:700 36px/44px Sora,sans-serif;letter-spacing:-.02em">Welcome to Sonicthesia</h1></div>
+<label style="display:flex;align-items:center;gap:12px;width:380px;height:48px;padding:0 16px;border-radius:12px;background:#FFFFFF;border:1px solid #DDD8CF;box-sizing:border-box;color:#5F5B54"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span style="flex:1">Search songs, lessons…</span><span class="cap" style="padding:2px 8px;border-radius:8px;background:#F0EDE7">/</span></label>
+<button class="btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg>Free play</button>
+</header>
+
+<section style="height:420px;flex-shrink:0;border-radius:24px;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.06);display:flex;align-items:center;gap:44px;padding:0 44px 0 56px;box-sizing:border-box">
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:16px">
+<span style="font-size:16px;line-height:20px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#8F5300">Start here</span>
+<h2 style="font:800 72px/74px Sora,sans-serif;letter-spacing:-.04em">Pick your first song</h2>
+<div class="muted" style="max-width:520px">Three short pieces to get your hands moving. Each one waits for you, so you can play at your own pace.</div>
+<button class="btn" style="align-self:flex-start;margin-top:12px">Browse the library</button>
+</div>
+<sc-for list="{{picks}}" as="p" hint-placeholder-count="3">
+<div class="media">
+<div style="position:relative;height:176px;background:{{p.bg}};overflow:hidden">
+<span style="position:absolute;left:16px;bottom:14px;font:800 44px/44px Sora,sans-serif;color:{{p.ink}}">{{p.initial}}</span>
+</div>
+<div style="padding:16px 18px 18px;display:flex;flex-direction:column;gap:6px">
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{p.title}}</div>
+<div class="sm muted">{{p.artist}}</div>
+<div style="display:flex;gap:8px;margin-top:6px"><span class="chip" style="background:#E7F3EC;color:#17703E">Beginner</span><span class="chip" style="background:#F0EDE7;color:#5F5B54">{{p.len}}</span></div>
+</div>
+</div>
+</sc-for>
+</section>
+
+<div style="display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1fr);gap:24px;flex:1;min-height:0">
+<section class="card">
+<div class="ch"><h2>Your first lesson</h2><span class="sm muted">15 min</span></div>
+<div class="row" style="box-shadow:inset 0 0 0 2px #8F5300;background:#FFFFFF"><span style="width:22px;height:22px;border-radius:50%;border:2px solid #8F5300;box-sizing:border-box"></span><span style="flex:1;font-weight:600">Find middle C</span><span class="sm muted">3 min</span></div>
+<div class="row"><span style="width:22px;height:22px;border-radius:50%;border:2px solid #C9C3B8;box-sizing:border-box"></span><span style="flex:1">Five-finger position</span><span class="sm muted">5 min</span></div>
+<div class="row"><span style="width:22px;height:22px;border-radius:50%;border:2px solid #C9C3B8;box-sizing:border-box"></span><span style="flex:1">Your first melody</span><span class="sm muted">7 min</span></div>
+<button class="btn" style="margin-top:auto;justify-content:center">Start lesson 1</button>
+</section>
+<section class="card">
+<div class="ch"><h2>This week</h2><span class="sm muted">0 min</span></div>
+<div style="flex:1;display:flex;align-items:flex-end;gap:14px" aria-hidden="true">
+<sc-for list="{{week}}" as="d" hint-placeholder-count="7"><div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:10px"><span style="width:100%;height:8px;border-radius:4px;background:#E3DED4"></span><span class="cap" style="color:{{d.lc}}">{{d.l}}</span></div></sc-for>
+</div>
+<div class="sm muted" style="text-align:center;margin:-8px 0 8px">Your week fills in as you play.</div>
+<div style="display:flex;align-items:center;gap:14px"><span style="font:700 20px Sora,sans-serif;color:#8F5300">Lv 1</span><span style="flex:1;height:6px;border-radius:3px;background:#E3DED4"></span><span class="sm muted">0 XP</span></div>
+</section>
+<section class="card" style="align-items:center;justify-content:center;text-align:center;gap:10px">
+<span style="width:72px;height:72px;border-radius:50%;background:#F0EDE7;display:flex;align-items:center;justify-content:center;margin-bottom:6px"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#5F5B54" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+<h2 style="font-size:22px;line-height:28px;font-weight:600">Nothing played yet</h2>
+<div class="sm muted" style="max-width:340px">Songs you play show up here with your best score.</div>
+<button class="btn" style="margin-top:10px">Open library</button>
+</section>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const seed = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+    const cover = (t, tint, rgb) => {
+      let r = seed(t); const layers = [];
+      for (let i = 0; i < 9; i++) {
+        r = (Math.imul(r, 1103515245) + 12345) >>> 0;
+        const a = ((r >>> 4) % 3 === 0) ? 0.9 : 0.35;
+        const c = 'rgba(' + rgb + ',' + a + ')';
+        layers.push('linear-gradient(' + c + ',' + c + ') ' + (14 + i * 27) + 'px ' + (8 + (r % 90)) + 'px / 20px ' + (28 + ((r >>> 8) % 60)) + 'px no-repeat');
+      }
+      return layers.join(',') + ',' + tint;
+    };
+    const picks = [
+      { title: 'Ode to Joy', artist: 'Ludwig van Beethoven', len: '1:20', initial: 'O', tint: '#FBE9CC', ink: '#B8741A', rgb: '184,116,26' },
+      { title: 'Twinkle, Twinkle', artist: 'Traditional', len: '0:55', initial: 'T', tint: '#E3ECFF', ink: '#2B59C4', rgb: '43,89,196' },
+      { title: 'Minuet in G major', artist: 'Christian Petzold', len: '1:45', initial: 'M', tint: '#DDF3F0', ink: '#1F7A70', rgb: '31,122,112' }
+    ].map(p => Object.assign(p, { bg: cover(p.title, p.tint, p.rgb) }));
+    const ls = ['T', 'W', 'T', 'F', 'S', 'S', 'Today'];
+    return { picks, week: ls.map((l, i) => ({ l, lc: i === 6 ? '#1B1A17' : '#5F5B54' })) };
+  }
+}
+</script>
+</body>
+</html>
