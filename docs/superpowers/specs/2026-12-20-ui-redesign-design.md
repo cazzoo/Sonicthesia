@@ -187,6 +187,8 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
 - *Today* tab: the session plan with time per item, Start session, and the streak.
 - *Courses* tab: course cards with progress. *Course page*: a lesson path (vertical, current lesson highlighted, locked lessons shown).
 - *Lesson / drill cards*: full-screen, one idea per card, with big Continue and Back controls.
+- The pre-lesson page becomes a lesson panel on the course page.
+- *3 mockups*: design/studio-stage/3/ (LearnToday, LearnCourses, LearnStates, CoursePage, CoursePageRail, Lesson, LessonStates), approved 2026-12-21.
 
 **Batch 4: Create and Community.**
 - *Create*: projects list and record/transcribe entry, with the piano roll, record, transcribe and save form restyled onto the kit (no workflow changes).
@@ -242,6 +244,11 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
    - The timing chart is built from the run's own notes. At save time, hit timings are binned into 21 bins of 20 ms across ±210 ms, with out-of-range values in the end bins.
    - The following list and activity feed leave Profile. Profile keeps a "Following N →" pill that opens Community, hidden when community is off.
    - Recent runs come from `runs` (schema v10 adds `mode`, `hands` and `speed_pct`). Pre-v10 rows show only the time ago. Lesson and drill runs are excluded, and stars use the same star function as the score.
+13. **Batch 3 planning rulings** (the main session's calls, open to the user's correction):
+   - Step times are fixed estimates (Warm-up 2, Review 3, New 5 minutes), and the "why" line of each item comes from data the app already has (weak tags, last practiced day, next lesson in the course).
+   - The "Done for today" card drops the list of the three items, because the app does not store which lessons made up a session; it shows XP, streak and tomorrow's line.
+   - The lesson panel replaces the pre-lesson page: a done lesson selects and shows "Play again", a locked lesson does nothing, and the default selection is the current lesson.
+   - The result card's XP pill shows what the progress engine awarded for that card's events, and the "Session k of n done" pill appears only when the card finished the last item of a Today run.
 
 ## Left to the builder
 
