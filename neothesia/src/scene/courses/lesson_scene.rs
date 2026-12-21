@@ -1,81 +1,100 @@
-//! The lesson flow around the playing scene: instruction card, between-rung and offer
-//! cards, and the result screen. The ladder state lives in `Context::lesson`.
+//! The lesson flow around the playing scene: instruction card, between-step and offer
+//! cards, and the result screen. The ladder state lives in `Context::lesson`; the cards are
+//! built in `lesson_data` and drawn by `lesson_view`.
 
-use super::{
-    DrillInfo, LessonPlay, LessonSession, chord_warning, hand_name, is_mic_only, lesson_tracks,
-    load_all_courses, today, ui,
+use super::lesson_data::{
+    CardModel, DrillText, Finished, Identity, Leave, NextLesson, Steps, between_miss, between_pass, drill_result_card,
+    instruction_card, leave_run, offers_card, result_card, top_bar,
 };
-use crate::context::Context;
-use crate::course::{
-    Course, Hands, Ladder, LessonProgress, Unit, Offer, RungOutcome, is_unlocked, lesson_song,
-    lesson_stars,
-};
-use crate::scene::ply_scene::PlyScene;
-use crate::ui::components::{Header, NavItem};
-use crate::virtual_resolution::vmouse;
-use ui::BELOW_HEADER as T;
+use super::lesson_view::{self, Action};
+use super::{DrillInfo, LessonPlay, LessonSession, chord_warning, hand_name, is_mic_only, lesson_tracks, load_all_courses, today};
 use crate::NeothesiaEvent;
-use crate::gfx::prelude::*;
-use neothesia_core::design::colors;
+use crate::context::Context;
+use crate::course::{Course, Ladder, LessonProgress, Offer, RungOutcome, Unit, is_unlocked, lesson_song, lesson_stars};
+use crate::progress::engine::Reward;
+use crate::scene::ply_scene::{PlyScene, SceneLayout};
+use crate::ui::shell::content_rect;
 use std::time::Duration;
 
+/// What the next press of the primary button does; the card itself is `LessonScene::card`.
 enum Phase {
     Instruction,
-    /// Card text, shown before the next rung.
-    Between(String),
-    Offers(Vec<Offer>, String),
-    Result { stars: u8, accuracy: f32 },
+    Between,
+    Offers(Vec<Offer>),
+    Result,
 }
 
 pub struct LessonScene {
     phase: Phase,
-    mic_only: bool,
-    pending: Option<NeothesiaEvent>,
-    header: Header,
-    /// Where "Next lesson" leads, read once for the result card (it queries the database).
-    next: Option<Option<(String, String)>>,
+    card: CardModel,
+    identity: Identity,
+    steps: Steps,
+    /// True until the card has been drawn once, so it can set its default focus.
+    entered: bool,
+    /// What the player chose in `render`, handled in `update`.
+    action: Option<Action>,
 }
 
 /// Leaving a lesson returns to the page it was started from (course, Today's practice, or
 /// the song for a drill).
-fn exit_event(_drill: bool) -> NeothesiaEvent {
+fn exit_event() -> NeothesiaEvent {
     NeothesiaEvent::Back
 }
 
-/// The lesson cards highlight the tab the lesson belongs to.
-fn header_for(ctx: &Context) -> Header {
-    let tab = if ctx.lesson.as_ref().is_some_and(|s| s.drill.is_some()) {
-        NavItem::Library
-    } else if ctx.practice_run {
-        NavItem::Practice
-    } else {
-        NavItem::Courses
-    };
-    Header::with_back(tab)
+fn steps_of(s: &LessonSession) -> Steps {
+    Steps { passed: s.passed_rungs, total: s.passed_rungs + s.ladder.remaining() }
 }
 
-fn offer_label(o: Offer) -> &'static str {
-    match o {
-        Offer::SlowDown => "Slow down (-10 %)",
-        Offer::OneHand => "One hand at a time",
-        Offer::LearnMode => "Learn mode",
-        Offer::KeepTrying => "Keep trying",
-    }
+fn xp_since(ctx: &Context, mark: usize) -> u32 {
+    ctx.run_rewards
+        .iter()
+        .skip(mark)
+        .map(|r| match r {
+            Reward::Xp(line) => line.xp,
+            _ => 0,
+        })
+        .sum()
 }
 
-fn next_rung_text(s: &LessonSession) -> String {
-    match s.ladder.current() {
-        Some(r) => format!(
-            "Next: {} \u{00b7} {:.0} % speed{}",
-            hand_name(r.hand),
-            r.speed * 100.0,
-            if r.learn_mode { " \u{00b7} Learn mode" } else { "" }
-        ),
-        None => String::new(),
-    }
+/// "Unit {u} · {title}" data for a lesson of `course`.
+fn next_lesson(course: &Course, lesson_id: &str) -> Option<NextLesson> {
+    course.units.iter().enumerate().find_map(|(u, unit)| {
+        unit.lessons.iter().find(|l| l.id == lesson_id).map(|l| NextLesson { unit_number: u + 1, title: l.title.clone() })
+    })
 }
 
 impl LessonScene {
+    fn build(ctx: &Context, phase: Phase, card: CardModel, identity: Identity) -> Self {
+        let steps = ctx.lesson.as_ref().map(steps_of).unwrap_or(Steps { passed: 0, total: 1 });
+        Self { phase, card, identity, steps, entered: true, action: None }
+    }
+
+    /// Who the cards speak about, and where Back leads.
+    fn identity_for(ctx: &Context, mic_only: bool) -> Option<Identity> {
+        let s = ctx.lesson.as_ref()?;
+        let chords = s.lesson().is_some_and(|l| chord_warning(l, mic_only).is_some());
+        let (leave, drill) = match &s.drill {
+            Some(d) => (Leave::Song, Some(DrillText { song: d.song_title.clone(), first_bar: d.first_bar, last_bar: d.last_bar })),
+            None if ctx.practice_run => (Leave::Learn, None),
+            None => (Leave::Course, None),
+        };
+        Some(Identity::new(&s.course, &s.lesson_id, leave, drill, chords))
+    }
+
+    /// The instruction card for the ladder's current step.
+    fn instruction(ctx: &Context, identity: &Identity) -> Option<CardModel> {
+        let s = ctx.lesson.as_ref()?;
+        let rung = s.ladder.current()?;
+        Some(CardModel::Instruction(instruction_card(identity, rung, s.ladder.next(), steps_of(s))))
+    }
+
+    fn fresh(ctx: &mut Context) -> Option<Self> {
+        let mic_only = is_mic_only(&ctx.midi_input.devices());
+        let identity = Self::identity_for(ctx, mic_only)?;
+        let card = Self::instruction(ctx, &identity)?;
+        Some(Self::build(ctx, Phase::Instruction, card, identity))
+    }
+
     /// Start a lesson: build its ladder in the context and show the instruction card.
     /// `None` when the lesson cannot be found or rendered (the user sees a toast).
     pub fn begin(ctx: &mut Context, course_id: &str, lesson_id: &str) -> Option<Self> {
@@ -89,14 +108,8 @@ impl LessonScene {
             return None;
         };
         let progress = ctx.song_library_db.lesson_progress(course_id).unwrap_or_default();
-        let is_review = progress
-            .iter()
-            .any(|p| p.lesson_id == lesson_id && p.is_due(today()));
-        let ladder = if is_review {
-            Ladder::review(lesson.hands, lesson.goal)
-        } else {
-            Ladder::new(lesson.hands, lesson.goal)
-        };
+        let is_review = progress.iter().any(|p| p.lesson_id == lesson_id && p.is_due(today()));
+        let ladder = if is_review { Ladder::review(lesson.hands, lesson.goal) } else { Ladder::new(lesson.hands, lesson.goal) };
         ctx.lesson = Some(LessonSession {
             course,
             lesson_id: lesson_id.to_string(),
@@ -107,21 +120,11 @@ impl LessonScene {
             passed_rungs: 0,
             last_accuracy: 0.0,
         });
-        Some(Self {
-            phase: Phase::Instruction,
-            mic_only: is_mic_only(&ctx.midi_input.devices()),
-            pending: None,
-            header: header_for(ctx),
-            next: None,
-        })
+        Self::fresh(ctx)
     }
 
     /// Start a drill on a weak passage of the song at `song_path`.
-    pub fn begin_drill(
-        ctx: &mut Context,
-        song_path: &std::path::Path,
-        section: &crate::coach::analysis::WeakSection,
-    ) -> Option<Self> {
+    pub fn begin_drill(ctx: &mut Context, song_path: &std::path::Path, section: &crate::coach::analysis::WeakSection) -> Option<Self> {
         let lesson = crate::course::drill_lesson(song_path, section);
         if let Err(e) = super::lesson_notes(&lesson) {
             log::error!("Cannot drill {song_path:?}: {e}");
@@ -138,6 +141,7 @@ impl LessonScene {
             description: String::new(),
             units: vec![Unit { id: "drill".into(), title: "Practice".into(), lessons: vec![lesson] }],
         };
+        let song_title = song_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         ctx.practice_queue.clear();
         ctx.lesson = Some(LessonSession {
             course,
@@ -145,86 +149,86 @@ impl LessonScene {
             ladder,
             is_review: false,
             review_penalized: false,
-            drill: Some(DrillInfo { song_path: song_path.to_path_buf(), offset_secs }),
+            drill: Some(DrillInfo {
+                song_path: song_path.to_path_buf(),
+                offset_secs,
+                first_bar: section.first_bar,
+                last_bar: section.last_bar,
+                song_title,
+            }),
             passed_rungs: 0,
             last_accuracy: 0.0,
         });
-        Some(Self {
-            phase: Phase::Instruction,
-            mic_only: is_mic_only(&ctx.midi_input.devices()),
-            pending: None,
-            header: header_for(ctx),
-            next: None,
-        })
+        Self::fresh(ctx)
     }
 
     /// Report a finished rung and decide which card comes next.
     pub fn after_rung(ctx: &mut Context, accuracy: f32) -> Option<Self> {
         let mic_only = is_mic_only(&ctx.midi_input.devices());
+        // Who the cards speak about, before finishing may end Today's run.
+        let identity = Self::identity_for(ctx, mic_only)?;
         let s = ctx.lesson.as_mut()?;
         s.last_accuracy = accuracy;
         let goal = s.lesson().map(|l| l.goal).unwrap_or(0.8);
         let rung = s.ladder.current();
         let outcome = s.ladder.report(accuracy);
         let lesson_hands = s.lesson().map(|l| l.hands);
-        let missed_target = outcome == RungOutcome::Failed
-            && rung.is_some_and(|r| {
-                !r.learn_mode && r.speed >= 1.0 && Some(r.hand) == lesson_hands
-            });
+        let missed_target = outcome == RungOutcome::Failed && rung.is_some_and(|r| !r.learn_mode && r.speed >= 1.0 && Some(r.hand) == lesson_hands);
         if missed_target && s.is_review && !s.review_penalized {
             // A review that misses the target tempo counts as 0 stars for the schedule.
             s.review_penalized = true;
             let (course_id, lesson_id) = (s.course.id.clone(), s.lesson_id.clone());
             let repo = &ctx.song_library_db;
-            if let Some(mut p) = repo
-                .lesson_progress(&course_id)
-                .unwrap_or_default()
-                .into_iter()
-                .find(|p| p.lesson_id == lesson_id)
-            {
+            if let Some(mut p) = repo.lesson_progress(&course_id).unwrap_or_default().into_iter().find(|p| p.lesson_id == lesson_id) {
                 p.record_run(0, accuracy, today(), true);
                 if let Err(e) = repo.save_lesson_progress(&p) {
                     log::warn!("Could not save lesson progress: {e}");
                 }
             }
         }
-        let Some(s) = ctx.lesson.as_mut() else {
-            return None;
-        };
+        let s = ctx.lesson.as_mut()?;
         if outcome == RungOutcome::Passed {
             s.passed_rungs += 1;
         }
-        let phase = if s.ladder.current().is_none() {
-            Self::finish(ctx)
+        let (phase, card) = if s.ladder.current().is_none() {
+            Self::finish(ctx, &identity)
         } else if outcome == RungOutcome::Passed {
-            Phase::Between(format!("{:.0} % \u{2014} nice. {}", accuracy * 100.0, next_rung_text(s)))
+            let done = s.passed_rungs;
+            let card = between_pass(accuracy, rung.is_some_and(|r| r.learn_mode), done, s.ladder.current());
+            (Phase::Between, CardModel::Between(card))
         } else {
             let offers = s.ladder.offers();
-            let head = format!(
-                "{:.0} % \u{2014} aim for {:.0} %. Let's go again.",
-                accuracy * 100.0,
-                goal * 100.0
-            );
+            let current = s.ladder.current()?;
             if offers.is_empty() {
-                Phase::Between(head)
+                (Phase::Between, CardModel::Between(between_miss(accuracy, goal, current, s.ladder.fails())))
             } else {
-                Phase::Offers(offers, "Want to change something?".to_string())
+                let card = offers_card(current, &offers);
+                (Phase::Offers(offers), CardModel::Offers(card))
             }
         };
-        Some(Self { phase, mic_only, pending: None, header: header_for(ctx), next: None })
+        Some(Self::build(ctx, phase, card, identity))
     }
 
-    /// Save stars, accuracy and the review step; returns the result phase.
-    fn finish(ctx: &mut Context) -> Phase {
+    /// Save stars, accuracy and the review step; returns the result phase and its card.
+    fn finish(ctx: &mut Context, identity: &Identity) -> (Phase, CardModel) {
         let Some(s) = ctx.lesson.as_ref() else {
-            return Phase::Instruction;
+            return (Phase::Instruction, CardModel::Result(result_card(identity, &Finished::default())));
         };
         let goal = s.lesson().map(|l| l.goal).unwrap_or(0.8);
         let accuracy = s.ladder.final_accuracy().unwrap_or(s.last_accuracy);
         let stars = lesson_stars(s.ladder.final_accuracy(), goal);
-        if s.drill.is_some() {
+        if let Some(drill) = identity.drill.as_ref() {
             // Drills earn no stars and leave lesson progress alone.
-            return Phase::Result { stars: 0, accuracy };
+            let mut speeds = Vec::new();
+            let mut walk = s.ladder.restart();
+            for _ in 0..64 {
+                let Some(r) = walk.current() else { break };
+                if !r.learn_mode {
+                    speeds.push(r.speed);
+                }
+                walk.report(1.0);
+            }
+            return (Phase::Result, CardModel::Drill(drill_result_card(drill, accuracy, &speeds)));
         }
         let course_id = s.course.id.clone();
         let lesson_id = s.lesson_id.clone();
@@ -238,6 +242,7 @@ impl LessonScene {
             .find(|p| p.lesson_id == lesson_id)
             .unwrap_or_else(|| LessonProgress::new(&course_id, &lesson_id));
         let previous_best = p.best_stars;
+        let previous_accuracy = (p.attempts > 0).then_some(p.best_accuracy);
         p.record_run(stars, accuracy, today(), is_review);
         if let Err(e) = repo.save_lesson_progress(&p) {
             log::warn!("Could not save lesson progress: {e}");
@@ -247,13 +252,10 @@ impl LessonScene {
         let after = repo.lesson_progress(&course_id).unwrap_or_default();
         let passed = |id: &str| after.iter().any(|q| q.lesson_id == id && q.passed());
         let newly = previous_best == 0 && stars >= 1;
-        let unit_completed = newly
-            && s.course
-                .units
-                .iter()
-                .find(|u| u.lessons.iter().any(|l| l.id == lesson_id))
-                .is_some_and(|u| u.lessons.iter().all(|l| passed(&l.id)));
+        let unit = s.course.units.iter().position(|u| u.lessons.iter().any(|l| l.id == lesson_id));
+        let unit_completed = newly && unit.is_some_and(|u| s.course.units[u].lessons.iter().all(|l| passed(&l.id)));
         let course_completed = newly && s.course.lessons().all(|l| passed(&l.id));
+        let rewards_mark = ctx.run_rewards.len();
         if stars >= 1 {
             ctx.practice_passed = true;
             ctx.progress_event(crate::progress::events::ProgressEvent::LessonFinished {
@@ -267,20 +269,43 @@ impl LessonScene {
                 course_completed,
             });
         }
-        Self::finish_practice_if_last(ctx);
-        Phase::Result { stars, accuracy }
+        let xp = xp_since(ctx, rewards_mark);
+        let session = Self::finish_practice_if_last(ctx);
+        let next = Self::next_target(ctx).and_then(|(course, lesson)| match ctx.lesson.as_ref() {
+            Some(s) if s.course.id == course => next_lesson(&s.course, &lesson),
+            _ => load_all_courses().into_iter().find(|c| c.id == course).and_then(|c| next_lesson(&c, &lesson)),
+        });
+        let streak = ctx.progress.as_ref().map_or(0, |e| e.snapshot().streak.current);
+        let done = Finished {
+            stars,
+            accuracy,
+            previous_best: previous_accuracy,
+            unit_completed: unit_completed.then(|| unit.map_or(0, |u| u + 1)),
+            course_completed,
+            xp,
+            streak,
+            session,
+            next,
+        };
+        (Phase::Result, CardModel::Result(result_card(identity, &done)))
     }
 
     /// Today's practice ends with its last part, but only pays if a part was actually passed.
-    fn finish_practice_if_last(ctx: &mut Context) {
+    /// Returns the session's size and the XP it paid when it did.
+    fn finish_practice_if_last(ctx: &mut Context) -> Option<(usize, u32)> {
         let earned = crate::progress::events::practice_earned(ctx.practice_run, ctx.practice_queue.is_empty(), ctx.practice_passed);
+        let size = ctx.practice_size.max(1);
         if ctx.practice_run && ctx.practice_queue.is_empty() {
             ctx.practice_run = false;
             ctx.practice_passed = false;
+            ctx.practice_size = 0;
         }
-        if earned {
-            ctx.progress_event(crate::progress::events::ProgressEvent::TodayPracticeFinished);
+        if !earned {
+            return None;
         }
+        let mark = ctx.run_rewards.len();
+        ctx.progress_event(crate::progress::events::ProgressEvent::TodayPracticeFinished);
+        Some((size, xp_since(ctx, mark)))
     }
 
     /// Event that plays the current rung.
@@ -288,13 +313,12 @@ impl LessonScene {
         let s = ctx.lesson.as_ref()?;
         let lesson = s.lesson()?;
         let rung = s.ladder.current()?;
-        let drill = s.drill.is_some();
         let notes = match super::lesson_notes(lesson) {
             Ok(n) => n,
             Err(e) => {
                 log::error!("Lesson '{}' cannot be played: {e}", lesson.id);
                 ctx.toast.show("This lesson cannot be played".to_string());
-                return Some(exit_event(drill));
+                return Some(exit_event());
             }
         };
         let song = match lesson_song(&lesson.title, &notes, lesson.bpm, lesson.beats_per_bar) {
@@ -302,7 +326,7 @@ impl LessonScene {
             Err(e) => {
                 log::error!("Lesson '{}' cannot be rendered: {e}", lesson.id);
                 ctx.toast.show("This lesson cannot be played".to_string());
-                return Some(exit_event(drill));
+                return Some(exit_event());
             }
         };
         let (rh_track, lh_track) = lesson_tracks(&song);
@@ -357,7 +381,7 @@ impl LessonScene {
                 }
                 NeothesiaEvent::StartLesson { course_id, lesson_id }
             }
-            None => exit_event(ctx.lesson.as_ref().is_some_and(|s| s.drill.is_some())),
+            None => exit_event(),
         }
     }
 
@@ -370,118 +394,71 @@ impl LessonScene {
         }
         Self::go_next(ctx)
     }
+
+    /// Back leaves Today's run too: nothing is left to continue.
+    fn back(ctx: &mut Context) -> NeothesiaEvent {
+        leave_run(&mut ctx.practice_run, &mut ctx.practice_passed, &mut ctx.practice_queue, &mut ctx.practice_size);
+        exit_event()
+    }
+
+    fn retry(&self, ctx: &mut Context) -> Option<NeothesiaEvent> {
+        if let Some(s) = ctx.lesson.as_mut() {
+            s.ladder = s.ladder.restart();
+            s.passed_rungs = 0;
+            s.is_review = false;
+            s.review_penalized = false;
+        }
+        self.start_rung(ctx)
+    }
+
+    /// Apply an offer and show the instruction for the step it leads to.
+    fn offered(&mut self, ctx: &mut Context, offer: Offer) {
+        if let Some(s) = ctx.lesson.as_mut() {
+            s.ladder.apply(offer);
+        }
+        if let Some(card) = Self::instruction(ctx, &self.identity) {
+            self.steps = ctx.lesson.as_ref().map(steps_of).unwrap_or(self.steps);
+            self.card = card;
+            self.phase = Phase::Instruction;
+            self.entered = true;
+        }
+    }
+
+    fn handle(&mut self, ctx: &mut Context, action: Action) -> Option<NeothesiaEvent> {
+        match (action, &self.phase) {
+            (Action::Back, _) => Some(Self::back(ctx)),
+            (Action::Skip, Phase::Instruction) => Some(Self::skip(ctx)),
+            (Action::Start, Phase::Instruction | Phase::Between) => self.start_rung(ctx),
+            (Action::Retry, Phase::Result) => self.retry(ctx),
+            (Action::Next, Phase::Result) => Some(Self::go_next(ctx)),
+            (Action::Offer(offer), Phase::Offers(offers)) if offers.contains(&offer) => {
+                self.offered(ctx, offer);
+                None
+            }
+            _ => None,
+        }
+    }
 }
 
 impl PlyScene for LessonScene {
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::FullFlex
+    }
+
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        if is_key_pressed(KeyCode::Escape) {
-            return Some(exit_event(ctx.lesson.as_ref().is_some_and(|s| s.drill.is_some())));
+        if ctx.lesson.is_none() {
+            return Some(exit_event());
         }
-        self.pending.take()
+        let action = self.action.take()?;
+        self.handle(ctx, action)
     }
 
-    fn render(&mut self, ctx: &mut Context) {
-        clear_background(ui::rgb(colors::BACKGROUND));
-        self.render_card(ctx);
-        let (mx, my) = vmouse();
-        if let Some(nav) = self.header.render(mx, my, is_mouse_button_pressed(MouseButton::Left)) {
-            self.pending = Some(nav.event(None));
-        }
-    }
-}
-
-impl LessonScene {
-    fn render_card(&mut self, ctx: &mut Context) {
-        let input = ui::content_input();
-        let left = 80.0;
-        let Some(s) = ctx.lesson.as_ref() else {
-            self.pending = Some(NeothesiaEvent::Back);
-            return;
-        };
-        let (title, instruction, warning) = match s.lesson() {
-            Some(l) => (
-                l.title.clone(),
-                l.instruction.clone(),
-                chord_warning(l, self.mic_only),
-            ),
-            None => (String::new(), String::new(), None),
-        };
-        let drill = s.drill.is_some();
-        ui::title(&title, left, 90.0 + T);
-
-        match &self.phase {
-            Phase::Instruction => {
-                ui::body(&instruction, left, 150.0 + T, 24.0);
-                let hands = s.lesson().map(|l| l.hands).unwrap_or(Hands::Right);
-                ui::body(&format!("{} \u{00b7} {}", hand_name(hands), next_rung_text(s)), left, 190.0 + T, 16.0);
-                if let Some(w) = warning {
-                    crate::scene::ply_fonts::draw_body(w, left, 230.0 + T, 18.0, ui::rgb(colors::ERROR));
-                }
-                let start_label = if warning.is_some() { "Play anyway" } else { "Start" };
-                if ui::button(start_label, left, 300.0 + T, 220.0, 56.0, true, input) {
-                    self.pending = self.start_rung(ctx);
-                } else if !drill && ui::button("Skip", left + 240.0, 300.0 + T, 140.0, 56.0, false, input) {
-                    self.pending = Some(Self::skip(ctx));
-                } else if ui::button("Back", left + if drill { 240.0 } else { 400.0 }, 300.0 + T, 140.0, 56.0, false, input) {
-                    self.pending = Some(exit_event(drill));
-                }
-            }
-            Phase::Between(text) => {
-                ui::body(text, left, 150.0 + T, 24.0);
-                let label = format!("Rung {}/{}", s.passed_rungs + 1, s.passed_rungs + s.ladder.remaining());
-                ui::body(&label, left, 190.0 + T, 16.0);
-                if ui::button("Go", left, 260.0 + T, 200.0, 56.0, true, input) {
-                    self.pending = self.start_rung(ctx);
-                } else if ui::button("Back", left + 220.0, 260.0 + T, 140.0, 56.0, false, input) {
-                    self.pending = Some(exit_event(drill));
-                }
-            }
-            Phase::Offers(offers, text) => {
-                ui::body(text, left, 150.0 + T, 24.0);
-                let mut chosen = None;
-                for (i, o) in offers.iter().enumerate() {
-                    let y = 200.0 + T + i as f32 * 68.0;
-                    if ui::button(offer_label(*o), left, y, 280.0, 52.0, *o == Offer::KeepTrying, input) {
-                        chosen = Some(*o);
-                    }
-                }
-                if let Some(o) = chosen {
-                    if let Some(s) = ctx.lesson.as_mut() {
-                        s.ladder.apply(o);
-                        let text = next_rung_text(s);
-                        self.phase = Phase::Between(text);
-                    }
-                }
-            }
-            Phase::Result { stars, accuracy } => {
-                let score = if drill {
-                    format!("{:.0} % \u{2014} every pass makes this passage easier", accuracy * 100.0)
-                } else {
-                    format!("{}   {:.0} %", ui::stars_text(*stars), accuracy * 100.0)
-                };
-                ui::body(&score, left, 160.0 + T, 40.0);
-                let next = self.next.get_or_insert_with(|| Self::next_target(ctx)).clone();
-                let mut y = 240.0 + T;
-                if next.is_some() && ui::button("Next lesson", left, y, 220.0, 56.0, true, input) {
-                    self.pending = Some(Self::go_next(ctx));
-                }
-                if next.is_some() {
-                    y += 72.0;
-                }
-                if ui::button("Retry", left, y, 220.0, 56.0, next.is_none(), input) {
-                    if let Some(s) = ctx.lesson.as_mut() {
-                        s.ladder = s.ladder.restart();
-                        s.passed_rungs = 0;
-                        s.is_review = false;
-                        s.review_penalized = false;
-                    }
-                    self.pending = self.start_rung(ctx);
-                }
-                let back = if drill { "Back to song" } else { "Back" };
-                if ui::button(back, left, y + 72.0, 220.0, 56.0, false, input) {
-                    self.pending = Some(exit_event(drill));
-                }
-            }
+    fn render(&mut self, _ctx: &mut Context) {
+        let top = top_bar(&self.identity, self.steps);
+        let out = lesson_view::draw(&top, &self.card, self.entered, content_rect());
+        self.entered = false;
+        if out.action.is_some() {
+            self.action = out.action;
         }
     }
 }

@@ -142,6 +142,7 @@ fn event_for(ctx: &mut Context, action: HomeAction) -> Option<NeothesiaEvent> {
             ctx.practice_run = true;
             ctx.practice_passed = false;
             ctx.practice_queue = queue.collect();
+            ctx.practice_size = ctx.practice_queue.len() + 1;
             Some(NeothesiaEvent::StartLesson {
                 course_id,
                 lesson_id,

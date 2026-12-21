@@ -88,6 +88,7 @@ impl CourseScene {
     pub fn new(ctx: &mut Context, course_id: String) -> Self {
         ctx.lesson = None;
         ctx.practice_run = false;
+        ctx.practice_size = 0;
         ctx.practice_queue.clear();
         let page = load(ctx, &course_id);
         let ui = page.as_ref().map(UiState::new).unwrap_or_default();

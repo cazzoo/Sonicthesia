@@ -58,6 +58,8 @@ pub struct ButtonProps<'a> {
     pub kind: ButtonKind,
     pub size: ButtonSize,
     pub icon: Option<Icon>,
+    /// A second line in Caption under the label; give the button a taller rect (72 px).
+    pub sub_label: Option<&'a str>,
     pub loading: bool,
     pub enabled: bool,
 }
@@ -69,6 +71,7 @@ impl Default for ButtonProps<'_> {
             kind: ButtonKind::Primary,
             size: ButtonSize::Medium,
             icon: None,
+            sub_label: None,
             loading: false,
             enabled: true,
         }
@@ -119,7 +122,8 @@ pub fn button_width(props: &ButtonProps) -> f32 {
     } else {
         0.0
     };
-    2.0 * PAD_X + icon + text_width(props.label, props.size.text_style())
+    let sub = props.sub_label.map_or(0.0, |s| text_width(s, TextStyle::Caption));
+    2.0 * PAD_X + icon + text_width(props.label, props.size.text_style()).max(sub)
 }
 
 #[cfg(test)]
@@ -191,9 +195,22 @@ fn paint_spinner(cx: f32, cy: f32, color: Color) {
     draw_arc(cx, cy, ICON_SIZE / 2.0 - 2.0, start, TAU * 0.75, 3.0, color);
 }
 
+/// A label over a Caption line, left-aligned inside the button.
+fn paint_two_lines(r: Rect, fg: Color, style: TextStyle, label: &str, sub: &str) {
+    let (top, bottom) = (style.spec().line_height, TextStyle::Caption.spec().line_height);
+    let max_w = (r.w - 2.0 * PAD_X).max(0.0);
+    let y = r.y + (r.h - top - bottom) / 2.0;
+    draw_styled(&ellipsize(label, style, max_w), r.x + PAD_X, y, style, fg);
+    draw_styled(&ellipsize(sub, TextStyle::Caption, max_w), r.x + PAD_X, y + top, TextStyle::Caption, with_alpha(fg, 0.8));
+}
+
 fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps) {
     let (r, fg) = paint_shape(rect, visual, press, props.kind, radius::CONTROL);
     let style = props.size.text_style();
+    if let Some(sub) = props.sub_label {
+        paint_two_lines(r, fg, style, props.label, sub);
+        return;
+    }
     let lead = props.loading || props.icon.is_some();
     let lead_w = if lead { ICON_SIZE + ICON_GAP } else { 0.0 };
     let label = ellipsize(props.label, style, (r.w - 2.0 * PAD_X - lead_w).max(0.0));
@@ -330,6 +347,15 @@ mod tests {
             label,
             ..ButtonProps::default()
         }
+    }
+
+    #[test]
+    fn a_sub_label_widens_the_button_only_when_it_is_the_longer_line() {
+        let base = button_width(&props("Next"));
+        let long = ButtonProps { sub_label: Some("Unit 4 \u{b7} Left hand C position"), ..props("Next") };
+        assert!(button_width(&long) > base);
+        let short = ButtonProps { sub_label: Some("x"), ..props("Next") };
+        assert_eq!(button_width(&short), base);
     }
 
     #[test]

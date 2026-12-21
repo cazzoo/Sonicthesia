@@ -708,7 +708,7 @@ fn paint_best(r: Rect, best: Best) {
     }
 }
 
-fn paint_warning(r: Rect, lines: &[String]) {
+pub(crate) fn paint_warning(r: Rect, lines: &[String]) {
     let tone = ChipTone::Warning;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, ROW_RADIUS, tone_fill(tone));
     draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, ROW_RADIUS, 1.0, with_alpha(tone_color(tone), 0.5));

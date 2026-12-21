@@ -125,11 +125,6 @@ impl Header {
     }
 
     /// Draw the header and turn a click into the event to send.
-    /// Header with the back button, for pages reached from a tab (a song, a score).
-    pub fn with_back(active: NavItem) -> Self {
-        Self { show_back_button: true, ..Self::for_page(active) }
-    }
-
     pub fn render_nav(
         &mut self,
         mx: f32,

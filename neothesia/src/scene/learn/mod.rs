@@ -120,6 +120,7 @@ impl LearnScene {
     pub fn new(ctx: &mut Context, tab: usize) -> Self {
         ctx.lesson = None;
         ctx.practice_run = false;
+        ctx.practice_size = 0;
         ctx.practice_queue.clear();
         ctx.progress_touch();
         Self { tab, view: load(ctx), pending: Outcome::default() }
@@ -147,6 +148,7 @@ impl PlyScene for LearnScene {
         }
         let step = step_of(&out, self.view.today.as_ref())?;
         if let Some(queue) = step.practice_queue {
+            ctx.practice_size = queue.len() + 1;
             ctx.practice_queue = queue;
             ctx.practice_run = true;
             ctx.practice_passed = false;
