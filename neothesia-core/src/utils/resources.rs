@@ -67,7 +67,7 @@ pub fn macos_settings_ron(home: Option<PathBuf>) -> Option<PathBuf> {
     home.map(|h| {
         h.join("Library")
             .join("Application Support")
-            .join("Neothesia")
+            .join("neothesia")
             .join("settings.ron")
     })
 }
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(
             macos_settings_ron(Some(PathBuf::from("/Users/x"))),
             Some(PathBuf::from(
-                "/Users/x/Library/Application Support/Neothesia/settings.ron"
+                "/Users/x/Library/Application Support/neothesia/settings.ron"
             ))
         );
         assert_eq!(macos_settings_ron(None), None);

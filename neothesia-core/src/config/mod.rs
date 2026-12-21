@@ -31,15 +31,16 @@ impl Model {
             && let Some(legacy) = crate::utils::resources::legacy_bundled_settings_ron()
             && legacy.exists()
         {
-            return Self::load_from(&legacy);
+            // Read-only legacy file: never back it up (its directory is the app bundle).
+            return Self::load_from(&legacy, false);
         }
-        Self::load_from(&path)
+        Self::load_from(&path, true)
     }
 
     /// Reads settings from `path`. A missing file gives defaults. An unreadable or
-    /// unparsable file is logged, copied to `<name>.bak` so it is not lost when the
-    /// next save overwrites it, and defaults are returned.
-    fn load_from(path: &Path) -> Self {
+    /// unparsable file is logged and, when `backup` is set, copied to `<name>.bak` so it
+    /// is not lost when the next save overwrites it. Defaults are returned in both cases.
+    fn load_from(path: &Path, backup: bool) -> Self {
         let file = match std::fs::read_to_string(path) {
             Ok(f) => f,
             Err(err) => {
@@ -53,11 +54,13 @@ impl Model {
             Ok(config) => config,
             Err(err) => {
                 log::error!("settings: cannot parse {}: {err:#?}", path.display());
-                let bak = path.with_extension("ron.bak");
-                if let Err(e) = std::fs::write(&bak, &file) {
-                    log::error!("settings: cannot write backup {}: {e}", bak.display());
-                } else {
-                    log::warn!("settings: unreadable file kept as {}", bak.display());
+                if backup {
+                    let bak = path.with_extension("ron.bak");
+                    if let Err(e) = std::fs::write(&bak, &file) {
+                        log::error!("settings: cannot write backup {}: {e}", bak.display());
+                    } else {
+                        log::warn!("settings: unreadable file kept as {}", bak.display());
+                    }
                 }
                 Self::default()
             }
@@ -161,6 +164,12 @@ pub struct Config {
     library_sort: Option<String>,
 }
 
+/// Decision behind `Config::settings_file_exists`: the writable settings file counts,
+/// and so does the legacy bundled file, since it is what `Model::load` reads in that case.
+fn settings_present(new_exists: bool, legacy_exists: bool) -> bool {
+    new_exists || legacy_exists
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self::new()
@@ -196,9 +205,13 @@ impl Config {
         self.setup_completed = Some(false);
     }
 
-    /// Whether a settings file exists on disk (call before anything saves the config).
+    /// Whether a settings file exists on disk, including the legacy bundled file that
+    /// `Model::load` falls back to (call before anything saves the config).
     pub fn settings_file_exists() -> bool {
-        crate::utils::resources::settings_ron().is_some_and(|p| p.exists())
+        let new_exists = crate::utils::resources::settings_ron().is_some_and(|p| p.exists());
+        let legacy_exists =
+            crate::utils::resources::legacy_bundled_settings_ron().is_some_and(|p| p.exists());
+        settings_present(new_exists, legacy_exists)
     }
 
     /// Saved UI theme id; resolve it with the app's theme resolver (unknown ids mean Dark).
@@ -1011,7 +1024,7 @@ mod tests {
         cfg.song_library.add_song_directory(PathBuf::from("/songs/public-domain"));
         cfg.synth_config.add_soundfont_folder(PathBuf::from("/fonts/free"));
         cfg.save_to(&path).unwrap();
-        let back = Model::load_from(&path).build();
+        let back = Model::load_from(&path, true).build();
         assert_eq!(back.song_directories(), vec![PathBuf::from("/songs/public-domain")]);
         assert_eq!(
             back.synth_config.soundfont_folders(),
@@ -1029,7 +1042,7 @@ mod tests {
             r#"(song_library: V1(song_directories: ["/songs/a"]), synth: V2(soundfont_folders: ["/fonts/b"], velocity_enabled: false))"#,
         )
         .unwrap();
-        let cfg = Model::load_from(&path).build();
+        let cfg = Model::load_from(&path, true).build();
         assert_eq!(cfg.song_directories(), vec![PathBuf::from("/songs/a")]);
         assert_eq!(cfg.synth_config.soundfont_folders().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
@@ -1040,10 +1053,18 @@ mod tests {
         let dir = temp_dir("bad");
         let path = dir.join("settings.ron");
         std::fs::write(&path, "(this is not valid").unwrap();
-        let cfg = Model::load_from(&path).build();
+        let cfg = Model::load_from(&path, true).build();
         assert!(cfg.song_directories().is_empty());
         let bak = std::fs::read_to_string(dir.join("settings.ron.bak")).unwrap();
         assert_eq!(bak, "(this is not valid");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_present_counts_new_or_legacy_file() {
+        assert!(settings_present(true, false));
+        assert!(settings_present(false, true));
+        assert!(settings_present(true, true));
+        assert!(!settings_present(false, false));
     }
 }
