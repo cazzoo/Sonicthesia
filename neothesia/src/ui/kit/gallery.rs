@@ -3,6 +3,7 @@
 
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
+use super::toast::{TOAST_W, ToastKind, paint_toast, toast_height};
 use super::button::{
     ButtonKind, with_alpha, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
     paint_play_button_static,
@@ -202,6 +203,7 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
             match *title {
                 "Dialogs" => dialogs_section(rect, body),
                 "Menus and tooltips" => menus_section(body),
+                "Toasts" => toasts_section(body),
                 _ => {}
             }
         }
@@ -253,6 +255,23 @@ fn dialogs_section(card: Rect, body: Rect) {
     let panel = dialog_rect(card, &spec);
     let focused = Visual { focused: true, ..Visual::default() };
     paint_dialog(panel, &spec, Visual::default(), focused);
+}
+
+/// The four toast kinds, statically, as in the mockup.
+fn toasts_section(body: Rect) {
+    const TOASTS: [(ToastKind, &str, &str); 4] = [
+        (ToastKind::Success, "Saved to your library", "Undo"),
+        (ToastKind::Info, "New lesson unlocked", "Open"),
+        (ToastKind::Warning, "Piano disconnected", "Reconnect"),
+        (ToastKind::Error, "Couldn\u{2019}t read this file", "Details"),
+    ];
+    let mut y = body.y;
+    for (kind, text, action) in TOASTS {
+        let h = toast_height(text, Some(action));
+        let rect = Rect::new(body.x, y, TOAST_W.min(body.w), h);
+        paint_toast(rect, kind, text, Some(action), Visual::default());
+        y += h + space::S16;
+    }
 }
 
 /// An open menu, a tooltip over an icon button, and a closed select.

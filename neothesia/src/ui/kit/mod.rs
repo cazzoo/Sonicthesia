@@ -19,6 +19,7 @@ pub mod interact;
 pub mod progress;
 pub mod segmented;
 pub mod text_input;
+pub mod toast;
 pub mod toggle;
 
 #[allow(unused_imports)] // consumed by the components of later tasks

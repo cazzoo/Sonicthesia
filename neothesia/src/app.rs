@@ -84,7 +84,6 @@ impl Sonicthesia {
     fn update(&mut self, delta: Duration) {
         self.context.ply_input_handler.update();
         self.context.window_state.update();
-        self.context.toast.update();
         self.context.output_manager.update();
         self.context.pump_community();
 

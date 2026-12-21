@@ -1,99 +1,80 @@
-use crate::gfx::prelude::*;
-use std::time::Instant;
+//! The app-wide toast list, as `context.toast`. It owns the state and delegates drawing
+//! and timing to the kit ([`crate::ui::kit::toast`]).
 
-use crate::scene::ply_fonts;
-use crate::virtual_resolution::{vh, vw};
-use neothesia_core::design::colors;
-
-const TOAST_DURATION_SECS: f64 = 3.0;
-
-pub struct Toast {
-    message: String,
-    created_at: Instant,
-}
-
-impl Toast {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            created_at: Instant::now(),
-        }
-    }
-
-    pub fn is_expired(&self) -> bool {
-        self.created_at.elapsed().as_secs_f64() > TOAST_DURATION_SECS
-    }
-
-    pub fn render(&self) {
-        let elapsed = self.created_at.elapsed().as_secs_f64();
-        let alpha = if elapsed < 0.3 {
-            elapsed as f32 / 0.3
-        } else if elapsed > TOAST_DURATION_SECS - 0.5 {
-            ((TOAST_DURATION_SECS - elapsed) as f32 / 0.5).max(0.0)
-        } else {
-            1.0
-        };
-
-        let screen_w = vw();
-        let screen_h = vh();
-
-        let text_dims = measure_text(&self.message, ply_fonts::body_font(), 14, 1.0);
-        let padding_x = 20.0;
-        let padding_y = 12.0;
-        let toast_w = text_dims.width + text_dims.height * 0.3 + padding_x * 2.0;
-        let toast_h = 40.0;
-        let toast_x = (screen_w - toast_w) / 2.0;
-        let toast_y = screen_h - toast_h - 80.0;
-
-        let (bg_r, bg_g, bg_b) = colors::to_normalized(colors::SURFACE_CONTAINER_HIGHEST);
-        draw_rectangle(
-            toast_x,
-            toast_y,
-            toast_w,
-            toast_h,
-            Color::new(bg_r, bg_g, bg_b, 0.9 * alpha),
-        );
-
-        let (accent_r, accent_g, accent_b) = colors::to_normalized(colors::TERTIARY);
-        draw_rectangle(
-            toast_x,
-            toast_y,
-            3.0,
-            toast_h,
-            Color::new(accent_r, accent_g, accent_b, alpha),
-        );
-
-        let (text_r, text_g, text_b) = colors::to_normalized(colors::ON_SURFACE);
-        ply_fonts::draw_body(
-            &self.message,
-            toast_x + padding_x,
-            toast_y + padding_y + 4.0,
-            14.0,
-            Color::new(text_r, text_g, text_b, alpha),
-        );
-    }
-}
+pub use crate::ui::kit::toast::ToastKind;
+use crate::ui::kit::toast::Toasts;
 
 pub struct ToastManager {
-    toasts: Vec<Toast>,
+    toasts: Toasts,
 }
 
+#[allow(dead_code)] // the kinds and actions are used by later batches
 impl ToastManager {
     pub fn new() -> Self {
-        Self { toasts: Vec::new() }
+        Self { toasts: Toasts::default() }
     }
 
+    /// An Info toast.
     pub fn show(&mut self, message: impl Into<String>) {
-        self.toasts.push(Toast::new(message));
+        self.toasts.show(ToastKind::Info, message);
     }
 
-    pub fn update(&mut self) {
-        self.toasts.retain(|t| !t.is_expired());
+    pub fn success(&mut self, message: impl Into<String>) {
+        self.toasts.show(ToastKind::Success, message);
     }
 
-    pub fn render(&self) {
-        for toast in &self.toasts {
-            toast.render();
-        }
+    pub fn warning(&mut self, message: impl Into<String>) {
+        self.toasts.show(ToastKind::Warning, message);
+    }
+
+    /// Stays until closed.
+    pub fn error(&mut self, message: impl Into<String>) {
+        self.toasts.show(ToastKind::Error, message);
+    }
+
+    pub fn show_with_action(
+        &mut self,
+        kind: ToastKind,
+        message: impl Into<String>,
+        action_label: &'static str,
+        action_key: &'static str,
+    ) {
+        self.toasts.show_with_action(kind, message, action_label, action_key);
+    }
+
+    /// The action keys pressed since the last call.
+    pub fn take_actions(&mut self) -> Vec<&'static str> {
+        self.toasts.take_actions()
+    }
+
+    /// Expire, then draw (expiry runs here, on the kit clock, because the update path is
+    /// outside the kit frame). Call inside the kit frame, after the scene.
+    pub fn render(&mut self) {
+        self.toasts.render();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::kit::{self, FrameInput};
+
+    #[test]
+    fn existing_show_api_still_works() {
+        let mut m = ToastManager::new();
+        m.show("hello");
+        kit::begin_frame_with(FrameInput { now: 1.0, ..FrameInput::default() });
+        m.render();
+        kit::end_frame();
+        assert_eq!(m.toasts.len(), 1);
+        kit::begin_frame_with(FrameInput { now: 6.0, ..FrameInput::default() });
+        m.render();
+        kit::end_frame();
+        assert_eq!(m.toasts.len(), 0);
+        m.error("e");
+        m.success("s");
+        m.warning("w");
+        assert_eq!(m.toasts.len(), 3);
+        assert!(m.take_actions().is_empty());
     }
 }
