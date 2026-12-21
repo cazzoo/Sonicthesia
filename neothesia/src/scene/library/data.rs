@@ -171,6 +171,34 @@ pub fn source_labels(catalog: &Catalog) -> [String; 4] {
     out
 }
 
+// ---------------------------------------------------------------- filter bar compaction
+
+/// How compact the filter bar is: each level is narrower than the one before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Menus read "Difficulty Any" or list their values.
+    L0,
+    /// Menus show only their label, or "Label \u{b7} n" when active.
+    L1,
+    /// L1, and the source tabs drop their counts.
+    L2,
+    /// L2, and "Clear filters" and Sort become icon buttons.
+    L3,
+}
+
+impl Level {
+    pub const ALL: [Level; 4] = [Self::L0, Self::L1, Self::L2, Self::L3];
+}
+
+/// The first level whose bar (`widths_at`, gaps included) fits in `available`; the last
+/// level when none does.
+pub fn filter_bar_level(widths_at: impl Fn(Level) -> f32, available: f32) -> Level {
+    Level::ALL
+        .into_iter()
+        .find(|l| widths_at(*l) <= available)
+        .unwrap_or(Level::L3)
+}
+
 // ---------------------------------------------------------------- search debounce
 
 /// How long the search waits after the last keystroke.
@@ -433,6 +461,21 @@ pub(crate) mod tests {
     fn source_labels_carry_counts() {
         let l = source_labels(&catalog());
         assert_eq!(l, ["All 4", "My folders 2", "Downloads 1", "Recordings 1"]);
+    }
+
+    #[test]
+    fn the_first_level_that_fits_wins() {
+        let w = |l: Level| match l {
+            Level::L0 => 1600.0,
+            Level::L1 => 1400.0,
+            Level::L2 => 1200.0,
+            Level::L3 => 1000.0,
+        };
+        assert_eq!(filter_bar_level(w, 2000.0), Level::L0);
+        assert_eq!(filter_bar_level(w, 1500.0), Level::L1);
+        assert_eq!(filter_bar_level(w, 1200.0), Level::L2);
+        assert_eq!(filter_bar_level(w, 1100.0), Level::L3);
+        assert_eq!(filter_bar_level(w, 10.0), Level::L3, "the last level is the fallback");
     }
 
     #[test]

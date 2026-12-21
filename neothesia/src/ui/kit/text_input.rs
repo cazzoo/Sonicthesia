@@ -63,6 +63,11 @@ impl TextInput {
         self
     }
 
+    /// Swap the hint (a narrow field uses a shorter one).
+    pub fn set_placeholder(&mut self, placeholder: &'static str) {
+        self.placeholder = placeholder;
+    }
+
     pub fn placeholder(&self) -> &'static str {
         self.placeholder
     }

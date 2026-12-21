@@ -733,12 +733,31 @@ pub enum FilterPick {
 }
 
 const FILTER_PAD: f32 = 16.0;
+const FILTER_PAD_COMPACT: f32 = 12.0;
+
+/// How a filter select is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FilterLook {
+    #[default]
+    Full,
+    /// Tighter side padding, for a crowded bar.
+    Compact,
+    /// A square button holding only this icon.
+    Icon(Icon),
+}
+
+impl FilterLook {
+    fn pad(self) -> f32 {
+        if self == Self::Compact { FILTER_PAD_COMPACT } else { FILTER_PAD }
+    }
+}
 const FILTER_ICON: f32 = 18.0;
 
 /// The width of a filter select whose value text is the widest of `values`.
-pub fn filter_select_width(name: &str, values: &[&str]) -> f32 {
+pub fn filter_select_width(name: &str, values: &[&str], look: FilterLook) -> f32 {
     let widest = values.iter().map(|v| text_width(v, TextStyle::Small)).fold(0.0, f32::max);
-    2.0 * FILTER_PAD + text_width(name, TextStyle::Small) + space::S8 + widest + space::S8 + FILTER_ICON
+    let value = if widest > 0.0 { space::S8 + widest } else { 0.0 };
+    2.0 * look.pad() + text_width(name, TextStyle::Small) + value + space::S8 + FILTER_ICON
 }
 
 fn filter_clear_rect(rect: Rect) -> Rect {
@@ -748,7 +767,15 @@ fn filter_clear_rect(rect: Rect) -> Rect {
 
 /// A closed filter select: a muted `name`, then the `value`; accent-styled with a trailing x
 /// when `active`, otherwise with a chevron.
-pub fn paint_filter_select(rect: Rect, visual: Visual, name: &str, value: &str, open: bool, active: bool) {
+pub fn paint_filter_select(
+    rect: Rect,
+    visual: Visual,
+    name: &str,
+    value: &str,
+    open: bool,
+    active: bool,
+    look: FilterLook,
+) {
     let p = theme();
     let a = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
     let base = if active { c(p.accent_soft) } else { c(p.surface_raised) };
@@ -759,16 +786,23 @@ pub fn paint_filter_select(rect: Rect, visual: Visual, name: &str, value: &str, 
     if visual.focused && !visual.disabled {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
     }
+    if let FilterLook::Icon(icon) = look {
+        draw_icon(icon, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, 22.0, with_alpha(c(p.text_muted), a));
+        return;
+    }
     let ty = rect.y + (rect.h - TextStyle::Small.spec().line_height) / 2.0;
+    let pad = look.pad();
     let name_w = text_width(name, TextStyle::Small);
-    draw_styled(name, rect.x + FILTER_PAD, ty, TextStyle::Small, with_alpha(c(p.text_muted), a));
-    let avail = (rect.w - 2.0 * FILTER_PAD - name_w - 2.0 * space::S8 - FILTER_ICON).max(0.0);
-    let text = ellipsize(value, TextStyle::Small, avail);
-    draw_styled(&text, rect.x + FILTER_PAD + name_w + space::S8, ty, TextStyle::Small, with_alpha(c(p.text), a));
+    draw_styled(name, rect.x + pad, ty, TextStyle::Small, with_alpha(c(p.text_muted), a));
+    if !value.is_empty() {
+        let avail = (rect.w - 2.0 * pad - name_w - 2.0 * space::S8 - FILTER_ICON).max(0.0);
+        let text = ellipsize(value, TextStyle::Small, avail);
+        draw_styled(&text, rect.x + pad + name_w + space::S8, ty, TextStyle::Small, with_alpha(c(p.text), a));
+    }
     let icon = if active { Icon::Close } else { Icon::ChevronDown };
     draw_icon(
         icon,
-        rect.right() - FILTER_PAD - FILTER_ICON / 2.0,
+        rect.right() - pad - FILTER_ICON / 2.0,
         rect.y + rect.h / 2.0,
         FILTER_ICON,
         with_alpha(c(p.text_muted), a),
@@ -789,13 +823,14 @@ pub fn filter_select(
     options: &[&str],
     marked: &[bool],
     multi: bool,
+    look: FilterLook,
     overlays: &mut Overlays,
     enabled: bool,
 ) -> Option<FilterPick> {
     let res = interact(id, rect, enabled, true);
     let clear = active && enabled && interact(id.with("clear"), filter_clear_rect(rect), true, false).clicked;
     let open = overlays.stack.iter().any(|o| o.owner == Some(id));
-    paint_filter_select(rect, res.visual, name, value, open, active);
+    paint_filter_select(rect, res.visual, name, value, open, active, look);
     if clear || (active && res.focused && !open && focus::consume(KeyCode::Delete)) {
         return Some(FilterPick::Clear);
     }
@@ -1214,7 +1249,7 @@ mod tests {
             let mut got = None;
             let mut step = |ov: &mut Overlays, input: FrameInput, marked: &mut Vec<bool>| {
                 frame(input, || {
-                    got = filter_select(id, field, "Difficulty", "Any", marked.iter().any(|m| *m), &opts, marked, true, ov, true);
+                    got = filter_select(id, field, "Difficulty", "Any", marked.iter().any(|m| *m), &opts, marked, true, FilterLook::Full, ov, true);
                     if let Some(FilterPick::Toggle(k)) = got {
                         marked[k] = !marked[k];
                     }
@@ -1249,7 +1284,7 @@ mod tests {
             let mut got = None;
             let mut step = |ov: &mut Overlays, input: FrameInput, active: bool| {
                 frame(input, || {
-                    got = filter_select(id, field, "Length", "Over 5 min", active, &["Any", "Over 5 min"], &[false, true], false, ov, true);
+                    got = filter_select(id, field, "Length", "Over 5 min", active, &["Any", "Over 5 min"], &[false, true], false, FilterLook::Full, ov, true);
                     ov.draw();
                 });
                 got

@@ -61,15 +61,20 @@ fn segment_rects(rect: Rect, n: usize) -> Vec<Rect> {
 }
 
 const FIT_PAD: f32 = 16.0;
+const FIT_PAD_COMPACT: f32 = 12.0;
+
+fn fit_pad(compact: bool) -> f32 {
+    if compact { FIT_PAD_COMPACT } else { FIT_PAD }
+}
 
 /// The weights of a fitted segmented control: each label plus 16 px either side.
-fn fit_weights(options: &[&str]) -> Vec<f32> {
-    options.iter().map(|o| text_width(o, SEG_TEXT) + 2.0 * FIT_PAD).collect()
+fn fit_weights(options: &[&str], pad: f32) -> Vec<f32> {
+    options.iter().map(|o| text_width(o, SEG_TEXT) + 2.0 * pad).collect()
 }
 
 /// The width of a segmented control whose segments fit their labels.
-pub fn segmented_fit_width(options: &[&str]) -> f32 {
-    fit_weights(options).iter().sum::<f32>() + 2.0 * SEG_PAD
+pub fn segmented_fit_width(options: &[&str], compact: bool) -> f32 {
+    fit_weights(options, fit_pad(compact)).iter().sum::<f32>() + 2.0 * SEG_PAD
 }
 
 /// A segmented control with the selection pill at `pos` (a segment index, fractional while
@@ -159,9 +164,10 @@ pub fn segmented_fit(
     rect: Rect,
     options: &[&str],
     selected: &mut usize,
+    compact: bool,
     enabled: bool,
 ) -> Response {
-    let weights = fit_weights(options);
+    let weights = fit_weights(options, fit_pad(compact));
     segmented_with(id, rect, &weights, selected, enabled, |visual, pos| {
         paint_segments(rect, visual, &weights, pos, |i, seg, fg, a| {
             let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
@@ -536,15 +542,15 @@ mod tests {
     fn fitted_segments_follow_their_labels_and_icons_switch() {
         with_reduce_motion(true, || {
             let opts = ["All 243", "My folders 212"];
-            let rect = Rect::new(0.0, 0.0, segmented_fit_width(&opts), 48.0);
+            let rect = Rect::new(0.0, 0.0, segmented_fit_width(&opts, false), 48.0);
             let mut sel = 0;
             let id = WidgetId::new("fit");
-            let segs = segment_rects_by(rect, &fit_weights(&opts));
+            let segs = segment_rects_by(rect, &fit_weights(&opts, FIT_PAD));
             assert!(segs[1].w > segs[0].w, "the longer label gets the wider segment");
             let (x, y) = (segs[1].x + 10.0, 24.0);
             for input in [FrameInput::default(), press(x, y), release(x, y)] {
                 frame(input, || {
-                    segmented_fit(id, rect, &opts, &mut sel, true);
+                    segmented_fit(id, rect, &opts, &mut sel, false, true);
                 });
             }
             assert_eq!(sel, 1);

@@ -3,18 +3,18 @@
 
 use neothesia_core::design::studio::{TextStyle, space};
 
-use super::data::{Catalog, CardData, GridLayout, card_data, count_line, source_labels};
+use super::data::{Catalog, CardData, GridLayout, Level, card_data, count_line, filter_bar_level, source_labels};
 use super::query::{LibraryQuery, LibrarySort, LibraryView, Source};
-use crate::gfx::draw_styled_ellipsized;
+use crate::gfx::{draw_styled_ellipsized, text_width};
 use crate::song_library::{DifficultyBand, LengthBucket, Played, SongEntry};
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
+use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button};
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
 use crate::ui::kit::display::ChipTone;
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::images::ImageCache;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::media::{MediaCardProps, media_card, media_card_height};
-use crate::ui::kit::overlay::{FilterPick, Overlays, filter_select, filter_select_width};
+use crate::ui::kit::overlay::{FilterLook, FilterPick, Overlays, filter_select, filter_select_width, tooltip};
 use crate::ui::kit::segmented::{icon_segmented, segmented_fit, segmented_fit_width};
 use crate::ui::kit::text_input::{TextInput, search_field};
 use crate::ui::kit::{WidgetId, focus, input};
@@ -24,6 +24,9 @@ use crate::ui::theme::{c, theme};
 const SEARCH_W: f32 = 440.0;
 const SEARCH_W_RAIL: f32 = 320.0;
 const SEARCH_PLACEHOLDER: &str = "Search songs or composers";
+const SEARCH_PLACEHOLDER_SHORT: &str = "Search songs";
+/// Space the search field keeps around its hint: icon, paddings and the clear button.
+const SEARCH_HINT_MARGIN: f32 = 96.0;
 const CONTROL_H: f32 = 48.0;
 const BAR_GAP: f32 = 12.0;
 const HEADER_GAP: f32 = 24.0;
@@ -93,13 +96,20 @@ pub fn draw(
     let top = content.y + space::PAGE_TOP;
     let mut out = Outcome::default();
 
-    let title_h = header(ui, query, catalog, list.len(), Rect::new(x, top, w, header_h()), rail, &mut out);
+    let (title_h, free_rect) = header(ui, query, catalog, list.len(), Rect::new(x, top, w, header_h()), rail);
     let bar_y = top + title_h + HEADER_GAP;
-    let bar_h = filter_bar(ui, query, catalog, Rect::new(x, bar_y, w, 0.0), &mut out);
-    let grid_y = bar_y + bar_h + HEADER_GAP;
+    let tips = filter_bar(ui, query, catalog, Rect::new(x, bar_y, w, CONTROL_H), &mut out);
+    let grid_y = bar_y + CONTROL_H + HEADER_GAP;
     let view = Rect::new(x, grid_y, w, (content.bottom() - grid_y).max(0.0));
     if let Some(i) = grid(ui, list, images, view) {
         out.open = Some(i);
+    }
+    // Last in the Tab order: search, the filter bar, the cards, then Free play.
+    if button(id("free"), free_rect, &free_props()).clicked {
+        out.free_play = true;
+    }
+    for tip in &tips {
+        tooltip(tip.id, tip.anchor, &tip.text);
     }
     ui.overlays.draw();
     pop_pointer_clip();
@@ -119,28 +129,28 @@ fn header(
     shown: usize,
     row: Rect,
     rail: bool,
-    out: &mut Outcome,
-) -> f32 {
+) -> (f32, Rect) {
     let p = theme();
-    let free = "Free play";
-    let free_props = btn(free, ButtonKind::Secondary, ButtonSize::Medium, Some(Icon::Keys));
-    let free_w = button_width(&free_props);
+    let free_w = button_width(&free_props());
     let mid = row.y + row.h / 2.0;
     let free_rect = Rect::new(row.right() - free_w, mid - CONTROL_H / 2.0, free_w, CONTROL_H);
     let search_w = if rail { SEARCH_W_RAIL } else { SEARCH_W };
     let search_rect = Rect::new(free_rect.x - space::S16 - search_w, mid - CONTROL_H / 2.0, search_w, CONTROL_H);
 
     let search_id = id("search");
+    // A narrow field falls back to the shorter hint.
+    let hint = if text_width(SEARCH_PLACEHOLDER, TextStyle::Body) + SEARCH_HINT_MARGIN > search_rect.w {
+        SEARCH_PLACEHOLDER_SHORT
+    } else {
+        SEARCH_PLACEHOLDER
+    };
+    ui.search.set_placeholder(hint);
     search_field(search_id, search_rect, &mut ui.search, true);
     // "/" focuses the search unless a text field already has focus; the frame it is typed in
     // has already passed the field by.
     if focus::focused().is_none() && input::input().typed.contains('/') {
         focus::focus(search_id);
     }
-    if button(id("free"), free_rect, &free_props).clicked {
-        out.free_play = true;
-    }
-
     let text_w = (search_rect.x - space::S16 - row.x).max(0.0);
     draw_styled_ellipsized("Library", row.x, row.y, text_w, TextStyle::H1, c(p.text));
     let line = count_line(catalog, query, shown);
@@ -152,84 +162,175 @@ fn header(
         TextStyle::Small,
         c(p.text_muted),
     );
-    row.h
+    (row.h, free_rect)
+}
+
+fn free_props() -> ButtonProps<'static> {
+    btn("Free play", ButtonKind::Secondary, ButtonSize::Medium, Some(Icon::Keys))
 }
 
 // ---------------------------------------------------------------- filter bar
 
-fn difficulty_value(q: &LibraryQuery) -> String {
-    if q.bands.is_empty() {
-        "Any".to_string()
-    } else {
-        q.bands.iter().map(|b| b.label()).collect::<Vec<_>>().join(", ")
-    }
-}
-
-fn length_value(q: &LibraryQuery) -> &'static str {
-    q.length.map_or("Any", LengthBucket::label)
-}
-
-fn played_value(q: &LibraryQuery) -> &'static str {
-    match q.played {
-        Played::Any => "Any",
-        Played::NotYet => "Not played yet",
-        Played::Played => "Played",
-    }
-}
-
 const LENGTH_OPTIONS: [&str; 4] = ["Any", "Under 2 min", "2\u{2013}5 min", "Over 5 min"];
 const PLAYED_OPTIONS: [&str; 3] = ["Any", "Not played yet", "Played"];
+/// The width of the icon-only buttons of the most compact level.
+const ICON_BTN_W: f32 = 44.0;
+const SORT_ICON_W: f32 = 48.0;
 
-/// Draw the bar at `row.x`, `row.y`, `row.w` wide; returns its height (one row, or two when
-/// the right-hand controls do not fit beside the left-hand ones).
+#[derive(Clone, Copy)]
+enum Menu {
+    Difficulty,
+    Length,
+    Played,
+}
+
+impl Menu {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Difficulty => "Difficulty",
+            Self::Length => "Length",
+            Self::Played => "Played",
+        }
+    }
+}
+
+/// What the menu shows after its label. L0: "Any" or the chosen values. Later levels: nothing
+/// when inactive, otherwise "\u{b7} n" (difficulty) or "\u{b7} <short label>".
+fn menu_value(menu: Menu, q: &LibraryQuery, level: Level) -> String {
+    let full = level == Level::L0;
+    match menu {
+        Menu::Difficulty if q.bands.is_empty() => if full { "Any".into() } else { String::new() },
+        Menu::Difficulty if full => q.bands.iter().map(|b| b.label()).collect::<Vec<_>>().join(", "),
+        Menu::Difficulty => format!("\u{b7} {}", q.bands.len()),
+        Menu::Length => match q.length {
+            None if full => "Any".into(),
+            None => String::new(),
+            Some(l) if full => l.label().into(),
+            Some(l) => format!("\u{b7} {}", l.label()),
+        },
+        Menu::Played => match q.played {
+            Played::Any if full => "Any".into(),
+            Played::Any => String::new(),
+            Played::NotYet if full => "Not played yet".into(),
+            Played::NotYet => "\u{b7} Unplayed".into(),
+            Played::Played if full => "Played".into(),
+            Played::Played => "\u{b7} Played".into(),
+        },
+    }
+}
+
+fn source_texts(catalog: &Catalog, level: Level) -> Vec<String> {
+    if level >= Level::L2 {
+        Source::ALL.iter().map(|s| s.label().to_string()).collect()
+    } else {
+        source_labels(catalog).to_vec()
+    }
+}
+
+/// The look of the label menus: tighter padding at the most compact level.
+fn menu_look(level: Level) -> FilterLook {
+    if level == Level::L3 { FilterLook::Compact } else { FilterLook::Full }
+}
+
+fn group_gap(level: Level) -> f32 {
+    if level == Level::L3 { space::S16 } else { HEADER_GAP }
+}
+
+fn bar_gap(level: Level) -> f32 {
+    if level == Level::L3 { space::S8 } else { BAR_GAP }
+}
+
+/// The bar's controls at one level: their rects in a single row.
+#[derive(Debug, Clone, PartialEq)]
+struct BarLayout {
+    level: Level,
+    source: Rect,
+    menus: [Rect; 3],
+    clear: Option<Rect>,
+    sort: Rect,
+    view: Rect,
+    /// Width of everything including the gaps (and the gap between the two groups).
+    total: f32,
+}
+
+/// Lay the bar out at `level`, left group from `row.x`, right group ending at `row.right()`.
+fn bar_layout(q: &LibraryQuery, catalog: &Catalog, level: Level, row: Rect) -> BarLayout {
+    let gap = bar_gap(level);
+    let texts = source_texts(catalog, level);
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let src_w = segmented_fit_width(&refs, level >= Level::L2);
+    let menu_w: Vec<f32> = [Menu::Difficulty, Menu::Length, Menu::Played]
+        .into_iter()
+        .map(|m| filter_select_width(m.name(), &[&menu_value(m, q, level)], menu_look(level)))
+        .collect();
+    let clear_w = if level == Level::L3 { ICON_BTN_W } else { button_width(&clear_props()) };
+    let sort_w = if level == Level::L3 { SORT_ICON_W } else { filter_select_width("Sort", &[q.sort.label()], menu_look(level)) };
+    let view_w = 2.0 * VIEW_ICON_W + 8.0;
+
+    let mut x = row.x;
+    let mut take = |w: f32| {
+        let r = Rect::new(x, row.y, w, CONTROL_H);
+        x += w + gap;
+        r
+    };
+    let source = take(src_w);
+    let menus = [take(menu_w[0]), take(menu_w[1]), take(menu_w[2])];
+    let clear = q.is_filtered().then(|| take(clear_w));
+    let left_end = x - gap;
+    let view = Rect::new(row.right() - view_w, row.y, view_w, CONTROL_H);
+    let sort = Rect::new(view.x - gap - sort_w, row.y, sort_w, CONTROL_H);
+    BarLayout { level, source, menus, clear, sort, view, total: (left_end - row.x) + group_gap(level) + (row.right() - sort.x) }
+}
+
+fn clear_props() -> ButtonProps<'static> {
+    btn("Clear filters", ButtonKind::Ghost, ButtonSize::Small, None)
+}
+
+/// The level the bar needs in a row `w` wide.
+fn bar_level(q: &LibraryQuery, catalog: &Catalog, w: f32) -> Level {
+    filter_bar_level(|l| bar_layout(q, catalog, l, Rect::new(0.0, 0.0, w, CONTROL_H)).total, w)
+}
+
+/// A tooltip to draw after the page content.
+struct Tip {
+    id: WidgetId,
+    anchor: Rect,
+    text: String,
+}
+
+/// Draw the bar in one 48 px row at `row`; returns its tooltips.
 fn filter_bar(
     ui: &mut LibraryUi,
     q: &mut LibraryQuery,
     catalog: &Catalog,
     row: Rect,
     out: &mut Outcome,
-) -> f32 {
-    let labels = source_labels(catalog);
-    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let src_w = segmented_fit_width(&label_refs);
-    let diff_value = difficulty_value(q);
-    let diff_w = filter_select_width("Difficulty", &[&diff_value]);
-    let len_w = filter_select_width("Length", &[length_value(q)]);
-    let played_w = filter_select_width("Played", &[played_value(q)]);
-    let clear_props = btn("Clear filters", ButtonKind::Ghost, ButtonSize::Small, None);
-    let clear_w = button_width(&clear_props);
-    let sort_labels: Vec<&str> = LibrarySort::ALL.iter().map(|s| s.label()).collect();
-    let sort_w = filter_select_width("Sort", &[q.sort.label()]);
-    let view_w = 2.0 * VIEW_ICON_W + 8.0;
+) -> Vec<Tip> {
+    let level = bar_level(q, catalog, row.w);
+    let lay = bar_layout(q, catalog, level, row);
+    let mut tips = Vec::new();
 
-    let left_w = src_w + 3.0 * BAR_GAP + diff_w + len_w + played_w + if q.is_filtered() { BAR_GAP + clear_w } else { 0.0 };
-    let right_w = sort_w + BAR_GAP + view_w;
-    let one_row = left_w + HEADER_GAP + right_w <= row.w;
-    let right_y = if one_row { row.y } else { row.y + CONTROL_H + BAR_GAP };
-    let bar_h = if one_row { CONTROL_H } else { 2.0 * CONTROL_H + BAR_GAP };
-
-    let mut x = row.x;
+    let texts = source_texts(catalog, level);
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let mut src_idx = Source::ALL.iter().position(|s| *s == q.source).unwrap_or(0);
-    let src_rect = Rect::new(x, row.y, src_w, CONTROL_H);
-    if segmented_fit(id("source"), src_rect, &label_refs, &mut src_idx, true).clicked {
+    if segmented_fit(id("source"), lay.source, &refs, &mut src_idx, level >= Level::L2, true).clicked {
         q.source = Source::ALL[src_idx];
         out.changed = Some(Change::Source);
     }
-    x = src_rect.right() + BAR_GAP;
 
     // Difficulty: several bands at once.
     let marked: Vec<bool> = DifficultyBand::ALL.iter().map(|b| q.bands.contains(b)).collect();
     let band_labels: Vec<&str> = DifficultyBand::ALL.iter().map(|b| b.label()).collect();
-    let rect = Rect::new(x, row.y, diff_w, CONTROL_H);
     match filter_select(
         id("difficulty"),
-        rect,
+        lay.menus[0],
         "Difficulty",
-        &diff_value,
+        &menu_value(Menu::Difficulty, q, level),
         !q.bands.is_empty(),
         &band_labels,
         &marked,
         true,
+        menu_look(level),
         &mut ui.overlays,
         true,
     ) {
@@ -249,21 +350,20 @@ fn filter_bar(
         }
         _ => {}
     }
-    x = rect.right() + BAR_GAP;
 
     // Length.
     let len_sel = q.length.and_then(|l| LengthBucket::ALL.iter().position(|b| *b == l)).map_or(0, |i| i + 1);
     let marked: Vec<bool> = (0..LENGTH_OPTIONS.len()).map(|i| i == len_sel).collect();
-    let rect = Rect::new(x, row.y, len_w, CONTROL_H);
     match filter_select(
         id("length"),
-        rect,
+        lay.menus[1],
         "Length",
-        length_value(q),
+        &menu_value(Menu::Length, q, level),
         q.length.is_some(),
         &LENGTH_OPTIONS,
         &marked,
         false,
+        menu_look(level),
         &mut ui.overlays,
         true,
     ) {
@@ -277,7 +377,6 @@ fn filter_bar(
         }
         _ => {}
     }
-    x = rect.right() + BAR_GAP;
 
     // Played.
     let played_sel = match q.played {
@@ -286,16 +385,16 @@ fn filter_bar(
         Played::Played => 2,
     };
     let marked: Vec<bool> = (0..PLAYED_OPTIONS.len()).map(|i| i == played_sel).collect();
-    let rect = Rect::new(x, row.y, played_w, CONTROL_H);
     match filter_select(
         id("played"),
-        rect,
+        lay.menus[2],
         "Played",
-        played_value(q),
+        &menu_value(Menu::Played, q, level),
         q.played != Played::Any,
         &PLAYED_OPTIONS,
         &marked,
         false,
+        menu_look(level),
         &mut ui.overlays,
         true,
     ) {
@@ -309,11 +408,15 @@ fn filter_bar(
         }
         _ => {}
     }
-    x = rect.right() + BAR_GAP;
 
-    if q.is_filtered() {
-        let rect = Rect::new(x, row.y, clear_w, CONTROL_H);
-        if button(id("clear"), rect, &clear_props).clicked {
+    if let Some(rect) = lay.clear {
+        let clicked = if level == Level::L3 {
+            tips.push(Tip { id: id("clear"), anchor: rect, text: "Clear filters".into() });
+            icon_button(id("clear"), rect, Icon::Close, "Clear filters", ButtonKind::Ghost, true).clicked
+        } else {
+            button(id("clear"), rect, &clear_props()).clicked
+        };
+        if clicked {
             // Search and source are filters too: everything but sort and view goes back.
             let (sort, view) = (q.sort, q.view);
             *q = LibraryQuery { sort, view, ..LibraryQuery::default() };
@@ -323,31 +426,34 @@ fn filter_bar(
     }
 
     // Right-hand group: sort, then the view switch.
-    let right_x = row.right() - right_w;
-    let rect = Rect::new(right_x, right_y, sort_w, CONTROL_H);
+    let sort_labels: Vec<&str> = LibrarySort::ALL.iter().map(|s| s.label()).collect();
     let marked: Vec<bool> = LibrarySort::ALL.iter().map(|s| *s == q.sort).collect();
+    let look = if level == Level::L3 { FilterLook::Icon(Icon::Sort) } else { menu_look(level) };
+    if level == Level::L3 {
+        tips.push(Tip { id: id("sort"), anchor: lay.sort, text: format!("Sort: {}", q.sort.label()) });
+    }
     if let Some(FilterPick::Pick(k)) = filter_select(
         id("sort"),
-        rect,
+        lay.sort,
         "Sort",
         q.sort.label(),
         false,
         &sort_labels,
         &marked,
         false,
+        look,
         &mut ui.overlays,
         true,
     ) {
         q.sort = LibrarySort::ALL[k];
         out.changed = Some(Change::Sort);
     }
-    let rect = Rect::new(rect.right() + BAR_GAP, right_y, view_w, CONTROL_H);
     let mut view_idx = usize::from(q.view == LibraryView::List);
-    if icon_segmented(id("view"), rect, &[Icon::Grid, Icon::List], &mut view_idx, true).clicked {
+    if icon_segmented(id("view"), lay.view, &[Icon::Grid, Icon::List], &mut view_idx, true).clicked {
         q.view = if view_idx == 1 { LibraryView::List } else { LibraryView::Grid };
         out.changed = Some(Change::View);
     }
-    bar_h
+    tips
 }
 
 // ---------------------------------------------------------------- grid
@@ -448,8 +554,8 @@ mod tests {
     }
 
     #[test]
-    fn tab_goes_search_then_free_play_then_the_filter_bar_then_cards() {
-        let list = fixture(30);
+    fn tab_goes_search_then_the_filter_bar_then_cards_then_free_play() {
+        let list = fixture(2);
         let mut ui = LibraryUi::new("");
         let mut q = LibraryQuery::default();
         kit::reset();
@@ -457,33 +563,101 @@ mod tests {
         let catalog = catalog_of(&list);
         let mut images = ImageCache::new(8);
         let mut seen = Vec::new();
-        for input in [
-            FrameInput::default(),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            key(KeyCode::Tab),
-            FrameInput::default(),
-        ] {
+        let mut inputs = vec![FrameInput::default()];
+        inputs.extend((0..10).map(|_| key(KeyCode::Tab)));
+        inputs.push(FrameInput::default());
+        for input in inputs {
             frame(input, || {
                 draw(&mut ui, &mut q, &catalog, &list, &mut images, layout.content, layout.rail);
                 seen.push(kit::focused());
             });
         }
-        assert_eq!(seen[2], Some(id("search")), "{seen:?}");
-        assert_eq!(seen[3], Some(id("free")), "{seen:?}");
-        assert_eq!(seen[4], Some(id("source")), "{seen:?}");
-        assert_eq!(seen[5], Some(id("difficulty")), "{seen:?}");
-        assert_eq!(seen[6], Some(id("length")), "{seen:?}");
-        assert_eq!(seen[7], Some(id("played")), "{seen:?}");
-        assert_eq!(seen[8], Some(id("sort")), "{seen:?}");
-        assert_eq!(seen[9], Some(id("view")), "{seen:?}");
-        assert_eq!(seen[10], Some(id("card").with(list[0].id)), "{seen:?}");
+        let expect = [
+            id("search"),
+            id("source"),
+            id("difficulty"),
+            id("length"),
+            id("played"),
+            id("sort"),
+            id("view"),
+            id("card").with(list[0].id),
+            id("card").with(list[1].id),
+            id("free"),
+        ];
+        for (i, want) in expect.iter().enumerate() {
+            assert_eq!(seen[i + 2], Some(*want), "tab {}: {seen:?}", i + 1);
+        }
+    }
+
+    /// Every pair of controls in the bar is disjoint and inside the row.
+    fn assert_one_clean_row(lay: &BarLayout, row: Rect) {
+        let mut rects = vec![lay.source, lay.menus[0], lay.menus[1], lay.menus[2], lay.sort, lay.view];
+        rects.extend(lay.clear);
+        for r in &rects {
+            assert_eq!(r.y, row.y, "one row: {lay:?}");
+            assert_eq!(r.h, CONTROL_H);
+            assert!(r.x >= row.x - 0.01 && r.right() <= row.right() + 0.01, "{r:?} outside {row:?} at {:?}", lay.level);
+        }
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                assert!(a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01, "{a:?} overlaps {b:?} at {:?}", lay.level);
+            }
+        }
+    }
+
+    fn heaviest() -> LibraryQuery {
+        LibraryQuery {
+            source: Source::MyFolders,
+            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium, DifficultyBand::Hard],
+            length: Some(LengthBucket::From2To5),
+            played: Played::NotYet,
+            search: "bach".into(),
+            ..LibraryQuery::default()
+        }
+    }
+
+    #[test]
+    fn the_heaviest_filter_bar_is_one_clean_row_at_1224_and_1508() {
+        let catalog = Catalog { songs: [5000, 4000, 900, 100], folders: [12, 9, 2, 1] };
+        for w in [1224.0, 1508.0] {
+            let q = heaviest();
+            let row = Rect::new(0.0, 0.0, w, CONTROL_H);
+            let level = bar_level(&q, &catalog, w);
+            let lay = bar_layout(&q, &catalog, level, row);
+            assert!(lay.total <= w + 0.01, "{level:?} is {} wide, room {w}", lay.total);
+            assert_one_clean_row(&lay, row);
+            assert!(lay.clear.is_some(), "Clear filters stays reachable");
+        }
+        // And every level that fits is clean too.
+        let row = Rect::new(0.0, 0.0, 1224.0, CONTROL_H);
+        assert_one_clean_row(&bar_layout(&heaviest(), &catalog, Level::L3, row), row);
+    }
+
+    #[test]
+    fn the_default_bar_is_full_at_2148_and_compact_levels_are_narrower() {
+        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [3, 2, 1, 1] };
+        let q = LibraryQuery::default();
+        assert_eq!(bar_level(&q, &catalog, 2148.0), Level::L0);
+        let widths: Vec<f32> = Level::ALL
+            .iter()
+            .map(|l| bar_layout(&heaviest(), &catalog, *l, Rect::new(0.0, 0.0, 2000.0, CONTROL_H)).total)
+            .collect();
+        assert!(widths.windows(2).all(|p| p[1] < p[0]), "{widths:?}");
+    }
+
+    #[test]
+    fn menu_values_per_level() {
+        let q = LibraryQuery {
+            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium],
+            length: Some(LengthBucket::Under2),
+            ..LibraryQuery::default()
+        };
+        assert_eq!(menu_value(Menu::Difficulty, &q, Level::L0), "Easy, Medium");
+        assert_eq!(menu_value(Menu::Difficulty, &q, Level::L1), "\u{b7} 2");
+        assert_eq!(menu_value(Menu::Length, &q, Level::L2), "\u{b7} Under 2 min");
+        let none = LibraryQuery::default();
+        assert_eq!(menu_value(Menu::Played, &none, Level::L0), "Any");
+        assert_eq!(menu_value(Menu::Played, &none, Level::L1), "");
     }
 
     #[test]
@@ -694,5 +868,7 @@ mod tests {
         render_png(&list, &mut q, ThemeKind::Light, 1920.0).save(out.join("library-grid-filtered-light.png")).unwrap();
         let mut q = LibraryQuery::default();
         render_png(&list, &mut q, ThemeKind::Dark, 1440.0).save(out.join("library-grid-rail-dark.png")).unwrap();
+        let mut q = heaviest();
+        render_png(&list, &mut q, ThemeKind::Dark, 1440.0).save(out.join("library-grid-rail-filtered-dark.png")).unwrap();
     }
 }

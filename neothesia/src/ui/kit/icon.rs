@@ -33,6 +33,7 @@ pub enum Icon {
     Grid,
     List,
     Keys,
+    Sort,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -234,6 +235,11 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
                 pen.path(&[(4.0, y), (4.5, y)]);
                 pen.path(&[(9.0, y), (20.0, y)]);
             }
+        }
+        Icon::Sort => {
+            pen.path(&[(4.0, 7.0), (20.0, 7.0)]);
+            pen.path(&[(4.0, 12.0), (15.0, 12.0)]);
+            pen.path(&[(4.0, 17.0), (10.0, 17.0)]);
         }
         Icon::Keys => {
             pen.closed(&[(2.5, 6.0), (21.5, 6.0), (21.5, 18.0), (2.5, 18.0)]);
