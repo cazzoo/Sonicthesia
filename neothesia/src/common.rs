@@ -145,6 +145,8 @@ pub enum NeothesiaEvent {
     ShowFirstRun,
     ShowSettings,
     ShowCourses,
+    /// Open one course's page, by course id.
+    ShowCourse(String),
     StartLesson {
         course_id: String,
         lesson_id: String,

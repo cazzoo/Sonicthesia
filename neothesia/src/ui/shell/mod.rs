@@ -34,7 +34,7 @@ impl SidebarItem {
         match self {
             SidebarItem::Home => Route::Home,
             SidebarItem::Library => Route::Library,
-            SidebarItem::Learn => Route::Courses { course: None },
+            SidebarItem::Learn => Route::Practice,
             SidebarItem::Create => Route::Create,
             SidebarItem::Community => Route::Community,
             SidebarItem::Profile => Route::Profile,
@@ -60,7 +60,7 @@ impl SidebarItem {
         match self {
             SidebarItem::Home => NavItem::Home,
             SidebarItem::Library => NavItem::Library,
-            SidebarItem::Learn => NavItem::Courses,
+            SidebarItem::Learn => NavItem::Practice,
             SidebarItem::Create => NavItem::Create,
             SidebarItem::Community => NavItem::Community,
             SidebarItem::Profile => NavItem::Profile,

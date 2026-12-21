@@ -14,7 +14,7 @@ use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
     Color, Vec2, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
-    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_triangle, ellipsize,
+    draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_triangle, ellipsize,
     text_width, wrap_lines,
 };
 use crate::ui::layout::Rect;
@@ -510,6 +510,49 @@ pub fn empty_state(
     out
 }
 
+// ---------------------------------------------------------------- key stripes
+
+const STRIPE_KEYS: usize = 24;
+const STRIPE_PAD: f32 = 24.0;
+const STRIPE_GAP: f32 = 4.0;
+const STRIPE_H: f32 = 84.0;
+const STRIPE_FRAC: f32 = 0.47;
+const STRIPE_RADIUS: f32 = 5.0;
+const STRIPE_ALPHA: f32 = 0.6;
+
+/// The tinted fill behind [`key_stripes`]: the raised surface with `tone` at 18%.
+pub fn art_fill(tone: ChipTone) -> Color {
+    lerp(c(theme().surface_raised), tone_color(tone), 0.18)
+}
+
+/// The keys of [`key_stripes`] in `rect` (the band): `(key, is_black)`, bottom-anchored, at most
+/// 84 px tall and 47% of a shorter band.
+pub fn key_stripe_rects(rect: Rect) -> Vec<(Rect, bool)> {
+    let pad = STRIPE_PAD.min(rect.w / 4.0);
+    let w = ((rect.w - 2.0 * pad - (STRIPE_KEYS - 1) as f32 * STRIPE_GAP) / STRIPE_KEYS as f32).max(0.0);
+    let h = (rect.h * STRIPE_FRAC).min(STRIPE_H);
+    (0..STRIPE_KEYS)
+        .map(|i| {
+            let x = rect.x + pad + i as f32 * (w + STRIPE_GAP);
+            (Rect::new(x, rect.bottom() - h, w, h), [1, 3, 6, 8, 10].contains(&(i % 12)))
+        })
+        .collect()
+}
+
+/// Course art: a row of piano-key stripes along the bottom of `rect`, tinted by `tone`. The
+/// caller paints the band itself (see [`art_fill`]) and clips its corners.
+pub fn key_stripes(rect: Rect, tone: ChipTone) {
+    let p = theme();
+    let (white, black) = if theme_kind() == ThemeKind::Light { (p.surface, p.text) } else { (p.text, p.bg) };
+    let tint = tone_color(tone);
+    let white = with_alpha(lerp(c(white), tint, 0.12), STRIPE_ALPHA);
+    let black = with_alpha(lerp(c(black), tint, 0.2), STRIPE_ALPHA);
+    for (key, is_black) in key_stripe_rects(rect) {
+        let r = STRIPE_RADIUS;
+        draw_rounded_rectangle_corners(key.x, key.y, key.w, key.h, [0.0, 0.0, r, r], if is_black { black } else { white });
+    }
+}
+
 // ---------------------------------------------------------------- skeleton
 
 /// Skeleton opacity at `now` seconds: 0.55..=1.0, once per second; 1.0 when reduce motion is on.
@@ -644,6 +687,23 @@ mod tests {
         assert!((skeleton_alpha(0.0) - 1.0).abs() < 1e-3);
         assert!((skeleton_alpha(0.5) - 0.55).abs() < 1e-3);
         with_reduce_motion(true, || assert_eq!(skeleton_alpha(0.5), 1.0));
+    }
+
+    #[test]
+    fn key_stripes_are_24_keys_inside_the_band() {
+        let band = Rect::new(10.0, 20.0, 400.0, 180.0);
+        let keys = key_stripe_rects(band);
+        assert_eq!(keys.len(), 24);
+        assert_eq!(keys.iter().filter(|(_, black)| *black).count(), 10);
+        for (k, _) in &keys {
+            assert!(k.x >= band.x + 24.0 - 0.01 && k.right() <= band.right() - 24.0 + 0.01, "{k:?}");
+            assert_eq!((k.h, k.bottom()), (84.0, band.bottom()));
+        }
+        assert!(keys.windows(2).all(|w| (w[1].0.x - w[0].0.right() - 4.0).abs() < 0.01));
+        // A short band scales the keys down (56 px on a 120 px band).
+        assert!((key_stripe_rects(Rect::new(0.0, 0.0, 400.0, 120.0))[0].0.h - 56.4).abs() < 0.01);
+        // Drawing needs no frame to be a no-op and never panics.
+        key_stripes(band, ChipTone::Info);
     }
 
     #[test]

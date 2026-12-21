@@ -237,6 +237,81 @@ pub fn course_card(course: &Course, progress: &[LessonProgress], yours: &HashSet
     }
 }
 
+/// The course the Today tab's "Your course" card shows: the first one in progress, else the
+/// first.
+pub fn your_course_index(cards: &[CourseCardView]) -> Option<usize> {
+    let in_progress = cards.iter().position(|c| c.done > 0 && c.cta != "Replay");
+    in_progress.or((!cards.is_empty()).then_some(0))
+}
+
+/// "Next up · Unit {n} · {unit}" and the title of the lesson the course continues with;
+/// `None` when the course is finished or empty.
+pub fn next_up(course: &Course, progress: &[LessonProgress]) -> Option<(String, String)> {
+    let current = course_view(course, progress, false).current?;
+    let unit = course.units.iter().position(|u| u.lessons.iter().any(|l| l.id == current))?;
+    let lesson = course.lesson(&current)?;
+    Some((format!("Next up · Unit {} · {}", unit + 1, course.units[unit].title), lesson.title.clone()))
+}
+
+pub const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/// The "Your course" card on Today: a course card and where it continues.
+#[derive(Debug, Clone, PartialEq)]
+pub struct YourCourse {
+    /// Index into [`LearnView::cards`].
+    pub card: usize,
+    /// "Next up · Unit n · title" and the lesson's title; `None` when the course is finished.
+    pub next_up: Option<(String, String)>,
+}
+
+/// Everything the Learn page draws; built when the scene opens, never in `render`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LearnView {
+    /// `None` when there is no course at all.
+    pub today: Option<TodayState>,
+    pub weekday: u8,
+    pub week: [WeekCell; 7],
+    pub streak: u32,
+    pub cards: Vec<CourseCardView>,
+    pub your: Option<YourCourse>,
+}
+
+/// What the player's progress says, apart from the courses.
+pub struct Standing<'a> {
+    /// The rows of every course.
+    pub progress: &'a [LessonProgress],
+    pub weak_tags: &'a [String],
+    pub today: i64,
+    pub practice_done: bool,
+    pub streak: u32,
+    pub calendar: &'a [CalendarDay],
+    /// Monday = 0.
+    pub weekday: u8,
+}
+
+impl LearnView {
+    pub fn build(courses: &[Course], yours: &HashSet<String>, s: &Standing) -> Self {
+        let cards: Vec<CourseCardView> = courses.iter().map(|c| course_card(c, s.progress, yours)).collect();
+        let your = your_course_index(&cards).map(|card| YourCourse {
+            card,
+            next_up: next_up(&courses[card], s.progress),
+        });
+        Self {
+            today: today_state(courses, s.progress, s.weak_tags, s.today, s.practice_done, s.streak),
+            weekday: s.weekday.min(6),
+            week: week_cells(s.calendar, s.weekday),
+            streak: s.streak,
+            cards,
+            your,
+        }
+    }
+
+    /// The Your course card's data.
+    pub fn your_card(&self) -> Option<(&CourseCardView, &YourCourse)> {
+        self.your.as_ref().map(|y| (&self.cards[y.card], y))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +504,45 @@ mod tests {
         assert_eq!((fin.cta, fin.next.as_str()), ("Replay", "All 3 lessons done"));
         let skipped = LessonProgress { skipped: true, ..LessonProgress::new("piano", "a") };
         assert_eq!(course_card(&course("piano"), &[skipped], &yours).cta, "Continue");
+    }
+
+    #[test]
+    fn the_view_ties_the_pieces_together() {
+        let p = [prog("a", 1, 9, 30)];
+        let days = cal(&[true, false, false]);
+        let s = Standing { progress: &p, weak_tags: &[], today: 10, practice_done: false, streak: 3, calendar: &days, weekday: 2 };
+        let v = LearnView::build(&[course("piano")], &HashSet::new(), &s);
+        assert!(matches!(v.today, Some(TodayState::Plan(_))));
+        assert_eq!((v.weekday, v.streak, v.cards.len()), (2, 3, 1));
+        assert_eq!(v.week[2], WeekCell::TodayOpen);
+        let (card, your) = v.your_card().unwrap();
+        assert_eq!((card.id.as_str(), your.next_up.as_ref().unwrap().1.as_str()), ("piano", "Lesson b"));
+        let none = LearnView::build(&[], &HashSet::new(), &s);
+        assert!(none.today.is_none() && none.your_card().is_none());
+    }
+
+    #[test]
+    fn your_course_is_the_first_one_in_progress_else_the_first() {
+        let yours = HashSet::new();
+        let fresh = course_card(&course("a"), &[], &yours);
+        let mut started = course_card(&course("b"), &[prog("a", 1, 9, 10)], &yours);
+        started.done = 1;
+        let mut finished = course_card(&course("c"), &[], &yours);
+        finished.cta = "Replay";
+        finished.done = 3;
+        assert_eq!(your_course_index(&[fresh.clone(), started.clone()]), Some(1));
+        assert_eq!(your_course_index(&[finished.clone(), fresh.clone(), started]), Some(2));
+        assert_eq!(your_course_index(&[fresh, finished]), Some(0));
+        assert_eq!(your_course_index(&[]), None);
+    }
+
+    #[test]
+    fn next_up_names_the_unit_and_the_lesson() {
+        let p = [prog("a", 1, 9, 10), prog("b", 1, 9, 10)];
+        let up = next_up(&course("piano"), &p).unwrap();
+        assert_eq!(up, ("Next up · Unit 1 · U".to_string(), "Lesson c".to_string()));
+        let all = [prog("a", 1, 9, 10), prog("b", 1, 9, 10), prog("c", 1, 9, 10)];
+        assert_eq!(next_up(&course("piano"), &all), None);
     }
 
     #[test]
