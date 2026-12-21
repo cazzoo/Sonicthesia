@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 
 use image::RgbaImage;
 use neothesia_core::design::studio::NOTE_PALETTE;
@@ -21,6 +23,48 @@ pub const MAX_SIDE: u32 = 1024;
 pub const UPLOADS_PER_FRAME: usize = 4;
 /// The default cache size, in textures.
 pub const DEFAULT_TEXTURES: usize = 128;
+/// A queued decode that was not requested again within this many frames is dropped before it
+/// starts: its card scrolled away.
+pub const STALE_FRAMES: u64 = 60;
+/// The "decode" result of a request dropped from the queue before decoding.
+pub(crate) const CANCELLED: &str = "cancelled";
+
+/// Pending decode requests, each with the frame it was last requested in.
+#[derive(Default)]
+struct Queue {
+    /// Oldest request first, newest last.
+    items: Vec<(PathBuf, u64)>,
+    closed: bool,
+}
+
+impl Queue {
+    /// Queue `path`, or refresh it as the newest request if it is already queued.
+    fn push_or_touch(&mut self, path: &Path, frame: u64) {
+        self.items.retain(|(p, _)| p != path);
+        self.items.push((path.to_path_buf(), frame));
+    }
+
+    /// Remove and return the requests not seen in the last [`STALE_FRAMES`] frames, then the
+    /// newest request (the one on screen now), if any is left.
+    fn take_next(&mut self, frame: u64) -> (Vec<PathBuf>, Option<PathBuf>) {
+        let mut dropped = Vec::new();
+        self.items.retain(|(p, f)| {
+            let fresh = f + STALE_FRAMES >= frame;
+            if !fresh {
+                dropped.push(p.clone());
+            }
+            fresh
+        });
+        (dropped, self.items.pop().map(|(p, _)| p))
+    }
+}
+
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    /// The frame counter, advanced by `poll`.
+    frame: AtomicU64,
+}
 
 /// The cover image of `midi_path`: the same stem with `.png`/`.jpg`/`.jpeg`, else `cover.*`
 /// or `folder.*` in the same directory. Names and extensions match case-insensitively.
@@ -98,26 +142,61 @@ pub struct ImageCache {
     entries: HashMap<PathBuf, (CoverState, u64)>,
     tick: u64,
     max_textures: usize,
-    requests: Sender<PathBuf>,
+    shared: Arc<Shared>,
     /// Decoded images taken from the worker, waiting for their upload slot.
     pending: std::collections::VecDeque<(PathBuf, Result<RgbaImage, String>)>,
     results: Receiver<(PathBuf, Result<RgbaImage, String>)>,
+}
+
+impl Drop for ImageCache {
+    fn drop(&mut self) {
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        self.shared.wake.notify_all();
+    }
 }
 
 impl ImageCache {
     /// A cache holding at most `max_textures` covers (the default is [`DEFAULT_TEXTURES`]),
     /// with one decoder thread. The thread ends when the cache is dropped.
     pub fn new(max_textures: usize) -> Self {
-        let (requests, request_rx) = std::sync::mpsc::channel::<PathBuf>();
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(Queue::default()),
+            wake: Condvar::new(),
+            frame: AtomicU64::new(0),
+        });
         let (result_tx, results) = std::sync::mpsc::channel();
+        let worker = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("cover-decoder".into())
-            .spawn(move || {
-                // `recv` fails once the cache (the only sender) is dropped.
-                while let Ok(path) = request_rx.recv() {
-                    let decoded = decode(&path);
+            .spawn(move || loop {
+                let (dropped, next) = {
+                    let mut q = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if q.closed {
+                            return;
+                        }
+                        let taken = q.take_next(worker.frame.load(Ordering::Relaxed));
+                        if taken.0.is_empty() && taken.1.is_none() {
+                            q = worker.wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                        } else {
+                            break taken;
+                        }
+                    }
+                };
+                for path in dropped {
+                    if result_tx.send((path, Err(CANCELLED.to_string()))).is_err() {
+                        return;
+                    }
+                }
+                if let Some(path) = next {
+                    // A decoder panic becomes a failed cover, not a dead worker.
+                    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&path)))
+                        .unwrap_or_else(|_| {
+                            log::warn!("cover decoder panicked on {}", path.display());
+                            Err("decoder panicked".into())
+                        });
                     if result_tx.send((path, decoded)).is_err() {
-                        break;
+                        return;
                     }
                 }
             });
@@ -128,7 +207,7 @@ impl ImageCache {
             entries: HashMap::new(),
             tick: 0,
             max_textures: max_textures.max(1),
-            requests,
+            shared,
             pending: Default::default(),
             results,
         }
@@ -139,22 +218,31 @@ impl ImageCache {
     pub fn request(&mut self, path: &Path) -> &CoverState {
         self.tick += 1;
         let tick = self.tick;
+        let frame = self.shared.frame.load(Ordering::Relaxed);
         if !self.entries.contains_key(path) {
-            let state = if self.requests.send(path.to_path_buf()).is_ok() {
-                CoverState::Loading
-            } else {
-                CoverState::Missing
-            };
-            self.entries.insert(path.to_path_buf(), (state, tick));
+            self.queue(path, frame);
+            self.entries.insert(path.to_path_buf(), (CoverState::Loading, tick));
+        } else if matches!(self.entries.get(path), Some((CoverState::Loading, _))) {
+            // Still wanted: keep it queued, as the newest request.
+            self.queue(path, frame);
         }
         let entry = self.entries.get_mut(path).expect("just inserted");
         entry.1 = tick;
         &entry.0
     }
 
+    fn queue(&self, path: &Path, frame: u64) {
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        // `push_or_touch` of a path the worker already took just queues it again; the result
+        // of the first decode settles the entry and a second decode is harmless.
+        q.push_or_touch(path, frame);
+        self.shared.wake.notify_one();
+    }
+
     /// Take decoded images from the worker and upload them. Call once per frame, inside a
     /// gfx frame (uploading needs the egui context).
     pub fn poll(&mut self) {
+        self.shared.frame.fetch_add(1, Ordering::Relaxed);
         self.poll_with(UPLOADS_PER_FRAME, |path, img| {
             let (w, h) = img.dimensions();
             match gfx::upload_image(&path.to_string_lossy(), img.as_raw(), w, h) {
@@ -174,6 +262,11 @@ impl ImageCache {
             let Some((path, decoded)) = self.pending.pop_front() else { break };
             // The entry may have been evicted while it decoded.
             let Some(entry) = self.entries.get_mut(&path) else { continue };
+            if matches!(&decoded, Err(r) if r == CANCELLED) {
+                // Dropped before decoding (scrolled away): forget it, a new request restarts it.
+                self.entries.remove(&path);
+                continue;
+            }
             entry.0 = match decoded {
                 Ok(img) => {
                     uploaded += 1;
@@ -482,5 +575,56 @@ mod tests {
             CoverState::Missing
         });
         assert_eq!(n, 6);
+    }
+
+    #[test]
+    fn queue_serves_newest_first_and_drops_stale() {
+        let mut q = Queue::default();
+        let p = |n: &str| PathBuf::from(n);
+        q.push_or_touch(&p("old"), 1);
+        q.push_or_touch(&p("a"), 100);
+        q.push_or_touch(&p("b"), 100);
+        q.push_or_touch(&p("c"), 101);
+        // Re-requesting "a" makes it the newest.
+        q.push_or_touch(&p("a"), 102);
+        let (dropped, next) = q.take_next(102);
+        assert_eq!(dropped, vec![p("old")], "not requested for more than STALE_FRAMES");
+        assert_eq!(next, Some(p("a")));
+        assert_eq!(q.take_next(102).1, Some(p("c")));
+        assert_eq!(q.take_next(102).1, Some(p("b")));
+        assert_eq!(q.take_next(102), (vec![], None));
+    }
+
+    #[test]
+    fn stale_queue_entries_are_forgotten_and_can_be_requested_again() {
+        let d = tempfile::tempdir().unwrap();
+        fixtures(d.path());
+        let mut cache = ImageCache::new(8);
+        let ok = d.path().join("ok.png");
+        // Enqueue as `request` would, but with the frame counter already far ahead, so the
+        // worker finds the request stale.
+        cache.shared.frame.store(STALE_FRAMES + 5, Ordering::Relaxed);
+        cache.entries.insert(ok.clone(), (CoverState::Loading, 1));
+        cache.queue(&ok, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cache.contains(&ok) && std::time::Instant::now() < deadline {
+            cache.poll_with(1, |_, _| CoverState::Missing);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!cache.contains(&ok), "the stale request was dropped, not decoded");
+        // A fresh request starts over and decodes.
+        assert!(matches!(cache.request(&ok), CoverState::Loading));
+        let mut decoded = 0;
+        for _ in 0..400 {
+            cache.poll_with(UPLOADS_PER_FRAME, |_, _| {
+                decoded += 1;
+                CoverState::Missing
+            });
+            if decoded > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(decoded, 1);
     }
 }
