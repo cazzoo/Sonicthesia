@@ -101,7 +101,8 @@ impl PlySongLibraryScene {
     }
 
     /// Read the song list for the current query; with `catalog`, the whole library too (its
-    /// counts feed the source tabs and the count line).
+    /// counts feed the source tabs and the count line). When the list comes back empty for a
+    /// filtered query, one more query counts the songs that match the search alone.
     fn refresh(&mut self, ctx: &mut Context, catalog: bool) {
         let db = &ctx.song_library_db;
         if catalog {

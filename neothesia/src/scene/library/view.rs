@@ -4,7 +4,7 @@
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{
-    COL_BEST_W, COL_DIFF_W, COL_LAST_W, COL_LEN_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
+    BEST_STAR, BEST_STAR_GAP, COL_BEST_W, COL_DIFF_W, COL_LAST_W, COL_LEN_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
     LIST_ROW_H, LIST_THUMB, Level, LibraryState, PLAY_BTN, RowData, card_data, count_line, filter_bar_level, highlight_ranges,
     library_state, list_cols, no_results_body, row_data, skeleton_count, source_labels,
 };
@@ -345,6 +345,24 @@ fn bar_layout(q: &LibraryQuery, catalog: &Catalog, level: Level, row: Rect) -> B
     BarLayout { level, source, menus, clear, sort, view, total: (left_end - row.x) + group_gap(level) + (row.right() - sort.x) }
 }
 
+/// "Clear filters" as an accent text link (44 px hit area, focus ring).
+fn clear_link(rect: Rect) -> bool {
+    let p = theme();
+    let res = interact(id("clear"), rect, true, true);
+    let color = if res.visual.hover > 0.5 { c(p.accent_hover) } else { c(p.accent_text) };
+    let style = TextStyle::BodyStrong;
+    let w = text_width("Clear filters", style);
+    draw_styled("Clear filters", rect.x + (rect.w - w) / 2.0, rect.y + (rect.h - style.spec().line_height) / 2.0, style, color);
+    if res.visual.hover > 0.01 {
+        let y = rect.y + (rect.h + style.spec().line_height) / 2.0;
+        draw_line(rect.x + (rect.w - w) / 2.0, y, rect.x + (rect.w + w) / 2.0, y, 1.5, color);
+    }
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.bg));
+    }
+    res.clicked
+}
+
 fn clear_props() -> ButtonProps<'static> {
     btn("Clear filters", ButtonKind::Ghost, ButtonSize::Small, None)
 }
@@ -477,7 +495,7 @@ fn filter_bar(
             tips.push(Tip { id: id("clear"), anchor: rect, text: "Clear filters".into() });
             icon_button(id("clear"), rect, Icon::Close, "Clear filters", ButtonKind::Ghost, true).clicked
         } else {
-            button(id("clear"), rect, &clear_props()).clicked
+            clear_link(rect)
         };
         if clicked {
             clear_all(ui, q);
@@ -837,9 +855,10 @@ fn list_row(rect: Rect, row: &RowData, search: &str, cover: Option<&CoverState>,
     chip((rect.x + cols.diff_x, mid - crate::ui::kit::display::CHIP_H / 2.0), row.difficulty, row.tone, false);
     cell(cols.len_x, COL_LEN_W - COL_PAD, &row.length, TextStyle::Body, c(p.text_muted));
     let best_color = if row.is_new { c(p.accent_text) } else { c(p.text) };
-    cell(cols.best_x, 60.0, &row.best, TextStyle::BodyStrong, best_color);
+    let best_w = text_width(&row.best, TextStyle::BodyStrong);
+    cell(cols.best_x, best_w + 1.0, &row.best, TextStyle::BodyStrong, best_color);
     if row.stars > 0 {
-        star_rating(rect.x + cols.best_x + 64.0, mid - 6.0, 12.0, row.stars, 5);
+        star_rating(rect.x + cols.best_x + best_w + BEST_STAR_GAP, mid - BEST_STAR / 2.0, BEST_STAR, row.stars, 5);
     }
     cell(cols.last_x, COL_LAST_W - COL_PAD, &row.last_played, TextStyle::Small, c(p.text_muted));
     cell(cols.plays_x, COL_PLAYS_W - COL_PAD, &row.plays, TextStyle::Body, c(p.text_muted));
@@ -1341,6 +1360,17 @@ mod tests {
     fn click_at(r: Rect) -> [FrameInput; 3] {
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         [at(x, y), press(x, y), release(x, y)]
+    }
+
+    #[test]
+    fn the_widest_best_cell_ends_16px_before_last_played() {
+        let text_w = text_width("100%", TextStyle::BodyStrong);
+        let stars_w = 5.0 * BEST_STAR + 4.0 * 4.0;
+        for w in [1210.0, 1494.0, 2000.0] {
+            let cols = list_cols(w);
+            let right = cols.best_x + text_w + BEST_STAR_GAP + stars_w;
+            assert!(right + 16.0 <= cols.last_x, "{w}: {right} vs {}", cols.last_x);
+        }
     }
 
     #[test]

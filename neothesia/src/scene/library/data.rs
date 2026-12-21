@@ -142,12 +142,15 @@ fn narrowed(q: &LibraryQuery) -> bool {
     !q.search.trim().is_empty() || !q.bands.is_empty() || q.length.is_some() || q.played != crate::song_library::Played::Any
 }
 
-/// The line under the title: "243 songs in 3 folders", or, when narrowed, "12 of 243 songs
-/// match “bach”". `shown` is the number of songs listed; the totals count the chosen source.
+/// The line under the title: "243 songs in 3 folders" ("212 songs in My folders" for a source),
+/// or, when narrowed, "12 of 243 songs match “bach” in My folders". `shown` is the number of songs listed; the totals count the chosen source.
 pub fn count_line(catalog: &Catalog, q: &LibraryQuery, shown: usize) -> String {
     let slot = slot(q.source);
     let (total, folders) = (catalog.songs[slot], catalog.folders[slot]);
     if !narrowed(q) {
+        if q.source != Source::All {
+            return format!("{total} {} in {}", plural(total, "song", "songs"), q.source.label());
+        }
         return format!(
             "{total} {} in {folders} {}",
             plural(total, "song", "songs"),
@@ -155,10 +158,11 @@ pub fn count_line(catalog: &Catalog, q: &LibraryQuery, shown: usize) -> String {
         );
     }
     let search = q.search.trim();
+    let within = if q.source == Source::All { String::new() } else { format!(" in {}", q.source.label()) };
     if search.is_empty() {
-        format!("{shown} of {total} songs")
+        format!("{shown} of {total} songs{within}")
     } else {
-        format!("{shown} of {total} songs match \u{201C}{search}\u{201D}")
+        format!("{shown} of {total} songs match \u{201C}{search}\u{201D}{within}")
     }
 }
 
@@ -399,7 +403,10 @@ pub struct ListCols {
 pub const COL_PAD: f32 = 16.0;
 pub const COL_DIFF_W: f32 = 120.0;
 pub const COL_LEN_W: f32 = 90.0;
-pub const COL_BEST_W: f32 = 150.0;
+pub const COL_BEST_W: f32 = 172.0;
+/// Star size in the Best column, and the gap between the score text and the stars.
+pub const BEST_STAR: f32 = 12.0;
+pub const BEST_STAR_GAP: f32 = 10.0;
 pub const COL_LAST_W: f32 = 140.0;
 pub const COL_PLAYS_W: f32 = 80.0;
 pub const PLAY_BTN: f32 = 44.0;
@@ -661,7 +668,7 @@ pub(crate) mod tests {
         let mut q = LibraryQuery::default();
         assert_eq!(count_line(&c, &q, 4), "4 songs in 4 folders");
         q.source = Source::Downloads;
-        assert_eq!(count_line(&c, &q, 1), "1 song in 1 folder");
+        assert_eq!(count_line(&c, &q, 1), "1 song in Downloads");
         q.source = Source::All;
         q.search = "  bach ".into();
         assert_eq!(count_line(&c, &q, 2), "2 of 4 songs match \u{201C}bach\u{201D}");
@@ -673,7 +680,9 @@ pub(crate) mod tests {
         assert_eq!(count_line(&c, &q, 3), "3 of 4 songs");
         // Songs counts use the source-filtered list.
         q.source = Source::MyFolders;
-        assert_eq!(count_line(&c, &q, 1), "1 of 2 songs");
+        assert_eq!(count_line(&c, &q, 1), "1 of 2 songs in My folders");
+        q.search = "bach".into();
+        assert_eq!(count_line(&c, &q, 1), "1 of 2 songs match \u{201C}bach\u{201D} in My folders");
     }
 
     #[test]
