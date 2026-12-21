@@ -29,6 +29,11 @@ pub fn card_shadow(kind: ThemeKind) -> Option<Shadow> {
     (kind == ThemeKind::Light).then_some(shadow::CARD_LIGHT)
 }
 
+/// The shadow of popovers, menus, dialogs and toasts: lighter on the Light theme.
+pub fn popover_shadow() -> Shadow {
+    if theme_kind() == ThemeKind::Light { shadow::POPOVER_LIGHT } else { shadow::POPOVER }
+}
+
 /// A `surface` card. With `elevated_light` it gets the Light theme's hairline shadow.
 pub fn paint_card(rect: Rect, elevated_light: bool) {
     if elevated_light && let Some(s) = card_shadow(theme_kind()) {

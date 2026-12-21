@@ -3,12 +3,11 @@
 //! [`Toasts`] owns the list. Expiry and hover-pause run inside [`Toasts::render`], on the
 //! kit clock (`input().now`), so it must be called inside a kit frame.
 
-use neothesia_core::design::studio::shadow::POPOVER;
 use neothesia_core::design::studio::{TextStyle, motion, radius, space};
 
 use super::anim::tween;
-use super::button::{ButtonKind, hit_rect, paint_icon_button_static, with_alpha};
-use super::display::{ChipTone, tone_color};
+use super::button::{hit_rect, with_alpha};
+use super::display::{ChipTone, popover_shadow, tone_color};
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
@@ -23,6 +22,8 @@ use crate::ui::theme::{c, theme};
 pub const TOAST_W: f32 = 420.0;
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
+/// At most this many toasts exist. On overflow the oldest non-Error toast goes first, so an
+/// Error (which stays until closed) is only dropped when every toast is an Error.
 const MAX_VISIBLE: usize = 4;
 const MIN_H: f32 = 64.0;
 const STRIPE: f32 = 4.0;
@@ -125,7 +126,7 @@ fn paint_toast_alpha(
     let p = theme();
     let tone_col = tone_color(tone(kind));
     let r = radius::CARD;
-    let mut shadow = POPOVER;
+    let mut shadow = popover_shadow();
     shadow.alpha *= alpha;
     draw_shadow(rect.x, rect.y, rect.w, rect.h, r, shadow);
     // The tone shows as a 4 px stripe on the left edge.
@@ -152,9 +153,18 @@ fn paint_toast_alpha(
         draw_styled(line, g.text_x, top + i as f32 * lh, TEXT, with_alpha(c(p.text), alpha));
     }
     if let (Some(label), Some(ar)) = (action, g.action) {
-        draw_styled(label, ar.x, ar.y, TextStyle::BodyStrong, with_alpha(c(p.accent_text), alpha));
+        draw_styled(label, ar.x, ar.y, TextStyle::BodyStrong, with_alpha(tone_col, alpha));
     }
-    paint_icon_button_static(g.close, visual, Icon::Close, ButtonKind::Ghost);
+    // The close button, drawn by hand so it fades with the toast.
+    draw_rounded_rectangle(
+        g.close.x,
+        g.close.y,
+        g.close.w,
+        g.close.h,
+        radius::CONTROL,
+        with_alpha(c(p.surface_hover), visual.hover * alpha),
+    );
+    draw_icon(Icon::Close, g.close.x + g.close.w / 2.0, cy, 22.0, with_alpha(c(p.text), alpha));
 }
 
 struct Toast {
@@ -199,13 +209,14 @@ impl Toasts {
         self.push(kind, msg.into(), Some((action_label, action_key)));
     }
 
+    /// Adds a toast; on overflow drops the oldest non-Error toast (see `MAX_VISIBLE`).
     fn push(&mut self, kind: ToastKind, message: String, action: Option<(&'static str, &'static str)>) {
         let id = self.next_id;
         self.next_id += 1;
         self.list.push(Toast { id, kind, message, action, deadline: None, last_now: None });
-        if self.list.len() > MAX_VISIBLE {
-            let extra = self.list.len() - MAX_VISIBLE;
-            self.list.drain(..extra);
+        while self.list.len() > MAX_VISIBLE {
+            let i = self.list.iter().position(|t| t.kind != ToastKind::Error).unwrap_or(0);
+            self.list.remove(i);
         }
     }
 
@@ -250,6 +261,8 @@ impl Toasts {
     }
 
     /// Expire, then draw and run the toasts. Call inside the kit frame, after the scene.
+    /// A toast's first frame is invisible (alpha 0) and its block rect only takes effect
+    /// from the next frame, so a press on its footprint that frame still reaches the page.
     pub fn render(&mut self) {
         self.step_time();
         if self.list.is_empty() {
@@ -316,6 +329,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use crate::gfx::{VIRTUAL_H, VIRTUAL_W};
+    use crate::ui::layout::Rect;
     use crate::ui::theme::with_reduce_motion;
 
     fn at_time(mut input: FrameInput, now: f64) -> FrameInput {
@@ -377,6 +391,48 @@ mod tests {
         }
         assert_eq!(t.len(), 4);
         assert_eq!(t.messages(), vec!["m2", "m3", "m4", "m5"]);
+    }
+
+    #[test]
+    fn overflow_drops_oldest_non_error_first() {
+        let mut t = Toasts::default();
+        t.show(ToastKind::Error, "e0");
+        t.show(ToastKind::Info, "i1");
+        t.show(ToastKind::Success, "s2");
+        t.show(ToastKind::Error, "e3");
+        t.show(ToastKind::Warning, "w4");
+        assert_eq!(t.messages(), vec!["e0", "s2", "e3", "w4"]);
+        t.show(ToastKind::Info, "i5");
+        assert_eq!(t.messages(), vec!["e0", "e3", "w4", "i5"]);
+    }
+
+    #[test]
+    fn toast_blocks_page_clicks_once_visible() {
+        with_reduce_motion(true, || {
+            let mut t = Toasts::default();
+            let (x, y) = bottom_toast_point();
+            let page = Rect::new(x - 50.0, y - 50.0, 100.0, 100.0);
+            let id = WidgetId::new("page-under-toast");
+            let mut clicks = 0;
+            let mut tap = |t: &mut Toasts, now: f64, clicks: &mut i32| {
+                let inp = FrameInput {
+                    primary_pressed: true,
+                    primary_released: true,
+                    ..at(x, y)
+                };
+                frame(at_time(inp, now), || {
+                    if super::super::interact(id, page, true, false).clicked {
+                        *clicks += 1;
+                    }
+                    t.render();
+                });
+            };
+            t.show(ToastKind::Error, "broken");
+            tap(&mut t, 1.0, &mut clicks);
+            assert_eq!(clicks, 1, "first frame: the page still gets the press");
+            tap(&mut t, 1.2, &mut clicks);
+            assert_eq!(clicks, 1, "later frames: the toast blocks the page");
+        });
     }
 
     #[test]

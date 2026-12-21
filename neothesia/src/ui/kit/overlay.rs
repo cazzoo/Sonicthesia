@@ -9,11 +9,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use neothesia_core::design::studio::shadow::{POPOVER, Shadow};
+use neothesia_core::design::studio::shadow::Shadow;
 use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
 use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, paint_button, with_alpha};
+use super::display::popover_shadow;
 use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
@@ -195,7 +196,7 @@ fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
         shell.w,
         shell.h,
         radius::HERO,
-        Shadow { alpha: POPOVER.alpha * t, ..POPOVER },
+        { let s = popover_shadow(); Shadow { alpha: s.alpha * t, ..s } },
     );
     draw_rounded_rectangle(shell.x, shell.y, shell.w, shell.h, radius::HERO, with_alpha(c(p.surface_raised), t));
     draw_rounded_rectangle_lines(shell.x, shell.y, shell.w, shell.h, radius::HERO, 1.0, with_alpha(c(p.border), t));
@@ -305,7 +306,7 @@ pub fn menu_item_rects(menu: Rect, items: &[MenuItem]) -> Vec<Rect> {
 /// An open menu with `active` highlighted.
 pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
     let p = theme();
-    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, POPOVER);
+    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, popover_shadow());
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_hover));
     draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
     for (i, (item, row)) in items.iter().zip(menu_item_rects(rect, items)).enumerate() {
@@ -724,7 +725,7 @@ pub fn tooltip_rect(anchor: Rect, text: &str) -> Rect {
 /// A tooltip bubble at `rect` (from [`tooltip_rect`]): `text` colour with `bg` text.
 pub fn paint_tooltip(rect: Rect, text: &str) {
     let p = theme();
-    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CHIP, POPOVER);
+    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CHIP, popover_shadow());
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.text));
     draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CHIP, 1.0, c(p.border));
     draw_wrapped(
