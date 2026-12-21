@@ -139,6 +139,8 @@ pub enum NeothesiaEvent {
     ShowHome,
     /// First-run finished or skipped: mark setup done, clear the history, open Home.
     FinishFirstRun,
+    /// "Run setup again" in Settings: mark setup unfinished and open first-run.
+    ShowFirstRun,
     ShowSettings,
     ShowCourses,
     StartLesson {

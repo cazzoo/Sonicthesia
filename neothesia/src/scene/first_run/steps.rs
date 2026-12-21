@@ -150,6 +150,26 @@ pub fn mic_enabled(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> bool {
         .any(|(info, s, _)| info.kind == DeviceKind::Microphone && s.enabled)
 }
 
+/// The sound-output choices: the labels to list and the index of the saved output (the first
+/// when none is saved or the saved one is gone).
+pub fn output_options(names: &[String], saved: Option<&str>) -> (Vec<String>, usize) {
+    let selected = saved
+        .and_then(|s| names.iter().position(|n| n == s))
+        .unwrap_or(0);
+    (names.to_vec(), selected)
+}
+
+/// How a song folder is listed: its last path part as the title, the whole path under it.
+pub fn folder_label(path: &std::path::Path) -> (String, String) {
+    let full = path.to_string_lossy().into_owned();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| full.clone());
+    (name, full)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +264,29 @@ mod tests {
         assert!(mic_enabled(&list));
         assert!(device_rows(&[], None).is_empty());
         assert!(!mic_enabled(&[]));
+    }
+
+    #[test]
+    fn output_select_builds_from_a_list() {
+        let names: Vec<String> = ["Buildin Synth", "Digital Piano Out", "No Output"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (labels, sel) = output_options(&names, Some("Digital Piano Out"));
+        assert_eq!(labels, names);
+        assert_eq!(sel, 1);
+        // Nothing saved, or the saved output is gone: the first one.
+        assert_eq!(output_options(&names, None).1, 0);
+        assert_eq!(output_options(&names, Some("Unplugged")).1, 0);
+        assert_eq!(output_options(&[], Some("x")), (vec![], 0));
+    }
+
+    #[test]
+    fn folder_label_uses_the_last_part() {
+        let (name, full) = folder_label(std::path::Path::new("/home/player/Songs/Hymns"));
+        assert_eq!(name, "Hymns");
+        assert_eq!(full, "/home/player/Songs/Hymns");
+        // A root has no last part: the whole path is the title.
+        assert_eq!(folder_label(std::path::Path::new("/")).0, "/");
     }
 }

@@ -151,7 +151,6 @@ impl Config {
         self.share_scores = on;
     }
 
-    /// Saved UI theme id; resolve it with the app's theme resolver (unknown ids mean Dark).
     /// Whether the first-run setup should show: there was no settings file, or setup was
     /// started and not finished. A file from an earlier build (no flag) counts as set up.
     pub fn needs_first_run(&self, file_existed: bool) -> bool {
@@ -162,11 +161,17 @@ impl Config {
         self.setup_completed = Some(done);
     }
 
+    /// "Run setup again": the flow shows now, and again after a quit before it ends.
+    pub fn restart_setup(&mut self) {
+        self.setup_completed = Some(false);
+    }
+
     /// Whether a settings file exists on disk (call before anything saves the config).
     pub fn settings_file_exists() -> bool {
         crate::utils::resources::settings_ron().is_some_and(|p| p.exists())
     }
 
+    /// Saved UI theme id; resolve it with the app's theme resolver (unknown ids mean Dark).
     pub fn ui_theme(&self) -> &str {
         &self.ui_theme
     }
@@ -850,6 +855,10 @@ mod tests {
         let mut cfg = parse("(setup_completed: Some(false))");
         cfg.set_setup_completed(true);
         assert!(!cfg.needs_first_run(true));
+        // "Run setup again" turns a finished setup back into one that needs to run.
+        cfg.restart_setup();
+        assert_eq!(cfg.setup_completed, Some(false));
+        assert!(cfg.needs_first_run(true));
     }
 
     #[test]

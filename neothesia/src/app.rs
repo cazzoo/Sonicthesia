@@ -49,7 +49,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
         | E::ShowScore { .. } => None,
-        E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::MidiInput { .. } => return None,
+        E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::ShowFirstRun | E::MidiInput { .. } => return None,
     })
 }
 
@@ -441,6 +441,11 @@ impl Sonicthesia {
                 self.context.config.set_setup_completed(true);
                 self.context.config.save();
                 self.reset_to_home();
+            }
+            NeothesiaEvent::ShowFirstRun => {
+                self.context.config.restart_setup();
+                self.context.config.save();
+                self.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
             NeothesiaEvent::ShowSettings => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),

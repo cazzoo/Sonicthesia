@@ -12,9 +12,10 @@ use crate::gfx::{
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha,
 };
-use crate::ui::kit::display::{ChipTone, chip, chip_width};
+use crate::ui::kit::display::{ChipTone, Leading, ListRowProps, chip, chip_width, list_row};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::interact::{interact, paint_focus_ring};
+use crate::ui::kit::overlay::{Overlays, select};
 use crate::ui::kit::{WidgetId, focus};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -28,6 +29,9 @@ const ROW_H: f32 = 80.0;
 const ROW_GAP: f32 = 10.0;
 /// More rows than this and the list would run into the microphone card.
 const MAX_DEVICE_ROWS: usize = 4;
+/// Folder rows on the Songs step, and their height (a row with a path under the title).
+const MAX_FOLDER_ROWS: usize = 3;
+const ROW_H_FOLDER: f32 = 64.0;
 const LOGO_MARK: f32 = 32.0;
 
 /// What the screen shows this frame.
@@ -39,6 +43,11 @@ pub struct ViewModel<'a> {
     pub lit: &'a [u8],
     /// The last note played and its velocity.
     pub last: Option<(u8, u8)>,
+    /// Song folders as (title, full path).
+    pub folders: &'a [(String, String)],
+    /// Sound outputs to choose from, and the index of the current one.
+    pub outputs: &'a [String],
+    pub output_selected: usize,
 }
 
 /// What the player chose.
@@ -52,6 +61,9 @@ pub enum Action {
     Finish,
     SelectDevice(usize),
     ToggleMic,
+    /// "Add folder" on the Songs step: open the folder picker.
+    AddFolder,
+    SelectOutput(usize),
 }
 
 fn id(name: &str) -> WidgetId {
@@ -69,32 +81,28 @@ fn props(label: &str, kind: ButtonKind, size: ButtonSize, icon: Option<Icon>) ->
 }
 
 /// Draw the whole screen inside `canvas` and return the player's choice, if any.
-pub fn draw(vm: &ViewModel, canvas: Rect) -> Option<Action> {
+pub fn draw(vm: &ViewModel, canvas: Rect, overlays: &mut Overlays) -> Option<Action> {
+    // An open menu takes Escape first; the step goes back only when none was open.
+    let overlay_took_escape = overlays.handle_escape();
     let (head, rest) = canvas.split_top(HEADER_H);
-    let (main, foot) = rest.split_bottom(FOOTER_H);
+    let (foot, main) = rest.split_bottom(FOOTER_H);
     let mut action = header(vm.step, head);
     action = match vm.step {
         Step::Welcome => welcome(main),
         Step::Keyboard => keyboard(vm, main),
-        Step::Songs => placeholder(
-            main,
-            "Add your songs",
-            "Choose a folder that holds your MIDI files, or skip this for now.",
-        ),
-        Step::SoundCheck => placeholder(
-            main,
-            "Check your sound",
-            "Play a note to hear it through your speakers.",
-        ),
+        Step::Songs => songs(vm, main),
+        Step::SoundCheck => sound_check(vm, main, overlays),
         Step::Done => done(main),
     }
     .or(action);
     action = footer(vm.step, foot).or(action);
 
     // Escape goes to the previous step; on Welcome it does nothing.
-    if vm.step != Step::Welcome && focus::consume_unclaimed(KeyCode::Escape) {
+    if vm.step != Step::Welcome && !overlay_took_escape && focus::consume_unclaimed(KeyCode::Escape)
+    {
         action = Some(Action::Back);
     }
+    overlays.draw();
     action
 }
 
@@ -343,35 +351,150 @@ fn paint_art(rect: Rect) {
     }
 }
 
-/// The two steps a later task builds out: a title and a line of copy.
-fn placeholder(main: Rect, title: &str, body: &str) -> Option<Action> {
-    let p = theme();
+/// The left column and the right panel both Songs and Sound check use.
+fn two_columns(main: Rect) -> (Rect, Rect) {
     let area = Rect::new(
         main.x + MAIN_PAD_X,
         main.y + 40.0,
-        (main.w - 2.0 * MAIN_PAD_X).min(820.0),
-        main.h - 40.0,
+        main.w - 2.0 * MAIN_PAD_X,
+        main.h - 40.0 - 40.0,
     );
-    let mut y = area.y;
+    let left_w = (area.w * 0.5).clamp(560.0, 820.0).min(area.w);
+    let (left, rest) = area.split_left(left_w);
+    let panel = Rect::new(rest.x + 64.0, rest.y, (rest.w - 64.0).max(0.0), rest.h);
+    (left, panel)
+}
+
+/// Overline, title and a line of copy; returns the y below them.
+fn step_intro(left: Rect, overline_text: &str, title: &str, body: &str) -> f32 {
+    let p = theme();
+    let mut y = left.y;
+    overline(overline_text, left.x, y);
+    y += 20.0 + 20.0;
     y += draw_wrapped(
         title,
-        area.x,
+        left.x,
         y,
-        area.w,
+        left.w,
         TextStyle::Display,
         c(p.text),
         Some(2),
     ) + 20.0;
-    draw_wrapped(
+    y + draw_wrapped(
         body,
-        area.x,
+        left.x,
         y,
-        area.w.min(680.0),
+        left.w.min(680.0),
         TextStyle::Body,
         c(p.text_muted),
         Some(3),
+    ) + 24.0
+}
+
+/// Songs: the folders already added, "Add folder", and a note on what happens next.
+fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
+    let p = theme();
+    let (left, panel) = two_columns(main);
+    let mut action = None;
+    let mut y = step_intro(
+        left,
+        "Step 3 of 5",
+        "Add your songs",
+        "Choose a folder that holds your MIDI files. They show up in your Library. You can skip this and add songs later.",
     );
-    None
+    for (i, (title, path)) in vm.folders.iter().take(MAX_FOLDER_ROWS).enumerate() {
+        let rect = Rect::new(left.x, y, left.w, ROW_H_FOLDER);
+        let props = ListRowProps {
+            leading: Leading::Icon(Icon::Folder),
+            title,
+            subtitle: Some(path),
+            ..ListRowProps::default()
+        };
+        list_row(id("folder").with(i), rect, &props);
+        y += ROW_H_FOLDER + ROW_GAP;
+    }
+    if vm.folders.len() > MAX_FOLDER_ROWS {
+        let more = format!("and {} more", vm.folders.len() - MAX_FOLDER_ROWS);
+        draw_styled(&more, left.x, y, TextStyle::Small, c(p.text_muted));
+        y += 24.0 + ROW_GAP;
+    }
+    if vm.folders.is_empty() {
+        draw_styled(
+            "No folders added yet",
+            left.x,
+            y,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
+        y += 24.0 + 12.0;
+    }
+    let add = props(
+        "Add folder",
+        ButtonKind::Secondary,
+        ButtonSize::Large,
+        Some(Icon::Plus),
+    );
+    let w = button_width(&add);
+    let rect = Rect::new(left.x, y, w, size::CONTROL_PRIMARY);
+    if button(id("add_folder"), rect, &add).clicked {
+        action = Some(Action::AddFolder);
+    }
+
+    // Right: what to expect.
+    draw_rounded_rectangle(
+        panel.x,
+        panel.y,
+        panel.w,
+        panel.h,
+        radius::HERO,
+        c(p.surface),
+    );
+    let (cx, cy) = (panel.x + panel.w / 2.0, panel.y + panel.h / 2.0);
+    draw_circle(cx, cy - 60.0, 56.0, c(p.surface_raised));
+    draw_icon(Icon::Folder, cx, cy - 60.0, 56.0, c(p.accent_text));
+    let note = "Any .mid file in a folder you add joins your Library.";
+    let lines = crate::gfx::wrap_lines(note, TextStyle::Body, (panel.w - 96.0).max(0.0), Some(3));
+    let lh = TextStyle::Body.spec().line_height;
+    for (i, line) in lines.iter().enumerate() {
+        let w = text_width(line, TextStyle::Body);
+        draw_styled(
+            line,
+            cx - w / 2.0,
+            cy + 20.0 + i as f32 * lh,
+            TextStyle::Body,
+            c(p.text_muted),
+        );
+    }
+    action
+}
+
+/// Sound check: choose the output, then play a note and see and hear it.
+fn sound_check(vm: &ViewModel, main: Rect, overlays: &mut Overlays) -> Option<Action> {
+    let p = theme();
+    let (left, panel) = two_columns(main);
+    let mut action = None;
+    let mut y = step_intro(
+        left,
+        "Step 4 of 5",
+        "Check your sound",
+        "Play a note: you should see it light up and hear it.",
+    );
+    draw_styled("Sound output", left.x, y, TextStyle::Small, c(p.text_muted));
+    y += 24.0 + 8.0;
+    let rect = Rect::new(left.x, y, left.w.min(520.0), size::CONTROL);
+    let options: Vec<&str> = vm.outputs.iter().map(String::as_str).collect();
+    if let Some(i) = select(
+        id("output"),
+        rect,
+        &options,
+        vm.output_selected,
+        overlays,
+        !options.is_empty(),
+    ) {
+        action = Some(Action::SelectOutput(i));
+    }
+    key_panel(vm, panel);
+    action
 }
 
 fn done(main: Rect) -> Option<Action> {

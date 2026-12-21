@@ -13,10 +13,11 @@ use crate::NeothesiaEvent;
 use crate::context::Context;
 use crate::scene::PlyScene;
 use crate::scene::ply_scene::SceneLayout;
+use crate::ui::kit::overlay::Overlays;
 use crate::ui::shell::content_rect;
 use devices::{DeviceKind, DeviceSettings};
 use key_test::Played;
-use steps::{FirstRun, Outcome, device_rows, mic_enabled};
+use steps::{FirstRun, Outcome, device_rows, folder_label, mic_enabled, output_options};
 use view::{Action, ViewModel};
 
 pub struct FirstRunScene {
@@ -24,6 +25,7 @@ pub struct FirstRunScene {
     played: Played,
     last_note_at: Option<Instant>,
     pending: Option<Action>,
+    overlays: Overlays,
 }
 
 impl FirstRunScene {
@@ -33,6 +35,7 @@ impl FirstRunScene {
             played: Played::default(),
             last_note_at: None,
             pending: None,
+            overlays: Overlays::default(),
         }
     }
 
@@ -47,10 +50,35 @@ impl FirstRunScene {
         for (i, (info, settings, _)) in list.into_iter().enumerate() {
             let enabled = i == index;
             if settings.enabled != enabled {
-                let next = DeviceSettings { enabled, ..settings };
-                ctx.midi_input.set_device_settings(&info.id, next, &mut ctx.config);
+                let next = DeviceSettings {
+                    enabled,
+                    ..settings
+                };
+                ctx.midi_input
+                    .set_device_settings(&info.id, next, &mut ctx.config);
             }
         }
+    }
+
+    /// Ask for a song folder, save it and scan the library again.
+    fn add_folder(ctx: &mut Context) {
+        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            log::info!("First-run: selected song directory {folder:?}");
+            ctx.config.add_song_directory(folder);
+            ctx.config.save();
+            ctx.rescan_library();
+        }
+    }
+
+    /// Connect the output at `index` of the list and remember it.
+    fn select_output(ctx: &mut Context, index: usize) {
+        let Some(desc) = ctx.output_manager.outputs().into_iter().nth(index) else {
+            return;
+        };
+        let name = desc.to_string();
+        ctx.output_manager.connect(desc);
+        ctx.config.set_output(Some(name));
+        ctx.config.save();
     }
 
     fn toggle_mic(ctx: &mut Context) {
@@ -68,6 +96,11 @@ impl FirstRunScene {
     }
 }
 
+/// A note press: a NoteOn with velocity above 0 (velocity 0 is a release).
+fn is_note_press(message: &midi_file::midly::MidiMessage) -> bool {
+    matches!(message, midi_file::midly::MidiMessage::NoteOn { vel, .. } if vel.as_int() > 0)
+}
+
 impl PlyScene for FirstRunScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         match self.pending.take()? {
@@ -79,6 +112,8 @@ impl PlyScene for FirstRunScene {
             Action::Finish => return Some(NeothesiaEvent::FinishFirstRun),
             Action::SelectDevice(i) => Self::select_device(ctx, i),
             Action::ToggleMic => Self::toggle_mic(ctx),
+            Action::AddFolder => Self::add_folder(ctx),
+            Action::SelectOutput(i) => Self::select_output(ctx, i),
         }
         None
     }
@@ -87,21 +122,37 @@ impl PlyScene for FirstRunScene {
         // Refreshed every frame, so a keyboard plugged in now shows up now.
         let devices = ctx.midi_input.devices();
         let rows = device_rows(&devices, self.last_note_at.map(|t| t.elapsed()));
+        let folders: Vec<_> = ctx
+            .config
+            .song_directories()
+            .iter()
+            .map(|p| folder_label(p))
+            .collect();
+        let names: Vec<String> = ctx
+            .output_manager
+            .outputs()
+            .iter()
+            .map(|o| o.to_string())
+            .collect();
+        let (outputs, output_selected) = output_options(&names, ctx.config.output());
         let vm = ViewModel {
             step: self.flow.step(),
             devices: &rows,
             mic_on: mic_enabled(&devices),
             lit: &self.played.lit,
             last: self.played.last,
+            folders: &folders,
+            outputs: &outputs,
+            output_selected,
         };
-        if let Some(action) = view::draw(&vm, content_rect()) {
+        if let Some(action) = view::draw(&vm, content_rect(), &mut self.overlays) {
             self.pending = Some(action);
         }
     }
 
     fn handle_midi_event(&mut self, _channel: u8, message: &midi_file::midly::MidiMessage) {
         self.played.on_message(message);
-        if matches!(message, midi_file::midly::MidiMessage::NoteOn { .. }) {
+        if is_note_press(message) {
             self.last_note_at = Some(Instant::now());
         }
     }
@@ -119,6 +170,20 @@ mod tests {
     use crate::ui::layout::Rect;
     use neothesia_core::design::studio::ThemeKind;
     use steps::{DeviceRow, DeviceStatus, Step};
+
+    fn fixture_folders() -> Vec<(String, String)> {
+        ["Hymns", "Folk Songs", "Classical", "Marches", "Carols"]
+            .iter()
+            .map(|n| (n.to_string(), format!("/home/player/Songs/{n}")))
+            .collect()
+    }
+
+    fn fixture_outputs() -> Vec<String> {
+        ["Buildin Synth", "Digital Piano Out", "No Output"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    }
 
     fn rows() -> Vec<DeviceRow> {
         vec![
@@ -146,6 +211,8 @@ mod tests {
         ctx.set_fonts(gfx::font_definitions());
         let devices = rows();
         let lit = [60u8, 61];
+        let folders = fixture_folders();
+        let outputs = fixture_outputs();
         for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
             for w in [1920.0, 1440.0] {
                 for step in Step::ALL {
@@ -157,7 +224,11 @@ mod tests {
                             mic_on: empty,
                             lit: &lit,
                             last: (!empty).then_some((60, 82)),
+                            folders: if empty { &[] } else { &folders },
+                            outputs: if empty { &[] } else { &outputs },
+                            output_selected: 0,
                         };
+                        let mut overlays = Overlays::default();
                         let mut shapes = 0;
                         for _ in 0..2 {
                             let raw = egui::RawInput {
@@ -172,7 +243,11 @@ mod tests {
                                     gfx::begin_frame(ui.ctx());
                                     gfx::set_virtual_camera(w);
                                     kit::begin_frame_with(FrameInput::default());
-                                    view::draw(&vm, Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H));
+                                    view::draw(
+                                        &vm,
+                                        Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H),
+                                        &mut overlays,
+                                    );
                                     kit::end_frame();
                                     gfx::end_frame();
                                 })
@@ -190,12 +265,32 @@ mod tests {
 
     /// One kit frame of `draw` with `input`; returns its action.
     fn run(step: Step, input: FrameInput) -> Option<Action> {
+        run_with(step, input, &mut Overlays::default())
+    }
+
+    fn run_with(step: Step, input: FrameInput, overlays: &mut Overlays) -> Option<Action> {
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
         let devices = rows();
-        let vm = ViewModel { step, devices: &devices, mic_on: false, lit: &[], last: None };
+        let (folders, outputs) = (fixture_folders(), fixture_outputs());
+        let vm = ViewModel {
+            step,
+            devices: &devices,
+            mic_on: false,
+            lit: &[],
+            last: None,
+            folders: &folders,
+            outputs: &outputs,
+            output_selected: 1,
+        };
         let mut action = None;
-        for _ in 0..2 {
+        // The first pass only loads fonts; `input` arrives in the second, once.
+        for pass in 0..2 {
+            let frame_input = if pass == 1 {
+                input.clone()
+            } else {
+                FrameInput::default()
+            };
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -206,8 +301,12 @@ mod tests {
             let mut out = ctx.run_ui(raw, |ui| {
                 gfx::begin_frame(ui.ctx());
                 gfx::set_virtual_camera(gfx::VIRTUAL_W);
-                kit::begin_frame_with(input.clone());
-                action = view::draw(&vm, Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H));
+                kit::begin_frame_with(frame_input.clone());
+                action = view::draw(
+                    &vm,
+                    Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H),
+                    overlays,
+                );
                 kit::end_frame();
                 gfx::end_frame();
             });
@@ -225,6 +324,120 @@ mod tests {
         assert_eq!(run(Step::Done, esc()), Some(Action::Back));
         kit::reset();
         assert_eq!(run(Step::Welcome, esc()), None);
+        kit::reset();
+    }
+
+    #[test]
+    fn velocity_zero_note_on_is_not_a_press() {
+        use midi_file::midly::{MidiMessage, num::u7};
+        let on = |v: u8| MidiMessage::NoteOn {
+            key: u7::new(60),
+            vel: u7::new(v),
+        };
+        assert!(is_note_press(&on(82)));
+        assert!(!is_note_press(&on(0)));
+        assert!(!is_note_press(&MidiMessage::NoteOff {
+            key: u7::new(60),
+            vel: u7::new(0)
+        }));
+    }
+
+    /// Escape on Sound check closes an open output menu first, and only then goes Back.
+    #[test]
+    fn escape_closes_the_output_menu_before_going_back() {
+        kit::reset();
+        let mut ov = Overlays::default();
+        ov.open_menu(crate::ui::kit::overlay::MenuSpec {
+            anchor: Rect::new(100.0, 100.0, 300.0, 44.0),
+            items: vec![crate::ui::kit::overlay::MenuItem::new("Buildin Synth")],
+        });
+        let esc = kit::testing::keys(&[gfx::KeyCode::Escape]);
+        assert_eq!(run_with(Step::SoundCheck, esc.clone(), &mut ov), None);
+        assert!(!ov.is_open());
+        kit::reset();
+        assert_eq!(run_with(Step::SoundCheck, esc, &mut ov), Some(Action::Back));
+        kit::reset();
+    }
+
+    /// Writes `design/studio-stage/0c/first-run-*.png` through a real wgpu render. Ignored by
+    /// default (needs a GPU or software Vulkan adapter); see
+    /// docs/superpowers/notes/2026-12-20-screenshot-harness.md.
+    #[test]
+    #[ignore = "needs a GPU or software GL adapter; writes PNGs, see docs/superpowers/notes/2026-12-20-screenshot-harness.md"]
+    fn write_first_run_pngs() {
+        let out =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/0c");
+        std::fs::create_dir_all(&out).unwrap();
+        let devices = vec![
+            DeviceRow {
+                index: 0,
+                name: "Digital Piano".into(),
+                detail: "MIDI keyboard",
+                selected: true,
+                status: DeviceStatus::ReceivingNotes,
+            },
+            DeviceRow {
+                index: 1,
+                name: "MIDI Keyboard 61".into(),
+                detail: "MIDI keyboard",
+                selected: false,
+                status: DeviceStatus::Connected,
+            },
+        ];
+        let (folders, outputs) = (fixture_folders(), fixture_outputs());
+        let lit = [60u8, 64, 67];
+        let shots = [
+            (Step::Welcome, ThemeKind::Dark, "welcome-dark"),
+            (Step::Keyboard, ThemeKind::Dark, "keyboard-dark"),
+            (Step::Keyboard, ThemeKind::Light, "keyboard-light"),
+            (Step::Songs, ThemeKind::Dark, "songs-dark"),
+            (Step::SoundCheck, ThemeKind::Dark, "sound-dark"),
+            (Step::Done, ThemeKind::Dark, "done-dark"),
+        ];
+        for (step, kind, name) in shots {
+            kit::reset();
+            let vm = ViewModel {
+                step,
+                devices: &devices,
+                mic_on: false,
+                lit: &lit,
+                last: Some((64, 82)),
+                folders: &folders[..2],
+                outputs: &outputs,
+                output_selected: 0,
+            };
+            let mut overlays = Overlays::default();
+            let image = crate::ui::theme::with_theme(kind, || {
+                let mut harness = egui_kittest::Harness::builder()
+                    .with_size(egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H))
+                    .with_pixels_per_point(1.0)
+                    .wgpu()
+                    .build_ui(|ui| {
+                        let ctx = ui.ctx().clone();
+                        ctx.set_fonts(gfx::font_definitions());
+                        gfx::begin_frame(&ctx);
+                        gfx::set_virtual_camera(gfx::VIRTUAL_W);
+                        kit::begin_frame_with(FrameInput::default());
+                        let canvas = Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H);
+                        // The app clears to the page colour before the scene draws.
+                        gfx::draw_rectangle(
+                            0.0,
+                            0.0,
+                            gfx::VIRTUAL_W,
+                            gfx::VIRTUAL_H,
+                            crate::ui::theme::c(crate::ui::theme::theme().bg),
+                        );
+                        view::draw(&vm, canvas, &mut overlays);
+                        kit::end_frame();
+                        gfx::end_frame();
+                    });
+                harness.run();
+                harness.render().expect("offscreen render")
+            });
+            image
+                .save(out.join(format!("first-run-{name}.png")))
+                .unwrap();
+        }
         kit::reset();
     }
 }

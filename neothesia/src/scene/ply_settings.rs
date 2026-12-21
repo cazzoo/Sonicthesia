@@ -238,6 +238,9 @@ impl PlySettingsScene {
                 "goto_devices" => {
                     self.settings_nav.current_tab = crate::settings::SettingsTab::Devices;
                 }
+                crate::settings::pages::general::RUN_SETUP_POPUP => {
+                    self.pending_nav_event = Some(NeothesiaEvent::ShowFirstRun);
+                }
                 "goto_midi" => {
                     self.settings_nav.current_tab = crate::settings::SettingsTab::Midi;
                 }

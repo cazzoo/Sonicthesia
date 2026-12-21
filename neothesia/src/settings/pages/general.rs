@@ -9,6 +9,10 @@ use crate::gfx::prelude::*;
 use neothesia_core::config::Config;
 use neothesia_core::design::{colors, effects, radius, sizes, spacing, themes};
 
+/// The button that starts first-run again, and the popup id it sends.
+const RUN_SETUP_LABEL: &str = "Run setup again";
+pub const RUN_SETUP_POPUP: &str = "run_setup";
+
 pub struct GeneralPage {
     scroll_offset: f32,
     theme_cards: Vec<ThemeCard>,
@@ -403,6 +407,28 @@ impl GeneralPage {
             Color::new(reset_r, reset_g, reset_b, 1.0),
         );
 
+        // Run setup again: an outlined (secondary) button between the other two.
+        let setup_w = 180.0;
+        let setup_x = reset_x + btn_w + spacing::LG;
+        let is_setup_hovered =
+            mx >= setup_x && mx <= setup_x + setup_w && my >= btn_y && my <= btn_y + btn_h;
+        let (setup_r, setup_g, setup_b) = colors::to_normalized(colors::ON_SURFACE);
+        draw_rectangle_lines(
+            setup_x,
+            btn_y,
+            setup_w,
+            btn_h,
+            1.0,
+            Color::new(setup_r, setup_g, setup_b, if is_setup_hovered { 0.8 } else { 0.4 }),
+        );
+        ply_fonts::draw_body(
+            RUN_SETUP_LABEL,
+            setup_x + spacing::MD,
+            btn_y + 26.0,
+            14.0,
+            Color::new(setup_r, setup_g, setup_b, 1.0),
+        );
+
         // Save button
         let save_x = x + width - spacing::XL - btn_w;
         let is_save_hovered =
@@ -426,6 +452,8 @@ impl GeneralPage {
 
         let interaction = if is_reset_hovered && mouse_pressed {
             SettingsInteraction::ResetToDefaults
+        } else if is_setup_hovered && mouse_pressed {
+            SettingsInteraction::OpenPopup(RUN_SETUP_POPUP.to_string())
         } else if is_save_hovered && mouse_pressed {
             SettingsInteraction::SaveChanges
         } else {
