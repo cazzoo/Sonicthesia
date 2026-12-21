@@ -66,6 +66,9 @@ pub struct Context {
     /// Song to resume when returning from settings
     pub resume_song: Option<crate::Song>,
 
+    /// A search typed on Home; the Library reads it once when it opens.
+    pub pending_library_query: Option<String>,
+
     pub toast: ToastManager,
 
     /// Cover images: decoded off-thread, uploaded by `images.poll()` once per frame.
@@ -174,6 +177,7 @@ impl Context {
             lumi_excuse: false,
             resume_playback_time: None,
             resume_song: None,
+            pending_library_query: None,
             toast: ToastManager::new(),
             images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),
             session: crate::common::SessionConfig::default(),

@@ -85,6 +85,10 @@ pub trait PlyScene {
         None
     }
 
+    /// The player clicked the sidebar item of the page they are already on (scroll to top).
+    #[allow(dead_code)] // called by the shell sidebar (a later 0c task)
+    fn on_reselect(&mut self) {}
+
     /// How this scene wants the virtual canvas laid out; legacy scenes keep the letterbox.
     fn layout(&self) -> SceneLayout {
         SceneLayout::Letterbox

@@ -2,7 +2,7 @@
 //!
 //! Every top-level page (Library, a song, Courses, Today's practice, Profile, Settings,
 //! Free Play) can describe itself as a [`Route`]. When the player moves on, the page they
-//! leave is pushed; Back pops it, or goes to the Library when nothing is left. Screens a
+//! leave is pushed; Back pops it, or goes Home when nothing is left. Screens a
 //! player passes through (playing, score, lesson cards, mic calibration) are not pages:
 //! they push nothing, so leaving them returns to the page the run started from.
 
@@ -11,6 +11,8 @@ use crate::song::Song;
 /// A page that Back can return to.
 #[derive(Debug, Clone)]
 pub enum Route {
+    /// The start page: the root of the history.
+    Home,
     Library,
     /// Song details (mode choice, Start session).
     Song(Box<Song>),
@@ -27,6 +29,7 @@ pub enum Route {
 /// What makes two routes the same page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteKey {
+    Home,
     Library,
     Song(String),
     Courses(Option<String>),
@@ -49,6 +52,7 @@ pub fn song_key(song: &Song) -> String {
 impl Route {
     pub fn key(&self) -> RouteKey {
         match self {
+            Route::Home => RouteKey::Home,
             Route::Library => RouteKey::Library,
             Route::Song(s) => RouteKey::Song(song_key(s)),
             Route::Courses { course } => RouteKey::Courses(course.clone()),

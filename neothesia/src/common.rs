@@ -135,6 +135,8 @@ pub enum NeothesiaEvent {
     FreePlay(Option<crate::Song>),
     /// Return to the page the player came from (the Library when there is none).
     Back,
+    /// Open the Home start page.
+    ShowHome,
     ShowSettings,
     ShowCourses,
     StartLesson {

@@ -7,6 +7,8 @@ use crate::virtual_resolution::{vh, vw};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavItem {
     Back,
+    /// The start page.
+    Home,
     Library,
     FreePlay,
     /// Today's practice.
@@ -25,6 +27,7 @@ impl NavItem {
         use crate::NeothesiaEvent as E;
         match self {
             NavItem::Back => E::Back,
+            NavItem::Home => E::ShowHome,
             NavItem::Library => E::ShowSongLibrary(None),
             NavItem::FreePlay => E::FreePlay(song),
             NavItem::Practice => E::StartPractice,
@@ -37,8 +40,9 @@ impl NavItem {
     }
 
     /// Items shown in the header, in order.
-    pub fn header_items() -> [(NavItem, &'static str); 8] {
+    pub fn header_items() -> [(NavItem, &'static str); 9] {
         [
+            (NavItem::Home, "Home"),
             (NavItem::Library, "Library"),
             (NavItem::Courses, "Courses"),
             (NavItem::Create, "Create"),
@@ -55,6 +59,12 @@ impl NavItem {
 mod nav_tests {
     use super::*;
     use crate::NeothesiaEvent as E;
+
+    #[test]
+    fn header_starts_with_home() {
+        assert_eq!(NavItem::header_items()[0], (NavItem::Home, "Home"));
+        assert!(matches!(NavItem::Home.event(None), E::ShowHome));
+    }
 
     #[test]
     fn header_offers_community() {

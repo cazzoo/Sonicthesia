@@ -28,6 +28,7 @@ struct Sonicthesia {
 fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     use NeothesiaEvent as E;
     Some(match event {
+        E::ShowHome => Some(RouteKey::Home),
         E::ShowSongLibrary(_) => Some(RouteKey::Library),
         E::ShowSongSelected { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
         E::ShowCourses => Some(RouteKey::Courses(None)),
@@ -48,6 +49,27 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     })
 }
 
+/// The page Back leads to: the most recent history entry that is not `current`, or Home when
+/// the history is empty. Home is the root, so Back from Home with nothing left stays on Home.
+fn back_target(history: &mut History<Route>, current: Option<&RouteKey>) -> Route {
+    history.back(current).unwrap_or(Route::Home)
+}
+
+/// Whether a page shows a Back arrow: never on Home, nor when there is nothing to go back to.
+// Used by the shell's page header (a later 0c task).
+#[allow(dead_code)]
+fn shows_back(route: &Route, history_len: usize) -> bool {
+    !matches!(route, Route::Home) && history_len > 0
+}
+
+/// Escape on a shell scene means Back, unless the kit overlay closed on it, a focused widget
+/// claimed it, or something consumed it earlier this frame. Call inside the kit frame, after
+/// the scene rendered.
+fn escape_goes_back(layout: crate::scene::ply_scene::SceneLayout) -> bool {
+    matches!(layout, crate::scene::ply_scene::SceneLayout::Shell(_))
+        && crate::ui::kit::focus::consume_unclaimed(KeyCode::Escape)
+}
+
 /// The virtual width a scene with `layout` gets in a `screen_w` × `screen_h` window.
 fn virtual_width_for_layout(
     layout: crate::scene::ply_scene::SceneLayout,
@@ -63,8 +85,8 @@ fn virtual_width_for_layout(
 impl Sonicthesia {
     fn new() -> Self {
         let context = Context::new();
-        // A song file given on the command line opens its page (Back leads to the Library);
-        // otherwise the app starts on the Library.
+        // A song file given on the command line opens its page (Back leads Home);
+        // otherwise the app starts on Home.
         let song = if std::env::args().len() > 1 {
             Song::from_env(&context)
         } else {
@@ -72,7 +94,7 @@ impl Sonicthesia {
         };
         let mut app = Self {
             context,
-            current_scene: Box::new(PlySongLibraryScene::new()),
+            current_scene: Box::new(crate::scene::home::HomeScene::new()),
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
@@ -85,10 +107,10 @@ impl Sonicthesia {
         }
         match song {
             Some(song) => {
-                app.history.leave(Some(Route::Library), None);
+                app.history.leave(Some(Route::Home), None);
                 app.open(Route::Song(Box::new(song)));
             }
-            None => app.open(Route::Library),
+            None => app.open(Route::Home),
         }
         app
     }
@@ -270,6 +292,7 @@ impl Sonicthesia {
     fn open(&mut self, route: Route) {
         let ctx = &mut self.context;
         let scene: Box<dyn PlyScene> = match route {
+            Route::Home => Box::new(crate::scene::home::HomeScene::new()),
             Route::Library => {
                 let mut scene = PlySongLibraryScene::new();
                 scene.load_songs(ctx);
@@ -295,6 +318,14 @@ impl Sonicthesia {
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
         self.set_scene(scene);
+    }
+
+    /// Forget the history and open Home (finishing or skipping first-run).
+    // Called by the first-run flow (a later 0c task).
+    #[allow(dead_code)]
+    fn reset_to_home(&mut self) {
+        self.history = History::default();
+        self.open(Route::Home);
     }
 
     /// Switch scenes; the kit forgets focus, tweens and overlays of the old one.
@@ -348,12 +379,13 @@ impl Sonicthesia {
                 let playback_gain = self.context.config.playback_gain();
                 self.context.output_manager.connection().set_gain(playback_gain);
                 let current = self.current_scene.route().map(|r| r.key());
-                let route = self.history.back(current.as_ref()).unwrap_or(Route::Library);
+                let route = back_target(&mut self.history, current.as_ref());
                 log::debug!("nav: back from {:?} to {:?}", current, route.key());
                 if current != Some(route.key()) {
                     self.open(route);
                 }
             }
+            NeothesiaEvent::ShowHome => self.open(Route::Home),
             NeothesiaEvent::ShowSettings => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
@@ -469,6 +501,9 @@ impl Sonicthesia {
         // Inside the gfx frame: texture uploads need its egui context.
         self.context.images.poll();
         self.current_scene.render(&mut self.context);
+        if escape_goes_back(self.current_scene.layout()) {
+            self.event_queue.push(NeothesiaEvent::Back);
+        }
         // A scene that returned between set_clip and clear_clip must not clip the toasts.
         crate::gfx::clear_clip();
         self.context.toast.render();
@@ -635,8 +670,72 @@ mod tests {
         assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
     }
 
-    use super::destination;
+    use super::{back_target, destination, escape_goes_back, shows_back};
     use crate::NeothesiaEvent as E;
+    use crate::nav::{History, Route};
+    use crate::scene::ply_scene::SceneLayout;
+    use crate::gfx::KeyCode;
+    use crate::ui::kit::{self, FrameInput, WidgetId};
+    use crate::ui::shell::SidebarItem;
+
+    fn esc() -> FrameInput {
+        FrameInput { keys: vec![KeyCode::Escape], ..FrameInput::default() }
+    }
+
+    #[test]
+    fn back_from_empty_history_goes_home() {
+        let mut h: History<Route> = History::default();
+        assert!(matches!(back_target(&mut h, None), Route::Home));
+        assert!(matches!(back_target(&mut h, Some(&RouteKey::Library)), Route::Home));
+        h.leave(Some(Route::Library), None);
+        assert!(matches!(back_target(&mut h, Some(&RouteKey::Settings)), Route::Library));
+    }
+
+    #[test]
+    fn home_never_shows_back() {
+        assert!(!shows_back(&Route::Home, 3));
+        assert!(!shows_back(&Route::Library, 0));
+        assert!(shows_back(&Route::Library, 1));
+    }
+
+    #[test]
+    fn show_home_is_a_page() {
+        assert_eq!(destination(&E::ShowHome), Some(Some(RouteKey::Home)));
+    }
+
+    #[test]
+    fn escape_goes_back_only_on_shell_scenes() {
+        let shell = SceneLayout::Shell(SidebarItem::Home);
+        let mut got = [false; 3];
+        kit::begin_frame_with(esc());
+        got[0] = escape_goes_back(SceneLayout::Letterbox);
+        got[1] = escape_goes_back(SceneLayout::FullFlex);
+        got[2] = escape_goes_back(shell);
+        kit::end_frame();
+        assert_eq!(got, [false, false, true]);
+    }
+
+    #[test]
+    fn escape_ignored_when_consumed_or_claimed() {
+        let shell = SceneLayout::Shell(SidebarItem::Home);
+        // An overlay (or anything) consumed it first.
+        kit::begin_frame_with(esc());
+        assert!(kit::consume(KeyCode::Escape));
+        assert!(!escape_goes_back(shell));
+        kit::end_frame();
+        // A focused widget claimed it.
+        let id = WidgetId::new("field");
+        kit::focus(id);
+        kit::begin_frame_with(esc());
+        kit::claim_keys(id, &[KeyCode::Escape]);
+        assert!(!escape_goes_back(shell));
+        kit::end_frame();
+        kit::reset();
+        // No key pressed: nothing.
+        kit::begin_frame_with(FrameInput::default());
+        assert!(!escape_goes_back(shell));
+        kit::end_frame();
+    }
     use crate::nav::RouteKey;
 
     #[test]
