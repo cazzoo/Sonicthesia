@@ -21,6 +21,8 @@ pub enum ButtonKind {
     Primary,
     Secondary,
     Ghost,
+    /// Text in the info tone with no background; the hover fills softly.
+    Link,
     Danger,
 }
 
@@ -118,6 +120,11 @@ pub fn button_width(props: &ButtonProps) -> f32 {
     2.0 * PAD_X + icon + text_width(props.label, props.size.text_style())
 }
 
+#[cfg(test)]
+pub(crate) fn kind_colors_for_test(kind: ButtonKind) -> (Color, Option<Color>, Color) {
+    kind_colors(kind, 0.0)
+}
+
 /// Background, optional outline and foreground of a kind at `hover` (0..=1).
 fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
     let p = theme();
@@ -133,6 +140,7 @@ fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
             c(p.text),
         ),
         ButtonKind::Ghost => (with_alpha(c(p.surface_hover), hover), None, c(p.text)),
+        ButtonKind::Link => (with_alpha(c(p.surface_hover), hover), None, c(p.info)),
         ButtonKind::Danger => (
             lerp(c(p.danger), WHITE, 0.2 * hover),
             None,

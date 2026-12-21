@@ -10,7 +10,7 @@ use crate::gfx::{
 };
 use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
-use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating};
+use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating, tone_color, tone_fill};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::progress::{bar_series, progress_bar, progress_ring_with};
@@ -376,7 +376,7 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     let mut y = inner.y + card_title(inner, "Hardest bars", "from your last 8 runs", c(p.text_muted));
     if view.rows.is_empty() {
         let (cx, cy) = (inner.x + 24.0, y + 24.0);
-        draw_rounded_rectangle(inner.x, y, 48.0, 48.0, radius::CONTROL, with_alpha(c(p.success), 0.14));
+        draw_rounded_rectangle(inner.x, y, 48.0, 48.0, radius::CONTROL, tone_fill(ChipTone::Success));
         draw_icon(Icon::Check, cx, cy, 26.0, c(p.success));
         draw_styled_ellipsized("No tricky bars this time", inner.x + 64.0, y + 10.0, (inner.w - 64.0).max(0.0), TextStyle::BodyStrong, c(p.text));
         return;
@@ -411,15 +411,15 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
         let h = 16.0 * 2.0 + lines * 24.0 + if tip.lesson.is_some() { 8.0 + link_h } else { 0.0 };
         let top = (inner.bottom() - h).max(y);
         let r = Rect::new(inner.x, top, inner.w, h);
-        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, with_alpha(c(p.info), 0.14));
-        draw_icon(Icon::Info, r.x + 16.0 + 12.0, r.y + 16.0 + 12.0, 24.0, c(p.info));
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Info));
+        draw_icon(Icon::Lightbulb, r.x + 16.0 + 12.0, r.y + 16.0 + 12.0, 24.0, c(p.info));
         let tx = r.x + 16.0 + 24.0 + 14.0;
         for (i, line) in crate::gfx::wrap_lines(&tip.text, TextStyle::Small, text_w, Some(3)).iter().enumerate() {
             draw_styled(line, tx, r.y + 16.0 + i as f32 * 24.0, TextStyle::Small, c(p.text));
         }
         if let Some((course, lesson, title)) = &tip.lesson {
             let label = format!("Lesson: {title} \u{2192}");
-            let link = ButtonProps { label: &label, kind: ButtonKind::Ghost, size: ButtonSize::Small, ..ButtonProps::default() };
+            let link = ButtonProps { label: &label, kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() };
             let lw = button_width(&link).min((r.right() - tx - 8.0).max(0.0));
             let lr = Rect::new(tx - 14.0, r.bottom() - 16.0 - link_h + 4.0, lw, link_h);
             if button(id("lesson"), lr, &link).clicked {
@@ -455,18 +455,16 @@ fn side_cards(cards: &SideCards, slot: Rect) {
     let inner = rect.inset(space::CARD_PAD);
     let mut y = inner.y;
     if let Some(r) = &cards.rank {
-        let (tone, icon) = match r.icon {
-            RankIcon::Trophy => (p.accent, Icon::Trophy),
-            RankIcon::Clock => (p.info, Icon::Clock),
+        let icon = match r.icon {
+            RankIcon::Trophy => Icon::Trophy,
+            RankIcon::Clock => Icon::Clock,
         };
-        let neutral = r.title.starts_with("Not ranked") || r.title.starts_with("The server");
-        let color = if neutral { p.text_muted } else { tone };
-        side_row(inner, y, icon, c(color), if neutral { c(p.surface_raised) } else { with_alpha(c(tone), 0.14) }, &r.title, r.sub.as_deref());
+        side_row(inner, y, icon, tone_color(r.tone), tone_fill(r.tone), &r.title, r.sub.as_deref());
         y += ICON_BOX + SIDE_ROW_GAP;
     }
     if let Some(s) = &cards.streak {
         // The streak is a warm accent: the accent token, not a separate colour.
-        side_row(inner, y, Icon::Star, c(p.accent), with_alpha(c(p.accent), 0.14), &s.title, Some(&s.sub));
+        side_row(inner, y, Icon::Flame, tone_color(ChipTone::Accent), tone_fill(ChipTone::Accent), &s.title, Some(&s.sub));
     }
 }
 
@@ -598,6 +596,17 @@ mod tests {
         let out = run_cards(release(x, y), &cards, 1920.0);
         assert_eq!(out.lesson, Some(("c".to_string(), "l".to_string())));
         crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_link_button_is_info_text_with_a_44px_hit_area() {
+        use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize};
+        let p = crate::ui::theme::theme();
+        let (_, outline, fg) = crate::ui::kit::button::kind_colors_for_test(ButtonKind::Link);
+        assert_eq!(fg, c(p.info));
+        assert!(outline.is_none());
+        assert!(ButtonSize::Small.height() >= 44.0);
+        let _ = ButtonProps { kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() };
     }
 
     #[test]

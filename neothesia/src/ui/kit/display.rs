@@ -210,7 +210,7 @@ pub fn tone_color(tone: ChipTone) -> Color {
 }
 
 /// The fill of a tone: a raised or soft surface, or the token at 14%.
-fn tone_fill(tone: ChipTone) -> Color {
+pub fn tone_fill(tone: ChipTone) -> Color {
     let p = theme();
     match tone {
         ChipTone::Neutral => c(p.surface_raised),

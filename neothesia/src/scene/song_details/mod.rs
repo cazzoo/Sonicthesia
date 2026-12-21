@@ -226,6 +226,11 @@ impl PlyScene for PlySongSelectedScene {
         self.plan.set_loop(bars, self.section.total());
     }
 
+    #[cfg(test)]
+    fn planned_loop(&self) -> Option<((u32, u32), crate::common::PlayMode)> {
+        self.plan.loop_bars.map(|b| (b, self.plan.mode))
+    }
+
     fn layout(&self) -> SceneLayout {
         SceneLayout::Shell(SidebarItem::Library)
     }

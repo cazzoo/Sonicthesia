@@ -438,13 +438,6 @@ impl Sonicthesia {
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
-        // A song whose file is gone cannot open: stay on Score with a toast.
-        if let NeothesiaEvent::ShowSongWithLoop { song, .. } = &event
-            && song.path.as_deref().is_some_and(|p| !p.exists())
-        {
-            self.context.toast.show("This song's file is missing".to_string());
-            return;
-        }
         if !self.record_navigation(&event) {
             return;
         }
@@ -876,6 +869,24 @@ mod tests {
         assert!(super::sidebar_click_is_reselect(S::Library, S::Library, Some(&Route::Library)));
         assert!(!super::sidebar_click_is_reselect(S::Library, S::Home, Some(&Route::Home)));
         assert!(super::sidebar_click_is_reselect(S::Home, S::Home, Some(&Route::Home)));
+    }
+
+    #[test]
+    fn show_song_with_loop_opens_song_details_with_the_loop_and_records_history() {
+        let mut app = super::Sonicthesia::new();
+        app.history = History::default();
+        let home = Box::new(crate::scene::home::HomeScene::new(&mut app.context));
+        app.set_scene(home);
+        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let key = RouteKey::Song(crate::nav::song_key(&song));
+        // Far past the end of the song: the loop is clamped to its last bar.
+        app.handle_event(E::ShowSongWithLoop { song, bars: (2, 9999) });
+        assert_eq!(app.current_scene.route().map(|r| r.key()), Some(key.clone()), "Song details is open");
+        let ((a, b), mode) = app.current_scene.planned_loop().expect("the loop is set");
+        assert_eq!(a, 2);
+        assert!(b >= a && b < 9999, "clamped to the song: {b}");
+        assert_eq!(mode, crate::common::PlayMode::Practice);
+        assert!(matches!(app.history.peek_back(Some(&key)), Some(Route::Home)), "Home was recorded");
     }
 
     #[test]

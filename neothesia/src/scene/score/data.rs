@@ -2,6 +2,7 @@
 //! run's [`ScoreData`] and the comparison with the best earlier score.
 
 use crate::community::ranked::NotRanked;
+use crate::ui::kit::display::ChipTone;
 use crate::scoring::run_summary::{VsBest, group_thousands, mmss};
 use crate::scoring_data::ScoreData;
 
@@ -317,6 +318,8 @@ pub enum RankIcon {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RankRow {
     pub icon: RankIcon,
+    /// Accent when placed, neutral when not ranked or rejected, info when pending.
+    pub tone: crate::ui::kit::display::ChipTone,
     pub title: String,
     pub sub: Option<String>,
 }
@@ -340,6 +343,7 @@ pub fn rank_row(view: &crate::community::ranked::RankView) -> Option<RankRow> {
         R::Hidden => None,
         R::Placed { rank, total, following, new_best } => Some(RankRow {
             icon: RankIcon::Trophy,
+            tone: ChipTone::Accent,
             title: format!(
                 "#{} of {}{}",
                 group_thousands(*rank as u64),
@@ -350,16 +354,19 @@ pub fn rank_row(view: &crate::community::ranked::RankView) -> Option<RankRow> {
         }),
         R::NotRanked(label) => Some(RankRow {
             icon: RankIcon::Trophy,
+            tone: ChipTone::Neutral,
             title: format!("Not ranked \u{b7} {label}"),
             sub: not_ranked_hint(label).map(str::to_string),
         }),
         R::Pending => Some(RankRow {
             icon: RankIcon::Clock,
+            tone: ChipTone::Info,
             title: "Ranking pending".to_string(),
             sub: Some("Sent when the server is reachable.".to_string()),
         }),
         R::Rejected => Some(RankRow {
             icon: RankIcon::Trophy,
+            tone: ChipTone::Neutral,
             title: "The server did not accept this score".to_string(),
             sub: None,
         }),
@@ -615,6 +622,9 @@ pub(crate) mod tests {
         assert_eq!(pending.sub.as_deref(), Some("Sent when the server is reachable."));
         assert_eq!(rank_row(&R::Rejected).unwrap().title, "The server did not accept this score");
         assert_eq!(rank_row(&R::Hidden), None);
+        assert_eq!(placed.tone, ChipTone::Accent);
+        assert_eq!(one.tone, ChipTone::Neutral);
+        assert_eq!(pending.tone, ChipTone::Info);
     }
 
     #[test]

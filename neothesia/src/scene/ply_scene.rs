@@ -88,6 +88,12 @@ pub trait PlyScene {
     /// Song details: set the practice loop (1-based, inclusive bars) and the Practice mode.
     fn set_loop_bars(&mut self, _bars: (u32, u32)) {}
 
+    /// Song details: the planned loop and mode, for tests.
+    #[cfg(test)]
+    fn planned_loop(&self) -> Option<((u32, u32), crate::common::PlayMode)> {
+        None
+    }
+
     /// The player clicked the sidebar item of the page they are already on (scroll to top).
     fn on_reselect(&mut self) {}
 
