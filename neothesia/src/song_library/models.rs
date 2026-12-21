@@ -294,7 +294,6 @@ pub struct RunMeta {
 
 /// "Play \u{b7} 2 min ago", "Practice \u{b7} 80% \u{b7} yesterday", "Learn \u{b7} right hand \u{b7} yesterday";
 /// just the time when the mode is unknown. Speed shows when not 100, hands when not both.
-#[allow(dead_code)] // consumed by the Score and Profile scenes (Tasks 4 and 5)
 pub fn run_meta(r: &RecentRun, now: i64) -> String {
     let secs = (now - r.started_at).max(0);
     let when = match secs / 86400 {

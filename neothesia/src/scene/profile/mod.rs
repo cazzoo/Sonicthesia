@@ -16,7 +16,20 @@ use crate::context::Context;
 use crate::progress::engine::ProfileSnapshot;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::shell::{SidebarItem, content_rect};
-use data::ProfileView;
+use crate::song_library::SongRepository;
+use crate::song_library::models::RecentRun;
+use data::{PageState, ProfileView};
+
+/// Recent runs read from the database: the most the page shows.
+const RUNS_LOADED: usize = 6;
+
+/// The Song details event for a run's song, or `None` when the song is no longer in the library
+/// or its file cannot be read. Reads the file, so call it from `update`, never from `render`.
+fn open_run_event(repo: &impl SongRepository, path: &std::path::Path) -> Option<NeothesiaEvent> {
+    let id = repo.find_song_id_by_path(path).ok()??;
+    let entry = repo.get_song(id).ok()??;
+    crate::scene::library::open_event(&entry)
+}
 
 /// Following needs a server in the build and an account.
 fn community_enabled(ctx: &Context) -> bool {
@@ -37,6 +50,11 @@ pub struct ProfileScene {
     view: Option<ProfileView>,
     swap: Option<usize>,
     community: bool,
+    runs: Vec<RecentRun>,
+    now: i64,
+    state: PageState,
+    open_run: Option<usize>,
+    library: bool,
 }
 
 impl ProfileScene {
@@ -54,6 +72,15 @@ impl ProfileScene {
             view: None,
             swap: None,
             community: false,
+            runs: ctx
+                .song_library_db
+                .recent_runs_all(RUNS_LOADED)
+                .map_err(|e| log::warn!("Profile: could not read recent runs: {e}"))
+                .unwrap_or_default(),
+            now: crate::progress::clock_now().0,
+            state: PageState::default(),
+            open_run: None,
+            library: false,
         };
         scene.rebuild();
         scene
@@ -63,7 +90,9 @@ impl ProfileScene {
         self.view = self
             .snap
             .as_ref()
-            .map(|s| ProfileView::build(s, self.nickname.as_deref(), self.following, today_weekday()));
+            .map(|s| {
+            ProfileView::build(s, self.nickname.as_deref(), self.following, today_weekday(), &self.runs, self.now)
+        });
     }
 }
 
@@ -96,6 +125,16 @@ impl PlyScene for ProfileScene {
             }
             ctx.take_rewards(rewards);
         }
+        if let Some(i) = self.open_run.take() {
+            let event = self.runs.get(i).and_then(|r| open_run_event(&ctx.song_library_db, &r.path));
+            if event.is_none() {
+                ctx.toast.show("Couldn't open this song");
+            }
+            return event;
+        }
+        if std::mem::take(&mut self.library) {
+            return Some(NeothesiaEvent::ShowSongLibrary(None));
+        }
         std::mem::take(&mut self.community).then_some(NeothesiaEvent::ShowCommunity)
     }
 
@@ -103,11 +142,63 @@ impl PlyScene for ProfileScene {
         let content = content_rect();
         match &self.view {
             Some(v) => {
-                let out = view::draw(v, content);
+                let out = view::draw(v, content, &mut self.state);
                 self.swap = out.swap.or(self.swap);
                 self.community |= out.community;
+                self.library |= out.library;
+                self.open_run = out.open_run.or(self.open_run);
             }
             None => view::draw_unavailable(content),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::song_library::models::SongMetadata;
+    use crate::song_library::SqliteSongRepository;
+
+    fn repo_with_song(dir: &tempfile::TempDir, file: &str) -> (SqliteSongRepository, std::path::PathBuf) {
+        let repo = SqliteSongRepository::new(dir.path().join("library.db")).unwrap();
+        let path = dir.path().join(file);
+        let metadata = SongMetadata {
+            name: "Fur Elise".into(),
+            duration_secs: 8,
+            track_count: 1,
+            note_count: 4,
+            tempo_changes: 1,
+            genre: None,
+            labels: Vec::new(),
+            composer: None,
+            cover_path: None,
+        };
+        repo.upsert_song(&metadata, &path).unwrap();
+        (repo, path)
+    }
+
+    #[test]
+    fn a_run_opens_song_details_for_its_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, path) = repo_with_song(&dir, "Fur Elise.mid");
+        std::fs::write(&path, crate::scene::song_details::data::test_midi_bytes()).unwrap();
+        match open_run_event(&repo, &path) {
+            Some(NeothesiaEvent::ShowSongSelected { song, entry }) => {
+                assert_eq!(entry.name, "Fur Elise");
+                assert_eq!(song.path.as_deref(), Some(path.as_path()));
+                assert_eq!(song.song_id, Some(entry.id));
+            }
+            _ => panic!("expected ShowSongSelected"),
+        }
+    }
+
+    #[test]
+    fn a_deleted_song_or_file_opens_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, path) = repo_with_song(&dir, "Fur Elise.mid");
+        // In the library, but the file is gone.
+        assert!(open_run_event(&repo, &path).is_none());
+        // Not in the library at all.
+        assert!(open_run_event(&repo, &dir.path().join("Unknown.mid")).is_none());
     }
 }
