@@ -315,7 +315,7 @@ Profile
 - Achievements: unlocked first (definition order), then locked by progress fraction (highest first),
   then hidden. The grid shows 9 at wide widths and 6 in the rail. "Show all 31 →" expands it.
 - Recent runs come from `Recorder::recent_runs_all`. Lesson and drill runs are excluded, and runs
-  whose song is gone are skipped. Accuracy is hits ÷ notes from `run_notes`.
+  whose song is gone are skipped. Accuracy is hits ÷ notes from `run_notes`. A run with no `run_notes` rows is omitted too (the query joins `run_notes`).
 
 Schema v10 (`song_library/database.rs`)
 

@@ -101,6 +101,10 @@ Deferred minors, by task:
 - T2 (data layer): items sit after the test module in `song_library/models.rs`; some lines are long and unwrapped; the day wording is duplicated between `run_meta` and `relative_time`.
 - T3 (score view): stars are dropped silently when they do not fit; magic numbers in `scene/score/view.rs`; the ring "inside" test bound uses the outer radius.
 - T4 (hardest bars and XP): the XP total sums more than the 4 lines shown; raw literals; the stacked-row branch is untested; a magic 24.0 pitch for the tip lines; the first-run PNG reuses the full-run timing; the link test checks the Small height, not `link_h`.
+- T5 (profile part 1): raw pixel literals in `scene/profile/view.rs` (18.0, 28.0, 12.0, 10.0, 8.0, 14.0, 760.0, the 5.0 cell radius and the 7.0 ring radius) should become tokens or consts.
+- T5 (profile part 1): the empty-challenges copy "No challenges yet. Play a song to get started." is invented, not in the mockups; the user to decide.
+- T5 (profile part 1): the Today ring uses `text`; check it against the mockup in high contrast.
+- T5 (profile part 1): `tab_reaches_the_pill_and_swap` asserts `swap.is_some() || community`, which passes if either fires.
 - T6 (recent runs and achievements): a stale test comment; rustfmt and import-order nits; the new-user fixture shows "0 of 0" and no empty calendar cells; "Show fewer" is only layout-tested.
 
 Rulings (summaries):
