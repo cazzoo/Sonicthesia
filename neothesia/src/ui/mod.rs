@@ -1,10 +1,8 @@
 pub mod components;
-#[allow(dead_code)] // consumed by the components of later tasks
+#[allow(dead_code)] // public kit API: screens adopt it from batch 1+; only the dev gallery calls most of it today
 pub mod kit;
-#[allow(dead_code)] // consumed by the redesigned screens in later batches
 pub mod layout;
 #[cfg(test)]
 pub mod specimen;
 pub mod toast;
-#[allow(dead_code)] // consumed by the redesigned screens in later batches
 pub mod theme;

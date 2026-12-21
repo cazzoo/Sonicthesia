@@ -2,7 +2,6 @@ pub mod coach_panel;
 pub mod community;
 pub mod courses;
 pub mod create;
-#[allow(dead_code)] // started only with SONICTHESIA_DEV_KIT=1
 pub mod kit_gallery;
 pub mod leaderboard_panel;
 pub mod library;

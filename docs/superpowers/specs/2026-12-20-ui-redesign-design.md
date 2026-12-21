@@ -142,7 +142,7 @@ Sora (headings and display; OFL) and Inter (everything else; OFL) are bundled as
 6. **Focus and input.** A focus manager per scene: Tab and Shift+Tab move through focusable widgets in draw order, arrow keys move within lists and grids, Enter or Space activates. The focus ring shows only after keyboard input. Add the KeyCodes this needs (Tab, Home, End, PageUp/Down, letters for type-to-search) to `gfx/input.rs`.
 7. **Shell and navigation** (below), with page transitions.
 8. **Screenshot harness.** A way to render any scene to PNG at 1920×1080 without a window (e.g. `egui_kittest` with wgpu, or an offscreen egui pass), with fixture data. It's used to review every batch and to keep golden images of key screens. If it isn't feasible, batches are reviewed from manual screenshots and the plan says so.
-9. **Retire Sonic Obsidian.** `design/DESIGN_SYSTEM.md` is replaced by `design/STUDIO_STAGE.md` (this visual language section plus the kit). Old mockups move to `design/archive/`.
+9. **Retire Sonic Obsidian.** `design/DESIGN_SYSTEM.md` is replaced by `design/STUDIO_STAGE.md` (this visual language section plus the kit). Old mockups move to `design/archive/` (done in batch 0b: `design/archive/DESIGN_SYSTEM.md` and the old per-screen mockups).
 
 ## Navigation and information architecture
 

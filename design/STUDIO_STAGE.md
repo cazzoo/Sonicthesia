@@ -1,0 +1,190 @@
+# Studio Stage
+
+The visual language and component kit of Sonicthesia. It replaces the old "Sonic Obsidian" system
+(kept in `design/archive/`). Source of truth for tokens: `neothesia-core/src/design/studio.rs`.
+Approved mockups: `design/studio-stage/` (`0a` foundation, `0b` kit, `home.dc.html`).
+
+All values are virtual px on a 1920x1080 canvas. The virtual height is always 1080; the width follows
+the window aspect (1440 to 2560). The play view keeps its 16:9 letterbox.
+
+## Colour
+
+Colours come only from `crate::ui::theme::theme()` (a `Palette`) and `NOTE_PALETTE`; never hex
+literals in `ui/kit/` or screens. Read the palette every frame so a theme change applies at once.
+
+| Token | Dark (default) | Light | High contrast |
+|---|---|---|---|
+| `bg` | #141416 | #F6F4F0 | #000000 |
+| `sidebar` | #19191C | #FFFFFF | #000000 |
+| `surface` (cards) | #1E1E22 | #FFFFFF | #0D0D0D |
+| `surface_raised` (rows in cards, inputs) | #25252A | #F0EDE7 | #1A1A1A |
+| `surface_hover` | #2B2B31 | #E8E4DC | #262626 |
+| `border` | #3A3A41 | #DDD8CF | #FFFFFF |
+| `track` (progress, slider) | #2E2E34 | #E3DED4 | #4D4D4D |
+| `text` | #F2F0EC | #1B1A17 | #FFFFFF |
+| `text_muted` | #A3A09A | #5F5B54 | #E0E0E0 |
+| `accent` (fills) | #F2A93B | #F2A93B | #FFC233 |
+| `accent_hover` | #FFC46B | #E0952A | #FFD466 |
+| `on_accent` | #1A1200 | #1A1200 | #000000 |
+| `accent_text` (accent text, links, icons) | #F2A93B | #8F5300 | #FFC233 |
+| `accent_soft` (selected row tint, avatar bg) | #3A3226 | #FBE9CC | #3D2E00 |
+| `success` | #5FD08A | #17703E | #66FF99 |
+| `warning` | #F2C94C | #7A5E00 | #FFE14D |
+| `danger` | #FF5A5F | #C62828 | #FF6666 |
+| `info` | #7AA7FF | #2B59C4 | #99BBFF |
+| `focus_ring` | #F2A93B | #8F5300 | #FFFFFF |
+| `scrim` (behind dialogs) | #000000 at 60% | #1B1A17 at 40% | #000000 at 80% |
+
+Note palette (falling notes, track colours, song icons), the same in every theme:
+amber #F2A93B, blue #7AA7FF, coral #FF7A59, teal #4FD1C5, violet #B49CFF, lime #B8E05A, pink #FF8FB1,
+sand #E6D3A3.
+
+## Type
+
+Sora (headings) and Inter (everything else), bundled static TTFs. Text is drawn only with
+`draw_styled`, `draw_styled_ellipsized` or `draw_wrapped` and a `TextStyle`. Nothing is smaller than
+`Caption`. Any text that can be too long ends in an ellipsis and never overflows its rect. Take line
+heights from `TextStyle::X.spec().line_height`.
+
+| Style | Font | Size / line | Use |
+|---|---|---|---|
+| `Display` | Sora 800 | 72 / 74 | Hero titles |
+| `H1` | Sora 700 | 36 / 44 | Page titles |
+| `H2` | Sora 700 | 26 / 32 | Card and section titles |
+| `H3` | Sora 600 | 22 / 28 | Sub-sections, dialog titles |
+| `Body` | Inter 400 | 20 / 28 | Default text |
+| `BodyStrong` | Inter 600 | 20 / 28 | Row titles, buttons |
+| `Small` | Inter 400/500 | 18 / 24 | Metadata |
+| `Caption` | Inter 500 | 16 / 20 | Chart labels, hints. Minimum size |
+| `Overline` | Inter 600, uppercase | 16 / 20 | Small section labels |
+
+## Spacing, size, shape
+
+- Spacing scale (`space::*`): 4, 8, 12, 16, 20, 24, 32, 40, 48, 64.
+- Page padding 56 left and right, 44 top. Gap between cards 24. Card padding 28.
+- Controls are 56 (primary), 48 (standard) or 44 (compact) tall. The hit area is at least 44, even if
+  the control is drawn smaller (`button::hit_rect`).
+- Sidebar 300 expanded, 104 as a rail (rail below a virtual width of 1600).
+- Radii (`radius::*`): chip and checkbox 8, control 12, card 18, hero 24, pill and avatar fully round.
+- Icons: one stroke icon set, drawn as vectors by `kit::icon::draw_icon`. No emoji.
+
+## Elevation
+
+- Dark and High contrast: cards have no shadow; surface tone separates them.
+- Popovers, menus, dialogs and toasts use a shadow of (0, 16, blur 48, black 50%) in Dark and High
+  contrast, and (0, 16, blur 48, black 16%) in Light (`studio::shadow::POPOVER_LIGHT`, chosen through
+  `display::popover_shadow()`), plus a 1 px `border` hairline.
+- Light cards get a faint shadow of (0, 1, blur 3, black 6%) (`studio::shadow::CARD_LIGHT`).
+- The scrim behind a dialog is the `scrim` token.
+
+## Motion
+
+- Hover 120 ms, press 90 ms at scale 0.98, panels and popovers 180 ms, page change 220 ms with a
+  16 px slide. Ease-out cubic (`studio::motion`, `kit::anim::tween`).
+- Reduce motion snaps every tween to its end state in the first frame.
+- Disabled widgets draw at 40% opacity and ignore input.
+
+## Focus and input
+
+- The focus ring is 2 px of `focus_ring` with a 2 px gap in the surface colour behind it
+  (`interact::paint_focus_ring`). It shows only after keyboard input; a click hides it and moves focus
+  to the clicked widget if it can take focus. Hovering never moves focus. In High contrast the ring is
+  white.
+- Tab, Shift+Tab and arrows move focus. The move is resolved in `kit::end_frame`, so the ring shows
+  one frame after the key press. A press on blank space clears focus.
+- Enter and Space activate the focused widget inside `interact`. A focused widget that handles other
+  keys itself must call `focus::claim_keys`.
+- An open overlay owns input: pointer, Tab and arrows never reach the page beneath. Escape closes only
+  the top overlay and returns focus to the widget that opened it.
+
+## Using the kit
+
+Every frame, in this order:
+
+```rust
+kit::begin_frame();   // capture input from gfx (tests: kit::begin_frame_with(FrameInput{..}))
+// ... draw widgets ...
+kit::end_frame();     // prune unseen widget state, resolve focus moves, flush deferred tooltips
+```
+
+Call `kit::reset()` when the scene changes. Widgets are keyed by `WidgetId::new("home").with(i)`.
+Kit state is thread-local and pruned when a widget is not drawn for a frame.
+
+Each interactive widget has a pure painter `paint_xxx(rect, visual, props)` (used by the gallery and
+screenshots) and an interactive wrapper `xxx(id, rect, ...) -> Response`. `Response` has `clicked`,
+`hovered`, `focused` and a `Visual` (`hover`, `pressed`, `focused`, `disabled`, `selected`).
+Layers (`interact::with_layer`, `block_rect`, `modal_rect`) make higher layers block the page.
+
+### Kit index
+
+Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
+
+| Component | Call | Use for |
+|---|---|---|
+| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
+| Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind)` | Toolbar actions; the label is the tooltip and accessibility text |
+| Play button | `play_button(id, cx, cy, diameter)` | The round play control |
+| Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
+| Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
+| Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
+| Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Search field | `search_field(id, rect, &mut TextInput)` | Filtering lists |
+| Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx)` | Switching a view or mode |
+| Slider | `slider(id, rect, &mut f32, range, step, label, format)` | Continuous values |
+| Stepper | `stepper(id, rect, &mut i32, range, step, format)` | Small integer values |
+
+Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
+
+| Component | Call | Use for |
+|---|---|---|
+| Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
+| List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
+| Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
+| Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
+| Avatar | `avatar(cx, cy, d, initials, palette_index, ring)` | Learners |
+| Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
+| Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
+| Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
+| Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
+| Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
+| Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
+| Media card | `media_card(id, rect, &MediaCardProps{cover, seed, title, subtitle, meta, trailing, progress, aspect})` | Songs and courses with a cover |
+| Cover images | `ImageCache::new(max).request(path) -> &CoverState` and `poll()`; `find_cover(midi_path)` | Loading covers off-thread. A missing, unreadable or huge file shows the generated cover; images are downscaled to 1024 px on the long side |
+
+Overlays and feedback (`overlay.rs`, `toast.rs`)
+
+| Component | Call | Use for |
+|---|---|---|
+| `Overlays` host | `overlays.open_dialog(DialogSpec{title, body, primary, secondary, danger, icon})`, `open_confirm(spec)`, `open_menu(MenuSpec{anchor, items})`, `handle_escape()`, `draw() -> Option<OverlayResult>` | Hold one per scene; call `draw()` last each frame. Results: `DialogPrimary`, `DialogSecondary`, `DialogDismissed`, `MenuChose(i)`, `MenuDismissed` |
+| Confirm | `open_confirm(spec)` | Before anything destructive: danger forced, Cancel is the default |
+| Menu | `MenuItem::new("Rename").shortcut("F2")`, `.danger()`, `.separator()`, `.disabled()` | Context menus |
+| Select | `select(id, rect, &options, selected, &mut overlays) -> Option<usize>` | A dropdown of choices |
+| Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
+| Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
+
+Containers and navigation (`containers.rs`)
+
+| Component | Call | Use for |
+|---|---|---|
+| Scroll area | `scroll_area(id, rect, content_h, \|content_rect\| ...) -> ScrollState` | Long content; wheel, drag and focus-follow |
+| Tabs | `tabs(id, rect, &["Songs", "Courses"], &mut idx)` | Switching sections of one page |
+| Nav item | `nav_item(id, rect, Icon, label, active, badge)` | Sidebar entries; in the rail the label becomes a tooltip |
+| Sidebar panel | `paint_sidebar_panel(rect)` | The sidebar background |
+| Page header | `page_header(id, rect, title, subtitle, back, &[("Add", ButtonKind::Primary)]) -> PageHeaderResponse` | Title row with back and action buttons |
+
+Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`) delegates to
+`kit::toast::Toasts`, so existing callers show the Studio Stage style without changes.
+
+## Dev gallery and environment variables
+
+- `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`). PageUp and PageDown change page, T
+  changes theme, Esc goes back.
+- `SONICTHESIA_THEME` overrides the configured theme at start (`dark`, `light`, `high_contrast`). Light and High contrast take effect only together with `SONICTHESIA_DEV_THEMES=1`; otherwise the app stays Dark.
+- `SONICTHESIA_DEV_THEMES=1` allows Light and High contrast (they are dev-only until the theme settings ship).
+- `SONICTHESIA_REDUCE_MOTION=1` starts with reduce motion on.
+- Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (4 pages x 3 themes). See
+  `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
+- The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
+  `cargo test`.

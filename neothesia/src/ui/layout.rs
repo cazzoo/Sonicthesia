@@ -2,8 +2,10 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
+    #[allow(dead_code)] // used from batch 1+
     Start,
     Center,
+    #[allow(dead_code)] // used from batch 1+
     End,
 }
 
@@ -53,6 +55,7 @@ impl Rect {
         )
     }
 
+    #[allow(dead_code)] // used from batch 1+
     pub fn split_bottom(&self, h: f32) -> (Rect, Rect) {
         let taken = h.clamp(0.0, self.h);
         (
@@ -61,6 +64,7 @@ impl Rect {
         )
     }
 
+    #[allow(dead_code)] // used from batch 1+
     pub fn split_left(&self, w: f32) -> (Rect, Rect) {
         let taken = w.clamp(0.0, self.w);
         (
@@ -69,6 +73,7 @@ impl Rect {
         )
     }
 
+    #[allow(dead_code)] // used from batch 1+
     pub fn split_right(&self, w: f32) -> (Rect, Rect) {
         let taken = w.clamp(0.0, self.w);
         (
@@ -78,6 +83,7 @@ impl Rect {
     }
 
     /// `n` equal rows stacked top to bottom with `gap` between them.
+    #[allow(dead_code)] // used from batch 1+
     pub fn rows(&self, n: usize, gap: f32) -> Vec<Rect> {
         if n == 0 {
             return Vec::new();

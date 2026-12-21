@@ -15,7 +15,6 @@
 mod color;
 mod input;
 mod text;
-#[allow(dead_code)] // consumed by the redesigned screens in later batches
 mod text_style;
 
 pub use color::*;

@@ -54,6 +54,21 @@ The binary crate has no lib target, so the harness has to live inside the crate 
 - Only the `gfx` shim's draw calls are captured. Screens needing a live `Context` (audio, MIDI, DB)
   need that built in the test; `Context::new()` was not tried.
 - The test is `#[ignore]`d so `cargo test` never writes into the repo.
-- `ui::specimen` carries `#[allow(dead_code)]` (only the test uses it). `ui::layout` and `ui::theme` still
-  warn without their `#[allow(dead_code)]` in the non-test build (nothing in the app uses them yet), so
-  those allows stay until a screen adopts them.
+- `ui::specimen` carries `#[allow(dead_code)]` (only the test uses it). The 0b kit now uses `ui::layout`, `ui::theme` and `gfx::text_style`; their module-level allows are gone (unused layout helpers keep a per-item allow).
+
+## Kit gallery (batch 0b)
+
+`ui::kit::gallery::draw_gallery(page, area)` draws four pages (controls, display, media, overlays)
+through the same harness. The ignored test writes 12 PNGs (4 pages x 3 themes) to
+`design/studio-stage/0b/gallery-<page>-<theme>.png`:
+
+```
+cargo test -p neothesia write_kit_gallery_pngs -- --ignored
+```
+
+In the running app, `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the gallery instead of
+the normal start scene. PageUp/PageDown change page, T cycles the theme, Esc goes back.
+
+The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` (plus a reduce-motion
+twin) runs every page in every theme in a plain headless `egui::Context` (`ctx.run_ui` with
+`gfx::begin_frame`) and runs in the normal `cargo test`.

@@ -859,6 +859,68 @@ mod tests {
 }
 
 #[cfg(test)]
+mod headless {
+    use super::*;
+    use crate::gfx;
+    use crate::ui::kit::{self, FrameInput};
+    use neothesia_core::design::studio::ThemeKind;
+
+    /// Runs every page in every theme through a headless egui context (no GPU) and returns
+    /// the number of shapes produced.
+    fn draw_all_pages() -> usize {
+        let mut total = 0;
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for page in GalleryPage::ALL {
+                kit::reset();
+                let ctx = egui::Context::default();
+                ctx.set_fonts(gfx::font_definitions());
+                let mut shapes = 0;
+                // Two passes: fonts apply from the second pass, and tweens/overlays settle.
+                for _ in 0..2 {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H),
+                        )),
+                        ..Default::default()
+                    };
+                    let mut out = crate::ui::theme::with_theme(kind, || {
+                        ctx.run_ui(raw, |ui| {
+                            gfx::begin_frame(ui.ctx());
+                            gfx::set_virtual_camera();
+                            kit::begin_frame_with(FrameInput::default());
+                            draw_gallery(
+                                page,
+                                Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H),
+                            );
+                            kit::end_frame();
+                            gfx::end_frame();
+                        })
+                    });
+                    out.textures_delta.clear();
+                    shapes = out.shapes.len();
+                }
+                assert!(shapes > 0, "{page:?} in {kind:?} drew nothing");
+                total += shapes;
+            }
+        }
+        kit::reset();
+        total
+    }
+
+    #[test]
+    fn gallery_draws_every_page_in_every_theme_without_panic() {
+        assert!(draw_all_pages() > 0);
+    }
+
+    #[test]
+    fn gallery_draws_every_page_in_every_theme_with_reduce_motion() {
+        let total = crate::ui::theme::with_reduce_motion(true, draw_all_pages);
+        assert!(total > 0);
+    }
+}
+
+#[cfg(test)]
 mod snapshot {
     use super::*;
     use crate::gfx;
