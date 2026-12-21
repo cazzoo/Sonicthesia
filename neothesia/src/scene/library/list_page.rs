@@ -35,6 +35,10 @@ pub struct SongLibraryPage {
     pub selected_song_index: Option<usize>,
     pub hovered_song_index: Option<usize>,
     pub last_practiced_song: Option<SongEntry>,
+    /// The whole library, whatever the search: the stats panels are computed from it.
+    pub stats_songs: Vec<SongEntry>,
+    /// The active search from Home, shown as a chip with a clear control.
+    pub filter: Option<String>,
 }
 
 impl SongLibraryPage {
@@ -48,14 +52,19 @@ impl SongLibraryPage {
             selected_song_index: None,
             hovered_song_index: None,
             last_practiced_song: None,
+            stats_songs: Vec::new(),
+            filter: None,
         }
     }
 
-    pub fn load_songs(&mut self, songs: Vec<SongEntry>) {
+    /// `songs` is what the grid lists (narrowed by a search); `all` is the whole library, which
+    /// the stats and the "current progress" panel are read from.
+    pub fn load_songs(&mut self, songs: Vec<SongEntry>, all: Vec<SongEntry>) {
         self.songs = songs;
+        self.stats_songs = all;
 
         if let Some(most_recent) = self
-            .songs
+            .stats_songs
             .iter()
             .filter(|s| s.last_played_at.is_some())
             .max_by_key(|s| s.last_played_at)
@@ -113,31 +122,7 @@ impl SongLibraryPage {
     }
 
     fn compute_stats(&self) -> LibraryStats {
-        let total_songs = self.songs.len() as u32;
-        let songs_played = self.songs.iter().filter(|s| s.play_count > 0).count() as u32;
-        let avg_accuracy = {
-            let scores: Vec<f32> = self.songs.iter().filter_map(|s| s.best_score).collect();
-            if scores.is_empty() {
-                0.0
-            } else {
-                scores.iter().sum::<f32>() / scores.len() as f32
-            }
-        };
-        let total_practices: u32 = self.songs.iter().map(|s| s.play_count).sum();
-        let best_song = self
-            .songs
-            .iter()
-            .filter_map(|s| s.best_score.map(|sc| (s, sc)))
-            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(s, sc)| (s.name.clone(), sc));
-
-        LibraryStats {
-            total_songs,
-            songs_played,
-            avg_accuracy,
-            total_practices,
-            best_song,
-        }
+        compute_stats(&self.stats_songs)
     }
 
     fn render_header_section(&self, stats: &LibraryStats) {
@@ -206,6 +191,41 @@ impl SongLibraryPage {
             14.0,
             Color::new(0.0, 0.0, 0.0, 1.0),
         );
+    }
+
+    /// The search chip, in the header section under the stats line. Returns true when its
+    /// clear control was pressed.
+    fn render_filter_chip(&self, query: &str, mx: f32, my: f32, mouse_pressed: bool) -> bool {
+        use crate::gfx::{draw_styled, text_width};
+        use neothesia_core::design::studio::TextStyle;
+        let layout = self.layout();
+        let x = self.sidebar.width + spacing::XL + spacing::XL;
+        let y = layout.header_section_y + 84.0;
+        let label = filter_chip_label(query);
+        let line_h = TextStyle::Caption.spec().line_height;
+        let h = line_h + spacing::SM;
+        let clear_w = h;
+        let w = spacing::MD + text_width(&label, TextStyle::Caption) + spacing::SM + clear_w;
+        let (r, g, b) = colors::to_normalized(colors::SURFACE_CONTAINER_HIGHEST);
+        draw_rectangle(x, y, w, h, Color::new(r, g, b, 1.0));
+        let (r, g, b) = colors::to_normalized(colors::ON_SURFACE);
+        let ink = Color::new(r, g, b, 1.0);
+        draw_styled(&label, x + spacing::MD, y + (h - line_h) / 2.0, TextStyle::Caption, ink);
+        let cx = x + w - clear_w;
+        let hovered = mx >= cx && mx <= x + w && my >= y && my <= y + h;
+        if hovered {
+            let (r, g, b) = colors::to_normalized(colors::PRIMARY);
+            draw_rectangle(cx, y, clear_w, h, Color::new(r, g, b, 0.25));
+        }
+        let glyph_w = text_width("\u{2715}", TextStyle::Caption);
+        draw_styled(
+            "\u{2715}",
+            cx + (clear_w - glyph_w) / 2.0,
+            y + (h - line_h) / 2.0,
+            TextStyle::Caption,
+            ink,
+        );
+        hovered && mouse_pressed
     }
 
     fn render_bento_section(&self, stats: &LibraryStats) {
@@ -507,6 +527,14 @@ impl SongLibraryPage {
         if let Some(nav) = header_nav.filter(|n| *n != NavItem::Library) {
             nav_event = Some(SongLibraryInteraction::Navigate(nav.event(None)));
         }
+        if let Some(query) = self.filter.clone() {
+            let clear_chip = self.render_filter_chip(&query, mx, my, mouse_pressed);
+            let clear_header = header_nav
+                .is_some_and(|n| header_library_clears_filter(n, true));
+            if clear_chip || clear_header {
+                nav_event = Some(SongLibraryInteraction::ClearFilter);
+            }
+        }
 
         let sidebar_section = self.sidebar.render(mx, my, mouse_pressed);
         if let Some(section) = sidebar_section {
@@ -554,6 +582,33 @@ impl SongLibraryPage {
     }
 }
 
+fn compute_stats(songs: &[SongEntry]) -> LibraryStats {
+    let total_songs = songs.len() as u32;
+    let songs_played = songs.iter().filter(|s| s.play_count > 0).count() as u32;
+    let avg_accuracy = {
+        let scores: Vec<f32> = songs.iter().filter_map(|s| s.best_score).collect();
+        if scores.is_empty() {
+            0.0
+        } else {
+            scores.iter().sum::<f32>() / scores.len() as f32
+        }
+    };
+    let total_practices: u32 = songs.iter().map(|s| s.play_count).sum();
+    let best_song = songs
+        .iter()
+        .filter_map(|s| s.best_score.map(|sc| (s, sc)))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(s, sc)| (s.name.clone(), sc));
+
+    LibraryStats {
+        total_songs,
+        songs_played,
+        avg_accuracy,
+        total_practices,
+        best_song,
+    }
+}
+
 /// How far to scroll so content ending at `content_bottom` (plus a margin) ends
 /// at `view_bottom`; zero when it already fits.
 fn max_scroll(content_bottom: f32, view_bottom: f32) -> f32 {
@@ -580,6 +635,26 @@ pub enum SongLibraryInteraction {
     SelectSong(SongEntry),
     /// Open another page from the header.
     Navigate(crate::NeothesiaEvent),
+    /// The search chip's clear control, or the header's Library while a search is active.
+    ClearFilter,
+}
+
+/// The chip text for an active search; long queries are cut so the chip stays small.
+pub(crate) fn filter_chip_label(query: &str) -> String {
+    const MAX: usize = 24;
+    let q = query.trim();
+    if q.chars().count() > MAX {
+        let cut: String = q.chars().take(MAX).collect();
+        format!("Filtered: \u{201c}{cut}\u{2026}\u{201d}")
+    } else {
+        format!("Filtered: \u{201c}{q}\u{201d}")
+    }
+}
+
+/// Clicking Library in the header while on the Library leaves a search; with none active it
+/// does nothing, as before.
+pub(crate) fn header_library_clears_filter(nav: NavItem, filter_active: bool) -> bool {
+    nav == NavItem::Library && filter_active
 }
 
 #[cfg(test)]
@@ -592,5 +667,52 @@ mod tests {
         assert_eq!(max_scroll(500.0, 1000.0), 0.0);
         // Ends 600 below the view: scroll until it (and the margin) is in view.
         assert_eq!(max_scroll(1600.0, 1000.0), 600.0 + spacing::XL);
+    }
+
+    fn entry(id: i64, plays: u32, best: Option<f32>) -> SongEntry {
+        SongEntry {
+            id,
+            file_path: std::path::PathBuf::from(format!("s{id}.mid")),
+            name: format!("Song {id}"),
+            difficulty: 3,
+            duration_secs: 60,
+            track_count: 1,
+            play_count: plays,
+            last_score: None,
+            best_score: best,
+            last_played_at: None,
+            created_at: chrono::Utc::now(),
+            genre: None,
+            labels: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn stats_come_from_the_whole_library_not_the_search() {
+        let all = vec![entry(1, 2, Some(80.0)), entry(2, 0, None), entry(3, 1, Some(60.0))];
+        let filtered = vec![all[1].clone()];
+        let mut page = SongLibraryPage::new();
+        page.load_songs(filtered, all);
+        assert_eq!(page.songs.len(), 1, "the grid lists the search");
+        let stats = page.compute_stats();
+        assert_eq!(stats.total_songs, 3);
+        assert_eq!(stats.songs_played, 2);
+        assert_eq!(stats.total_practices, 3);
+    }
+
+    #[test]
+    fn header_library_clears_only_an_active_search() {
+        assert!(header_library_clears_filter(NavItem::Library, true));
+        assert!(!header_library_clears_filter(NavItem::Library, false));
+        assert!(!header_library_clears_filter(NavItem::Home, true));
+    }
+
+    #[test]
+    fn chip_label_quotes_and_cuts_the_query() {
+        assert_eq!(filter_chip_label(" ode "), "Filtered: \u{201c}ode\u{201d}");
+        let long = "a".repeat(40);
+        let label = filter_chip_label(&long);
+        assert!(label.contains('\u{2026}'));
+        assert!(label.chars().count() < 40);
     }
 }

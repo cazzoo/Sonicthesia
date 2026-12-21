@@ -39,7 +39,7 @@ Minor items recorded during batch 0c, by task. Each is open.
 - T5 (page transitions): `TRANSITION_MS` is declared after its use; reduce motion still returns `Some` for 220 ms (zero veil); no tests at Back `t >= 220` or at the midpoint.
 - T6 (progress data for Home): the `save_run` doc comment sits on `save_resume_on_leave` (`ply_scene.rs`); a short or near-end leave keeps a stale record; rustfmt nits in `store.rs` and `database.rs`; the leave-save path is not tested end to end; `play_hud/logic.rs:82` is over the rustfmt width.
 - T7 (Home scene): per-frame allocations in `render` (hero art Vec and hash, `format!`, `wrap_lines`), to be cached at build; the high-contrast hero fade paints over the hero border; `/` focuses Search only when nothing is focused; no tests for `event_for` or Search Enter opening the Library; `apply_saved_session` mutates `ctx.session` (accepted); the `wait_mode` line restored from a session is untested; redundant `let mut song = song;`.
-- T8 (first-run, part 1): the `ui_theme` doc comment is displaced above `needs_first_run` (`config/mod.rs`); `view.rs` hard-codes line heights and offsets, and "Step 2 of 5" is a literal; `last_note_at` is set on NoteOn velocity 0, so the chip can flash on release; the skip-all test is near-vacuous and `select_device` and `toggle_mic` are untested; "Skip this step" is hidden on Welcome and Done, to verify against the mockup.
+- T8 (first-run, part 1): `view.rs` hard-codes line heights and offsets, and "Step 2 of 5" is a literal; the skip-all test is near-vacuous and `select_device` and `toggle_mic` are untested; "Skip this step" is hidden on Welcome and Done, to verify against the mockup.
 - T9 (first-run, part 2): the Songs step shows at most 3 folders and "and N more" with no way to see the rest; the unsaved output default selects the first entry; "Run setup again" is tested only at the flag level; unlit white keys in the light theme (`#F6F4F0`) have low contrast on the white panel (batch 2 play view).
 
 ## Rulings to review
@@ -47,4 +47,14 @@ Minor items recorded during batch 0c, by task. Each is open.
 - The CLI-song first launch skips setup, and never re-shows it. The CLI path is unchanged, so a user who first launches through a file association never sees setup. Settings "Run setup again" recovers it.
 - Global Escape applies only to `Shell` scenes. `FullFlex` scenes (first-run) handle Escape themselves. A wrong call costs a one-line change.
 - The Escape claim exists only in Home search. Other kit text fields still let Escape fire global Back, until a kit-level fix.
-- The Library search query filters silently, with no visible search field. Batch 1 (Library) must show it.
+
+## Resolved during batch 0c
+
+- T8 `last_note_at` flashing the chip on NoteOn velocity 0 (now `is_note_press`) and the displaced `ui_theme` doc comment: fixed in 76857c0.
+- T7 clip fix: the page is clipped to the shell's content rect (`with_content_clip`), so a sliding page never paints over the sidebar. Resolved.
+- Home search silently filtering the legacy Library: the Library header now shows a `Filtered: "query"` chip with a clear control, its stats come from the whole library, and clicking Library in the header while on it clears the search. Batch 1 still owes a real search field.
+
+## Deferred from the final review
+
+- M1: Home is built twice at start-up (`Sonicthesia::new` and then `open(Route::Home)`), and once for nothing on the first-run path. Each build reads recent and shortest songs, the progress snapshot and all courses, and it starts a Shell to Shell transition at launch. Fix: start on a placeholder, or build Home lazily.
+- M4: the sidebar builds `device_status(&midi_input.devices())` (a Vec and strings) every frame. Cheap, but could be cached per frame or refreshed on device events. Home's render allocations are listed under T7.

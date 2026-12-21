@@ -26,6 +26,18 @@ pub struct FirstRunScene {
     last_note_at: Option<Instant>,
     pending: Option<Action>,
     overlays: Overlays,
+    /// MIDI output names, read from the OS only on the Sound check step, once a second.
+    output_names: Vec<String>,
+    outputs_read_at: Option<Instant>,
+}
+
+/// How often the Sound check step re-reads the OS output ports.
+const OUTPUT_REFRESH: Duration = Duration::from_secs(1);
+
+/// Whether to enumerate the OS output ports now: only on Sound check, and at most once per
+/// `OUTPUT_REFRESH` (`since_last` is the time since the last read, `None` before the first).
+fn outputs_refresh_due(on_sound_check: bool, since_last: Option<Duration>) -> bool {
+    on_sound_check && since_last.is_none_or(|d| d >= OUTPUT_REFRESH)
 }
 
 impl FirstRunScene {
@@ -36,6 +48,8 @@ impl FirstRunScene {
             last_note_at: None,
             pending: None,
             overlays: Overlays::default(),
+            output_names: Vec::new(),
+            outputs_read_at: None,
         }
     }
 
@@ -128,13 +142,13 @@ impl PlyScene for FirstRunScene {
             .iter()
             .map(|p| folder_label(p))
             .collect();
-        let names: Vec<String> = ctx
-            .output_manager
-            .outputs()
-            .iter()
-            .map(|o| o.to_string())
-            .collect();
-        let (outputs, output_selected) = output_options(&names, ctx.config.output());
+        let on_sound_check = self.flow.step() == steps::Step::SoundCheck;
+        let since = self.outputs_read_at.map(|t| t.elapsed());
+        if outputs_refresh_due(on_sound_check, since) {
+            self.output_names = ctx.output_manager.outputs().iter().map(|o| o.to_string()).collect();
+            self.outputs_read_at = Some(Instant::now());
+        }
+        let (outputs, output_selected) = output_options(&self.output_names, ctx.config.output());
         let vm = ViewModel {
             step: self.flow.step(),
             devices: &rows,
@@ -170,6 +184,16 @@ mod tests {
     use crate::ui::layout::Rect;
     use neothesia_core::design::studio::ThemeKind;
     use steps::{DeviceRow, DeviceStatus, Step};
+
+    #[test]
+    fn outputs_are_read_only_on_sound_check_and_once_a_second() {
+        let ms = Duration::from_millis;
+        assert!(!outputs_refresh_due(false, None), "never off the Sound check step");
+        assert!(!outputs_refresh_due(false, Some(ms(5000))));
+        assert!(outputs_refresh_due(true, None), "first read on arrival");
+        assert!(!outputs_refresh_due(true, Some(ms(999))), "cached within a second");
+        assert!(outputs_refresh_due(true, Some(ms(1000))));
+    }
 
     fn fixture_folders() -> Vec<(String, String)> {
         ["Hymns", "Folk Songs", "Classical", "Marches", "Carols"]

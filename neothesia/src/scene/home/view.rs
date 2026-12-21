@@ -970,7 +970,7 @@ mod tests {
             let mut back = true;
             frame(input, || {
                 draw(&data, ui, layout.content, layout.rail);
-                back = crate::app::escape_goes_back(shell);
+                back = crate::app::escape_goes_back(shell, false);
             });
             back
         };

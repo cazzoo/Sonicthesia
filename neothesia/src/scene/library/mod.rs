@@ -38,19 +38,34 @@ impl PlySongLibraryScene {
         self.query = query.filter(|q| !q.trim().is_empty());
     }
 
+    /// Drop the search and list everything again.
+    fn clear_query(&mut self, ctx: &mut Context) {
+        self.query = None;
+        self.load_songs(ctx);
+    }
+
     pub fn load_songs(&mut self, ctx: &mut Context) {
         use crate::song_library::{FilterState, SortPreference};
         // Once per scene (and again after a library scan), even when the library is empty:
         // an empty library used to be re-queried, and logged, on every frame.
         self.loaded = true;
         let filter = FilterState { search_query: self.query.clone(), ..FilterState::default() };
-        match ctx
-            .song_library_db
-            .list_songs(&SortPreference::default(), &filter)
-        {
+        let sort = SortPreference::default();
+        let db = &ctx.song_library_db;
+        match db.list_songs(&sort, &filter) {
             Ok(entries) => {
                 log::debug!("Song library: {} songs", entries.len());
-                self.page.load_songs(entries);
+                // The stats describe the whole library, not the search.
+                let all = if self.query.is_some() {
+                    db.list_songs(&sort, &FilterState::default()).unwrap_or_else(|e| {
+                        log::warn!("Could not read the song library: {e}");
+                        entries.clone()
+                    })
+                } else {
+                    entries.clone()
+                };
+                self.page.filter = self.query.clone();
+                self.page.load_songs(entries, all);
             }
             Err(e) => log::warn!("Could not read the song library: {e}"),
         }
@@ -80,7 +95,7 @@ impl PlyScene for PlySongLibraryScene {
         Some(crate::nav::Route::Library)
     }
 
-    fn render(&mut self, _ctx: &mut Context) {
+    fn render(&mut self, ctx: &mut Context) {
         let (mx, my) = vmouse();
         let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
         let mouse_down = is_mouse_button_down(MouseButton::Left);
@@ -104,6 +119,7 @@ impl PlyScene for PlySongLibraryScene {
             SongLibraryInteraction::Navigate(ev) => {
                 self.pending_event = Some(ev);
             }
+            SongLibraryInteraction::ClearFilter => self.clear_query(ctx),
             SongLibraryInteraction::None => {}
         }
     }
