@@ -215,7 +215,7 @@ fn summary(view: &ScoreView, area: Rect) {
     let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
 
     if let Some(text) = badge {
-        let tone = if view.badge == super::data::Badge::OneHand { ChipTone::Neutral } else { ChipTone::Success };
+        let tone = if matches!(view.badge, super::data::Badge::NewBest(_)) { ChipTone::Success } else { ChipTone::Neutral };
         pill((area.x, y), &text, tone, true, area.w);
         y += pill_h + gap;
     }
@@ -314,7 +314,7 @@ fn timing_card(view: &ScoreView, card: Rect) {
     bar_series(bars, &values, 4.0, 3.0, |i, _| match bin_tone(i) {
         BinTone::Strong => c(p.accent),
         BinTone::Soft => with_alpha(c(p.accent), 0.55),
-        BinTone::Muted => c(p.border),
+        BinTone::Muted => muted_fill(),
     });
     draw_rectangle(hist.x, hist.bottom(), hist.w, 1.0, c(p.border));
     draw_rectangle(hist.x + hist.w / 2.0 - 1.0, hist.y, 2.0, hist.h + 6.0, with_alpha(c(p.text), 0.5));
@@ -360,12 +360,18 @@ fn card_title(inner: Rect, title: &str, right: &str, right_color: crate::gfx::Co
     h + SECTION_GAP
 }
 
+/// Muted bars and stripes: the border tone, or the track in high contrast where the border outshines the accent.
+fn muted_fill() -> crate::gfx::Color {
+    let p = theme();
+    c(if theme_kind() == ThemeKind::HighContrast { p.track } else { p.border })
+}
+
 fn stripe_color(s: Stripe) -> crate::gfx::Color {
     let p = theme();
     c(match s {
         Stripe::Danger => p.danger,
         Stripe::Accent => p.accent,
-        Stripe::Muted => p.border,
+        Stripe::Muted => return muted_fill(),
     })
 }
 
@@ -419,7 +425,7 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
         }
         if let Some((course, lesson, title)) = &tip.lesson {
             let label = format!("Lesson: {title} \u{2192}");
-            let link = ButtonProps { label: &label, kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() };
+            let link = ButtonProps { label: &label, kind: ButtonKind::InfoLink, size: ButtonSize::Small, ..ButtonProps::default() };
             let lw = button_width(&link).min((r.right() - tx - 8.0).max(0.0));
             let lr = Rect::new(tx - 14.0, r.bottom() - 16.0 - link_h + 4.0, lw, link_h);
             if button(id("lesson"), lr, &link).clicked {
@@ -598,11 +604,12 @@ mod tests {
     }
 
     #[test]
-    fn the_link_button_is_info_text_with_a_44px_hit_area() {
+    fn the_link_kinds_are_accent_and_info_with_a_44px_hit_area() {
         use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize};
         let p = crate::ui::theme::theme();
-        let (_, outline, fg) = crate::ui::kit::button::kind_colors_for_test(ButtonKind::Link);
+        let (_, outline, fg) = crate::ui::kit::button::kind_colors_for_test(ButtonKind::InfoLink);
         assert_eq!(fg, c(p.info));
+        assert_eq!(crate::ui::kit::button::kind_colors_for_test(ButtonKind::Link).2, c(p.accent_text));
         assert!(outline.is_none());
         assert!(ButtonSize::Small.height() >= 44.0);
         let _ = ButtonProps { kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() };

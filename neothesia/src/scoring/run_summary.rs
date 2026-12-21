@@ -68,16 +68,6 @@ pub fn mmss(secs: f32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// "+12 ms late", "8 ms early", "on time", or "–" without hits.
-pub fn offset_text(ms: Option<f32>) -> String {
-    match ms {
-        None => "\u{2013}".to_string(),
-        Some(ms) if ms.abs() < 1.0 => "on time".to_string(),
-        Some(ms) if ms < 0.0 => format!("{:.0} ms early", -ms),
-        Some(ms) => format!("{ms:.0} ms late"),
-    }
-}
-
 /// Comparison with the best earlier score of the song.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VsBest {
@@ -92,23 +82,6 @@ impl VsBest {
         match previous_best {
             None => VsBest::FirstRun,
             Some(best) => VsBest::Delta(score as i64 - best as i64),
-        }
-    }
-
-    /// A new best: beats the earlier best, or a first run that scored.
-    pub fn is_new_best(&self, score: u64) -> bool {
-        match self {
-            VsBest::FirstRun => score > 0,
-            VsBest::Delta(d) => *d > 0,
-        }
-    }
-
-    pub fn text(&self) -> String {
-        match self {
-            VsBest::FirstRun => "First run".to_string(),
-            VsBest::Delta(0) => "Equal to your best".to_string(),
-            VsBest::Delta(d) if *d > 0 => format!("+{} pts", group_thousands(*d as u64)),
-            VsBest::Delta(d) => format!("\u{2212}{} pts", group_thousands(d.unsigned_abs())),
         }
     }
 }
@@ -170,7 +143,6 @@ mod tests {
     fn no_hits_means_no_offset() {
         let s = RunSummary::from_run(&run(vec![note(1.0, NoteOutcome::Miss)]), 2.0, 2.0, String::new());
         assert_eq!(s.avg_offset_ms, None);
-        assert_eq!(offset_text(None), "\u{2013}");
     }
 
     #[test]
@@ -183,9 +155,6 @@ mod tests {
     fn texts() {
         assert_eq!(mmss(272.4), "4:32");
         assert_eq!(mmss(5.0), "0:05");
-        assert_eq!(offset_text(Some(12.4)), "12 ms late");
-        assert_eq!(offset_text(Some(-8.0)), "8 ms early");
-        assert_eq!(offset_text(Some(0.3)), "on time");
         assert_eq!(group_thousands(15000), "15,000");
         assert_eq!(group_thousands(999), "999");
         assert_eq!(group_thousands(1234567), "1,234,567");
@@ -197,14 +166,5 @@ mod tests {
     #[test]
     fn personal_best() {
         assert_eq!(VsBest::new(500, None), VsBest::FirstRun);
-        assert!(VsBest::new(500, None).is_new_best(500));
-        assert!(!VsBest::new(0, None).is_new_best(0));
-        let up = VsBest::new(16000, Some(1000));
-        assert_eq!(up.text(), "+15,000 pts");
-        assert!(up.is_new_best(16000));
-        let down = VsBest::new(1000, Some(1500));
-        assert_eq!(down.text(), "\u{2212}500 pts");
-        assert!(!down.is_new_best(1000));
-        assert_eq!(VsBest::new(7, Some(7)).text(), "Equal to your best");
     }
 }

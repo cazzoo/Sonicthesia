@@ -171,7 +171,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 
 | Component | Call | Use for |
 |---|---|---|
-| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
+| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
@@ -303,7 +303,7 @@ Score
   ignored.
 - "Practice these bars" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
   details in Practice mode with the loop set (`set_loop_bars`). The page is recorded in history, so
-  Back returns to the Score.
+  The Score is a screen, not a page, so it is not recorded: Back from Song details goes to the page before the song.
 - `RankView` (`community/ranked.rs`) is the ranking row: `Hidden`, `NotRanked(label)`, `Pending`,
   `Rejected`, or `Placed { rank, total, following, new_best }`. It is built by `rank_view`. The row is
   hidden when community is off.
@@ -314,7 +314,7 @@ Profile
 - `calendar_cells(days, today_weekday)` lays out the streak calendar: 12 columns of 7 days.
 - Achievements: unlocked first (definition order), then locked by progress fraction (highest first),
   then hidden. The grid shows 9 at wide widths and 6 in the rail. "Show all 31 →" expands it.
-- Recent runs come from `Recorder::recent_runs_all`. Lesson and drill runs are excluded, and runs
+- Recent runs come from `SqliteSongRepository::recent_runs_all`. Lesson and drill runs are excluded, and runs
   whose song is gone are skipped. Accuracy is hits ÷ notes from `run_notes`. A run with no `run_notes` rows is omitted too (the query joins `run_notes`).
 
 Schema v10 (`song_library/database.rs`)

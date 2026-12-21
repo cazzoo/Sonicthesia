@@ -458,9 +458,12 @@ pub(crate) mod tests {
             daily: Vec::new(),
             weekly: None,
             swap_available: false,
-            achievements: Vec::new(),
+            achievements: crate::progress::achievements::all_achievements()
+                .iter()
+                .map(|def| AchievementView { def, unlocked: false, progress: def.goal.map(|g| (0, g)) })
+                .collect(),
             totals: Totals::default(),
-            calendar: Vec::new(),
+            calendar: (0..84).map(|i| day(i, 0.0, false)).collect(),
         }
     }
 
@@ -559,7 +562,10 @@ pub(crate) mod tests {
         assert_eq!(v.name, "You");
         assert_eq!(v.initials, "ME");
         assert!(v.streak_pill.is_none() && v.following_pill.is_none());
-        assert!(v.cells.is_empty() && v.challenges.is_empty());
+        assert!(v.challenges.is_empty());
+        assert!(v.cells.len() >= 78, "empty cells, not no cells");
+        assert_eq!(v.achievements.len(), crate::progress::achievements::all_achievements().len());
+        assert!(v.achievements.iter().all(|a| !a.unlocked));
         assert_eq!(v.xp_fraction, 0.0);
     }
 
@@ -662,7 +668,7 @@ pub(crate) mod tests {
         assert_eq!(rows[1].accuracy, "0%");
         assert_eq!((run_cap(false), run_cap(true)), (6, 4));
         let v = ProfileView::build(&empty_snapshot(), None, None, 0, &[], 0);
-        assert!(v.runs.is_empty() && v.achievements.is_empty());
+        assert!(v.runs.is_empty());
         assert_eq!(NO_RUNS, "Play a song to see it here.");
     }
 }

@@ -428,7 +428,7 @@ pub(crate) mod tests {
                 played_secs: 178.0,
                 song_secs: 170.0,
                 avg_offset_ms: Some(-12.0),
-                timeline: vec![Some(0.98), Some(0.71), None, Some(0.9)],
+                timeline: [0.98, 0.97, 0.95, 0.93, 0.71, 0.66, 0.9, 0.96, 0.94, 0.88, 0.97, 0.99].map(Some).to_vec(),
                 settings: "Play \u{b7} Both hands \u{b7} 100% speed".into(),
                 timing_hist: hist,
             },
@@ -447,7 +447,7 @@ pub(crate) mod tests {
         assert_eq!(v.played_text(), "2:58");
         assert_eq!(v.breakdown, [("Perfect", 312), ("Great", 64), ("Good", 21), ("Miss", 18)]);
         assert_eq!(v.avg_offset_ms, -12.0);
-        assert_eq!(v.timeline.len(), 4);
+        assert_eq!(v.timeline.len(), 12);
         assert_eq!(v.badge, Badge::NewBest(4));
         assert!((v.accuracy_fraction() - 0.92).abs() < 1e-6);
     }

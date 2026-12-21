@@ -261,7 +261,7 @@ fn header(view: &ProfileView, l: &Layout, out: &mut Outcome) {
     }
     if let Some(label) = &view.streak_pill {
         let x = right - icon_pill_width(label, true);
-        let (rect, _) = icon_pill(None, (x, pill_y), label, Some((Icon::Flame, c(p.warning))), tone_fill(ChipTone::Neutral), c(p.text));
+        let (rect, _) = icon_pill(None, (x, pill_y), label, Some((Icon::Flame, tone_color(ChipTone::Accent))), tone_fill(ChipTone::Neutral), c(p.text));
         right = rect.x - 12.0;
     }
 

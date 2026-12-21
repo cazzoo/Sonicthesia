@@ -89,11 +89,11 @@ Minor items recorded during batch 1, by task. Each is open.
 Open question, not decided:
 
 - Watch mode (autoplay) and favourites, still not built.
+- Empty-challenges copy "No challenges yet. Play a song to get started." is not in the mockups; the user to confirm.
 
 Carry-forward (open):
 
 - [ ] Hermetic Context test constructor (temp dir or in-memory DB), so app-level event glue can be tested. Until it exists, the `NeothesiaEvent::ShowSongWithLoop` arm in `app.rs` (about line 570, which opens Song details and calls `set_loop_bars`) has no test. It is two lines over tested parts (`destination()` and `PlanState::set_loop`).
-- [ ] Link buttons. They render in the kit Link (info/blue) tone, but the Profile mockup shows accent. Decide once in the kit so Score and Profile links match. Changing it costs one kit tone change and a PNG re-render.
 
 Deferred minors, by task:
 
@@ -103,9 +103,16 @@ Deferred minors, by task:
 - T4 (hardest bars and XP): the XP total sums more than the 4 lines shown; raw literals; the stacked-row branch is untested; a magic 24.0 pitch for the tip lines; the first-run PNG reuses the full-run timing; the link test checks the Small height, not `link_h`.
 - T5 (profile part 1): raw pixel literals in `scene/profile/view.rs` (18.0, 28.0, 12.0, 10.0, 8.0, 14.0, 760.0, the 5.0 cell radius and the 7.0 ring radius) should become tokens or consts.
 - T5 (profile part 1): the empty-challenges copy "No challenges yet. Play a song to get started." is invented, not in the mockups; the user to decide.
-- T5 (profile part 1): the Today ring uses `text`; check it against the mockup in high contrast.
 - T5 (profile part 1): `tab_reaches_the_pill_and_swap` asserts `swap.is_some() || community`, which passes if either fires.
-- T6 (recent runs and achievements): a stale test comment; rustfmt and import-order nits; the new-user fixture shows "0 of 0" and no empty calendar cells; "Show fewer" is only layout-tested.
+- T6 (recent runs and achievements): a stale test comment; rustfmt and import-order nits; "Show fewer" is only layout-tested.
+- Final review: the kit index in `design/STUDIO_STAGE.md` lacks `progress_ring_with`, `pill`, `icon_pill`, `bar_series`, the public `tone_fill` and the Retry, Flame and Lightbulb icons.
+- Final review: recent-runs stars drop the streak bonus (`StarRating::calculate(acc, 0)` in `coach/recorder.rs`), so they can differ from the Score's stars for the same run.
+- Final review: `recent_runs_all` aggregates every `run_notes` row before its LIMIT; pick the ids first, then aggregate only those.
+- Final review: the streak row always says "Today counts", even when today has not counted yet; needs a copy decision.
+- Final review: the empty XP card says "No XP" twice (title and body).
+- Final review: in high contrast the muted histogram bins and stripes now use the track; check the Score PNG once more against the accent bins.
+- Final review: `card_chrome` is copied in the Score, Profile and Song details views; move it into the kit as `display::card_frame`.
+- Final review: Profile's `thousands_u64` duplicates `scoring::run_summary::group_thousands`.
 
 Rulings (summaries):
 
@@ -119,7 +126,7 @@ Rulings (summaries):
 - T3 and T4: the unused-import warning in `score/view.rs` is folded into T4, not a second fix round.
 - T4: per-row "Practice these bars" buttons, as in the approved mockup.
 - T4: the first-run state uses a real `NotRanked` reason (Learn mode), so the copy is truthful.
-- T4: the lesson link is a ghost kit button (44 px hit area).
+- T4: the lesson link is a kit Link button (44 px hit area).
 - T4: `Icon::Flame` and `Icon::Lightbulb` are added to the kit, and the tone fill helper is public, not a local fill.
 - T4: the missing-file guard on `ShowSongWithLoop` is dropped. The song is already parsed in memory, so Start surfaces a missing file as it does today.
 - T4: tests must never touch real user state. The full-app test was replaced by a hermetic one.
@@ -128,4 +135,4 @@ Rulings (summaries):
 - T5: a partial first calendar column is accepted. Today anchors the last column.
 - T5: the name uses `Display` at wide widths and `H1` in the rail. The 6 px bars are accepted.
 - T5: the 44 px icon pills come from the kit (the kit pill gains an optional icon and a 44 px size), not custom paint.
-- T6: Link buttons use the kit Link tone, not accent. This is the open carry-forward item above.
+- T6: Link buttons use the kit Link kind in the accent-text tone, and the Score lesson link uses InfoLink. Closed in the final-review fix wave.
