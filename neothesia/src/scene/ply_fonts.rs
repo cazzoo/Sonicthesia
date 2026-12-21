@@ -4,6 +4,7 @@
 
 use crate::gfx::{self, BODY, Color, Font, HEADLINE};
 
+#[allow(dead_code)] // the legacy song page was its last caller
 pub fn headline_font() -> Option<&'static Font> {
     Some(&HEADLINE)
 }

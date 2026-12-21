@@ -321,6 +321,16 @@ impl PlyPlayingScene {
         scene
     }
 
+    /// Loop `start..end` (seconds) from the first note: the loop is on and playback begins at
+    /// `start`. A section picked on the song's page comes in here.
+    pub fn set_loop(&mut self, start: f32, end: f32) {
+        self.looper_active = true;
+        self.looper_start = start.max(0.0);
+        self.looper_end = end.max(self.looper_start);
+        self.playback_time = self.looper_start;
+        self.run_disturbed = true;
+    }
+
     fn initialize_waterfall(&mut self, ctx: &mut Context) {
         use crate::render::ply::waterfall::PlyWaterfallRenderer;
         use neothesia_core::waterfall::TrackChannelConfig;
@@ -804,12 +814,10 @@ impl PlyPlayingScene {
             }
 
             // Looper: wrap around
-            if self.looper_active
-                && self.playback_time > self.looper_end
-                && self.looper_end > self.looper_start
-            {
+            let wrapped = wrap_loop(self.playback_time, self.looper_active, self.looper_start, self.looper_end);
+            if wrapped != self.playback_time {
                 self.run_disturbed = true;
-                self.playback_time = self.looper_start;
+                self.playback_time = wrapped;
             }
         }
 
@@ -1911,6 +1919,7 @@ impl PlyScene for PlyScoreScene {
             return Some(NeothesiaEvent::StartSession {
                 song: self.song.clone(),
                 config: ctx.session.clone(),
+                loop_secs: None,
             });
         }
 
@@ -1936,6 +1945,7 @@ impl PlyScene for PlyScoreScene {
                 return Some(NeothesiaEvent::StartSession {
                     song: self.song.clone(),
                     config: ctx.session.clone(),
+                    loop_secs: None,
                 });
             }
 
@@ -1951,6 +1961,7 @@ impl PlyScene for PlyScoreScene {
                 return Some(NeothesiaEvent::StartSession {
                     song: self.song.clone(),
                     config: ctx.session.clone(),
+                    loop_secs: None,
                 });
             }
         }
@@ -2553,6 +2564,38 @@ fn first_unhit_match(
         }
     }
     None
+}
+
+/// Where playback goes after `time`: back to `start` once it passes the end of an active loop.
+fn wrap_loop(time: f32, active: bool, start: f32, end: f32) -> f32 {
+    if active && time > end && end > start { start } else { time }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+    use crate::scene::song_details::data::tests::song;
+
+    #[test]
+    fn wrap_loop_returns_to_start_past_the_end() {
+        assert_eq!(wrap_loop(6.1, true, 2.0, 6.0), 2.0);
+        assert_eq!(wrap_loop(5.9, true, 2.0, 6.0), 5.9);
+        assert_eq!(wrap_loop(6.1, false, 2.0, 6.0), 6.1);
+        assert_eq!(wrap_loop(6.1, true, 2.0, 2.0), 6.1, "an empty loop never wraps");
+    }
+
+    #[test]
+    fn set_loop_starts_playback_at_the_loop_and_it_wraps() {
+        let mut scene = PlyPlayingScene::new(song(), &crate::common::SessionConfig::default());
+        assert!(scene.playback_time < 0.0, "a normal start has a lead-in");
+        scene.set_loop(2.0, 6.0);
+        assert!(scene.looper_active);
+        assert_eq!((scene.looper_start, scene.looper_end), (2.0, 6.0));
+        assert_eq!(scene.playback_time, 2.0);
+        scene.playback_time = 6.5;
+        let t = wrap_loop(scene.playback_time, scene.looper_active, scene.looper_start, scene.looper_end);
+        assert_eq!(t, 2.0);
+    }
 }
 
 #[cfg(test)]

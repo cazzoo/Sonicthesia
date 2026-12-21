@@ -363,7 +363,7 @@ impl Sonicthesia {
             Route::Home => Box::new(crate::scene::home::HomeScene::new(ctx)),
             // Reads Home's pending search once.
             Route::Library => Box::new(PlySongLibraryScene::new(ctx)),
-            Route::Song(song) => Box::new(PlySongSelectedScene::new(*song)),
+            Route::Song(song) => Box::new(PlySongSelectedScene::new(*song, ctx)),
             Route::Courses { course } => {
                 let mut scene = crate::scene::courses::CoursesScene::new(ctx);
                 if let Some(id) = course {
@@ -439,12 +439,16 @@ impl Sonicthesia {
             self.context.progress_touch();
         }
         match event {
-            NeothesiaEvent::StartSession { song, config } => {
+            NeothesiaEvent::StartSession { song, config, loop_secs } => {
                 self.context.run_rewards.clear();
                 log::info!("🎯 EVENT: StartSession '{}'", song.file.name);
                 self.context.resume_playback_time = None;
                 self.context.session = config;
-                self.set_scene(Box::new(PlyPlayingScene::new(song, &self.context.session)));
+                let mut scene = PlyPlayingScene::new(song, &self.context.session);
+                if let Some((start, end)) = loop_secs {
+                    scene.set_loop(start, end);
+                }
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::FreePlay(song) => {
                 log::info!("🎯 EVENT: FreePlay with song: {:?}", song.as_ref().map(|s| &s.file.name));

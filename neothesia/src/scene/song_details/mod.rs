@@ -1,0 +1,246 @@
+//! Song details: a song's page, where the player chooses how to play it.
+//!
+//! The page's data is gathered when it opens, never per frame; `render` only draws.
+
+pub mod data;
+pub mod view;
+
+use std::time::Duration;
+
+use crate::NeothesiaEvent;
+use crate::coach::bars::BarMap;
+use crate::context::Context;
+use crate::scene::PlyScene;
+use crate::scene::leaderboard_panel::LeaderboardPanel;
+use crate::scene::ply_scene::SceneLayout;
+use crate::song::Song;
+use crate::song_library::{SongEntry, SongRepository};
+use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
+use data::{PlanState, SongDetailsData};
+
+/// What the player asked for in `render`, carried out in `update`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pending {
+    Back,
+    Start,
+    Resume,
+}
+
+pub struct PlySongSelectedScene {
+    song: Song,
+    data: SongDetailsData,
+    bars: BarMap,
+    plan: PlanState,
+    pending: Option<Pending>,
+    /// The song's leaderboard, polled here and drawn by the Leaderboard card.
+    leaderboard: Option<LeaderboardPanel>,
+    leaderboard_opened: bool,
+}
+
+/// The library entry of `song`, from the database; a plain entry built from the file when the
+/// song is not in the library (opened from a path, say).
+pub fn load_entry(repo: &impl SongRepository, song: &Song) -> SongEntry {
+    let id = song.song_id.or_else(|| {
+        song.path
+            .as_deref()
+            .and_then(|p| repo.find_song_id_by_path(p).ok().flatten())
+    });
+    id.and_then(|id| repo.get_song(id).ok().flatten())
+        .unwrap_or_else(|| fallback_entry(song))
+}
+
+fn fallback_entry(song: &Song) -> SongEntry {
+    let seconds = song
+        .file
+        .tracks
+        .iter()
+        .filter_map(|t| t.notes.last())
+        .map(|n| (n.start + n.duration).as_secs_f32())
+        .fold(0.0_f32, f32::max);
+    SongEntry {
+        id: song.song_id.unwrap_or(0),
+        file_path: song.path.clone().unwrap_or_default(),
+        name: song.file.name.clone(),
+        difficulty: 0,
+        duration_secs: seconds.round() as u32,
+        track_count: song.file.tracks.len(),
+        play_count: 0,
+        last_score: None,
+        best_score: None,
+        last_played_at: None,
+        created_at: chrono::Utc::now(),
+        genre: None,
+        labels: Vec::new(),
+        composer: None,
+        cover_path: None,
+        best_stars: 0,
+    }
+}
+
+impl PlySongSelectedScene {
+    pub fn new(song: Song, ctx: &mut Context) -> Self {
+        let entry = load_entry(&ctx.song_library_db, &song);
+        let bars = BarMap::from_file(&song.file);
+        let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
+        let data = SongDetailsData::build(&entry, &song, resume.as_ref(), &bars);
+        Self {
+            song,
+            data,
+            bars,
+            plan: PlanState::new(ctx.session.mode),
+            pending: None,
+            leaderboard: None,
+            leaderboard_opened: false,
+        }
+    }
+
+    /// Open the leaderboard once, and take the worker's answers for it.
+    fn update_leaderboard(&mut self, ctx: &mut Context) {
+        use crate::community::Response;
+        if !self.leaderboard_opened {
+            self.leaderboard_opened = true;
+            if let (Some(path), true) = (
+                &self.song.path,
+                crate::community::server_url::server_url().is_some(),
+            ) {
+                let panel = LeaderboardPanel::new(path.clone(), ctx.community.account.is_some());
+                if let Some(req) = panel.request() {
+                    ctx.community.submit(req);
+                }
+                self.leaderboard = Some(panel);
+            }
+        }
+        let Some(panel) = self.leaderboard.as_mut() else { return };
+        panel.signed_in = ctx.community.account.is_some();
+        for response in ctx.community.poll_where(Response::is_board) {
+            match response {
+                Response::Board { song, scope, board } => panel.apply(&song, scope, board),
+                Response::BoardFailed { song, scope, error } => {
+                    panel.apply_error(&song, scope, &error)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Resume where the record left off, in the hand and mode it was saved with.
+    fn resume_event(&self, ctx: &mut Context) -> Option<NeothesiaEvent> {
+        let info = self.data.resume.as_ref()?;
+        let record = ctx.progress.as_ref().and_then(|e| e.load_resume());
+        let (hand, mode) = record
+            .as_ref()
+            .map_or((None, None), |r| (r.hand.clone(), r.mode.clone()));
+        crate::scene::home::apply_saved_session(&mut ctx.session, hand.as_deref(), mode.as_deref());
+        let mut song = self.song.clone();
+        // `new_resumed` keeps the song's own wait mode, so take it from the restored mode.
+        song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
+        ctx.resume_song = Some(song);
+        ctx.resume_playback_time = Some(info.position_secs);
+        Some(NeothesiaEvent::ResumeFromSettings)
+    }
+}
+
+impl PlyScene for PlySongSelectedScene {
+    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+        self.update_leaderboard(ctx);
+        match self.pending.take()? {
+            Pending::Back => Some(NeothesiaEvent::Back),
+            Pending::Start => Some(NeothesiaEvent::StartSession {
+                song: self.song.clone(),
+                config: self.plan.session(&ctx.session),
+                loop_secs: self.plan.loop_secs(&self.bars),
+            }),
+            Pending::Resume => self.resume_event(ctx),
+        }
+    }
+
+    fn route(&self) -> Option<crate::nav::Route> {
+        Some(crate::nav::Route::Song(Box::new(self.song.clone())))
+    }
+
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::Shell(SidebarItem::Library)
+    }
+
+    fn render(&mut self, ctx: &mut Context) {
+        let (w, _) = crate::gfx::virtual_size();
+        let rail = shell_layout(w).rail;
+        let summary = self.plan.summary();
+        let out = view::draw(
+            &self.data,
+            &mut self.plan,
+            &summary,
+            &mut ctx.images,
+            content_rect(),
+            rail,
+            true,
+        );
+        if out.back {
+            self.pending = Some(Pending::Back);
+        } else if out.resume {
+            self.pending = Some(Pending::Resume);
+        } else if out.start {
+            self.pending = Some(Pending::Start);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::song_details::data::tests::{entry, song};
+    use crate::song_library::SqliteSongRepository;
+    use crate::song_library::models::SongMetadata;
+
+    fn repo() -> (tempfile::TempDir, SqliteSongRepository) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = SqliteSongRepository::new(dir.path().join("library.db")).unwrap();
+        (dir, repo)
+    }
+
+    fn metadata() -> SongMetadata {
+        SongMetadata {
+            name: "Prelude in C major".into(),
+            duration_secs: 140,
+            track_count: 2,
+            note_count: 400,
+            tempo_changes: 1,
+            genre: None,
+            labels: Vec::new(),
+            composer: Some("Johann Sebastian Bach".into()),
+            cover_path: None,
+        }
+    }
+
+    #[test]
+    fn the_entry_comes_from_the_database_by_id_or_path() {
+        let (_dir, repo) = repo();
+        let path = std::path::Path::new("/music/Prelude in C major.mid");
+        let id = repo.upsert_song(&metadata(), path).unwrap();
+
+        let mut by_path = song();
+        by_path.path = Some(path.to_path_buf());
+        let e = load_entry(&repo, &by_path);
+        assert_eq!((e.id, e.name.as_str(), e.duration_secs), (id, "Prelude in C major", 140));
+        assert_eq!(e.composer.as_deref(), Some("Johann Sebastian Bach"));
+
+        let mut by_id = song();
+        by_id.song_id = Some(id);
+        by_id.path = None;
+        assert_eq!(load_entry(&repo, &by_id).name, "Prelude in C major");
+    }
+
+    #[test]
+    fn a_song_outside_the_library_gets_a_plain_entry() {
+        let (_dir, repo) = repo();
+        let s = song();
+        let e = load_entry(&repo, &s);
+        assert_eq!(e.id, 0);
+        assert_eq!(e.name, s.file.name);
+        assert_eq!(e.track_count, s.file.tracks.len());
+        assert!(e.duration_secs > 0);
+        assert_eq!(e.play_count, 0);
+        // The fixture entry is not what a missing song falls back to.
+        assert_ne!(e.name, entry().name);
+    }
+}

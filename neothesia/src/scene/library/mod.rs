@@ -1,8 +1,7 @@
 //! Song library and song-selected scenes.
 
-mod data;
+pub(crate) mod data;
 pub mod query;
-pub mod selected_page;
 mod view;
 
 use std::time::Duration;
@@ -15,8 +14,6 @@ use crate::{
     song_library::{FilterState, ScanProgress, SongEntry, SongRepository, SortPreference},
     ui::shell::{SidebarItem, content_rect, shell_layout},
 };
-use crate::gfx::prelude::*;
-use crate::virtual_resolution::vmouse;
 use data::{Catalog, Debounce, filter_source};
 use query::{LibraryQuery, LibrarySort, LibraryView, SourceDirs};
 use view::{Change, LibraryUi, PageInfo};
@@ -246,144 +243,6 @@ impl PlyScene for PlySongLibraryScene {
         self.free_play |= out.free_play;
         self.add_folder |= out.add_folder;
         self.community |= out.community;
-    }
-}
-
-/// PLY Song Selected Scene
-pub struct PlySongSelectedScene {
-    song: Option<Song>,
-    page: Option<self::selected_page::SongSelectedPage>,
-    pending_event: Option<NeothesiaEvent>,
-    progress_loaded: bool,
-    leaderboard_opened: bool,
-}
-
-impl PlySongSelectedScene {
-    pub fn new(song: Song) -> Self {
-        let entry = crate::song_library::SongEntry {
-            id: song.song_id.unwrap_or(0),
-            file_path: std::path::PathBuf::from(&song.file.name),
-            name: song.file.name.clone(),
-            difficulty: 5,
-            duration_secs: 300,
-            track_count: song.file.tracks.len(),
-            play_count: 0,
-            last_score: None,
-            best_score: None,
-            last_played_at: None,
-            created_at: chrono::Utc::now(),
-            genre: Some("Classical".to_string()),
-            labels: Vec::new(),
-            composer: None,
-            cover_path: None,
-            best_stars: 0,
-        };
-
-        Self {
-            song: Some(song),
-            page: Some(self::selected_page::SongSelectedPage::new(entry)),
-            pending_event: None,
-            progress_loaded: false,
-            leaderboard_opened: false,
-        }
-    }
-}
-
-impl PlySongSelectedScene {
-    /// Open the leaderboard once, and take the worker's answers for it.
-    fn update_leaderboard(&mut self, ctx: &mut Context) {
-        use crate::community::Response;
-        use crate::scene::leaderboard_panel::LeaderboardPanel;
-        let (Some(song), Some(page)) = (&self.song, &mut self.page) else { return };
-        if !self.leaderboard_opened {
-            self.leaderboard_opened = true;
-            if let (Some(path), true) = (&song.path, crate::community::server_url::server_url().is_some()) {
-                let panel = LeaderboardPanel::new(path.clone(), ctx.community.account.is_some());
-                if let Some(req) = panel.request() {
-                    ctx.community.submit(req);
-                }
-                page.leaderboard = Some(panel);
-            }
-        }
-        let Some(panel) = page.leaderboard.as_mut() else { return };
-        panel.signed_in = ctx.community.account.is_some();
-        for response in ctx.community.poll_where(Response::is_board) {
-            match response {
-                Response::Board { song, scope, board } => panel.apply(&song, scope, board),
-                Response::BoardFailed { song, scope, error } => {
-                    panel.apply_error(&song, scope, &error)
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-impl PlyScene for PlySongSelectedScene {
-    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        use crate::gfx::prelude::*;
-
-        self.update_leaderboard(ctx);
-
-        if !self.progress_loaded {
-            self.progress_loaded = true;
-            if let (Some(song), Some(page)) = (&self.song, &mut self.page) {
-                if let Some(path) = &song.path {
-                    let bars = crate::coach::bars::BarMap::from_file(&song.file);
-                    page.progress = crate::coach::advice::progress_trend(
-                        &ctx.song_library_db,
-                        &path.to_string_lossy(),
-                        &bars,
-                    );
-                }
-            }
-        }
-
-        if is_key_pressed(KeyCode::Escape) {
-            return Some(NeothesiaEvent::Back);
-        }
-
-        self.pending_event.take()
-    }
-
-    fn route(&self) -> Option<crate::nav::Route> {
-        self.song.clone().map(|s| crate::nav::Route::Song(Box::new(s)))
-    }
-
-    fn render(&mut self, ctx: &mut Context) {
-        if let Some(page) = &mut self.page {
-            let (mx, my) = vmouse();
-            let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
-            let mouse_down = is_mouse_button_down(MouseButton::Left);
-
-            use self::selected_page::SongSelectedInteraction;
-
-            match page.render(mx, my, mouse_pressed, mouse_down) {
-                SongSelectedInteraction::NavigateBack => {
-                    self.pending_event = Some(NeothesiaEvent::Back);
-                }
-                SongSelectedInteraction::NavigateToFreePlay => {
-                    self.pending_event = Some(NeothesiaEvent::FreePlay(self.song.clone()));
-                }
-                SongSelectedInteraction::Navigate(ev) => {
-                    self.pending_event = Some(ev);
-                }
-                SongSelectedInteraction::ModeSelected(mode) => {
-                    log::info!("Mode selected: {:?}", mode);
-                }
-                SongSelectedInteraction::StartSession { config } => {
-                    if let Some(song) = self.song.clone() {
-                        self.pending_event = Some(NeothesiaEvent::StartSession { song, config });
-                    }
-                }
-                SongSelectedInteraction::Leaderboard(scope) => {
-                    if let Some(req) = page.leaderboard.as_mut().and_then(|p| p.select(scope)) {
-                        ctx.community.submit(req);
-                    }
-                }
-                SongSelectedInteraction::None => {}
-            }
-        }
     }
 }
 

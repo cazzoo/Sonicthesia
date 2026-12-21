@@ -1,8 +1,6 @@
 pub mod color_picker;
 pub mod glass_panel;
 pub mod header;
-pub mod mode_selector;
-pub mod session_config;
 pub mod settings_ui;
 pub mod sidebar;
 pub mod status_chip;
@@ -13,8 +11,6 @@ pub mod theme_card;
 pub use color_picker::ColorPicker;
 pub use glass_panel::GlassPanel;
 pub use header::{Header, NavItem};
-pub use mode_selector::ModeSelector;
-pub use session_config::SessionConfig;
 pub use settings_ui::{
     ColorPickerRow, Dropdown, PrimaryButton, SecondaryButton, SectionHeader, SettingCard, Slider,
     ToggleSwitch,

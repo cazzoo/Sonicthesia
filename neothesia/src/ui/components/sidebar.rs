@@ -4,6 +4,9 @@ use neothesia_core::design::{colors, spacing};
 use crate::scene::ply_fonts;
 use crate::virtual_resolution::{vh, vw};
 
+// Legacy: only Settings still reads this sidebar's width and hit test. It goes with the
+// Settings redesign; until then the parts only the old song page used are dead.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarSection {
     MidiLibrary,
@@ -11,12 +14,14 @@ pub enum SidebarSection {
     Recordings,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SmartPlaylist {
     pub id: String,
     pub label: String,
 }
 
+#[allow(dead_code)]
 pub struct Sidebar {
     pub active_section: SidebarSection,
     pub smart_playlists: Vec<SmartPlaylist>,
@@ -24,6 +29,7 @@ pub struct Sidebar {
     pub top_offset: f32,
 }
 
+#[allow(dead_code)]
 impl Sidebar {
     pub fn new() -> Self {
         Self {

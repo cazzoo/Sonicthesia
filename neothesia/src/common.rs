@@ -131,6 +131,8 @@ pub enum NeothesiaEvent {
     StartSession {
         song: crate::Song,
         config: SessionConfig,
+        /// A section to loop, in seconds, chosen on the song's page.
+        loop_secs: Option<(f32, f32)>,
     },
     FreePlay(Option<crate::Song>),
     /// Return to the page the player came from (the Library when there is none).
