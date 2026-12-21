@@ -44,6 +44,19 @@ pub struct MidiTrack {
     pub programs: Arc<[ProgramEvent]>,
     pub has_drums: bool,
     pub has_other_than_drums: bool,
+    /// The track's name, from its first TrackName meta event (trimmed, `None` when empty).
+    pub name: Option<String>,
+}
+
+/// The first non-empty TrackName of `events`, read as UTF-8 with bad bytes replaced.
+fn track_name(events: &[TrackEvent]) -> Option<String> {
+    events.iter().find_map(|e| match e.kind {
+        TrackEventKind::Meta(midly::MetaMessage::TrackName(bytes)) => {
+            let name = String::from_utf8_lossy(bytes).trim().to_string();
+            (!name.is_empty()).then_some(name)
+        }
+        _ => None,
+    })
 }
 
 impl MidiTrack {
@@ -72,6 +85,7 @@ impl MidiTrack {
             programs: programs.into(),
             has_drums,
             has_other_than_drums,
+            name: track_name(track_events),
         }
     }
 }

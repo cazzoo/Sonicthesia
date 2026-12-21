@@ -126,6 +126,8 @@ pub struct PlyWaterfallRenderer {
     initialized: bool,
     /// Lessons: tracks drawn dimmed instead of the default channel-based dimming.
     dimmed_tracks: Option<Vec<usize>>,
+    /// Tracks the player hid on the song's page: not drawn (they still sound and still count).
+    hidden_tracks: Vec<usize>,
 }
 
 impl PlyWaterfallRenderer {
@@ -137,7 +139,12 @@ impl PlyWaterfallRenderer {
             current_time: 0.0,
             initialized: false,
             dimmed_tracks: None,
+            hidden_tracks: Vec::new(),
         }
+    }
+
+    pub fn set_hidden_tracks(&mut self, tracks: Vec<usize>) {
+        self.hidden_tracks = tracks;
     }
 
     pub fn set_dimmed_tracks(&mut self, tracks: Option<Vec<usize>>) {
@@ -333,7 +340,10 @@ impl PlyWaterfallRenderer {
         let range_start = layout.range.start() as usize;
 
         for note in self.notes.inner().iter() {
-            if layout.range.contains(note.note) && note.channel != 9 {
+            if layout.range.contains(note.note)
+                && note.channel != 9
+                && !self.hidden_tracks.contains(&note.track_id)
+            {
                 let key = &layout.keys[note.note as usize - range_start];
 
                 let color_idx = (note.note % 12) as usize % self.config.color_scheme.len();

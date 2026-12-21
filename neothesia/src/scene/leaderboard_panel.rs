@@ -4,38 +4,24 @@ use crate::community::client::ClientError;
 use crate::community::ranked::NotRanked;
 use crate::community::scores::ScoreOutcome;
 use crate::community::{Request, SongRef};
-use crate::gfx::prelude::*;
 use crate::scene::community::user_message;
-use crate::scene::courses::ui;
-use crate::scene::ply_fonts;
 use community_proto::api::{Board, BoardEntry, Scope};
-use neothesia_core::design::colors;
 use std::path::PathBuf;
 
-#[allow(dead_code)] // T8 consumes
 pub const EMPTY_TEXT: &str = "No scores yet — be the first";
-#[allow(dead_code)] // T8 consumes
 pub const SIGN_IN_TEXT: &str = "Sign in to Community to see rankings";
 
 #[derive(Default)]
 struct Slot {
-    #[allow(dead_code)] // T8 consumes
     board: Option<Board>,
     error: Option<String>,
 }
 
-#[allow(dead_code)] // T8 consumes
 /// What one line of the panel shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PanelRow {
     Entry { entry: BoardEntry, me: bool },
     Separator,
-}
-
-#[allow(dead_code)] // T8 consumes
-pub enum PanelAction {
-    /// The player picked this tab; ask the server for it.
-    Scope(Scope),
 }
 
 /// State of the panel (no drawing, so it can be tested).
@@ -52,8 +38,7 @@ impl LeaderboardPanel {
         Self { scope: Scope::All, signed_in, song, all: Slot::default(), following: Slot::default() }
     }
 
-    #[allow(dead_code)] // T8 consumes
-    fn slot(&self, scope: Scope) -> &Slot {
+        fn slot(&self, scope: Scope) -> &Slot {
         match scope {
             Scope::All => &self.all,
             Scope::Following => &self.following,
@@ -75,8 +60,7 @@ impl LeaderboardPanel {
         Some(Request::Board { song: SongRef::Path(self.song.clone()), scope: self.scope })
     }
 
-    #[allow(dead_code)] // T8 consumes
-    /// Switch tab; every switch asks the server again.
+        /// Switch tab; every switch asks the server again.
     pub fn select(&mut self, scope: Scope) -> Option<Request> {
         self.scope = scope;
         self.request()
@@ -97,8 +81,7 @@ impl LeaderboardPanel {
         self.slot_mut(scope).error = Some(msg);
     }
 
-    #[allow(dead_code)] // T8 consumes
-    /// A line instead of rows: not signed in, loading, an error or an empty board.
+        /// A line instead of rows: not signed in, loading, an error or an empty board.
     pub fn message(&self) -> Option<String> {
         if self.scope == Scope::Following && !self.signed_in {
             return Some(SIGN_IN_TEXT.to_string());
@@ -111,8 +94,7 @@ impl LeaderboardPanel {
         }
     }
 
-    #[allow(dead_code)] // T8 consumes
-    /// Up to ten rows; then a separator and the player's own row when it is not among them.
+        /// Up to ten rows; then a separator and the player's own row when it is not among them.
     pub fn rows(&self) -> Vec<PanelRow> {
         if self.message().is_some() {
             return Vec::new();
@@ -134,53 +116,9 @@ impl LeaderboardPanel {
         rows
     }
 
-    #[allow(dead_code)] // T8 consumes
-    pub fn total_players(&self) -> Option<u32> {
+        pub fn total_players(&self) -> Option<u32> {
         self.slot(self.scope).board.as_ref().map(|b| b.total_players)
     }
-
-    #[allow(dead_code)] // T8 consumes
-    /// Draw the panel inside this box; returns a clicked tab.
-    pub fn render(&self, x: f32, y: f32, w: f32, input: (f32, f32, bool)) -> Option<PanelAction> {
-        let mut action = None;
-        for (i, (label, scope)) in [("Everyone", Scope::All), ("Following", Scope::Following)].into_iter().enumerate() {
-            if ui::button(label, x + i as f32 * 130.0, y, 120.0, 32.0, self.scope == scope, input) && self.scope != scope {
-                action = Some(PanelAction::Scope(scope));
-            }
-        }
-        if let Some(n) = self.total_players() {
-            ui::body(&format!("{n} players"), x + w - 110.0, y + 22.0, 14.0);
-        }
-        let mut ry = y + 56.0;
-        if let Some(msg) = self.message() {
-            ui::body(&msg, x, ry, 16.0);
-            return action;
-        }
-        for row in self.rows() {
-            match row {
-                PanelRow::Separator => {
-                    draw_rectangle(x, ry - 10.0, w, 1.0, ui::rgb(colors::OUTLINE_VARIANT));
-                    ry += 12.0;
-                }
-                PanelRow::Entry { entry, me } => {
-                    let color = ui::rgb(if me { colors::PRIMARY } else { colors::ON_SURFACE });
-                    ply_fonts::draw_body(&format!("#{}", entry.rank), x, ry, 15.0, color);
-                    let nick: String = entry.nickname.chars().take(18).collect();
-                    ply_fonts::draw_body(&nick, x + 50.0, ry, 15.0, color);
-                    ply_fonts::draw_body(&entry.score.to_string(), x + 230.0, ry, 15.0, color);
-                    ply_fonts::draw_body(&format!("{:.0} %", entry.accuracy * 100.0), x + 330.0, ry, 15.0, color);
-                    ply_fonts::draw_body(&stars(entry.stars), x + 390.0, ry, 15.0, ui::rgb(colors::PRIMARY));
-                    ry += 24.0;
-                }
-            }
-        }
-        action
-    }
-}
-
-#[allow(dead_code)] // T8 consumes
-fn stars(n: u8) -> String {
-    (1..=5).map(|i| if i <= n { '\u{2605}' } else { '\u{2606}' }).collect()
 }
 
 /// The rank line of the score screen. `None` shows nothing.

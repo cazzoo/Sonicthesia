@@ -9,9 +9,11 @@ use std::path::PathBuf;
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode, SessionConfig};
 use crate::progress::store::ResumeRecord;
+use crate::scene::leaderboard_panel::PanelRow;
 use crate::scene::library::data::{card_data, difficulty_tone, format_length, relative_date};
-use crate::song::Song;
+use crate::song::{Song, SongConfig};
 use crate::song_library::SongEntry;
+use crate::song_library::models::HighScoreEntry;
 use crate::song_library::models::difficulty_label;
 use crate::ui::kit::display::ChipTone;
 use crate::ui::layout::Rect;
@@ -168,14 +170,26 @@ pub fn drag_select(start_bar: u32, current_bar: u32, total: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
-/// The bar under pointer `x` on a strip `total` bars wide.
+/// The first bar of the column under pointer `x` on a strip `total` bars wide (columns as
+/// [`bucketing`] makes them, so what is picked is what is drawn).
 pub fn bar_at_x(x: f32, strip: Rect, total: u32) -> u32 {
     let total = total.max(1);
     if strip.w <= 0.0 {
         return 1;
     }
+    let (per, cols) = bucketing(total);
     let f = ((x - strip.x) / strip.w).clamp(0.0, 1.0);
-    ((f * total as f32).floor() as u32 + 1).min(total)
+    let col = ((f * cols as f32).floor() as u32).min(cols - 1);
+    (col * per + 1).min(total)
+}
+
+/// The first and last column a selection of bars `sel` (1-based, inclusive) touches, using
+/// the same bucketing as the bars: column `i` holds bars `i * per + 1` to `(i + 1) * per`.
+pub fn selection_columns(sel: (u32, u32), total: u32) -> (u32, u32) {
+    let total = total.max(1);
+    let (per, cols) = bucketing(total);
+    let col = |bar: u32| ((bar.clamp(1, total) - 1) / per).min(cols - 1);
+    (col(sel.0.min(sel.1)), col(sel.0.max(sel.1)))
 }
 
 /// "0:22" for 22 seconds.
@@ -193,6 +207,190 @@ pub fn section_label(selection: Option<(u32, u32)>, bars: &BarMap) -> String {
     let (from, to) = bars.bar_range_secs(first, last);
     let which = if first == last { format!("Bar {first}") } else { format!("Bars {first}\u{2013}{last}") };
     format!("{which} \u{b7} {}\u{2013}{}", clock(from), clock(to))
+}
+
+// ---------------------------------------------------------------- tracks
+
+/// One row of the Tracks card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackRow {
+    /// Index into the song's tracks (`MidiTrack::track_id`).
+    pub track_id: usize,
+    /// Which note colour the swatch takes (`NOTE_PALETTE` index).
+    pub color_index: usize,
+    /// The MIDI track name, else "Track N" (N counts the note tracks from 1).
+    pub name: String,
+    pub instrument: String,
+    /// Whether the waterfall draws this track.
+    pub visible: bool,
+}
+
+/// The song's note tracks for the Tracks card, and which two carry the hands.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TracksData {
+    pub rows: Vec<TrackRow>,
+    /// (right, left) track ids, `None` with fewer than two note tracks.
+    pub hand_tracks: Option<(usize, usize)>,
+}
+
+impl TracksData {
+    pub fn new(file: &MidiFile, config: &SongConfig) -> Self {
+        let rows = file
+            .tracks
+            .iter()
+            .filter(|t| !t.notes.is_empty())
+            .enumerate()
+            .map(|(n, t)| TrackRow {
+                track_id: t.track_id,
+                color_index: t.track_color_id,
+                name: t.name.clone().unwrap_or_else(|| format!("Track {}", n + 1)),
+                instrument: midi_file::track_instrument(t).to_string(),
+                visible: config
+                    .tracks
+                    .iter()
+                    .find(|c| c.track_id == t.track_id)
+                    .is_none_or(|c| c.visible),
+            })
+            .collect();
+        Self { rows, hand_tracks: midi_file::hand_tracks(file) }
+    }
+
+    /// Hands only make sense with two hand tracks; with fewer the control is hidden.
+    pub fn show_hands(&self) -> bool {
+        self.hand_tracks.is_some()
+    }
+
+    /// "You play" (true) or "Plays for you" (false) for a track, given the chosen hands.
+    pub fn you_play(&self, track_id: usize, hands: HandSelection) -> bool {
+        crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks)
+            .is_none_or(|f| f.plays(track_id))
+    }
+}
+
+// ---------------------------------------------------------------- leaderboard
+
+/// What the Leaderboard card shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardMode {
+    /// A community server and an account: the ranking.
+    Ranked,
+    /// A community server but no account: a prompt to sign in.
+    SignedOut,
+    /// No server in this build: the player's own best runs.
+    Local,
+}
+
+pub fn board_mode(server: bool, signed_in: bool) -> BoardMode {
+    match (server, signed_in) {
+        (false, _) => BoardMode::Local,
+        (true, false) => BoardMode::SignedOut,
+        (true, true) => BoardMode::Ranked,
+    }
+}
+
+impl BoardMode {
+    /// The card's title.
+    pub fn title(self) -> &'static str {
+        match self {
+            BoardMode::Local => "Your best runs",
+            _ => "Leaderboard",
+        }
+    }
+}
+
+/// One of the player's own runs, for the local board.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalRun {
+    /// "91%".
+    pub percent: String,
+    pub stars: u8,
+    /// "Dec 18".
+    pub date: String,
+}
+
+/// How many local runs the card lists.
+pub const LOCAL_RUNS: usize = 3;
+
+/// The best runs first (by accuracy), at most [`LOCAL_RUNS`].
+pub fn local_runs(scores: &[HighScoreEntry]) -> Vec<LocalRun> {
+    let mut sorted: Vec<&HighScoreEntry> = scores.iter().collect();
+    sorted.sort_by(|a, b| b.accuracy.total_cmp(&a.accuracy));
+    sorted
+        .into_iter()
+        .take(LOCAL_RUNS)
+        .map(|s| LocalRun {
+            percent: format!("{}%", s.accuracy.round().clamp(0.0, 100.0) as u32),
+            stars: s.stars.min(5) as u8,
+            date: s.played_at.with_timezone(&chrono::Local).format("%b %-d").to_string(),
+        })
+        .collect()
+}
+
+/// "Your best: 91% on Dec 18" (`runs` best first), `None` without runs.
+pub fn best_line(runs: &[LocalRun]) -> Option<String> {
+    runs.first().map(|r| format!("Your best: {} on {}", r.percent, r.date))
+}
+
+/// Initials for an avatar: the first letters of the first two words of a nickname split at
+/// `_`, `-`, `.` and spaces, else its first two letters, in capitals.
+pub fn initials(nickname: &str) -> String {
+    let words: Vec<&str> = nickname.split(['_', '-', '.', ' ']).filter(|w| !w.is_empty()).collect();
+    let letters: String = match words.as_slice() {
+        [] => String::new(),
+        [one] => one.chars().take(2).collect(),
+        [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
+
+/// "1,204" for 1204.
+pub fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// "1,204 players \u{b7} Play mode only".
+pub fn players_line(n: u32) -> String {
+    format!("{} {} \u{b7} Play mode only", thousands(n), if n == 1 { "player" } else { "players" })
+}
+
+/// The rows of a ranking cut to a `room` px tall list, an entry being `row_h` tall, a
+/// separator `sep_h`, with `gap` between lines. The top of the list goes on, but the player's
+/// own row (and the separator before it) is kept.
+pub fn fit_rows(rows: &[PanelRow], room: f32, row_h: f32, sep_h: f32, gap: f32) -> Vec<PanelRow> {
+    let height = |r: &PanelRow| if *r == PanelRow::Separator { sep_h } else { row_h };
+    let total: f32 = rows.iter().map(height).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
+    if total <= room {
+        return rows.to_vec();
+    }
+    let n = rows.len();
+    let own_tail = n >= 2
+        && rows[n - 2] == PanelRow::Separator
+        && matches!(rows[n - 1], PanelRow::Entry { me: true, .. });
+    let (head, tail) = if own_tail { rows.split_at(n - 2) } else { (rows, &rows[..0]) };
+    let mut used: f32 = tail.iter().map(height).sum::<f32>() + gap * tail.len().saturating_sub(1) as f32;
+    let mut out = Vec::new();
+    for r in head {
+        let next = used + height(r) + if out.is_empty() && tail.is_empty() { 0.0 } else { gap };
+        if next > room {
+            break;
+        }
+        used = next;
+        out.push(r.clone());
+    }
+    // No top row fits beside the own row: show the own row alone, without its separator.
+    if own_tail && out.is_empty() {
+        return if row_h <= room { tail[1..].to_vec() } else { Vec::new() };
+    }
+    out.extend_from_slice(tail);
+    out
 }
 
 /// An action in the overflow menu beside Start.
@@ -486,6 +684,175 @@ pub(crate) mod tests {
         assert_eq!(cols.len(), 100);
         assert_eq!(cols[1], 1.0, "the busiest bar of bars 4 to 6 shows");
         assert_eq!(cols[0], 0.1);
+    }
+
+    #[test]
+    fn selection_columns_use_the_bars_bucketing() {
+        // 121 bars at two a column: 61 columns, the last holding bar 121 alone.
+        assert_eq!(bucketing(121), (2, 61));
+        assert_eq!(selection_columns((1, 2), 121), (0, 0));
+        assert_eq!(selection_columns((3, 4), 121), (1, 1));
+        assert_eq!(selection_columns((120, 121), 121), (59, 60));
+        assert_eq!(selection_columns((121, 121), 121), (60, 60));
+        assert_eq!(selection_columns((1, 121), 121), (0, 60));
+        assert_eq!(selection_columns((9, 4), 121), (1, 4), "either order");
+        // Even division and short songs: a column is a bar.
+        assert_eq!(selection_columns((9, 16), 48), (8, 15));
+        assert_eq!(selection_columns((5, 5), 1), (0, 0));
+        // Every bar sits in the column the bars drawing puts it in.
+        for total in [1, 7, 120, 121, 239, 300] {
+            let (per, cols) = bucketing(total);
+            for bar in 1..=total {
+                let (c, _) = selection_columns((bar, bar), total);
+                assert!(c < cols && c * per < bar && bar <= (c + 1) * per, "bar {bar} of {total} in column {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_pointer_picks_the_column_it_is_over() {
+        let strip = Rect::new(0.0, 0.0, 610.0, 50.0);
+        // 61 columns of 10 px: x = 605 is the last column, which starts at bar 121.
+        assert_eq!(bar_at_x(605.0, strip, 121), 121);
+        assert_eq!(bar_at_x(15.0, strip, 121), 3, "the second column starts at bar 3");
+        assert_eq!(bar_at_x(0.0, strip, 121), 1);
+    }
+
+    fn rows_of(names: &[(Option<&str>, &[u8])]) -> TracksData {
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, names.len() as u8, 0x01, 0xE0]);
+        for (name, pitches) in names {
+            let mut t: Vec<u8> = Vec::new();
+            if let Some(n) = name {
+                t.extend([0, 0xFF, 0x03, n.len() as u8]);
+                t.extend(n.as_bytes());
+            }
+            for p in pitches.iter() {
+                t.extend([0, 0x90, *p, 80, 0x60, 0x80, *p, 0]);
+            }
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        let song = Song::new(MidiFile::from_bytes("t", &bytes).unwrap());
+        TracksData::new(&song.file, &song.config)
+    }
+
+    #[test]
+    fn track_rows_name_the_note_tracks_and_skip_empty_ones() {
+        let t = rows_of(&[(None, &[]), (Some("Melody"), &[72, 74]), (None, &[40, 43])]);
+        assert_eq!(t.rows.len(), 2, "the empty conductor track has no row");
+        assert_eq!(t.rows[0].name, "Melody");
+        assert_eq!(t.rows[1].name, "Track 2", "the second note track");
+        assert_eq!(t.rows[0].instrument, "Acoustic Grand Piano");
+        assert!(t.rows.iter().all(|r| r.visible));
+        assert_eq!((t.rows[0].track_id, t.rows[1].track_id), (1, 2));
+    }
+
+    #[test]
+    fn hands_are_hidden_without_two_note_tracks() {
+        assert!(!rows_of(&[(None, &[60])]).show_hands());
+        assert!(!rows_of(&[(None, &[]), (None, &[60, 62])]).show_hands());
+        assert!(rows_of(&[(None, &[72]), (None, &[40])]).show_hands());
+    }
+
+    #[test]
+    fn the_chip_follows_the_hands() {
+        let t = rows_of(&[(None, &[72, 74]), (None, &[40, 43]), (None, &[60])]);
+        // Right is track 0's file index 0 (higher mean pitch).
+        let (rh, lh) = t.hand_tracks.unwrap();
+        assert_eq!((rh, lh), (0, 1));
+        assert!(t.you_play(rh, HandSelection::Both) && t.you_play(lh, HandSelection::Both));
+        assert!(t.you_play(rh, HandSelection::Right));
+        assert!(!t.you_play(lh, HandSelection::Right));
+        assert!(t.you_play(lh, HandSelection::Left));
+        assert!(!t.you_play(rh, HandSelection::Left));
+        assert!(!t.you_play(2, HandSelection::Right), "a third track plays for you");
+        // Without hand tracks a chosen hand changes nothing.
+        let one = rows_of(&[(None, &[60])]);
+        assert!(one.you_play(0, HandSelection::Left));
+    }
+
+    #[test]
+    fn board_mode_selection() {
+        assert_eq!(board_mode(false, false), BoardMode::Local);
+        assert_eq!(board_mode(false, true), BoardMode::Local);
+        assert_eq!(board_mode(true, false), BoardMode::SignedOut);
+        assert_eq!(board_mode(true, true), BoardMode::Ranked);
+        assert_eq!(BoardMode::Local.title(), "Your best runs");
+        assert_eq!(BoardMode::Ranked.title(), "Leaderboard");
+    }
+
+    fn score(accuracy: f64, stars: u32, days_ago: i64) -> HighScoreEntry {
+        HighScoreEntry {
+            id: 1,
+            song_id: 7,
+            score: 1000,
+            accuracy,
+            streak: 10,
+            stars,
+            perfect_count: 0,
+            good_count: 0,
+            okay_count: 0,
+            miss_count: 0,
+            played_at: chrono::Utc::now() - chrono::Duration::days(days_ago),
+        }
+    }
+
+    #[test]
+    fn local_runs_are_the_best_three() {
+        let runs = local_runs(&[score(70.0, 2, 5), score(91.4, 4, 3), score(85.0, 3, 2), score(60.0, 1, 1)]);
+        let pct: Vec<&str> = runs.iter().map(|r| r.percent.as_str()).collect();
+        assert_eq!(pct, ["91%", "85%", "70%"]);
+        assert_eq!(runs[0].stars, 4);
+        assert!(best_line(&runs).unwrap().starts_with("Your best: 91% on "));
+        assert!(local_runs(&[]).is_empty());
+        assert_eq!(best_line(&[]), None);
+    }
+
+    #[test]
+    fn a_cut_ranking_keeps_the_players_own_row() {
+        use community_proto::api::BoardEntry;
+        let entry = |rank: u32, me: bool| PanelRow::Entry {
+            entry: BoardEntry { rank, nickname: format!("p{rank}"), score: 1, accuracy: 0.9, stars: 3, played_at: 0 },
+            me,
+        };
+        let mut rows: Vec<PanelRow> = (1..=10).map(|r| entry(r, false)).collect();
+        rows.push(PanelRow::Separator);
+        rows.push(entry(25, true));
+        // Entries 48 tall, separators 16, 8 between: all twelve lines need 10*48+16+48+11*8.
+        let all = 10.0 * 48.0 + 16.0 + 48.0 + 11.0 * 8.0;
+        assert_eq!(fit_rows(&rows, all, 48.0, 16.0, 8.0).len(), 12);
+        // Room for three entries, the separator and the own row: 3*48 + 16 + 48 + 4*8.
+        let cut = fit_rows(&rows, 3.0 * 48.0 + 16.0 + 48.0 + 4.0 * 8.0, 48.0, 16.0, 8.0);
+        assert_eq!(cut.len(), 5);
+        assert_eq!(cut[3], PanelRow::Separator);
+        assert_eq!(cut[4], entry(25, true));
+        assert_eq!(cut[2], entry(3, false));
+        // Room only for the own row: just that.
+        assert_eq!(fit_rows(&rows, 50.0, 48.0, 16.0, 8.0), vec![entry(25, true)]);
+        assert_eq!(fit_rows(&rows, 100.0, 48.0, 16.0, 8.0), vec![entry(25, true)]);
+        // Without an own row at the end the list is cut plainly.
+        let top: Vec<PanelRow> = (1..=10).map(|r| entry(r, r == 3)).collect();
+        assert_eq!(fit_rows(&top, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0), top[..4].to_vec());
+        assert!(fit_rows(&rows, 0.0, 48.0, 16.0, 8.0).is_empty());
+        // The mockup's list (three entries and the own row, no separator) fits as it is.
+        let short = vec![entry(1, false), entry(2, false), entry(3, false), entry(14, true)];
+        assert_eq!(fit_rows(&short, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0), short);
+    }
+
+    #[test]
+    fn avatar_initials_and_counts() {
+        assert_eq!(initials("PianoFox"), "PI");
+        assert_eq!(initials("moonlit_keys"), "MK");
+        assert_eq!(initials("a"), "A");
+        assert_eq!(initials(""), "");
+        assert_eq!(thousands(1204), "1,204");
+        assert_eq!(thousands(40), "40");
+        assert_eq!(thousands(1_000_000), "1,000,000");
+        assert_eq!(players_line(1204), "1,204 players \u{b7} Play mode only");
+        assert_eq!(players_line(1), "1 player \u{b7} Play mode only");
     }
 
     #[test]

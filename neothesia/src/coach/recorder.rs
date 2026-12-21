@@ -393,6 +393,7 @@ mod tests {
             programs: Vec::new().into(),
             has_drums: false,
             has_other_than_drums: true,
+            name: None,
         }
     }
 

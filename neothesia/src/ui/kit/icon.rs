@@ -38,6 +38,8 @@ pub enum Icon {
     Trophy,
     Lock,
     More,
+    Eye,
+    EyeOff,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -284,6 +286,22 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             pen.dot(5.0, 12.0, 1.8);
             pen.dot(12.0, 12.0, 1.8);
             pen.dot(19.0, 12.0, 1.8);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            pen.closed(&[
+                (2.0, 12.0),
+                (6.0, 7.5),
+                (12.0, 5.0),
+                (18.0, 7.5),
+                (22.0, 12.0),
+                (18.0, 16.5),
+                (12.0, 19.0),
+                (6.0, 16.5),
+            ]);
+            pen.ring(12.0, 12.0, 3.0);
+            if icon == Icon::EyeOff {
+                pen.path(&[(4.0, 20.0), (20.0, 4.0)]);
+            }
         }
     }
 }

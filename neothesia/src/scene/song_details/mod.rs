@@ -12,12 +12,13 @@ use crate::coach::bars::BarMap;
 use crate::context::Context;
 use crate::scene::PlyScene;
 use crate::scene::leaderboard_panel::LeaderboardPanel;
+use community_proto::api::Scope;
 use crate::scene::ply_scene::SceneLayout;
 use crate::song::Song;
 use crate::song_library::{SongEntry, SongRepository};
 use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
-use data::{Overflow, PlanState, SongDetailsData, overflow_items};
-use view::DetailsUi;
+use data::{Overflow, PlanState, SongDetailsData, TracksData, board_mode, local_runs, overflow_items};
+use view::{DetailsUi, SideData};
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,9 @@ enum Pending {
     Start,
     Resume,
     Overflow(Overflow),
+    /// A Leaderboard tab was picked.
+    BoardScope(Scope),
+    SignIn,
 }
 
 pub struct PlySongSelectedScene {
@@ -34,8 +38,8 @@ pub struct PlySongSelectedScene {
     section: view::SectionData,
     plan: PlanState,
     pending: Option<Pending>,
-    /// The song's leaderboard, polled here and drawn by the Leaderboard card.
-    leaderboard: Option<LeaderboardPanel>,
+    /// The Tracks and Leaderboard cards' data. The leaderboard is polled here.
+    side: SideData,
     leaderboard_opened: bool,
     ui: DetailsUi,
     /// The page Back leads to, for the Back link.
@@ -93,6 +97,21 @@ impl PlySongSelectedScene {
         let data = SongDetailsData::build(&entry, &song, resume.as_ref(), &bars);
         let section = view::SectionData::new(&song.file, bars);
         let file = entry.file_path.clone();
+        // The player's own best runs, read once for the local board and the signed-out line.
+        let scores = if entry.id > 0 {
+            ctx.song_library_db.get_high_scores(entry.id, 20).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let side = SideData {
+            tracks: TracksData::new(&song.file, &song.config),
+            board_mode: board_mode(
+                crate::community::server_url::server_url().is_some(),
+                ctx.community.account.is_some(),
+            ),
+            runs: local_runs(&scores),
+            panel: None,
+        };
         let own = crate::create::store::recordings_dir()
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
         let overflow = overflow_items(
@@ -106,7 +125,7 @@ impl PlySongSelectedScene {
             section,
             plan: PlanState::new(ctx.session.mode),
             pending: None,
-            leaderboard: None,
+            side,
             leaderboard_opened: false,
             ui: DetailsUi::default(),
             back_label: "Library",
@@ -128,10 +147,14 @@ impl PlySongSelectedScene {
                 if let Some(req) = panel.request() {
                     ctx.community.submit(req);
                 }
-                self.leaderboard = Some(panel);
+                self.side.panel = Some(panel);
             }
         }
-        let Some(panel) = self.leaderboard.as_mut() else { return };
+        self.side.board_mode = board_mode(
+            crate::community::server_url::server_url().is_some(),
+            ctx.community.account.is_some(),
+        );
+        let Some(panel) = self.side.panel.as_mut() else { return };
         panel.signed_in = ctx.community.account.is_some();
         for response in ctx.community.poll_where(Response::is_board) {
             match response {
@@ -164,6 +187,12 @@ impl PlySongSelectedScene {
 impl PlyScene for PlySongSelectedScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.update_leaderboard(ctx);
+        // The visibility toggles of the Tracks card go to the song that gets played.
+        for row in &self.side.tracks.rows {
+            if let Some(t) = self.song.config.tracks.iter_mut().find(|t| t.track_id == row.track_id) {
+                t.visible = row.visible;
+            }
+        }
         match self.pending.take()? {
             Pending::Back => Some(NeothesiaEvent::Back),
             Pending::Start => Some(NeothesiaEvent::StartSession {
@@ -172,6 +201,13 @@ impl PlyScene for PlySongSelectedScene {
                 loop_secs: self.plan.loop_secs(&self.section.bars),
             }),
             Pending::Resume => self.resume_event(ctx),
+            Pending::BoardScope(scope) => {
+                if let Some(req) = self.side.panel.as_mut().and_then(|p| p.select(scope)) {
+                    ctx.community.submit(req);
+                }
+                None
+            }
+            Pending::SignIn => Some(NeothesiaEvent::ShowCommunity),
             Pending::Overflow(Overflow::Share) => Some(NeothesiaEvent::ShareToCommunity(
                 crate::community::share::ShareTarget::Song(self.file.clone()),
             )),
@@ -208,9 +244,13 @@ impl PlyScene for PlySongSelectedScene {
             &mut ctx.images,
             content_rect(),
             rail,
-            true,
+            &mut self.side,
         );
-        if let Some(item) = out.overflow {
+        if let Some(scope) = out.board_scope {
+            self.pending = Some(Pending::BoardScope(scope));
+        } else if out.sign_in {
+            self.pending = Some(Pending::SignIn);
+        } else if let Some(item) = out.overflow {
             self.pending = Some(Pending::Overflow(item));
         } else if out.back {
             self.pending = Some(Pending::Back);

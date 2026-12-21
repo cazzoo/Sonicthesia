@@ -140,9 +140,124 @@ pub static INSTRUMENT_NAMES: [&str; 128] = [
     "Gunshot",
 ];
 
+/// The General MIDI name of `program` (0-127; larger values read as 127).
+pub fn gm_program_name(program: u8) -> &'static str {
+    INSTRUMENT_NAMES[program.min(127) as usize]
+}
+
+/// What a track plays: "Drums" for the drum channel (channel 10, index 9), else the General
+/// MIDI name of the track's first program change on the channel of its first note (piano when
+/// it never changes program).
+pub fn track_instrument(track: &MidiTrack) -> &'static str {
+    let Some(first) = track.notes.first() else {
+        return gm_program_name(0);
+    };
+    if first.channel == 9 {
+        return "Drums";
+    }
+    let program = track
+        .programs
+        .iter()
+        .find(|p| p.channel == first.channel)
+        .map_or(0, |p| p.program);
+    gm_program_name(program)
+}
+
+/// The tracks that carry the two hands, as (right, left) indices into `file.tracks`: the two
+/// note tracks (drum-only tracks do not count) with the most notes, the one with the higher
+/// mean pitch being the right hand. `None` with fewer than two note tracks.
+pub fn hand_tracks(file: &MidiFile) -> Option<(usize, usize)> {
+    let mut found: Vec<(usize, usize, f32)> = file
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.notes.is_empty() && !(t.has_drums && !t.has_other_than_drums))
+        .map(|(i, t)| {
+            let sum: u32 = t.notes.iter().map(|n| n.note as u32).sum();
+            (i, t.notes.len(), sum as f32 / t.notes.len() as f32)
+        })
+        .collect();
+    if found.len() < 2 {
+        return None;
+    }
+    // Most notes first; the earlier track wins a tie.
+    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let (a, b) = (found[0], found[1]);
+    Some(if b.2 > a.2 { (b.0, a.0) } else { (a.0, b.0) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A format-1 file with one track per entry: (name, notes as pitches).
+    fn fixture(tracks: &[(Option<&str>, &[u8])]) -> MidiFile {
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, tracks.len() as u8, 0x01, 0xE0]);
+        for (name, pitches) in tracks {
+            let mut t: Vec<u8> = Vec::new();
+            if let Some(n) = name {
+                t.extend([0, 0xFF, 0x03, n.len() as u8]);
+                t.extend(n.as_bytes());
+            }
+            for p in pitches.iter() {
+                t.extend([0, 0x90, *p, 80, 0x60, 0x80, *p, 0]);
+            }
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        MidiFile::from_bytes("t", &bytes).unwrap()
+    }
+
+    #[test]
+    fn track_names_are_read_and_trimmed() {
+        let f = fixture(&[(Some("  Melody "), &[60]), (None, &[48]), (Some("   "), &[50])]);
+        assert_eq!(f.tracks[0].name.as_deref(), Some("Melody"));
+        assert_eq!(f.tracks[1].name, None);
+        assert_eq!(f.tracks[2].name, None, "a blank name is no name");
+    }
+
+    #[test]
+    fn a_track_name_that_is_not_utf8_is_read_lossily() {
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 1, 0x01, 0xE0]);
+        let t: Vec<u8> = vec![0, 0xFF, 0x03, 3, b'A', 0xFF, b'B', 0, 0xFF, 0x2F, 0];
+        bytes.extend(b"MTrk");
+        bytes.extend((t.len() as u32).to_be_bytes());
+        bytes.extend(t);
+        let f = MidiFile::from_bytes("t", &bytes).unwrap();
+        assert_eq!(f.tracks[0].name.as_deref(), Some("A\u{fffd}B"));
+    }
+
+    #[test]
+    fn general_midi_names() {
+        assert_eq!(gm_program_name(0), "Acoustic Grand Piano");
+        assert_eq!(gm_program_name(127), "Gunshot");
+        assert_eq!(gm_program_name(200), "Gunshot");
+    }
+
+    #[test]
+    fn instrument_of_a_track() {
+        let f = fixture(&[(None, &[60])]);
+        assert_eq!(track_instrument(&f.tracks[0]), "Acoustic Grand Piano");
+    }
+
+    #[test]
+    fn hand_tracks_with_one_two_and_three_tracks() {
+        // One note track (and an empty conductor track): no hands.
+        let one = fixture(&[(None, &[]), (None, &[60, 62])]);
+        assert_eq!(hand_tracks(&one), None);
+        // Two: the higher mean pitch is the right hand, whatever the order.
+        let two = fixture(&[(None, &[40, 43, 45]), (None, &[72, 74, 76])]);
+        assert_eq!(hand_tracks(&two), Some((1, 0)));
+        let two_rev = fixture(&[(None, &[72, 74, 76]), (None, &[40, 43, 45])]);
+        assert_eq!(hand_tracks(&two_rev), Some((0, 1)));
+        // Three: the two busiest tracks win.
+        let three = fixture(&[(None, &[90]), (None, &[40, 43, 45, 47]), (None, &[72, 74, 76])]);
+        assert_eq!(hand_tracks(&three), Some((2, 1)));
+    }
 
     #[test]
     fn load() {

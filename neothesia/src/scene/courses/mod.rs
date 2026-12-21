@@ -28,6 +28,42 @@ fn track_active(active: Hands, rh_track: usize, lh_track: usize, track_id: usize
     }
 }
 
+/// Which hand the player plays and the tracks that carry the hands. Lesson rungs use it, and
+/// so does a song played with one hand (Left or Right chosen on the song's page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandFocus {
+    pub active: Hands,
+    pub rh_track: usize,
+    pub lh_track: usize,
+}
+
+impl HandFocus {
+    /// The focus for the hands chosen on the song's page. `None` (everything counts) for Both
+    /// or for a song without two hand tracks, `tracks` being `midi_file::hand_tracks`.
+    pub fn for_selection(
+        selection: crate::common::HandSelection,
+        tracks: Option<(usize, usize)>,
+    ) -> Option<Self> {
+        use crate::common::HandSelection;
+        let (rh_track, lh_track) = tracks?;
+        let active = match selection {
+            HandSelection::Both => return None,
+            HandSelection::Left => Hands::Left,
+            HandSelection::Right => Hands::Right,
+        };
+        Some(Self { active, rh_track, lh_track })
+    }
+
+    /// Does the player play this track?
+    pub fn plays(&self, track_id: usize) -> bool {
+        track_active(self.active, self.rh_track, self.lh_track, track_id)
+    }
+
+    pub fn is_scored(&self, note: &MidiNote) -> bool {
+        self.plays(note.track_id)
+    }
+}
+
 /// The notes the player is expected to play in a rung: only the active hand's track.
 pub fn scored_notes(
     all: &[MidiNote],
@@ -120,14 +156,13 @@ impl LessonPlay {
         self.song_key.starts_with(crate::coach::recorder::DRILL_PREFIX)
     }
 
-    pub fn is_scored(&self, note: &MidiNote) -> bool {
-        track_active(self.active, self.rh_track, self.lh_track, note.track_id)
+    pub fn focus(&self) -> HandFocus {
+        HandFocus { active: self.active, rh_track: self.rh_track, lh_track: self.lh_track }
     }
-}
 
-/// Is `track_id` the active hand's track in this rung?
-pub fn scored_track(play: &LessonPlay, track_id: usize) -> bool {
-    track_active(play.active, play.rh_track, play.lh_track, track_id)
+    pub fn is_scored(&self, note: &MidiNote) -> bool {
+        self.focus().is_scored(note)
+    }
 }
 
 pub fn hand_name(h: Hands) -> &'static str {
