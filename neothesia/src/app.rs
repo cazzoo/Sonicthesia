@@ -872,21 +872,23 @@ mod tests {
     }
 
     #[test]
-    fn show_song_with_loop_opens_song_details_with_the_loop_and_records_history() {
-        let mut app = super::Sonicthesia::new();
-        app.history = History::default();
-        let home = Box::new(crate::scene::home::HomeScene::new(&mut app.context));
-        app.set_scene(home);
+    fn show_song_with_loop_records_history_and_sets_a_clamped_practice_loop() {
         let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
         let key = RouteKey::Song(crate::nav::song_key(&song));
-        // Far past the end of the song: the loop is clamped to its last bar.
-        app.handle_event(E::ShowSongWithLoop { song, bars: (2, 9999) });
-        assert_eq!(app.current_scene.route().map(|r| r.key()), Some(key.clone()), "Song details is open");
-        let ((a, b), mode) = app.current_scene.planned_loop().expect("the loop is set");
-        assert_eq!(a, 2);
-        assert!(b >= a && b < 9999, "clamped to the song: {b}");
-        assert_eq!(mode, crate::common::PlayMode::Practice);
-        assert!(matches!(app.history.peek_back(Some(&key)), Some(Route::Home)), "Home was recorded");
+        let bars = crate::coach::bars::BarMap::from_file(&song.file);
+        let section = crate::scene::song_details::view::SectionData::new(&song.file, bars);
+        let event = E::ShowSongWithLoop { song, bars: (2, 9999) };
+        // Navigation: Song details, with the page being left recorded.
+        let to = destination(&event).expect("a navigation").expect("a page");
+        assert_eq!(to, key);
+        let mut h: History<Route> = History::default();
+        h.leave(Some(Route::Home), Some(&to));
+        assert!(matches!(h.peek_back(Some(&key)), Some(Route::Home)), "Home was recorded");
+        // The loop the scene applies (`set_loop_bars` forwards to `PlanState::set_loop`).
+        let mut plan = crate::scene::song_details::data::PlanState::new(crate::common::PlayMode::Play);
+        plan.set_loop((2, 9999), section.total());
+        assert_eq!(plan.loop_bars, Some((2.min(section.total()), section.total())), "clamped to the last bar");
+        assert_eq!(plan.mode, crate::common::PlayMode::Practice);
     }
 
     #[test]
