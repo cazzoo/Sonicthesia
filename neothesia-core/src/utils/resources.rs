@@ -87,6 +87,12 @@ fn bundled_resource_path(name: &str, extension: &str) -> Option<String> {
                                          ofType:objc_ext];
         let _: () = msg_send![objc_name, release];
         let _: () = msg_send![objc_ext, release];
+        // Not running from an .app bundle (e.g. `cargo run`): no resource.
+        // Messaging nil through `msg_send!` forms a null reference, which
+        // debug builds abort on.
+        if ini.is_null() {
+            return None;
+        }
         let cstr: *const i8 = msg_send![ini, UTF8String];
         if cstr != std::ptr::null() {
             let rstr = std::ffi::CStr::from_ptr(cstr)
