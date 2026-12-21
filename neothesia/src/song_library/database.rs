@@ -67,7 +67,10 @@ const RUNS_SCHEMA: &str = "
         song_key TEXT NOT NULL,
         started_at INTEGER NOT NULL,
         speed REAL NOT NULL,
-        timed INTEGER NOT NULL
+        timed INTEGER NOT NULL,
+        mode TEXT,
+        hands TEXT,
+        speed_pct INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_runs_song_key ON runs(song_key, started_at);
     CREATE TABLE IF NOT EXISTS run_notes (
@@ -83,7 +86,7 @@ const RUNS_SCHEMA: &str = "
     );
 ";
 
-const CURRENT_SCHEMA_VERSION: i32 = 9;
+const CURRENT_SCHEMA_VERSION: i32 = 10;
 
 struct DatabaseConnection {
     conn: Connection,
@@ -180,6 +183,9 @@ impl DatabaseConnection {
         }
         if from_version < 9 {
             self.migrate_to_v9()?;
+        }
+        if from_version < 10 {
+            self.migrate_to_v10()?;
         }
 
         Ok(())
@@ -359,6 +365,23 @@ impl DatabaseConnection {
             .execute("ALTER TABLE songs ADD COLUMN cover_path TEXT", [])?;
         self.conn
             .execute("UPDATE schema_version SET version = 9", [])?;
+        Ok(())
+    }
+
+    /// Mode, hands and speed of each run, for the Profile's recent runs. Older runs keep NULL.
+    fn migrate_to_v10(&mut self) -> Result<()> {
+        // `RUNS_SCHEMA` already has the columns, so a table made by it needs no ALTER.
+        self.conn.execute_batch(RUNS_SCHEMA)?;
+        let has = |c: &Connection, col: &str| -> Result<bool> {
+            Ok(c.query_row("SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?1", [col], |r| r.get::<_, i64>(0))? > 0)
+        };
+        for (col, ty) in [("mode", "TEXT"), ("hands", "TEXT"), ("speed_pct", "INTEGER")] {
+            if !has(&self.conn, col)? {
+                self.conn.execute(&format!("ALTER TABLE runs ADD COLUMN {col} {ty}"), [])?;
+            }
+        }
+        self.conn
+            .execute("UPDATE schema_version SET version = 10", [])?;
         Ok(())
     }
 
@@ -1122,7 +1145,7 @@ mod tests {
         assert!(has("community_items"));
         let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
         assert!(has("song_fingerprints") && has("pending_scores"));
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
     }
 
     fn add_song(repo: &SqliteSongRepository, name: &str, secs: u32, path: &str) -> i64 {
@@ -1415,11 +1438,11 @@ mod tests {
     }
 
     #[test]
-    fn fresh_database_is_v9_with_new_columns() {
+    fn fresh_database_is_v10_with_new_columns() {
         let (_dir, repo) = create_test_repo();
         let c = repo.connection().unwrap();
         let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
         c.prepare("SELECT composer, cover_path FROM songs").unwrap();
     }
 
@@ -1447,7 +1470,7 @@ mod tests {
         let repo = SqliteSongRepository::new(path).unwrap();
         let c = repo.connection().unwrap();
         let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
         let all = repo.list_songs(&SortPreference::NameAsc, &FilterState::default()).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name, "Ode to Joy");
@@ -1577,5 +1600,31 @@ mod tests {
         let id = add_full(&repo, "Gymnopedie", None, 100, 10, "/s/g.mid");
         add_full(&repo, "Gymnopedie", Some("Erik Satie"), 100, 10, "/s/g.mid");
         assert_eq!(repo.get_song(id).unwrap().unwrap().composer.as_deref(), Some("Erik Satie"));
+    }
+
+    #[test]
+    fn migrates_v9_to_v10_old_runs_have_no_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v9.db");
+        {
+            let mut db = DatabaseConnection::new(&path).unwrap();
+            db.create_schema().unwrap();
+            for col in ["mode", "hands", "speed_pct"] {
+                db.conn.execute(&format!("ALTER TABLE runs DROP COLUMN {col}"), []).unwrap();
+            }
+            db.conn.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)", []).unwrap();
+            db.conn.execute("INSERT INTO schema_version VALUES (9)", []).unwrap();
+            db.conn
+                .execute("INSERT INTO runs (song_key, started_at, speed, timed) VALUES ('/s/a.mid', 5, 1.0, 1)", [])
+                .unwrap();
+        }
+        let repo = SqliteSongRepository::new(path).unwrap();
+        let c = repo.connection().unwrap();
+        let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 10);
+        let (m, h, s): (Option<String>, Option<String>, Option<i64>) = c
+            .query_row("SELECT mode, hands, speed_pct FROM runs", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!((m, h, s), (None, None, None));
     }
 }

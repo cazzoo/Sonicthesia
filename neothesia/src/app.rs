@@ -8,7 +8,7 @@ use crate::gfx::prelude::*;
 use crate::context::Context;
 use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
-use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, PlyScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
+use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
 
 struct Sonicthesia {
@@ -36,7 +36,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     Some(match event {
         E::ShowHome => Some(RouteKey::Home),
         E::ShowSongLibrary(_) => Some(RouteKey::Library),
-        E::ShowSongSelected { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
+        E::ShowSongSelected { song, .. } | E::ShowSongWithLoop { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
         E::ShowCourses => Some(RouteKey::Courses(None)),
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
@@ -567,6 +567,10 @@ impl Sonicthesia {
             NeothesiaEvent::ShowSongSelected { song, entry: _ } => {
                 self.open(Route::Song(Box::new(song)));
             }
+            NeothesiaEvent::ShowSongWithLoop { song, bars } => {
+                self.open(Route::Song(Box::new(song)));
+                self.current_scene.set_loop_bars(bars);
+            }
             NeothesiaEvent::ShowScore { song, score_data } => {
                 self.context.resume_playback_time = None;
                 let repo = &self.context.song_library_db;
@@ -591,7 +595,7 @@ impl Sonicthesia {
                 {
                     log::warn!("Failed to save score for song {id}: {e}");
                 }
-                let mut scene = PlyScoreScene::new(song, score_data);
+                let mut scene = ScoreScene::new(song, score_data);
                 scene.set_previous_best(previous_best);
                 scene.set_progress(
                     std::mem::take(&mut self.context.run_rewards),
@@ -868,6 +872,26 @@ mod tests {
     }
 
     #[test]
+    fn show_song_with_loop_records_history_and_sets_a_clamped_practice_loop() {
+        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let key = RouteKey::Song(crate::nav::song_key(&song));
+        let bars = crate::coach::bars::BarMap::from_file(&song.file);
+        let section = crate::scene::song_details::view::SectionData::new(&song.file, bars);
+        let event = E::ShowSongWithLoop { song, bars: (2, 9999) };
+        // Navigation: Song details, with the page being left recorded.
+        let to = destination(&event).expect("a navigation").expect("a page");
+        assert_eq!(to, key);
+        let mut h: History<Route> = History::default();
+        h.leave(Some(Route::Home), Some(&to));
+        assert!(matches!(h.peek_back(Some(&key)), Some(Route::Home)), "Home was recorded");
+        // The loop the scene applies (`set_loop_bars` forwards to `PlanState::set_loop`).
+        let mut plan = crate::scene::song_details::data::PlanState::new(crate::common::PlayMode::Play);
+        plan.set_loop((2, 9999), section.total());
+        assert_eq!(plan.loop_bars, Some((2.min(section.total()), section.total())), "clamped to the last bar");
+        assert_eq!(plan.mode, crate::common::PlayMode::Practice);
+    }
+
+    #[test]
     fn resuming_from_song_details_records_the_song() {
         let mut h: History<Route> = History::default();
         let song = Route::Song(Box::new(crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap())));
@@ -989,6 +1013,9 @@ mod tests {
 
     #[test]
     fn pages_and_screens() {
+        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let key = RouteKey::Song(crate::nav::song_key(&song));
+        assert_eq!(destination(&E::ShowSongWithLoop { song, bars: (3, 5) }), Some(Some(key)), "opens Song details, recorded in history");
         assert_eq!(destination(&E::ShowCourses), Some(Some(RouteKey::Courses(None))));
         assert_eq!(destination(&E::ShowSongLibrary(None)), Some(Some(RouteKey::Library)));
         assert_eq!(destination(&E::StartPractice), Some(Some(RouteKey::Practice)));

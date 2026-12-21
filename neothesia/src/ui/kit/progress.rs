@@ -6,7 +6,7 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::display::{ChipTone, tone_color};
 use crate::gfx::{
-    draw_arc, draw_rounded_rectangle, draw_styled, draw_styled_ellipsized, ellipsize,
+    Color, draw_arc, draw_rounded_rectangle, draw_styled, draw_styled_ellipsized, ellipsize,
     text_width,
 };
 use crate::ui::layout::Rect;
@@ -16,6 +16,7 @@ const BAR_H: f32 = 6.0;
 const BAR_LABEL_GAP: f32 = 10.0;
 const RING_STROKE: f32 = 10.0;
 const STUB_H: f32 = 4.0;
+const SERIES_MIN_H: f32 = 3.0;
 const CHART_GAP: f32 = 14.0;
 const CHART_TEXT_GAP: f32 = space::S8;
 
@@ -71,22 +72,86 @@ pub fn progress_ring(
     center_text: &str,
     caption: Option<&str>,
 ) {
+    progress_ring_with(cx, cy, d, value, tone, RING_STROKE, center_text, caption);
+}
+
+/// [`progress_ring`] with a chosen stroke `thickness`. A ring thicker than the default is a
+/// hero ring: its text takes the largest of Display, H1 and H3 that fits the opening.
+#[allow(clippy::too_many_arguments)]
+pub fn progress_ring_with(
+    cx: f32,
+    cy: f32,
+    d: f32,
+    value: f32,
+    tone: ChipTone,
+    thickness: f32,
+    center_text: &str,
+    caption: Option<&str>,
+) {
     let p = theme();
-    let r = (d - RING_STROKE) / 2.0;
+    let r = (d - thickness) / 2.0;
     // Both colours are opaque, so the round end caps of `draw_arc` do not double-paint.
-    draw_arc(cx, cy, r, 0.0, TAU, RING_STROKE, c(p.track));
-    draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), RING_STROKE, tone_color(tone));
-    let style = TextStyle::H3;
-    let inner = (d - 2.0 * RING_STROKE - 4.0).max(0.0);
+    draw_arc(cx, cy, r, 0.0, TAU, thickness, c(p.track));
+    draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), thickness, tone_color(tone));
+    let inner = (d - 2.0 * thickness - 4.0).max(0.0);
+    let hero = thickness > RING_STROKE;
+    let candidates: &[TextStyle] = if hero {
+        &[TextStyle::Display, TextStyle::H1, TextStyle::H3]
+    } else {
+        &[TextStyle::H3]
+    };
+    let style = candidates
+        .iter()
+        .copied()
+        .find(|s| text_width(center_text, *s) <= inner)
+        .unwrap_or(TextStyle::H3);
     let text = ellipsize(center_text, style, inner);
     let w = text_width(&text, style);
-    draw_styled(&text, cx - w / 2.0, cy - style.spec().line_height / 2.0, style, c(p.text));
+    let layout = ring_text_layout(cy, d, style, caption.is_some() && hero);
+    draw_styled(&text, cx - w / 2.0, layout.text_top, style, c(p.text));
     if let Some(caption) = caption {
-        let cap = TextStyle::Caption;
-        let max_w = d + 2.0 * space::S12;
+        let cap = if hero { TextStyle::Overline } else { TextStyle::Caption };
+        let max_w = if hero { inner } else { d + 2.0 * space::S12 };
         let text = ellipsize(caption, cap, max_w);
         let w = text_width(&text, cap);
-        draw_styled(&text, cx - w / 2.0, cy + d / 2.0 + space::S8, cap, c(p.text_muted));
+        draw_styled(&text, cx - w / 2.0, layout.caption_top, cap, c(p.text_muted));
+    }
+}
+
+/// Where a ring's text goes: the top of the number, and the top of the caption. A hero ring
+/// holds the caption inside the opening, under the number, with the pair centred on `cy`; a
+/// thin ring centres the number and puts the caption below the ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingText {
+    pub text_top: f32,
+    pub caption_top: f32,
+}
+
+pub fn ring_text_layout(cy: f32, d: f32, style: TextStyle, caption_inside: bool) -> RingText {
+    let line = style.spec().line_height;
+    if caption_inside {
+        let cap = TextStyle::Overline.spec().line_height;
+        let total = line + space::S8 + cap;
+        let top = cy - total / 2.0;
+        RingText { text_top: top, caption_top: top + line + space::S8 }
+    } else {
+        RingText { text_top: cy - line / 2.0, caption_top: cy + d / 2.0 + space::S8 }
+    }
+}
+
+/// Bottom-aligned bars across `rect`, one per value (0..=1 of the height), `gap` apart. A
+/// bar is at least 3 px high, so an empty slot still shows. `color` gets the index and value.
+pub fn bar_series(rect: Rect, values: &[f32], gap: f32, radius: f32, color: impl Fn(usize, f32) -> Color) {
+    if values.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let n = values.len() as f32;
+    let w = ((rect.w - gap * (n - 1.0)) / n).max(0.0);
+    for (i, &v) in values.iter().enumerate() {
+        let v = clamp01(v);
+        let h = (v * rect.h).max(SERIES_MIN_H).min(rect.h);
+        let x = rect.x + i as f32 * (w + gap);
+        draw_rounded_rectangle(x, rect.bottom() - h, w, h, radius.min(h / 2.0).min(w / 2.0), color(i, v));
     }
 }
 
@@ -175,10 +240,53 @@ mod tests {
     }
 
     #[test]
+    fn a_hero_ring_holds_its_caption_inside_under_the_number() {
+        let cy = 200.0;
+        let hero = ring_text_layout(cy, 260.0, TextStyle::Display, true);
+        assert!(hero.caption_top > hero.text_top + TextStyle::Display.spec().line_height - 0.01);
+        assert!(hero.caption_top < cy + 130.0, "inside the ring");
+        let total = TextStyle::Display.spec().line_height + space::S8 + TextStyle::Overline.spec().line_height;
+        assert!(((hero.text_top + total / 2.0) - cy).abs() < 0.01, "the pair is centred");
+        let thin = ring_text_layout(cy, 80.0, TextStyle::H3, false);
+        assert_eq!(thin.caption_top, cy + 40.0 + space::S8);
+        assert_eq!(thin.text_top, cy - TextStyle::H3.spec().line_height / 2.0);
+    }
+
+    #[test]
     fn ring_sweep_matches_value() {
         assert_eq!(ring_sweep(0.0), 0.0);
         assert!((ring_sweep(0.5) - TAU / 2.0).abs() < 1e-6);
         assert!((ring_sweep(1.0) - TAU).abs() < 1e-6);
         assert!((ring_sweep(1.4) - TAU).abs() < 1e-6);
+    }
+
+    /// Shapes `draw` paints in one headless egui pass.
+    fn shapes(draw: impl Fn()) -> usize {
+        use crate::gfx;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |egui_ui| {
+            gfx::begin_frame(egui_ui.ctx());
+            gfx::set_virtual_camera(400.0);
+            draw();
+            gfx::end_frame();
+        });
+        out.textures_delta.clear();
+        out.shapes.len()
+    }
+
+    #[test]
+    fn bar_series_draws_one_rect_per_value() {
+        let rect = Rect::new(10.0, 10.0, 300.0, 100.0);
+        let paint = |values: &'static [f32]| {
+            shapes(move || bar_series(rect, values, 4.0, 3.0, |_, _| crate::gfx::WHITE))
+        };
+        let base = paint(&[]);
+        assert_eq!(paint(&[0.0, 0.5, 1.0, 2.0, f32::NAN]) - base, 5);
+        assert_eq!(paint(&[0.3; 21]) - base, 21);
     }
 }

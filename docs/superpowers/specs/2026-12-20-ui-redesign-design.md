@@ -178,9 +178,10 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
 - *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (cards: Learn, Practice, Play), hands (Both, Left, Right), speed, practice-a-section bar strip (loop, off in Play mode), track list with a numbered badge and instrument, and that song's leaderboard.
 
 **Batch 2: score and progress.**
-- *Score* (post-song): accuracy ring, stars, XP gained, streak, a timing chart (early/late), the hardest bars with "Practice these bars" (opens Song details with the loop range set), the coach advice panel and leaderboard placement. Actions: Retry, Next in course or Back to song.
-- *Profile*: level, XP bar, streak calendar, achievements grid (locked and unlocked), stats and history.
+- *Score* (post-song): accuracy ring, stars, XP gained, streak, a timing chart (early/late), the hardest bars with "Practice these bars" (opens Song details with the loop range set), the coach advice panel and leaderboard placement. Actions: Retry, Back to song, Library (lesson results stay on the lesson card, redesigned in batch 3).
+- *Profile*: level, XP bar, streak calendar, achievements grid (locked and unlocked), totals and recent runs; the following list moves to Community.
 - *Leaderboard* and *coach* panels rebuilt with the kit.
+- *2 mockups*: design/studio-stage/2/ (Score, ScoreStates, Profile, ProfileRail), approved 2026-12-21.
 
 **Batch 3: Learn.**
 - *Today* tab: the session plan with time per item, Start session, and the streak.
@@ -236,6 +237,11 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
    - Source is derived from the path when listing: community songs folder is Downloads, recordings folder is Recordings, anything else is My folders.
    - Hands affect playback (Left or Right picks the matching track, as in lessons); the Hands control is hidden when a song has fewer than two note tracks.
    - The section loop is set before playing, as bars from `BarMap`, and is passed into the play scene; it is disabled in Play mode.
+12. **Batch 2 planning rulings** (the main session's calls, open to the user's correction):
+   - "View replay" is dropped, since it only restarted the song. The Score actions are Retry, Back to song and Library.
+   - The timing chart is built from the run's own notes. At save time, hit timings are binned into 21 bins of 20 ms across ±210 ms, with out-of-range values in the end bins.
+   - The following list and activity feed leave Profile. Profile keeps a "Following N →" pill that opens Community, hidden when community is off.
+   - Recent runs come from `runs` (schema v10 adds `mode`, `hands` and `speed_pct`). Pre-v10 rows show only the time ago. Lesson and drill runs are excluded, and stars use the same star function as the score.
 
 ## Left to the builder
 

@@ -1,0 +1,877 @@
+//! The Score page's layout and painting. Pure of `Context`: it reads a [`ScoreView`] and says
+//! what the player chose, so tests can drive it headless.
+
+use neothesia_core::design::studio::{TextStyle, radius, size, space};
+
+use super::data::{BinTone, HardestView, NO_XP_TEXT, RankIcon, ScoreView, SideCards, Stripe, TIMELINE_WEAK, XpView, avg_offset_text, bin_tone, hist_values};
+use crate::gfx::{
+    KeyCode, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
+    draw_styled_ellipsized, ellipsize, text_width,
+};
+use crate::ui::kit::WidgetId;
+use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
+use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating, tone_color, tone_fill};
+use crate::ui::kit::focus;
+use crate::ui::kit::icon::{Icon, draw_icon};
+use crate::ui::kit::progress::{bar_series, progress_bar, progress_ring_with};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, theme, theme_kind};
+use neothesia_core::design::studio::ThemeKind;
+
+const HEADER_H: f32 = 48.0;
+const PAGE_GAP: f32 = 26.0;
+const PAGE_BOTTOM: f32 = 40.0;
+const RING_THICKNESS: f32 = 20.0;
+const HIST_H: f32 = 150.0;
+const HIST_MIN_H: f32 = 80.0;
+const TIMELINE_H: f32 = 44.0;
+const SECTION_GAP: f32 = 16.0;
+const CHIP_GAP: f32 = 10.0;
+/// The key caption under the actions.
+pub const KEY_CAPTION: &str = "R retry \u{b7} Enter library \u{b7} Esc back";
+
+fn id(name: &str) -> WidgetId {
+    WidgetId::new("score").with(name)
+}
+
+/// What the player chose this frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub retry: bool,
+    pub back_to_song: bool,
+    pub library: bool,
+    /// Escape: the history's Back.
+    pub back: bool,
+    /// "Practice these bars": the 1-based inclusive bars of the row.
+    pub practice: Option<(u32, u32)>,
+    /// The tip's lesson: (course id, lesson id).
+    pub lesson: Option<(String, String)>,
+}
+
+/// Where everything goes inside the content area.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub header: Rect,
+    pub hero: Rect,
+    pub ring_d: f32,
+    /// The hero's centre column: badge, grade, stars and the stats.
+    pub summary: Rect,
+    pub actions: Rect,
+    /// The bottom grid, three equal columns: Timing, Hardest bars, then XP over Ranking and streak.
+    pub cards: [Rect; 3],
+}
+
+/// The page layout for `content`; below the rail width the hero is smaller.
+pub fn layout(content: Rect) -> Layout {
+    let rail = content.w < size::RAIL_BELOW_WIDTH;
+    let x = content.x + space::PAGE_X;
+    let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
+    let (hero_h, ring_d, actions_w, hero_gap) = if rail { (240.0, 200.0, 260.0, 36.0) } else { (300.0, 260.0, 300.0, 56.0) };
+    let header = Rect::new(x, content.y + PAGE_GAP + 10.0, w, HEADER_H);
+    let hero = Rect::new(x, header.bottom() + PAGE_GAP, w, hero_h);
+    let inset = 12.0;
+    let actions = Rect::new(hero.right() - inset - actions_w, hero.y, actions_w, hero_h);
+    let sx = hero.x + inset + ring_d + hero_gap;
+    let summary = Rect::new(sx, hero.y, (actions.x - hero_gap - sx).max(0.0), hero_h);
+    let grid_y = hero.bottom() + PAGE_GAP;
+    let grid = Rect::new(x, grid_y, w, (content.bottom() - PAGE_BOTTOM - grid_y).max(0.0));
+    let cols = grid.columns(&[1.0; 3], space::CARD_GAP);
+    Layout { header, hero, ring_d, summary, actions, cards: [cols[0], cols[1], cols[2]] }
+}
+
+/// Draw the page inside `content` and say what the player chose.
+pub fn draw(view: &ScoreView, cards: &SideCards, title: &str, composer: Option<&str>, content: Rect) -> Outcome {
+    let l = layout(content);
+    let mut out = Outcome::default();
+    hero(view, &l, &mut out);
+    header(view, title, composer, &l, &mut out);
+    timing_card(view, l.cards[0]);
+    hardest_card(&cards.hardest, l.cards[1], &mut out);
+    side_cards(cards, l.cards[2]);
+    // The keys come last: a focused button takes Enter before the page does.
+    if focus::consume_unclaimed(KeyCode::R) {
+        out.retry = true;
+    }
+    if focus::consume_unclaimed(KeyCode::Enter) {
+        out.library = true;
+    }
+    if focus::consume_unclaimed(KeyCode::Escape) {
+        out.back = true;
+    }
+    out
+}
+
+fn card_chrome(rect: Rect) {
+    if let Some(s) = card_shadow(theme_kind()) {
+        draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CARD, s);
+    }
+    paint_card(rect, false);
+    if theme_kind() == ThemeKind::HighContrast {
+        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CARD, 1.0, c(theme().border));
+    }
+}
+
+// ---------------------------------------------------------------- header
+
+fn header(view: &ScoreView, title: &str, composer: Option<&str>, l: &Layout, out: &mut Outcome) {
+    let p = theme();
+    let h = l.header;
+    let back = ButtonProps {
+        label: "Back to song",
+        kind: ButtonKind::Ghost,
+        size: ButtonSize::Small,
+        icon: Some(Icon::Back),
+        ..ButtonProps::default()
+    };
+    let bw = button_width(&back);
+    let back_rect = Rect::new(h.x, h.y + (h.h - size::CONTROL_COMPACT) / 2.0, bw, size::CONTROL_COMPACT);
+    if button(id("header-back"), back_rect, &back).clicked {
+        out.back_to_song = true;
+    }
+
+    // The session chip on the right.
+    let chip_max = (h.w * 0.34).max(0.0);
+    let chip_w = if view.settings.is_empty() { 0.0 } else { pill_width(&view.settings, false, chip_max) };
+    let chip_x = h.right() - chip_w;
+    if !view.settings.is_empty() {
+        pill((chip_x, h.y + (h.h - CHIP_H) / 2.0), &view.settings, ChipTone::Neutral, false, chip_max);
+    }
+    let right_edge = if view.settings.is_empty() { h.right() } else { chip_x };
+
+    // "{title} · {composer}" centred between them.
+    let style = TextStyle::BodyStrong;
+    let avail = (right_edge - back_rect.right() - 2.0 * space::S20).max(0.0);
+    let suffix = composer.filter(|s| !s.is_empty()).map(|s| format!(" \u{b7} {s}"));
+    let sw = suffix.as_ref().map_or(0.0, |s| text_width(s, TextStyle::Body));
+    let title_t = ellipsize(title, style, (avail - sw).max(avail / 2.0));
+    let tw = text_width(&title_t, style);
+    let suffix_t = suffix.map(|s| ellipsize(&s, TextStyle::Body, (avail - tw).max(0.0)).into_owned());
+    let total = tw + suffix_t.as_ref().map_or(0.0, |s| text_width(s, TextStyle::Body));
+    let mut x = (h.x + (h.w - total) / 2.0).clamp(back_rect.right() + space::S20, (right_edge - space::S20 - total).max(back_rect.right() + space::S20));
+    let top = h.y + (h.h - style.spec().line_height) / 2.0;
+    draw_styled(&title_t, x, top, style, c(p.text));
+    x += tw;
+    if let Some(s) = suffix_t {
+        draw_styled(&s, x, top, TextStyle::Body, c(p.text_muted));
+    }
+}
+
+// ---------------------------------------------------------------- hero
+
+fn hero(view: &ScoreView, l: &Layout, out: &mut Outcome) {
+    let ring_x = l.hero.x + 12.0 + l.ring_d / 2.0;
+    progress_ring_with(
+        ring_x,
+        l.hero.y + l.hero.h / 2.0,
+        l.ring_d,
+        view.accuracy_fraction(),
+        ChipTone::Accent,
+        RING_THICKNESS,
+        &view.accuracy_text(),
+        Some("Accuracy"),
+    );
+    actions(l.actions, out);
+    summary(view, l.summary);
+}
+
+fn actions(area: Rect, out: &mut Outcome) {
+    let gap = 14.0;
+    let (retry_h, row_h) = (72.0, size::CONTROL_PRIMARY);
+    let caption_h = TextStyle::Caption.spec().line_height;
+    let total = retry_h + gap + row_h + gap + row_h + gap + caption_h;
+    let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
+
+    let retry = ButtonProps {
+        label: "Retry",
+        kind: ButtonKind::Primary,
+        size: ButtonSize::Large,
+        icon: Some(Icon::Retry),
+        ..ButtonProps::default()
+    };
+    out.retry |= button(id("retry"), Rect::new(area.x, y, area.w, retry_h), &retry).clicked;
+    y += retry_h + gap;
+    let back = ButtonProps { label: "Back to song", kind: ButtonKind::Secondary, size: ButtonSize::Large, ..ButtonProps::default() };
+    out.back_to_song |= button(id("back-to-song"), Rect::new(area.x, y, area.w, row_h), &back).clicked;
+    y += row_h + gap;
+    let library = ButtonProps { label: "Library", kind: ButtonKind::Ghost, size: ButtonSize::Large, ..ButtonProps::default() };
+    out.library |= button(id("library"), Rect::new(area.x, y, area.w, row_h), &library).clicked;
+    y += row_h + gap;
+    let style = TextStyle::Caption;
+    let text = ellipsize(KEY_CAPTION, style, area.w);
+    let w = text_width(&text, style);
+    draw_styled(&text, area.x + (area.w - w) / 2.0, y, style, c(theme().text_muted));
+}
+
+/// The badge, "Grade X" with the stars, and the four stats, centred in the hero's height.
+fn summary(view: &ScoreView, area: Rect) {
+    let p = theme();
+    let pill_h = 36.0;
+    let grade_style = TextStyle::Display;
+    let grade_h = grade_style.spec().line_height.max(40.0);
+    let stat_h = TextStyle::H2.spec().line_height + TextStyle::Small.spec().line_height;
+    let badge = view.badge.text();
+    let gap = 16.0;
+    let total = badge.as_ref().map_or(0.0, |_| pill_h + gap) + grade_h + gap + stat_h;
+    let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
+
+    if let Some(text) = badge {
+        let tone = if matches!(view.badge, super::data::Badge::NewBest(_)) { ChipTone::Success } else { ChipTone::Neutral };
+        pill((area.x, y), &text, tone, true, area.w);
+        y += pill_h + gap;
+    }
+
+    let grade = format!("Grade {}", view.grade);
+    let gw = draw_styled(&grade, area.x, y + (grade_h - grade_style.spec().line_height) / 2.0, grade_style, c(p.text));
+    let star_size = 40.0;
+    let sx = area.x + gw + 22.0;
+    if sx + 5.0 * star_size + 4.0 * space::S4 <= area.right() {
+        star_rating(sx, y + (grade_h - star_size) / 2.0, star_size, view.stars, 5);
+    }
+    y += grade_h + gap;
+
+    let stats = [
+        (view.score_text(), "score"),
+        (view.best_streak.to_string(), "best streak"),
+        (view.notes_text(), "notes hit"),
+        (view.played_text(), "played"),
+    ];
+    let mut x = area.x;
+    for (value, label) in &stats {
+        let vw = text_width(value, TextStyle::H2);
+        let lw = text_width(label, TextStyle::Small);
+        draw_styled_ellipsized(value, x, y, (area.right() - x).max(0.0), TextStyle::H2, c(p.text));
+        draw_styled_ellipsized(
+            label,
+            x,
+            y + TextStyle::H2.spec().line_height,
+            (area.right() - x).max(0.0),
+            TextStyle::Small,
+            c(p.text_muted),
+        );
+        x += vw.max(lw) + space::S40;
+    }
+}
+
+// ---------------------------------------------------------------- timing card
+
+/// The row each chip lands in (`(row, x)` from the row's left edge) when the chips wrap at `w`.
+fn wrap_chips(widths: &[f32], w: f32, gap: f32) -> Vec<(usize, f32)> {
+    let (mut row, mut x) = (0, 0.0);
+    widths
+        .iter()
+        .map(|&cw| {
+            if x > 0.0 && x + cw > w {
+                row += 1;
+                x = 0.0;
+            }
+            let at = (row, x);
+            x += cw + gap;
+            at
+        })
+        .collect()
+}
+
+fn timing_card(view: &ScoreView, card: Rect) {
+    let p = theme();
+    card_chrome(card);
+    let inner = card.inset(space::CARD_PAD);
+    let mut y = inner.y;
+
+    // Title and the average offset.
+    let title_h = TextStyle::H2.spec().line_height;
+    let tw = draw_styled("Timing", inner.x, y, TextStyle::H2, c(p.text));
+    let note = avg_offset_text(view.avg_offset_ms);
+    let max_w = (inner.w - tw - space::S12).max(0.0);
+    let note = ellipsize(&note, TextStyle::Small, max_w);
+    let nw = text_width(&note, TextStyle::Small);
+    let tone = if view.avg_offset_ms.abs() < 3.0 { p.text_muted } else { p.info };
+    draw_styled(&note, inner.right() - nw, y + (title_h - 24.0) / 2.0 + 2.0, TextStyle::Small, c(tone));
+    y += title_h + SECTION_GAP;
+
+    // The breakdown chips, wrapped when the card is narrow.
+    let labels: Vec<String> = view.breakdown.iter().map(|(n, v)| format!("{n} {v}")).collect();
+    let widths: Vec<f32> = labels.iter().enumerate().map(|(i, t)| chip_width(t, i == 0)).collect();
+    let spots = wrap_chips(&widths, inner.w, CHIP_GAP);
+    let rows = spots.last().map_or(1, |s| s.0 + 1);
+    for (i, ((row, dx), text)) in spots.iter().zip(&labels).enumerate() {
+        let tone = match i {
+            0 => ChipTone::Accent,
+            3 => ChipTone::Danger,
+            _ => ChipTone::Neutral,
+        };
+        chip((inner.x + dx, y + *row as f32 * (CHIP_H + 8.0)), text, tone, i == 0);
+    }
+    y += rows as f32 * CHIP_H + (rows - 1) as f32 * 8.0 + SECTION_GAP;
+
+    // What is left after the histogram's captions and the timeline.
+    let cap_h = TextStyle::Caption.spec().line_height;
+    let label_h = TextStyle::Overline.spec().line_height;
+    let below = 6.0 + cap_h + 12.0 + label_h + 10.0 + TIMELINE_H;
+    let hist_h = (inner.bottom() - y - below).clamp(HIST_MIN_H, HIST_H);
+    let hist = Rect::new(inner.x, y, inner.w, hist_h);
+    let values = hist_values(&view.timing_hist);
+    let bars = Rect::new(hist.x + 2.0, hist.y, (hist.w - 4.0).max(0.0), hist.h);
+    bar_series(bars, &values, 4.0, 3.0, |i, _| match bin_tone(i) {
+        BinTone::Strong => c(p.accent),
+        BinTone::Soft => with_alpha(c(p.accent), 0.55),
+        BinTone::Muted => muted_fill(),
+    });
+    draw_rectangle(hist.x, hist.bottom(), hist.w, 1.0, c(p.border));
+    draw_rectangle(hist.x + hist.w / 2.0 - 1.0, hist.y, 2.0, hist.h + 6.0, with_alpha(c(p.text), 0.5));
+    y = hist.bottom() + 6.0;
+
+    let cap = TextStyle::Caption;
+    let mid = text_width("On time", cap);
+    draw_styled("Early", inner.x, y, cap, c(p.text_muted));
+    draw_styled("On time", inner.x + (inner.w - mid) / 2.0, y, cap, c(p.text_muted));
+    let late = text_width("Late", cap);
+    draw_styled("Late", inner.right() - late, y, cap, c(p.text_muted));
+    y += cap_h + 12.0;
+
+    draw_styled("Across the song", inner.x, y, TextStyle::Overline, c(p.text_muted));
+    y += label_h + 10.0;
+    let line = Rect::new(inner.x, y, inner.w, TIMELINE_H);
+    let slices: Vec<f32> = view
+        .timeline
+        .iter()
+        .map(|t| t.map_or(0.12, |v| ((8.0 + (v - 0.5) * 72.0) / TIMELINE_H).clamp(0.18, 1.0)))
+        .collect();
+    bar_series(line, &slices, 6.0, 4.0, |i, _| match view.timeline.get(i).copied().flatten() {
+        None => c(p.track),
+        Some(v) if v < TIMELINE_WEAK => c(p.danger),
+        Some(_) => c(p.success),
+    });
+}
+
+// ---------------------------------------------------------------- hardest bars
+
+const ROW_H: f32 = 72.0;
+const ROW_GAP: f32 = 12.0;
+const STRIPE_W: f32 = 6.0;
+
+fn card_title(inner: Rect, title: &str, right: &str, right_color: crate::gfx::Color) -> f32 {
+    let p = theme();
+    let h = TextStyle::H2.spec().line_height;
+    let tw = draw_styled(title, inner.x, inner.y, TextStyle::H2, c(p.text));
+    let max_w = (inner.w - tw - space::S12).max(0.0);
+    let right = ellipsize(right, TextStyle::Small, max_w);
+    let rw = text_width(&right, TextStyle::Small);
+    draw_styled(&right, inner.right() - rw, inner.y + (h - 24.0) / 2.0 + 2.0, TextStyle::Small, right_color);
+    h + SECTION_GAP
+}
+
+/// Muted bars and stripes: the border tone, or the track in high contrast where the border outshines the accent.
+fn muted_fill() -> crate::gfx::Color {
+    let p = theme();
+    c(if theme_kind() == ThemeKind::HighContrast { p.track } else { p.border })
+}
+
+fn stripe_color(s: Stripe) -> crate::gfx::Color {
+    let p = theme();
+    c(match s {
+        Stripe::Danger => p.danger,
+        Stripe::Accent => p.accent,
+        Stripe::Muted => return muted_fill(),
+    })
+}
+
+fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
+    let p = theme();
+    card_chrome(card);
+    let inner = card.inset(space::CARD_PAD);
+    let mut y = inner.y + card_title(inner, "Hardest bars", "from your last 8 runs", c(p.text_muted));
+    if view.rows.is_empty() {
+        let (cx, cy) = (inner.x + 24.0, y + 24.0);
+        draw_rounded_rectangle(inner.x, y, 48.0, 48.0, radius::CONTROL, tone_fill(ChipTone::Success));
+        draw_icon(Icon::Check, cx, cy, 26.0, c(p.success));
+        draw_styled_ellipsized("No tricky bars this time", inner.x + 64.0, y + 10.0, (inner.w - 64.0).max(0.0), TextStyle::BodyStrong, c(p.text));
+        return;
+    }
+    let stacked = inner.w < 460.0;
+    let btn = ButtonProps { label: "Practice these bars", kind: ButtonKind::Secondary, size: ButtonSize::Small, ..ButtonProps::default() };
+    let bw = button_width(&btn);
+    let row_h = if stacked { ROW_H + size::CONTROL_COMPACT + 4.0 } else { ROW_H };
+    for (i, row) in view.rows.iter().enumerate() {
+        let r = Rect::new(inner.x, y, inner.w, row_h);
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, c(p.surface_raised));
+        draw_rounded_rectangle(r.x + 14.0, r.y + 12.0, STRIPE_W, ROW_H - 24.0, 3.0, stripe_color(row.stripe));
+        let tx = r.x + 14.0 + STRIPE_W + 14.0;
+        let text_w = if stacked { r.right() - tx - 12.0 } else { (r.right() - bw - 12.0 - tx - 12.0).max(0.0) };
+        draw_styled_ellipsized(&row.label, tx, r.y + 10.0, text_w, TextStyle::BodyStrong, c(p.text));
+        draw_styled_ellipsized(&row.why, tx, r.y + 10.0 + 28.0, text_w, TextStyle::Small, c(p.text_muted));
+        let b = if stacked {
+            Rect::new(tx, r.y + ROW_H - 6.0, bw.min(r.right() - tx - 12.0), size::CONTROL_COMPACT)
+        } else {
+            Rect::new(r.right() - 12.0 - bw, r.y + (r.h - size::CONTROL_COMPACT) / 2.0, bw, size::CONTROL_COMPACT)
+        };
+        if button(id("practice").with(i), b, &btn).clicked {
+            out.practice = Some(row.bars);
+        }
+        y += row_h + ROW_GAP;
+    }
+    if let Some(tip) = &view.tip {
+        // The tip sits at the bottom of the card, above the padding.
+        let link_h = size::CONTROL_COMPACT;
+        let text_w = (inner.w - 2.0 * 16.0 - 24.0 - 14.0).max(0.0);
+        let lines = crate::gfx::wrap_lines(&tip.text, TextStyle::Small, text_w, Some(3)).len().max(1) as f32;
+        let h = 16.0 * 2.0 + lines * 24.0 + if tip.lesson.is_some() { 8.0 + link_h } else { 0.0 };
+        let top = (inner.bottom() - h).max(y);
+        let r = Rect::new(inner.x, top, inner.w, h);
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Info));
+        draw_icon(Icon::Lightbulb, r.x + 16.0 + 12.0, r.y + 16.0 + 12.0, 24.0, c(p.info));
+        let tx = r.x + 16.0 + 24.0 + 14.0;
+        for (i, line) in crate::gfx::wrap_lines(&tip.text, TextStyle::Small, text_w, Some(3)).iter().enumerate() {
+            draw_styled(line, tx, r.y + 16.0 + i as f32 * 24.0, TextStyle::Small, c(p.text));
+        }
+        if let Some((course, lesson, title)) = &tip.lesson {
+            let label = format!("Lesson: {title} \u{2192}");
+            let link = ButtonProps { label: &label, kind: ButtonKind::InfoLink, size: ButtonSize::Small, ..ButtonProps::default() };
+            let lw = button_width(&link).min((r.right() - tx - 8.0).max(0.0));
+            let lr = Rect::new(tx - 14.0, r.bottom() - 16.0 - link_h + 4.0, lw, link_h);
+            if button(id("lesson"), lr, &link).clicked {
+                out.lesson = Some((course.clone(), lesson.clone()));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- XP, ranking, streak
+
+const ICON_BOX: f32 = 48.0;
+const SIDE_ROW_GAP: f32 = 14.0;
+
+/// The XP card and below it the Ranking and streak card, in the third column.
+pub fn side_layout(slot: Rect, rows: usize) -> (Rect, Option<Rect>) {
+    if rows == 0 {
+        return (slot, None);
+    }
+    let h = 2.0 * space::CARD_PAD + rows as f32 * ICON_BOX + (rows - 1) as f32 * SIDE_ROW_GAP;
+    let h = h.min((slot.h - space::CARD_GAP).max(0.0) / 2.0);
+    let (xp, rest) = slot.split_top((slot.h - h - space::CARD_GAP).max(0.0));
+    (xp, Some(Rect::new(rest.x, rest.bottom() - h, rest.w, h)))
+}
+
+fn side_cards(cards: &SideCards, slot: Rect) {
+    let rows = cards.rank.is_some() as usize + cards.streak.is_some() as usize;
+    let (xp, rest) = side_layout(slot, rows);
+    xp_card(&cards.xp, xp);
+    let Some(rect) = rest else { return };
+    card_chrome(rect);
+    let inner = rect.inset(space::CARD_PAD);
+    let mut y = inner.y;
+    if let Some(r) = &cards.rank {
+        let icon = match r.icon {
+            RankIcon::Trophy => Icon::Trophy,
+            RankIcon::Clock => Icon::Clock,
+        };
+        side_row(inner, y, icon, tone_color(r.tone), tone_fill(r.tone), &r.title, r.sub.as_deref());
+        y += ICON_BOX + SIDE_ROW_GAP;
+    }
+    if let Some(s) = &cards.streak {
+        // The streak is a warm accent: the accent token, not a separate colour.
+        side_row(inner, y, Icon::Flame, tone_color(ChipTone::Accent), tone_fill(ChipTone::Accent), &s.title, Some(&s.sub));
+    }
+}
+
+fn side_row(inner: Rect, y: f32, icon: Icon, color: crate::gfx::Color, fill: crate::gfx::Color, title: &str, sub: Option<&str>) {
+    let p = theme();
+    draw_rounded_rectangle(inner.x, y, ICON_BOX, ICON_BOX, radius::CONTROL, fill);
+    draw_icon(icon, inner.x + ICON_BOX / 2.0, y + ICON_BOX / 2.0, 26.0, color);
+    let tx = inner.x + ICON_BOX + 16.0;
+    let w = (inner.right() - tx).max(0.0);
+    match sub {
+        Some(sub) => {
+            draw_styled_ellipsized(title, tx, y - 2.0, w, TextStyle::BodyStrong, c(p.text));
+            draw_styled_ellipsized(sub, tx, y + 26.0, w, TextStyle::Small, c(p.text_muted));
+        }
+        None => {
+            let lh = TextStyle::BodyStrong.spec().line_height;
+            draw_styled_ellipsized(title, tx, y + (ICON_BOX - lh) / 2.0, w, TextStyle::BodyStrong, c(p.text));
+        }
+    }
+}
+
+fn xp_card(view: &XpView, card: Rect) {
+    let p = theme();
+    card_chrome(card);
+    let inner = card.inset(space::CARD_PAD);
+    let level = view.level.map(|l| format!("Level {l}")).unwrap_or_default();
+    let mut y = inner.y + card_title(inner, &view.title(), &level, c(p.text_muted));
+    if view.is_empty() {
+        let lines = crate::gfx::wrap_lines(NO_XP_TEXT, TextStyle::Body, inner.w, Some(2));
+        for (i, line) in lines.iter().enumerate() {
+            draw_styled(line, inner.x, y + i as f32 * TextStyle::Body.spec().line_height, TextStyle::Body, c(p.text_muted));
+        }
+        return;
+    }
+    let line_h = 30.0;
+    for row in &view.rows {
+        let amount = format!("+{}", row.xp);
+        let aw = text_width(&amount, TextStyle::Body);
+        let color = if row.accent { c(p.accent_text) } else { c(p.text) };
+        draw_styled(&amount, inner.right() - aw, y, TextStyle::Body, color);
+        draw_styled_ellipsized(&row.label, inner.x, y, (inner.w - aw - space::S12).max(0.0), TextStyle::Body, c(p.text_muted));
+        y += line_h;
+    }
+    if let Some((fraction, caption)) = &view.bar {
+        let cap_h = TextStyle::Caption.spec().line_height;
+        let by = (inner.bottom() - cap_h - 8.0 - 6.0).max(y + 6.0);
+        progress_bar(Rect::new(inner.x, by, inner.w, 6.0), *fraction, ChipTone::Accent, None, None);
+        draw_styled_ellipsized(caption, inner.x, by + 6.0 + 8.0, inner.w, TextStyle::Caption, c(p.text_muted));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::score::data::tests::full_run;
+    use crate::scene::score::data::score_view;
+    use crate::scoring::run_summary::VsBest;
+    use crate::scoring_data::ScoreData;
+    use crate::ui::kit::input::FrameInput;
+    use crate::ui::kit::testing::{frame, keys, press, release};
+
+    fn view() -> ScoreView {
+        score_view(&full_run(), &VsBest::Delta(4))
+    }
+
+    fn weak(a: u32, b: u32, rate: f32, tag: &'static str) -> crate::coach::analysis::WeakSection {
+        crate::coach::analysis::WeakSection { first_bar: a, last_bar: b, error_rate: rate, main_tags: vec![tag], mostly_hand: None }
+    }
+
+    /// The mockup's cards: three weak passages, a tip with a lesson, XP, rank and streak.
+    fn full_cards() -> SideCards {
+        use super::super::data::*;
+        let advice = crate::coach::advice::Advice {
+            sections: vec![weak(12, 16, 0.38, "leap"), weak(24, 24, 0.31, "chord"), weak(31, 34, 0.22, "fast_run")],
+            techniques: vec![],
+        };
+        let mut hardest = hardest_view(&advice, &[]);
+        hardest.tip = Some(Tip {
+            text: technique_text("leap"),
+            lesson: Some(("c".into(), "l".into(), "Leaps across the keyboard".into())),
+        });
+        let lines: Vec<(String, u32)> = vec![
+            ("Play time".into(), 18),
+            ("Notes hit".into(), 19),
+            ("First play of the day".into(), 25),
+            ("Achievement".into(), 100),
+        ];
+        SideCards {
+            hardest,
+            xp: xp_view(&lines, &["In the Zone".to_string()], Some((7, 340, 400))),
+            rank: rank_row(&crate::community::ranked::RankView::Placed { rank: 14, total: 1204, following: Some(3), new_best: true }),
+            streak: streak_row(12, 1),
+        }
+    }
+
+    fn run_cards(input: FrameInput, cards: &SideCards, w: f32) -> Outcome {
+        let v = view();
+        let mut out = Outcome::default();
+        frame(input, || out = draw(&v, cards, "F\u{fc}r Elise", None, content(w)));
+        out
+    }
+
+    #[test]
+    fn practice_these_bars_reports_the_row_s_bars() {
+        let cards = full_cards();
+        let l = layout(content(1920.0));
+        let inner = l.cards[1].inset(space::CARD_PAD);
+        let y0 = inner.y + TextStyle::H2.spec().line_height + SECTION_GAP;
+        for (i, want) in [(12, 16), (24, 24), (31, 34)].into_iter().enumerate() {
+            crate::ui::kit::reset();
+            let (x, y) = (inner.right() - 12.0 - 40.0, y0 + i as f32 * (ROW_H + ROW_GAP) + ROW_H / 2.0);
+            run_cards(press(x, y), &cards, 1920.0);
+            let out = run_cards(release(x, y), &cards, 1920.0);
+            assert_eq!(out.practice, Some(want), "row {i}");
+            assert_eq!(out.lesson, None);
+        }
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_lesson_link_reports_the_lesson() {
+        let cards = full_cards();
+        let l = layout(content(1920.0));
+        let inner = l.cards[1].inset(space::CARD_PAD);
+        // The link sits at the bottom of the tip, inside the card's padding.
+        let (x, y) = (inner.x + 16.0 + 24.0 + 14.0 + 40.0, inner.bottom() - 16.0 - 22.0 + 4.0);
+        crate::ui::kit::reset();
+        run_cards(press(x, y), &cards, 1920.0);
+        let out = run_cards(release(x, y), &cards, 1920.0);
+        assert_eq!(out.lesson, Some(("c".to_string(), "l".to_string())));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_link_kinds_are_accent_and_info_with_a_44px_hit_area() {
+        use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize};
+        let p = crate::ui::theme::theme();
+        let (_, outline, fg) = crate::ui::kit::button::kind_colors_for_test(ButtonKind::InfoLink);
+        assert_eq!(fg, c(p.info));
+        assert_eq!(crate::ui::kit::button::kind_colors_for_test(ButtonKind::Link).2, c(p.accent_text));
+        assert!(outline.is_none());
+        assert!(ButtonSize::Small.height() >= 44.0);
+        let _ = ButtonProps { kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() };
+    }
+
+    #[test]
+    fn the_side_cards_never_overlap_and_stay_in_the_column() {
+        for w in [1920.0, 1440.0] {
+            let slot = layout(content(w)).cards[2];
+            for rows in 0..=2 {
+                let (xp, rest) = side_layout(slot, rows);
+                assert!(xp.y >= slot.y - 0.01 && xp.bottom() <= slot.bottom() + 0.01);
+                assert_eq!(rest.is_some(), rows > 0);
+                if let Some(r) = rest {
+                    assert!(xp.bottom() + space::CARD_GAP <= r.y + 0.01, "w {w} rows {rows}");
+                    assert!(r.bottom() <= slot.bottom() + 0.01);
+                    assert!(xp.h > 200.0, "w {w}: xp card {}", xp.h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_card_state_draws_in_every_theme() {
+        use super::super::data::*;
+        let none = SideCards::default();
+        let first_run = SideCards {
+            rank: rank_row(&crate::community::ranked::RankView::NotRanked("Learn mode")),
+            xp: xp_view(&[("Play time".into(), 12)], &[], Some((1, 12, 100))),
+            ..SideCards::default()
+        };
+        let pending = SideCards {
+            rank: rank_row(&crate::community::ranked::RankView::Pending),
+            streak: streak_row(1, 0),
+            ..SideCards::default()
+        };
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for w in [1920.0, 1440.0] {
+                for cards in [&full_cards(), &none, &first_run, &pending] {
+                    assert!(draw_headless_with(&view(), cards, kind, w) > 40, "{kind:?} {w}");
+                }
+            }
+        }
+    }
+
+    fn content(w: f32) -> Rect {
+        Rect::new(0.0, 0.0, w, crate::gfx::VIRTUAL_H)
+    }
+
+    fn center(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    fn run_frame(input: FrameInput, w: f32) -> Outcome {
+        let v = view();
+        let mut out = Outcome::default();
+        frame(input, || out = draw(&v, &SideCards::default(), "F\u{fc}r Elise", Some("Ludwig van Beethoven"), content(w)));
+        out
+    }
+
+    #[test]
+    fn the_layout_fits_in_both_widths_with_three_equal_columns() {
+        for w in [1920.0, 1600.0, 1440.0] {
+            let c = content(w);
+            let l = layout(c);
+            for r in [l.header, l.hero, l.actions, l.summary, l.cards[0], l.cards[1], l.cards[2]] {
+                assert!(r.x >= 0.0 && r.right() <= c.right() + 0.01, "w {w}: {r:?}");
+                assert!(r.y >= 0.0 && r.bottom() <= c.bottom() + 0.01, "w {w}: {r:?}");
+            }
+            assert!((l.cards[0].w - l.cards[1].w).abs() < 0.01 && (l.cards[1].w - l.cards[2].w).abs() < 0.01);
+            assert!(l.summary.w > 400.0, "w {w}: summary {}", l.summary.w);
+            assert!(l.cards[0].h > 400.0, "w {w}: card {}", l.cards[0].h);
+        }
+        let wide = layout(content(1920.0));
+        assert_eq!((wide.ring_d, wide.actions.w), (260.0, 300.0));
+        let rail = layout(content(1440.0));
+        assert_eq!((rail.ring_d, rail.actions.w), (200.0, 260.0));
+    }
+
+    #[test]
+    fn the_buttons_say_what_the_player_chose() {
+        let l = layout(content(1920.0));
+        let btn = |i: usize| {
+            // Retry, Back to song and Library stack in the actions column.
+            let gap = 14.0;
+            let total = 72.0 + gap + 56.0 + gap + 56.0 + gap + 20.0;
+            let top = l.actions.y + (l.actions.h - total) / 2.0;
+            let ys = [top + 36.0, top + 72.0 + gap + 28.0, top + 72.0 + gap + 56.0 + gap + 28.0];
+            (l.actions.x + l.actions.w / 2.0, ys[i])
+        };
+        for (i, want) in [
+            Outcome { retry: true, ..Outcome::default() },
+            Outcome { back_to_song: true, ..Outcome::default() },
+            Outcome { library: true, ..Outcome::default() },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            crate::ui::kit::reset();
+            let (x, y) = btn(i);
+            run_frame(press(x, y), 1920.0);
+            assert_eq!(run_frame(release(x, y), 1920.0), want, "button {i}");
+        }
+        crate::ui::kit::reset();
+        let (x, y) = center(Rect::new(l.header.x, l.header.y, 150.0, l.header.h));
+        run_frame(press(x, y), 1920.0);
+        assert!(run_frame(release(x, y), 1920.0).back_to_song, "the header link");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn r_enter_and_escape_act_on_the_page() {
+        crate::ui::kit::reset();
+        assert!(run_frame(keys(&[KeyCode::R]), 1920.0).retry);
+        assert!(run_frame(keys(&[KeyCode::Enter]), 1920.0).library);
+        assert!(run_frame(keys(&[KeyCode::Escape]), 1920.0).back);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn enter_on_a_focused_button_does_not_also_open_the_library() {
+        crate::ui::kit::reset();
+        // Tab to Retry, then Enter.
+        run_frame(keys(&[KeyCode::Tab]), 1920.0);
+        run_frame(FrameInput::default(), 1920.0);
+        let out = run_frame(keys(&[KeyCode::Enter]), 1920.0);
+        assert!(out.retry && !out.library, "{out:?}");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn tab_visits_retry_back_to_song_then_library() {
+        crate::ui::kit::reset();
+        let mut order = Vec::new();
+        for _ in 0..4 {
+            run_frame(keys(&[KeyCode::Tab]), 1920.0);
+            if let Some(f) = crate::ui::kit::focused() {
+                order.push(f);
+            }
+        }
+        let want = [id("retry"), id("back-to-song"), id("library"), id("header-back")];
+        assert_eq!(order, want);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn chips_wrap_when_they_do_not_fit() {
+        assert_eq!(wrap_chips(&[100.0, 100.0, 100.0], 400.0, 10.0), vec![(0, 0.0), (0, 110.0), (0, 220.0)]);
+        assert_eq!(wrap_chips(&[100.0, 100.0, 100.0], 250.0, 10.0), vec![(0, 0.0), (0, 110.0), (1, 0.0)]);
+        assert_eq!(wrap_chips(&[500.0], 250.0, 10.0), vec![(0, 0.0)]);
+    }
+
+    /// Shapes painted for `view` in a headless egui pass.
+    fn draw_headless(view: &ScoreView, kind: ThemeKind, w: f32) -> usize {
+        draw_headless_with(view, &SideCards::default(), kind, w)
+    }
+
+    fn draw_headless_with(view: &ScoreView, cards: &SideCards, kind: ThemeKind, w: f32) -> usize {
+        use crate::gfx;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let mut shapes = 0;
+        for _ in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, gfx::VIRTUAL_H))),
+                ..Default::default()
+            };
+            let mut out = crate::ui::theme::with_theme(kind, || {
+                ctx.run_ui(raw, |egui_ui| {
+                    gfx::begin_frame(egui_ui.ctx());
+                    gfx::set_virtual_camera(w);
+                    crate::ui::kit::begin_frame_with(FrameInput::default());
+                    draw(view, cards, "F\u{fc}r Elise", Some("Ludwig van Beethoven"), content(w));
+                    crate::ui::kit::end_frame();
+                    gfx::end_frame();
+                })
+            });
+            out.textures_delta.clear();
+            shapes = out.shapes.len();
+        }
+        crate::ui::kit::reset();
+        shapes
+    }
+
+    #[test]
+    fn score_draws_in_every_theme_at_both_widths() {
+        let empty = score_view(&ScoreData::default(), &VsBest::FirstRun);
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for w in [1920.0, 1440.0] {
+                assert!(draw_headless(&view(), kind, w) > 40, "{kind:?} {w}");
+                assert!(draw_headless(&empty, kind, w) > 20, "{kind:?} {w} empty");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_title_and_every_badge_still_draw() {
+        for badge in [super::super::data::Badge::FirstRun, super::super::data::Badge::OneHand, super::super::data::Badge::None] {
+            let mut v = view();
+            v.badge = badge;
+            v.settings = "Practice \u{b7} Right hand \u{b7} 75% speed \u{b7} Wait for me".into();
+            assert!(draw_headless(&v, ThemeKind::Dark, 1440.0) > 40);
+        }
+    }
+
+    /// Draw the page into a PNG through the offscreen renderer.
+    fn render_png(view: &ScoreView, cards: &SideCards, kind: ThemeKind, w: f32) -> image::RgbaImage {
+        use crate::gfx;
+        crate::ui::kit::reset();
+        let image = crate::ui::theme::with_theme(kind, || {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(w, gfx::VIRTUAL_H))
+                .with_pixels_per_point(1.0)
+                .wgpu()
+                .build_ui(|egui_ui| {
+                    let ctx = egui_ui.ctx().clone();
+                    ctx.set_fonts(gfx::font_definitions());
+                    gfx::begin_frame(&ctx);
+                    gfx::set_virtual_camera(w);
+                    crate::ui::kit::begin_frame_with(FrameInput::default());
+                    let bg: gfx::Color = crate::ui::theme::theme().bg.into();
+                    gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
+                    draw(view, cards, "F\u{fc}r Elise", Some("Ludwig van Beethoven"), content(w));
+                    crate::ui::kit::end_frame();
+                    gfx::end_frame();
+                });
+            harness.run();
+            harness.render().expect("offscreen render")
+        });
+        crate::ui::kit::reset();
+        image
+    }
+
+    /// `SCORE_PNG_DIR=/some/dir cargo test -p neothesia write_score_pngs -- --ignored`
+    /// (the committed ones live in `design/studio-stage/2`).
+    #[test]
+    #[ignore = "writes PNGs; needs a GPU adapter"]
+    fn write_score_pngs() {
+        let out = std::env::var_os("SCORE_PNG_DIR")
+            .map(std::path::PathBuf::from)
+            .expect("set SCORE_PNG_DIR to the directory to write into");
+        std::fs::create_dir_all(&out).unwrap();
+        let (v, cards) = (view(), full_cards());
+        for (name, kind) in [("dark", ThemeKind::Dark), ("light", ThemeKind::Light), ("high_contrast", ThemeKind::HighContrast)] {
+            render_png(&v, &cards, kind, 1920.0).save(out.join(format!("score-{name}.png"))).unwrap();
+        }
+        // First run, Learn mode, not ranked, no advice.
+        let mut data = full_run();
+        data.accuracy = 77.0;
+        data.stars = 3;
+        data.grade = "B".into();
+        data.summary.settings = "Learn \u{b7} Both hands \u{b7} 100% speed".into();
+        let first = score_view(&data, &VsBest::FirstRun);
+        let cards = SideCards {
+            xp: super::super::data::xp_view(
+                &[("Play time".to_string(), 18), ("Notes hit".to_string(), 19), ("First play of the day".to_string(), 25)],
+                &[],
+                Some((1, 62, 100)),
+            ),
+            rank: super::super::data::rank_row(&crate::community::ranked::RankView::NotRanked("Learn mode")),
+            ..SideCards::default()
+        };
+        render_png(&first, &cards, ThemeKind::Dark, 1920.0).save(out.join("score-first-run-dark.png")).unwrap();
+    }
+}

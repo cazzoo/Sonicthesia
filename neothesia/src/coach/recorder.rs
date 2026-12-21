@@ -217,6 +217,19 @@ pub fn build_run(
     rec.finish()
 }
 
+/// Hit timings in 21 bins of 20 ms centred on 0 (bin 10 is -10..+10 ms). The outer bins also
+/// catch everything beyond +-210 ms. Misses are ignored.
+pub fn timing_histogram(notes: &[NoteRecord]) -> [u32; 21] {
+    let mut bins = [0u32; 21];
+    for n in notes {
+        if let NoteOutcome::Hit { timing_ms } = n.outcome {
+            let i = ((timing_ms / 20.0).round() as i64 + 10).clamp(0, 20);
+            bins[i as usize] += 1;
+        }
+    }
+    bins
+}
+
 pub use course_model::smf::{hand_for, two_part_map};
 
 fn hand_to_i(h: Hand) -> i64 {
@@ -233,11 +246,25 @@ fn hand_from_i(i: i64) -> Hand {
 impl SqliteSongRepository {
     /// Save a run and prune that song key to its newest `KEEP_RUNS` runs.
     pub fn save_run(&self, r: &RunRecord) -> Result<()> {
+        self.save_run_with_meta(r, None)
+    }
+
+    /// Like `save_run`, also storing the mode, hands and speed the run was played with.
+    pub fn save_run_with_meta(&self, r: &RunRecord, meta: Option<&crate::song_library::models::RunMeta>) -> Result<()> {
         let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO runs (song_key, started_at, speed, timed) VALUES (?1, ?2, ?3, ?4)",
-            params![r.song_key, r.started_at, r.speed as f64, r.timed as i64],
+            "INSERT INTO runs (song_key, started_at, speed, timed, mode, hands, speed_pct)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                r.song_key,
+                r.started_at,
+                r.speed as f64,
+                r.timed as i64,
+                meta.map(|m| m.mode),
+                meta.map(|m| m.hands),
+                meta.map(|m| m.speed_pct as i64)
+            ],
         )?;
         let run_id = tx.last_insert_rowid();
         {
@@ -283,6 +310,43 @@ impl SqliteSongRepository {
              ORDER BY started_at DESC, id DESC LIMIT ?2",
             params![song_key, n as i64],
         )
+    }
+
+    /// The newest `limit` song runs over all songs (lessons and drills excluded), newest first,
+    /// with accuracy from `run_notes`. Runs without notes and of songs no longer in the library
+    /// are skipped.
+    pub fn recent_runs_all(&self, limit: usize) -> Result<Vec<crate::song_library::models::RecentRun>> {
+        use crate::song_library::models::RecentRun;
+        let conn = self.connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT s.name, s.file_path, r.started_at, r.mode, r.hands, r.speed_pct,
+                    COUNT(n.idx), COALESCE(SUM(n.hit), 0)
+             FROM runs r
+             JOIN songs s ON s.file_path = r.song_key
+             JOIN run_notes n ON n.run_id = r.id
+             WHERE r.song_key NOT LIKE 'lesson:%' AND r.song_key NOT LIKE 'drill:%'
+             GROUP BY r.id
+             ORDER BY r.started_at DESC, r.id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit as i64], |row| {
+                let total: i64 = row.get(6)?;
+                let hits: i64 = row.get(7)?;
+                let accuracy = if total > 0 { hits as f32 / total as f32 } else { 0.0 };
+                Ok(RecentRun {
+                    title: row.get(0)?,
+                    path: std::path::PathBuf::from(row.get::<_, String>(1)?),
+                    started_at: row.get(2)?,
+                    mode: row.get(3)?,
+                    hands: row.get(4)?,
+                    speed_pct: row.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u32),
+                    accuracy,
+                    stars: crate::scoring::stars::StarRating::calculate(accuracy as f64 * 100.0, 0).count() as u8,
+                })
+            })?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// The newest `n` timed runs over all songs and lessons (drills excluded), newest first.
@@ -561,5 +625,77 @@ mod tests {
         assert_eq!(hand_for(&note(80, 2), Some((1, 2))), Hand::Left);
         assert_eq!(hand_for(&note(60, 0), None), Hand::Right);
         assert_eq!(hand_for(&note(59, 0), None), Hand::Left);
+    }
+
+    #[test]
+    fn timing_histogram_bins() {
+        let n = |o| NoteRecord { time_s: 0.0, pitch: 60, hand: Hand::Right, outcome: o, wrong_near: 0 };
+        let hit = |t| n(NoteOutcome::Hit { timing_ms: t });
+        let h = timing_histogram(&[hit(0.0), hit(15.0), hit(-15.0), hit(500.0), hit(-500.0), n(NoteOutcome::Miss)]);
+        assert_eq!(h[10], 1, "on time");
+        assert_eq!(h[11], 1, "+15 ms");
+        assert_eq!(h[9], 1, "-15 ms");
+        assert_eq!(h[20], 1, "late outlier");
+        assert_eq!(h[0], 1, "early outlier");
+        assert_eq!(h.iter().sum::<u32>(), 5, "misses ignored");
+        assert_eq!(timing_histogram(&[]), [0; 21]);
+    }
+
+    fn repo_with_songs(paths: &[&str]) -> (tempfile::TempDir, SqliteSongRepository) {
+        use crate::song_library::{database::SongRepository, models::SongMetadata};
+        let dir = tempfile::tempdir().unwrap();
+        let repo = SqliteSongRepository::new(dir.path().join("t.db")).unwrap();
+        for p in paths {
+            let m = SongMetadata {
+                name: format!("Song {p}"),
+                duration_secs: 60,
+                track_count: 1,
+                note_count: 4,
+                tempo_changes: 1,
+                genre: None,
+                labels: Vec::new(),
+                composer: None,
+                cover_path: None,
+            };
+            repo.upsert_song(&m, std::path::Path::new(p)).unwrap();
+        }
+        (dir, repo)
+    }
+
+    fn run_of(key: &str, at: i64, hits: usize, total: usize) -> RunRecord {
+        let mut r = RunRecorder::new(key, 1.0, true);
+        for i in 0..total {
+            r.expect(i as f32, 60, Hand::Right);
+            if i < hits {
+                r.hit(60, i as f32, 0.0);
+            }
+        }
+        let mut run = r.finish();
+        run.started_at = at;
+        run
+    }
+
+    #[test]
+    fn run_meta_round_trip_and_recent_runs_all() {
+        use crate::song_library::models::RunMeta;
+        let (_d, repo) = repo_with_songs(&["/s/a.mid", "/s/b.mid"]);
+        let meta = RunMeta { mode: "practice", hands: "left", speed_pct: 80 };
+        repo.save_run_with_meta(&run_of("/s/a.mid", 100, 3, 4), Some(&meta)).unwrap();
+        repo.save_run(&run_of("/s/b.mid", 200, 4, 4)).unwrap();
+        repo.save_run(&run_of("lesson:c/l1", 300, 4, 4)).unwrap();
+        repo.save_run(&run_of("drill:/s/a.mid", 400, 4, 4)).unwrap();
+        repo.save_run(&run_of("/s/gone.mid", 500, 4, 4)).unwrap();
+        repo.save_run(&run_of("/s/a.mid", 150, 0, 0)).unwrap();
+
+        let runs = repo.recent_runs_all(10).unwrap();
+        assert_eq!(runs.len(), 2, "lesson, drill, deleted song and empty run are skipped");
+        assert_eq!(runs[0].title, "Song /s/b.mid", "newest first");
+        assert_eq!(runs[0].mode, None, "plain save_run stores no meta");
+        assert_eq!(runs[0].stars, 5);
+        assert_eq!(runs[1].mode.as_deref(), Some("practice"));
+        assert_eq!(runs[1].hands.as_deref(), Some("left"));
+        assert_eq!(runs[1].speed_pct, Some(80));
+        assert!((runs[1].accuracy - 0.75).abs() < 1e-6);
+        assert_eq!(repo.recent_runs_all(1).unwrap().len(), 1);
     }
 }

@@ -171,7 +171,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 
 | Component | Call | Use for |
 |---|---|---|
-| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
+| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
@@ -283,3 +283,41 @@ Cover pipeline
 Track rows
 
 - Track rows use a neutral numbered badge, not a colour swatch. The waterfall colours notes by pitch class from the piano theme.
+
+## Score and Profile
+
+Score (`SceneLayout::FullFlex`, no sidebar) is in `neothesia/src/scene/score/`. Profile
+(`SceneLayout::Shell(SidebarItem::Profile)`) is in `neothesia/src/scene/profile/`. Both are split into
+`mod.rs`, `data.rs` (pure state) and `view.rs` (render only).
+
+Score
+
+- `score_view(&ScoreData, &VsBest) -> ScoreView` builds the page once. It never divides: a run with no
+  notes reads 0 %, grade F.
+- `Badge` is the pill above the grade: `NewBest(points)`, `FirstRun`, `OneHand` (never saved as a
+  best), or `None`.
+- Stars use the 5-star scale (`kit::star_rating(.., filled, 5)`) from `ScoreData.stars` (0 to 5).
+  The grade letter comes from `scoring/stars.rs`.
+- Timing histogram: `coach::recorder::timing_histogram` bins the hit timings into 21 bins of 20 ms
+  across ±210 ms (bin 10 is −10 to +10 ms). Values beyond ±210 ms fall in the outer bins. Misses are
+  ignored.
+- "Practice these bars" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
+  details in Practice mode with the loop set (`set_loop_bars`). The page is recorded in history, so
+  The Score is a screen, not a page, so it is not recorded: Back from Song details goes to the page before the song.
+- `RankView` (`community/ranked.rs`) is the ranking row: `Hidden`, `NotRanked(label)`, `Pending`,
+  `Rejected`, or `Placed { rank, total, following, new_best }`. It is built by `rank_view`. The row is
+  hidden when community is off.
+
+Profile
+
+- `ProfileView` is built from `ProfileSnapshot` when the scene opens, and again after a swap.
+- `calendar_cells(days, today_weekday)` lays out the streak calendar: 12 columns of 7 days.
+- Achievements: unlocked first (definition order), then locked by progress fraction (highest first),
+  then hidden. The grid shows 9 at wide widths and 6 in the rail. "Show all 31 →" expands it.
+- Recent runs come from `SqliteSongRepository::recent_runs_all`. Lesson and drill runs are excluded, and runs
+  whose song is gone are skipped. Accuracy is hits ÷ notes from `run_notes`. A run with no `run_notes` rows is omitted too (the query joins `run_notes`).
+
+Schema v10 (`song_library/database.rs`)
+
+- `runs` gains `mode`, `hands` and `speed_pct`. The migration ALTERs the columns in. Runs saved before
+  v10 keep NULL, so they list with only the time ago and no mode.

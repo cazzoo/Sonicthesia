@@ -40,6 +40,9 @@ pub enum Icon {
     More,
     Eye,
     EyeOff,
+    Retry,
+    Flame,
+    Lightbulb,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -146,6 +149,24 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             // where the arrow head points right.
             draw_arc(px, py, 7.0 * s, 0.0, PI * 1.5, pen.stroke, color);
             pen.tri((11.0, 1.5), (11.0, 8.5), (16.0, 5.0));
+        }
+        Icon::Retry => {
+            let (px, py) = pen.p(12.0, 12.0);
+            // Counter-clockwise circle from 9 o'clock round to the upper left, with an
+            // arrowhead corner at the top left.
+            let start = 228.0_f32.to_radians();
+            draw_arc(px, py, 9.0 * s, start, 312.0_f32.to_radians(), pen.stroke, color);
+            pen.path(&[(3.0, 4.0), (3.0, 9.0), (8.0, 9.0)]);
+        }
+        Icon::Flame => {
+            // A teardrop flame: outline, with a filled core.
+            pen.closed(&[(12.0, 2.5), (16.5, 8.0), (18.0, 13.0), (16.5, 18.0), (12.0, 21.5), (7.5, 18.0), (6.0, 13.0), (8.0, 9.0), (10.0, 11.0)]);
+            pen.tri((12.0, 12.0), (14.5, 16.5), (9.5, 16.5));
+        }
+        Icon::Lightbulb => {
+            pen.closed(&[(9.0, 16.0), (8.0, 14.0), (6.5, 11.0), (7.5, 6.5), (12.0, 3.0), (16.5, 6.5), (17.5, 11.0), (16.0, 14.0), (15.0, 16.0)]);
+            pen.path(&[(9.5, 19.0), (14.5, 19.0)]);
+            pen.path(&[(10.5, 21.5), (13.5, 21.5)]);
         }
         Icon::Trash => {
             pen.path(&[(4.0, 7.0), (20.0, 7.0)]);

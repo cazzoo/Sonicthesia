@@ -20,7 +20,7 @@ use view::{Change, LibraryUi, PageInfo};
 
 /// The song's details event, or `None` when its file cannot be read (it may be gone since
 /// the scan). Reads the file, so call it from `update`, never from `render`.
-fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
+pub(crate) fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
     match midi_file::MidiFile::new(&entry.file_path) {
         Ok(midi_file) => {
             let mut song = Song::new(midi_file);

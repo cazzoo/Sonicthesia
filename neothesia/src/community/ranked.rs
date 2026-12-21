@@ -34,6 +34,43 @@ pub fn is_learn(mode: PlayMode) -> bool {
     mode == PlayMode::Learn
 }
 
+/// What the score screen's ranking row shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RankView {
+    Hidden,
+    NotRanked(&'static str),
+    Pending,
+    Rejected,
+    Placed { rank: u32, total: u32, following: Option<u32>, new_best: bool },
+}
+
+/// Same branches as the old rank line: nothing without sharing, a verdict, or the server's answer.
+pub fn rank_view(
+    sharing: bool,
+    ranked: Option<Result<(), NotRanked>>,
+    outcome: Option<&crate::community::scores::ScoreOutcome>,
+) -> RankView {
+    use crate::community::scores::ScoreOutcome;
+    if !sharing {
+        return RankView::Hidden;
+    }
+    match ranked {
+        None => RankView::Hidden,
+        Some(Err(reason)) => RankView::NotRanked(reason.label()),
+        Some(Ok(())) => match outcome {
+            None => RankView::Hidden,
+            Some(ScoreOutcome::Pending) => RankView::Pending,
+            Some(ScoreOutcome::Rejected) => RankView::Rejected,
+            Some(ScoreOutcome::Sent(ack)) => RankView::Placed {
+                rank: ack.rank,
+                total: ack.total_players,
+                following: ack.following_rank,
+                new_best: ack.improved,
+            },
+        },
+    }
+}
+
 pub struct RankInput {
     pub lesson: bool,
     pub free_play: bool,
@@ -71,6 +108,42 @@ pub fn ranked(i: &RankInput) -> Result<(), NotRanked> {
         return Err(NotRanked::NoHits);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rank_view_tests {
+    use super::*;
+    use crate::community::scores::ScoreOutcome;
+    use community_proto::api::ScoreAck;
+
+    #[test]
+    fn every_branch() {
+        let ack = |improved, following_rank| {
+            ScoreOutcome::Sent(ScoreAck { improved, rank: 4, total_players: 20, following_rank })
+        };
+        let ok = Some(Ok(()));
+        assert_eq!(
+            rank_view(true, ok, Some(&ack(true, None))),
+            RankView::Placed { rank: 4, total: 20, following: None, new_best: true }
+        );
+        assert_eq!(
+            rank_view(true, ok, Some(&ack(true, Some(2)))),
+            RankView::Placed { rank: 4, total: 20, following: Some(2), new_best: true }
+        );
+        assert_eq!(
+            rank_view(true, ok, Some(&ack(false, None))),
+            RankView::Placed { rank: 4, total: 20, following: None, new_best: false }
+        );
+        assert_eq!(rank_view(true, ok, Some(&ScoreOutcome::Pending)), RankView::Pending);
+        assert_eq!(rank_view(true, ok, Some(&ScoreOutcome::Rejected)), RankView::Rejected);
+        assert_eq!(
+            rank_view(true, Some(Err(NotRanked::SlowedDown)), None),
+            RankView::NotRanked("slowed down")
+        );
+        assert_eq!(rank_view(true, ok, None), RankView::Hidden);
+        assert_eq!(rank_view(false, Some(Err(NotRanked::WaitMode)), None), RankView::Hidden);
+        assert_eq!(rank_view(true, None, None), RankView::Hidden);
+    }
 }
 
 #[cfg(test)]

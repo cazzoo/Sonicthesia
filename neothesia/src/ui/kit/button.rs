@@ -21,6 +21,10 @@ pub enum ButtonKind {
     Primary,
     Secondary,
     Ghost,
+    /// Text in the accent-text tone with no background; the hover fills softly.
+    Link,
+    /// A Link in the info tone, for links on an info-tinted surface (the Score's lesson tip).
+    InfoLink,
     Danger,
 }
 
@@ -118,6 +122,11 @@ pub fn button_width(props: &ButtonProps) -> f32 {
     2.0 * PAD_X + icon + text_width(props.label, props.size.text_style())
 }
 
+#[cfg(test)]
+pub(crate) fn kind_colors_for_test(kind: ButtonKind) -> (Color, Option<Color>, Color) {
+    kind_colors(kind, 0.0)
+}
+
 /// Background, optional outline and foreground of a kind at `hover` (0..=1).
 fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
     let p = theme();
@@ -133,6 +142,8 @@ fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
             c(p.text),
         ),
         ButtonKind::Ghost => (with_alpha(c(p.surface_hover), hover), None, c(p.text)),
+        ButtonKind::Link => (with_alpha(c(p.surface_hover), hover), None, c(p.accent_text)),
+        ButtonKind::InfoLink => (with_alpha(c(p.surface_hover), hover), None, c(p.info)),
         ButtonKind::Danger => (
             lerp(c(p.danger), WHITE, 0.2 * hover),
             None,
@@ -381,6 +392,17 @@ mod tests {
             enabled: false,
             ..props("Go")
         }));
+    }
+
+    #[test]
+    fn link_kinds_use_accent_text_and_info() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light] {
+            with_theme(kind, || {
+                let p = theme();
+                assert_eq!(kind_colors_for_test(ButtonKind::Link).2, c(p.accent_text));
+                assert_eq!(kind_colors_for_test(ButtonKind::InfoLink).2, c(p.info));
+            });
+        }
     }
 
     #[test]

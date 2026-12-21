@@ -181,6 +181,11 @@ pub enum NeothesiaEvent {
         song: crate::Song,
         entry: SongEntry,
     },
+    /// Open Song details with this bar range (1-based, inclusive) set as the practice loop.
+    ShowSongWithLoop {
+        song: crate::Song,
+        bars: (u32, u32),
+    },
     ShowScore {
         song: crate::Song,
         score_data: ScoreData,
