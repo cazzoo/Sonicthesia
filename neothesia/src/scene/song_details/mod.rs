@@ -188,11 +188,7 @@ impl PlyScene for PlySongSelectedScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.update_leaderboard(ctx);
         // The visibility toggles of the Tracks card go to the song that gets played.
-        for row in &self.side.tracks.rows {
-            if let Some(t) = self.song.config.tracks.iter_mut().find(|t| t.track_id == row.track_id) {
-                t.visible = row.visible;
-            }
-        }
+        data::sync_visibility(&mut self.song.config, &self.side.tracks);
         match self.pending.take()? {
             Pending::Back => Some(NeothesiaEvent::Back),
             Pending::Start => Some(NeothesiaEvent::StartSession {

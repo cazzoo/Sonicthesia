@@ -143,6 +143,11 @@ impl PlyWaterfallRenderer {
         }
     }
 
+    /// Whether a note is drawn: not on the drum channel and not on a track the player hid.
+    fn is_drawn(&self, note: &MidiNote) -> bool {
+        note.channel != 9 && !self.hidden_tracks.contains(&note.track_id)
+    }
+
     pub fn set_hidden_tracks(&mut self, tracks: Vec<usize>) {
         self.hidden_tracks = tracks;
     }
@@ -340,10 +345,7 @@ impl PlyWaterfallRenderer {
         let range_start = layout.range.start() as usize;
 
         for note in self.notes.inner().iter() {
-            if layout.range.contains(note.note)
-                && note.channel != 9
-                && !self.hidden_tracks.contains(&note.track_id)
-            {
+            if layout.range.contains(note.note) && self.is_drawn(note) {
                 let key = &layout.keys[note.note as usize - range_start];
 
                 let color_idx = (note.note % 12) as usize % self.config.color_scheme.len();
@@ -463,5 +465,33 @@ impl Rgb255 {
 
     const fn u_rgba(r: u8, g: u8, b: u8, _a: u8) -> Self {
         Self::rgb(r as f32, g as f32, b as f32)
+    }
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::*;
+
+    fn note(track_id: usize, channel: u8) -> MidiNote {
+        MidiNote {
+            start: Duration::ZERO,
+            end: Duration::from_secs(1),
+            duration: Duration::from_secs(1),
+            note: 60,
+            velocity: 80,
+            channel,
+            track_id,
+            track_color_id: 0,
+        }
+    }
+
+    #[test]
+    fn hidden_tracks_are_not_drawn() {
+        let mut w = PlyWaterfallRenderer::new();
+        assert!(w.is_drawn(&note(0, 0)) && w.is_drawn(&note(1, 0)));
+        w.set_hidden_tracks(vec![1]);
+        assert!(w.is_drawn(&note(0, 0)));
+        assert!(!w.is_drawn(&note(1, 0)), "a hidden track is skipped");
+        assert!(!w.is_drawn(&note(0, 9)), "drums are never drawn");
     }
 }

@@ -15,6 +15,12 @@ pub fn resolve_song_id(repo: &dyn SongRepository, path: &Path) -> Result<i64> {
     repo.upsert_song(&metadata, &canonical)
 }
 
+/// A one-hand run scores only part of the song, so it is not comparable with other runs and is
+/// never saved as a high score (the ranked board refuses it too, see `community::ranked`).
+pub fn counts_as_high_score(hands: crate::common::HandSelection) -> bool {
+    hands == crate::common::HandSelection::Both
+}
+
 /// Persist a finished play-through: high score entry plus play stats.
 pub fn record_result(repo: &dyn SongRepository, song_id: i64, score: &ScoreData) -> Result<()> {
     repo.save_high_score(
@@ -34,6 +40,26 @@ pub fn record_result(repo: &dyn SongRepository, song_id: i64, score: &ScoreData)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_both_hands_runs_count_as_high_scores() {
+        use crate::common::HandSelection::*;
+        assert!(counts_as_high_score(Both));
+        assert!(!counts_as_high_score(Left));
+        assert!(!counts_as_high_score(Right));
+        // The ranked board refuses one hand as well.
+        let input = crate::community::ranked::RankInput {
+            lesson: false,
+            free_play: false,
+            wait_mode: false,
+            disturbed: false,
+            speed: 1.0,
+            hands: Right,
+            learn_mode: false,
+            notes_hit: 5,
+        };
+        assert_eq!(crate::community::ranked::ranked(&input), Err(crate::community::ranked::NotRanked::OneHand));
+    }
     use crate::song_library::database::SqliteSongRepository;
     use crate::song_library::models::SongMetadata;
 

@@ -575,8 +575,10 @@ impl Sonicthesia {
                 let previous_best = id
                     .and_then(|id| crate::song_library::SongRepository::get_best_score(repo, id).ok().flatten())
                     .map(|best| best.score);
-                if let Some((id, Err(e))) =
-                    id.map(|id| (id, crate::song_library::results::record_result(repo, id, &score_data)))
+                let saves = crate::song_library::results::counts_as_high_score(self.context.session.hand_selection);
+                if let Some((id, Err(e))) = id
+                    .filter(|_| saves)
+                    .map(|id| (id, crate::song_library::results::record_result(repo, id, &score_data)))
                 {
                     log::warn!("Failed to save score for song {id}: {e}");
                 }

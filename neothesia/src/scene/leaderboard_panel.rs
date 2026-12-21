@@ -35,10 +35,16 @@ pub struct LeaderboardPanel {
 
 impl LeaderboardPanel {
     pub fn new(song: PathBuf, signed_in: bool) -> Self {
-        Self { scope: Scope::All, signed_in, song, all: Slot::default(), following: Slot::default() }
+        Self {
+            scope: Scope::All,
+            signed_in,
+            song,
+            all: Slot::default(),
+            following: Slot::default(),
+        }
     }
 
-        fn slot(&self, scope: Scope) -> &Slot {
+    fn slot(&self, scope: Scope) -> &Slot {
         match scope {
             Scope::All => &self.all,
             Scope::Following => &self.following,
@@ -57,10 +63,13 @@ impl LeaderboardPanel {
         if self.scope == Scope::Following && !self.signed_in {
             return None;
         }
-        Some(Request::Board { song: SongRef::Path(self.song.clone()), scope: self.scope })
+        Some(Request::Board {
+            song: SongRef::Path(self.song.clone()),
+            scope: self.scope,
+        })
     }
 
-        /// Switch tab; every switch asks the server again.
+    /// Switch tab; every switch asks the server again.
     pub fn select(&mut self, scope: Scope) -> Option<Request> {
         self.scope = scope;
         self.request()
@@ -70,7 +79,10 @@ impl LeaderboardPanel {
         if *song != SongRef::Path(self.song.clone()) {
             return;
         }
-        *self.slot_mut(scope) = Slot { board: Some(board), error: None };
+        *self.slot_mut(scope) = Slot {
+            board: Some(board),
+            error: None,
+        };
     }
 
     pub fn apply_error(&mut self, song: &SongRef, scope: Scope, error: &ClientError) {
@@ -81,7 +93,7 @@ impl LeaderboardPanel {
         self.slot_mut(scope).error = Some(msg);
     }
 
-        /// A line instead of rows: not signed in, loading, an error or an empty board.
+    /// A line instead of rows: not signed in, loading, an error or an empty board.
     pub fn message(&self) -> Option<String> {
         if self.scope == Scope::Following && !self.signed_in {
             return Some(SIGN_IN_TEXT.to_string());
@@ -90,34 +102,49 @@ impl LeaderboardPanel {
         match &slot.board {
             Some(b) if b.top.is_empty() => Some(EMPTY_TEXT.to_string()),
             Some(_) => None,
-            None => Some(slot.error.clone().unwrap_or_else(|| "Loading...".to_string())),
+            None => Some(
+                slot.error
+                    .clone()
+                    .unwrap_or_else(|| "Loading...".to_string()),
+            ),
         }
     }
 
-        /// Up to ten rows; then a separator and the player's own row when it is not among them.
+    /// Up to ten rows; then a separator and the player's own row when it is not among them.
     pub fn rows(&self) -> Vec<PanelRow> {
         if self.message().is_some() {
             return Vec::new();
         }
-        let Some(board) = &self.slot(self.scope).board else { return Vec::new() };
+        let Some(board) = &self.slot(self.scope).board else {
+            return Vec::new();
+        };
         let me_name = board.me.as_ref().map(|m| m.nickname.as_str());
         let mut rows: Vec<PanelRow> = board
             .top
             .iter()
             .take(crate::community::scores::BOARD_TOP)
-            .map(|e| PanelRow::Entry { entry: e.clone(), me: Some(e.nickname.as_str()) == me_name })
+            .map(|e| PanelRow::Entry {
+                entry: e.clone(),
+                me: Some(e.nickname.as_str()) == me_name,
+            })
             .collect();
         if let Some(me) = &board.me
             && !board.top.iter().any(|e| e.nickname == me.nickname)
         {
             rows.push(PanelRow::Separator);
-            rows.push(PanelRow::Entry { entry: me.clone(), me: true });
+            rows.push(PanelRow::Entry {
+                entry: me.clone(),
+                me: true,
+            });
         }
         rows
     }
 
-        pub fn total_players(&self) -> Option<u32> {
-        self.slot(self.scope).board.as_ref().map(|b| b.total_players)
+    pub fn total_players(&self) -> Option<u32> {
+        self.slot(self.scope)
+            .board
+            .as_ref()
+            .map(|b| b.total_players)
     }
 }
 
@@ -144,7 +171,10 @@ pub fn score_line(
                 }
                 Some(line)
             }
-            ScoreOutcome::Sent(ack) => Some(format!("Your best stays #{} of {}", ack.rank, ack.total_players)),
+            ScoreOutcome::Sent(ack) => Some(format!(
+                "Your best stays #{} of {}",
+                ack.rank, ack.total_players
+            )),
         },
     }
 }
@@ -155,12 +185,21 @@ mod tests {
     use community_proto::api::ScoreAck;
 
     fn entry(rank: u32, nick: &str, score: u64) -> BoardEntry {
-        BoardEntry { rank, nickname: nick.into(), score, accuracy: 0.9, stars: 3, played_at: 0 }
+        BoardEntry {
+            rank,
+            nickname: nick.into(),
+            score,
+            accuracy: 0.9,
+            stars: 3,
+            played_at: 0,
+        }
     }
 
     fn board(n: u32, me: Option<BoardEntry>) -> Board {
         Board {
-            top: (1..=n).map(|i| entry(i, &format!("p{i}"), 1000 - i as u64)).collect(),
+            top: (1..=n)
+                .map(|i| entry(i, &format!("p{i}"), 1000 - i as u64))
+                .collect(),
             me,
             total_players: 40,
         }
@@ -190,18 +229,28 @@ mod tests {
         assert!(matches!(&rows[11], PanelRow::Entry { me: true, entry } if entry.rank == 25));
 
         // An answer for another song is dropped.
-        p.apply(&SongRef::Path(PathBuf::from("/b.mid")), Scope::All, board(0, None));
+        p.apply(
+            &SongRef::Path(PathBuf::from("/b.mid")),
+            Scope::All,
+            board(0, None),
+        );
         assert_eq!(p.rows().len(), 12);
 
         // Empty board.
         p.apply(&song, Scope::Following, board(0, None));
-        assert!(p.select(Scope::Following).is_some(), "a tab switch asks again");
+        assert!(
+            p.select(Scope::Following).is_some(),
+            "a tab switch asks again"
+        );
         assert_eq!(p.message().as_deref(), Some("No scores yet — be the first"));
         assert!(p.rows().is_empty());
 
         // Following without an account: the sign-in line, nothing requested; Everyone still loads.
         p.signed_in = false;
-        assert_eq!(p.message().as_deref(), Some("Sign in to Community to see rankings"));
+        assert_eq!(
+            p.message().as_deref(),
+            Some("Sign in to Community to see rankings")
+        );
         assert!(p.select(Scope::Following).is_none());
         assert!(p.select(Scope::All).is_some());
         assert_eq!(p.rows().len(), 12);
@@ -209,12 +258,14 @@ mod tests {
 
     #[test]
     fn score_line_texts() {
-        let ack = |improved, following_rank| ScoreOutcome::Sent(ScoreAck {
-            improved,
-            rank: 4,
-            total_players: 20,
-            following_rank,
-        });
+        let ack = |improved, following_rank| {
+            ScoreOutcome::Sent(ScoreAck {
+                improved,
+                rank: 4,
+                total_players: 20,
+                following_rank,
+            })
+        };
         let ok = Some(Ok(()));
         assert_eq!(
             score_line(true, ok, Some(&ack(true, None))).as_deref(),

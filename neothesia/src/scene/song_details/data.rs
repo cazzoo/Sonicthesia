@@ -192,6 +192,15 @@ pub fn selection_columns(sel: (u32, u32), total: u32) -> (u32, u32) {
     (col(sel.0.min(sel.1)), col(sel.0.max(sel.1)))
 }
 
+/// The section widened to whole columns: from the first bar of its first column to the last
+/// bar of its last column. What the loop plays, the label names and the outline wraps.
+pub fn snap_to_columns(sel: (u32, u32), total: u32) -> (u32, u32) {
+    let total = total.max(1);
+    let (per, _) = bucketing(total);
+    let (first, last) = selection_columns(sel, total);
+    (first * per + 1, ((last + 1) * per).min(total))
+}
+
 /// "0:22" for 22 seconds.
 fn clock(secs: f32) -> String {
     let s = secs.max(0.0).round() as u32;
@@ -216,8 +225,6 @@ pub fn section_label(selection: Option<(u32, u32)>, bars: &BarMap) -> String {
 pub struct TrackRow {
     /// Index into the song's tracks (`MidiTrack::track_id`).
     pub track_id: usize,
-    /// Which note colour the swatch takes (`NOTE_PALETTE` index).
-    pub color_index: usize,
     /// The MIDI track name, else "Track N" (N counts the note tracks from 1).
     pub name: String,
     pub instrument: String,
@@ -242,7 +249,6 @@ impl TracksData {
             .enumerate()
             .map(|(n, t)| TrackRow {
                 track_id: t.track_id,
-                color_index: t.track_color_id,
                 name: t.name.clone().unwrap_or_else(|| format!("Track {}", n + 1)),
                 instrument: midi_file::track_instrument(t).to_string(),
                 visible: config
@@ -264,6 +270,15 @@ impl TracksData {
     pub fn you_play(&self, track_id: usize, hands: HandSelection) -> bool {
         crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks)
             .is_none_or(|f| f.plays(track_id))
+    }
+}
+
+/// Copy the Tracks card's visibility toggles into the song's config, the one the play scene reads.
+pub fn sync_visibility(config: &mut SongConfig, tracks: &TracksData) {
+    for row in &tracks.rows {
+        if let Some(t) = config.tracks.iter_mut().find(|t| t.track_id == row.track_id) {
+            t.visible = row.visible;
+        }
     }
 }
 
@@ -710,6 +725,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_selection_covers_whole_columns_and_the_loop_agrees() {
+        // 121 bars at two a column.
+        assert_eq!(snap_to_columns((4, 5), 121), (3, 6));
+        assert_eq!(snap_to_columns((3, 6), 121), (3, 6));
+        assert_eq!(snap_to_columns((1, 1), 121), (1, 2));
+        assert_eq!(snap_to_columns((121, 121), 121), (121, 121), "the last column holds one bar");
+        assert_eq!(snap_to_columns((120, 121), 121), (119, 121));
+        assert_eq!(snap_to_columns((9, 16), 48), (9, 16), "one bar a column: unchanged");
+        // The loop, the label and the outline all read the snapped bars.
+        let bars = BarMap::from_file(&song().file);
+        let snapped = snap_to_columns((4, 5), 121);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        plan.loop_bars = Some(snapped);
+        assert_eq!(plan.loop_secs(&bars), Some(bars.bar_range_secs(3, 6)));
+        assert!(section_label(plan.loop_bars, &bars).starts_with("Bars 3\u{2013}6"));
+        assert_eq!(selection_columns(snapped, 121), (1, 2));
+    }
+
+    #[test]
     fn the_pointer_picks_the_column_it_is_over() {
         let strip = Rect::new(0.0, 0.0, 610.0, 50.0);
         // 61 columns of 10 px: x = 605 is the last column, which starts at bar 121.
@@ -748,6 +782,19 @@ pub(crate) mod tests {
         assert_eq!(t.rows[0].instrument, "Acoustic Grand Piano");
         assert!(t.rows.iter().all(|r| r.visible));
         assert_eq!((t.rows[0].track_id, t.rows[1].track_id), (1, 2));
+    }
+
+    #[test]
+    fn the_visibility_toggles_reach_the_song_config() {
+        let mut song = song();
+        let mut t = TracksData::new(&song.file, &song.config);
+        assert!(song.config.tracks[0].visible);
+        t.rows[0].visible = false;
+        sync_visibility(&mut song.config, &t);
+        assert!(!song.config.tracks[0].visible);
+        t.rows[0].visible = true;
+        sync_visibility(&mut song.config, &t);
+        assert!(song.config.tracks[0].visible);
     }
 
     #[test]

@@ -5,12 +5,11 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::data::{
     BoardMode, LocalRun, Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData,
-    TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing, drag_select, fit_rows, initials,
+    TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing, drag_select, fit_rows, snap_to_columns, initials,
     players_line, section_label, selection_columns,
 };
 use crate::scene::leaderboard_panel::{LeaderboardPanel, PanelRow, SIGN_IN_TEXT};
 use community_proto::api::Scope;
-use neothesia_core::design::studio::NOTE_PALETTE;
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
@@ -503,29 +502,27 @@ fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionDat
 
 // ---------------------------------------------------------------- tracks
 
-fn note_color(index: usize) -> crate::gfx::Color {
-    c(NOTE_PALETTE[index % NOTE_PALETTE.len()])
-}
-
 /// A row of the Tracks card: swatch, name and instrument, who plays it, the visibility toggle.
-fn track_row(rect: Rect, wid: WidgetId, row: &mut super::data::TrackRow, you_play: bool) {
+fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::TrackRow, you_play: bool) {
     let p = theme();
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_raised));
     if theme_kind() == ThemeKind::HighContrast {
         draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
     }
-    let mut swatch = note_color(row.color_index);
-    if !row.visible {
-        swatch.a = 0.35;
-    }
-    draw_rounded_rectangle(rect.x + 16.0, rect.y + (rect.h - 36.0) / 2.0, 14.0, 36.0, 4.0, swatch);
+    // A neutral numbered badge: the track's number, in surface and text tokens only.
+    let badge = Rect::new(rect.x + 16.0, rect.y + (rect.h - 36.0) / 2.0, 36.0, 36.0);
+    draw_rounded_rectangle(badge.x, badge.y, badge.w, badge.h, radius::CHIP, c(p.surface_hover));
+    let num = number.to_string();
+    let badge_color = if row.visible { c(p.text) } else { c(p.text_muted) };
+    let nw = text_width(&num, TextStyle::Caption);
+    draw_styled(&num, badge.x + (badge.w - nw) / 2.0, badge.y + (badge.h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, badge_color);
 
     let eye = Rect::new(rect.right() - 8.0 - size::HIT_MIN, rect.y + (rect.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN);
     let (label, tone) = if you_play { ("You play", ChipTone::Accent) } else { ("Plays for you", ChipTone::Neutral) };
     let chip_x = eye.x - 8.0 - chip_width(label, false);
     chip((chip_x, rect.y + (rect.h - CHIP_H) / 2.0), label, tone, false);
 
-    let text_x = rect.x + 16.0 + 14.0 + 14.0;
+    let text_x = rect.x + 16.0 + 36.0 + 14.0;
     let text_w = (chip_x - 12.0 - text_x).max(0.0);
     let name_h = TextStyle::BodyStrong.spec().line_height;
     let cap_h = TextStyle::Caption.spec().line_height;
@@ -549,19 +546,13 @@ fn tracks_card(sl: &SideLayout, plan: &PlanState, tracks: &mut TracksData) {
     card_chrome(sl.tracks_card);
     let h = sl.tracks_heading;
     draw_styled("Tracks", h.x, h.y, TextStyle::H2, c(p.text));
-    let note = "Colours match the notes";
-    let nw = text_width(note, TextStyle::Small);
-    let title_w = text_width("Tracks", TextStyle::H2);
-    if h.w > title_w + nw + space::S16 {
-        draw_styled(note, h.right() - nw, h.y + (h.h - TextStyle::Small.spec().line_height) / 2.0 + 2.0, TextStyle::Small, c(p.text_muted));
-    }
     if tracks.rows.is_empty() {
         draw_styled("No notes in this song.", h.x, h.bottom() + CARD_HEAD_GAP, TextStyle::Small, c(p.text_muted));
         return;
     }
     for (i, rect) in sl.rows.iter().enumerate() {
         let you_play = tracks.you_play(tracks.rows[i].track_id, plan.hands);
-        track_row(*rect, id("track").with(i), &mut tracks.rows[i], you_play);
+        track_row(*rect, id("track").with(i), i + 1, &mut tracks.rows[i], you_play);
     }
     if let Some(more) = sl.more {
         let hidden = tracks.rows.len() - sl.rows.len();
@@ -873,6 +864,10 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
             }
         }
     }
+    // Whole columns: what is shown is what loops.
+    if enabled {
+        plan.loop_bars = plan.loop_bars.map(|s| snap_to_columns(drag_select(s.0, s.1, total), total));
+    }
     paint_strip(plan, section, &r, !enabled, res.visual.focused);
 
     // Captions under the plot.
@@ -936,7 +931,6 @@ mod tests {
         use community_proto::api::{Board, BoardEntry};
         let row = |track_id: usize, name: &str| TrackRow {
             track_id,
-            color_index: track_id,
             name: name.into(),
             instrument: "Acoustic Grand Piano".into(),
             visible: true,
@@ -1524,7 +1518,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::Local);
         side.runs.clear();
         side.tracks.rows = (0..20)
-            .map(|i| TrackRow { track_id: i, color_index: i, name: format!("Track {}", i + 1), instrument: "Drums".into(), visible: i % 2 == 0 })
+            .map(|i| TrackRow { track_id: i, name: format!("Track {}", i + 1), instrument: "Drums".into(), visible: i % 2 == 0 })
             .collect();
         let mut images = ImageCache::new(4);
         let mut ui = DetailsUi::default();
