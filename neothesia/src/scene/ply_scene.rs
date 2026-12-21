@@ -739,7 +739,8 @@ impl PlyPlayingScene {
         let presses: Vec<(u8, f32)> = self.presses.iter().map(|(p, t)| (*p, *t + offset)).collect();
         let timed = crate::coach::recorder::run_timed(self.wait_mode, self.run_disturbed);
         let run = crate::coach::recorder::build_run(&key, self.speed_multiplier, timed, &expected, &presses);
-        if let Err(e) = ctx.song_library_db.save_run(&run) {
+        let meta = self.lesson.is_none().then(|| self.run_meta(&ctx.session));
+        if let Err(e) = ctx.song_library_db.save_run_with_meta(&run, meta.as_ref()) {
             log::warn!("Could not save run: {e}");
         }
         self.run_reported = true;
@@ -748,6 +749,30 @@ impl PlyPlayingScene {
             ctx.progress_event(ev);
         }
         Some(run)
+    }
+
+    /// Mode, hands and speed stored with the run. A hand counts only when the song has two
+    /// hand tracks, as for scoring.
+    fn run_meta(&self, session: &crate::common::SessionConfig) -> crate::song_library::models::RunMeta {
+        use crate::common::PlayMode;
+        let focus = crate::scene::courses::HandFocus::for_selection(
+            session.hand_selection,
+            midi_file::hand_tracks(&self.song.file),
+        );
+        let hands = match focus.map(|f| f.active) {
+            Some(crate::course::Hands::Left) => "left",
+            Some(crate::course::Hands::Right) => "right",
+            _ => "both",
+        };
+        crate::song_library::models::RunMeta {
+            mode: match session.mode {
+                PlayMode::Learn => "learn",
+                PlayMode::Practice => "practice",
+                PlayMode::Play => "play",
+            },
+            hands,
+            speed_pct: (self.speed_multiplier * 100.0).round() as u32,
+        }
     }
 
     /// "Practice · Medium · Both hands · 100 % speed"

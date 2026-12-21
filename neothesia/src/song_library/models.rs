@@ -256,3 +256,103 @@ mod tests {
         assert_eq!(LengthBucket::of(301), LengthBucket::Over5);
     }
 }
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago".
+pub fn relative_time(now: i64, then: i64) -> String {
+    let secs = (now - then).max(0);
+    match secs {
+        0..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86399 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86400),
+    }
+}
+
+/// A run in the cross-song "Recent runs" list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentRun {
+    pub title: String,
+    pub path: PathBuf,
+    pub started_at: i64,
+    /// "learn", "practice" or "play"; `None` for runs from before schema v10.
+    pub mode: Option<String>,
+    /// "both", "left" or "right".
+    pub hands: Option<String>,
+    pub speed_pct: Option<u32>,
+    /// Hits over notes, 0.0 to 1.0.
+    pub accuracy: f32,
+    pub stars: u8,
+}
+
+/// What a run was played with, stored next to it (schema v10).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunMeta {
+    pub mode: &'static str,
+    pub hands: &'static str,
+    pub speed_pct: u32,
+}
+
+/// "Play \u{b7} 2 min ago", "Practice \u{b7} 80% \u{b7} yesterday", "Learn \u{b7} right hand \u{b7} yesterday";
+/// just the time when the mode is unknown. Speed shows when not 100, hands when not both.
+#[allow(dead_code)] // consumed by the Score and Profile scenes (Tasks 4 and 5)
+pub fn run_meta(r: &RecentRun, now: i64) -> String {
+    let secs = (now - r.started_at).max(0);
+    let when = match secs / 86400 {
+        0 => relative_time(now, r.started_at),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    let Some(mode) = r.mode.as_deref() else { return when };
+    let mut chars = mode.chars();
+    let mut parts = vec![chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()];
+    if let Some(s) = r.speed_pct.filter(|&s| s != 100) {
+        parts.push(format!("{s}%"));
+    }
+    match r.hands.as_deref() {
+        Some(h @ ("left" | "right")) => parts.push(format!("{h} hand")),
+        _ => {}
+    }
+    parts.push(when);
+    parts.join(" \u{b7} ")
+}
+
+#[cfg(test)]
+mod run_meta_tests {
+    use super::*;
+
+    fn run(mode: Option<&str>, hands: Option<&str>, speed: Option<u32>, ago: i64) -> RecentRun {
+        RecentRun {
+            title: "Ode to Joy".into(),
+            path: PathBuf::from("/s/ode.mid"),
+            started_at: 1_000_000 - ago,
+            mode: mode.map(Into::into),
+            hands: hands.map(Into::into),
+            speed_pct: speed,
+            accuracy: 0.9,
+            stars: 4,
+        }
+    }
+
+    #[test]
+    fn relative_times() {
+        assert_eq!(relative_time(1000, 990), "just now");
+        assert_eq!(relative_time(1000, 1000 - 5 * 60), "5 min ago");
+        assert_eq!(relative_time(100_000, 100_000 - 3 * 3600), "3 h ago");
+        assert_eq!(relative_time(1_000_000, 1_000_000 - 2 * 86400), "2 d ago");
+    }
+
+    #[test]
+    fn run_meta_examples() {
+        let now = 1_000_000;
+        assert_eq!(run_meta(&run(Some("play"), Some("both"), Some(100), 120), now), "Play \u{b7} 2 min ago");
+        assert_eq!(
+            run_meta(&run(Some("practice"), Some("both"), Some(80), 86400), now),
+            "Practice \u{b7} 80% \u{b7} yesterday"
+        );
+        assert_eq!(
+            run_meta(&run(Some("learn"), Some("right"), Some(100), 86400 + 5), now),
+            "Learn \u{b7} right hand \u{b7} yesterday"
+        );
+        assert_eq!(run_meta(&run(None, None, None, 2 * 86400), now), "2 days ago");
+    }
+}

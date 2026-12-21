@@ -51,16 +51,7 @@ fn community_enabled(ctx: &Context) -> bool {
     crate::community::server_url::server_url().is_some() && ctx.community.account.is_some()
 }
 
-/// "just now", "5 min ago", "3 h ago", "2 d ago".
-pub fn relative_time(now: i64, then: i64) -> String {
-    let secs = (now - then).max(0);
-    match secs {
-        0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} d ago", secs / 86400),
-    }
-}
+pub use crate::song_library::models::relative_time;
 
 /// "<nick> beat <title> \u{2014} #<rank> \u{00b7} <time>".
 pub fn feed_line(item: &FeedItem, now: i64) -> String {

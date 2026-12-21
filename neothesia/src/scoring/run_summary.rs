@@ -18,6 +18,8 @@ pub struct RunSummary {
     pub timeline: Vec<Option<f32>>,
     /// "Practice · Medium · 100 % speed"
     pub settings: String,
+    /// Hit timings in 21 bins of 20 ms centred on 0 (see `timing_histogram`).
+    pub timing_hist: [u32; 21],
 }
 
 impl RunSummary {
@@ -37,6 +39,7 @@ impl RunSummary {
             avg_offset_ms,
             timeline: timeline(run, song_secs, TIMELINE_BUCKETS),
             settings,
+            timing_hist: crate::coach::recorder::timing_histogram(&run.notes),
         }
     }
 }
