@@ -890,7 +890,7 @@ mod headless {
                     let mut out = crate::ui::theme::with_theme(kind, || {
                         ctx.run_ui(raw, |ui| {
                             gfx::begin_frame(ui.ctx());
-                            gfx::set_virtual_camera();
+                            gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
                             kit::begin_frame_with(FrameInput::default());
                             draw_gallery(
                                 page,
@@ -951,7 +951,7 @@ mod snapshot {
                             let ctx = ui.ctx().clone();
                             ctx.set_fonts(gfx::font_definitions());
                             gfx::begin_frame(&ctx);
-                            gfx::set_virtual_camera();
+                            gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
                             kit::begin_frame_with(FrameInput::default());
                             draw_gallery(page, Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H));
                             kit::end_frame();

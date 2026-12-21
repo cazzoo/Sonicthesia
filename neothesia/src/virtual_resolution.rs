@@ -3,15 +3,14 @@
 
 use crate::gfx::{self, Color, draw_rectangle, mouse_position, screen_height, screen_width};
 
-pub const VIRTUAL_W: f32 = gfx::VIRTUAL_W;
-pub const VIRTUAL_H: f32 = gfx::VIRTUAL_H;
 
+/// This frame's virtual width (1920 unless the scene opted into a flexible width).
 pub fn vw() -> f32 {
-    VIRTUAL_W
+    gfx::virtual_size().0
 }
 
 pub fn vh() -> f32 {
-    VIRTUAL_H
+    gfx::virtual_size().1
 }
 
 /// Window coordinates to virtual-canvas coordinates.
@@ -25,9 +24,9 @@ pub fn vmouse() -> (f32, f32) {
     screen_to_virtual(mx, my)
 }
 
-/// Draw on the virtual canvas from here on.
-pub fn setup_camera() {
-    gfx::set_virtual_camera();
+/// Draw on the virtual canvas, `virtual_w` wide, from here on.
+pub fn setup_camera(virtual_w: f32) {
+    gfx::set_virtual_camera(virtual_w);
 }
 
 /// Paint the bars around the canvas black (call in window coordinates).

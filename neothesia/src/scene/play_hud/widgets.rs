@@ -263,7 +263,7 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| {
                 begin_frame(ui.ctx());
-                set_virtual_camera();
+                set_virtual_camera(crate::gfx::VIRTUAL_W);
                 draw_icon(icon, Rect::new(0.0, 0.0, 48.0, 48.0), WHITE);
                 end_frame();
             });

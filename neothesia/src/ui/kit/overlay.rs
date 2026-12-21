@@ -24,7 +24,7 @@ use super::interact::{cancel_press, pointer_over,
     prev_modal_layer, with_layer,
 };
 use crate::gfx::{
-    KeyCode, VIRTUAL_H, VIRTUAL_W, draw_line, draw_rectangle, draw_rounded_rectangle,
+    KeyCode, draw_line, draw_rectangle, draw_rounded_rectangle,
     draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width,
     wrap_lines,
 };
@@ -57,7 +57,8 @@ const TOOLTIP_STALE: f64 = 0.5;
 const TOOLTIP_LINES: usize = 3;
 
 fn canvas() -> Rect {
-    Rect::new(0.0, 0.0, VIRTUAL_W, VIRTUAL_H)
+    let (w, h) = crate::gfx::virtual_size();
+    Rect::new(0.0, 0.0, w, h)
 }
 
 // ---------------------------------------------------------------- specs
@@ -272,19 +273,20 @@ pub fn menu_height(items: &[MenuItem]) -> f32 {
 /// Below `anchor`, or above it when it does not fit, clamped to the canvas. `min_width`
 /// is the narrowest allowed (a select's menu is as wide as its field).
 pub fn menu_rect(anchor: Rect, items: &[MenuItem], min_width: f32) -> Rect {
+    let (vw, vh) = crate::gfx::virtual_size();
     let w = menu_content_width(items)
         .max(min_width)
         .min(MENU_MAX_W.max(min_width))
-        .min(VIRTUAL_W);
-    let h = menu_height(items).min(VIRTUAL_H);
+        .min(vw);
+    let h = menu_height(items).min(vh);
     let below = anchor.bottom() + MENU_GAP;
-    let y = if below + h <= VIRTUAL_H {
+    let y = if below + h <= vh {
         below
     } else {
         anchor.y - MENU_GAP - h
     };
-    let x = anchor.x.clamp(0.0, VIRTUAL_W - w);
-    Rect::new(x, y.clamp(0.0, VIRTUAL_H - h), w, h)
+    let x = anchor.x.clamp(0.0, vw - w);
+    Rect::new(x, y.clamp(0.0, vh - h), w, h)
 }
 
 /// One 44 px row per item inside the menu padding.
@@ -729,8 +731,9 @@ pub fn tooltip_rect(anchor: Rect, text: &str) -> Rect {
     let h = lines.len() as f32 * TextStyle::Caption.spec().line_height + 2.0 * TOOLTIP_PAD_Y;
     let above = anchor.y - TOOLTIP_GAP - h;
     let y = if above >= 0.0 { above } else { anchor.bottom() + TOOLTIP_GAP };
-    let x = (anchor.x + (anchor.w - w) / 2.0).clamp(0.0, VIRTUAL_W - w);
-    Rect::new(x, y.clamp(0.0, VIRTUAL_H - h), w, h)
+    let (vw, vh) = crate::gfx::virtual_size();
+    let x = (anchor.x + (anchor.w - w) / 2.0).clamp(0.0, vw - w);
+    Rect::new(x, y.clamp(0.0, vh - h), w, h)
 }
 
 /// A tooltip bubble at `rect` (from [`tooltip_rect`]): `text` colour with `bg` text.

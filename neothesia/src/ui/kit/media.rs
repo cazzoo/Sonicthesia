@@ -251,7 +251,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             gfx::begin_frame(ui.ctx());
-            gfx::set_virtual_camera();
+            gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
             gfx::push_clip(outer.x, outer.y, outer.w, outer.h);
             paint_media_card(Rect::new(20.0, 20.0, 400.0, 360.0), Visual::default(), &props);
             // Anything drawn now must still be inside the outer clip.

@@ -439,7 +439,12 @@ impl Sonicthesia {
 
     fn render(&mut self) {
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
-        crate::virtual_resolution::setup_camera();
+        // Chosen every frame from the live window size, so a resize applies at once.
+        let virtual_w = match self.current_scene.layout() {
+            crate::scene::ply_scene::SceneLayout::Letterbox => crate::gfx::VIRTUAL_W,
+            _ => crate::gfx::virtual_width_for(crate::gfx::screen_width(), crate::gfx::screen_height()),
+        };
+        crate::virtual_resolution::setup_camera(virtual_w);
 
         crate::ui::kit::begin_frame();
         // Inside the gfx frame: texture uploads need its egui context.

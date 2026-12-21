@@ -235,7 +235,7 @@ mod snapshot {
                         let ctx = ui.ctx().clone();
                         ctx.set_fonts(gfx::font_definitions());
                         gfx::begin_frame(&ctx);
-                        gfx::set_virtual_camera();
+                        gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
                         draw_specimen(Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H));
                         gfx::end_frame();
                     });

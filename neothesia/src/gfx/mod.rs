@@ -54,6 +54,17 @@ impl Vec2 {
 /// The virtual canvas the screens draw on.
 pub const VIRTUAL_W: f32 = 1920.0;
 pub const VIRTUAL_H: f32 = 1080.0;
+/// Narrowest and widest virtual canvas a flexible scene gets.
+pub const MIN_FLEX_W: f32 = 1440.0;
+pub const MAX_FLEX_W: f32 = 2560.0;
+
+/// The virtual width for a flexible scene: `1080 × window aspect`, clamped to 1440..=2560.
+pub fn virtual_width_for(screen_w: f32, screen_h: f32) -> f32 {
+    if screen_h <= 0.0 {
+        return VIRTUAL_W;
+    }
+    (VIRTUAL_H * screen_w / screen_h).clamp(MIN_FLEX_W, MAX_FLEX_W)
+}
 
 /// Maps drawing coordinates to egui points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,14 +79,19 @@ impl Transform {
         offset: egui::Vec2::ZERO,
     };
 
-    /// Fit the virtual canvas inside `screen`, centred, keeping its aspect ratio.
-    pub fn letterbox(screen: Rect) -> Self {
-        let scale = (screen.width() / VIRTUAL_W).min(screen.height() / VIRTUAL_H);
+    /// Fit a `virtual_w` × 1080 canvas inside `screen`, centred, keeping its aspect ratio.
+    pub fn fit(screen: Rect, virtual_w: f32) -> Self {
+        let scale = (screen.width() / virtual_w).min(screen.height() / VIRTUAL_H);
         let offset = evec2(
-            screen.min.x + (screen.width() - VIRTUAL_W * scale) / 2.0,
+            screen.min.x + (screen.width() - virtual_w * scale) / 2.0,
             screen.min.y + (screen.height() - VIRTUAL_H * scale) / 2.0,
         );
         Self { scale, offset }
+    }
+
+    /// Fit the fixed 1920×1080 canvas inside `screen`.
+    pub fn letterbox(screen: Rect) -> Self {
+        Self::fit(screen, VIRTUAL_W)
     }
 
     pub fn apply(&self, x: f32, y: f32) -> Pos2 {
@@ -100,6 +116,8 @@ struct Frame {
     painter: egui::Painter,
     screen: Rect,
     transform: Transform,
+    /// This frame's virtual canvas width (1920 until [`set_virtual_camera`] says otherwise).
+    virtual_w: f32,
     virtual_on: bool,
     /// Screen shake in virtual-canvas units: moves what is painted, never the pointer mapping.
     shake: (f32, f32),
@@ -146,6 +164,7 @@ pub fn begin_frame(ctx: &egui::Context) {
             painter,
             screen,
             transform: Transform::letterbox(screen),
+            virtual_w: VIRTUAL_W,
             virtual_on: false,
             shake: (0.0, 0.0),
             clip: screen,
@@ -216,9 +235,20 @@ pub fn clear_clip() {
     });
 }
 
-/// Draw in the virtual 1920×1080 canvas (letterboxed into the window).
-pub fn set_virtual_camera() {
-    with_frame(|f| f.virtual_on = true);
+/// Draw in the virtual `virtual_w` × 1080 canvas (letterboxed into the window). Set every
+/// frame, so a resized window is picked up at once.
+pub fn set_virtual_camera(virtual_w: f32) {
+    with_frame(|f| {
+        f.virtual_w = virtual_w;
+        f.transform = Transform::fit(f.screen, virtual_w);
+        f.virtual_on = true;
+    });
+}
+
+/// This frame's virtual canvas size.
+pub fn virtual_size() -> (f32, f32) {
+    let w = FRAME.with_borrow(|f| f.as_ref().map_or(VIRTUAL_W, |f| f.virtual_w));
+    (w, VIRTUAL_H)
 }
 
 /// Shift everything painted from now on by `dx`, `dy` virtual px (screen shake). Reset every
@@ -545,6 +575,60 @@ mod tests {
     }
 
     #[test]
+    fn virtual_width_clamps_to_flex_range() {
+        assert_eq!(virtual_width_for(1920.0, 1080.0), 1920.0);
+        assert_eq!(virtual_width_for(1440.0, 1080.0), 1440.0);
+        assert_eq!(virtual_width_for(2560.0, 1080.0), 2560.0);
+        assert_eq!(virtual_width_for(1000.0, 1000.0), 1440.0);
+        assert_eq!(virtual_width_for(4000.0, 1000.0), 2560.0);
+    }
+
+    #[test]
+    fn fit_centres_and_round_trips_for_wide_and_boxy_windows() {
+        // 21:9 window, flexible width 2520 fills it exactly.
+        let screen = Rect::from_min_size(Pos2::ZERO, evec2(2520.0, 1080.0));
+        let w = virtual_width_for(screen.width(), screen.height());
+        let t = Transform::fit(screen, w);
+        assert!((t.scale - 1.0).abs() < 1e-6);
+        assert_eq!(t.offset, egui::Vec2::ZERO);
+        // 4:3 window: clamps to 1440 and pillarboxes nothing wider than needed.
+        let screen = Rect::from_min_size(Pos2::ZERO, evec2(1024.0, 768.0));
+        let w = virtual_width_for(screen.width(), screen.height());
+        assert!((w - 1440.0).abs() < 1.0);
+        let t = Transform::fit(screen, w);
+        let p = t.apply(w, 1080.0);
+        assert!(p.x <= 1024.5 && p.y <= 768.5);
+        // A very wide window is pillarboxed: the canvas is centred.
+        let screen = Rect::from_min_size(Pos2::ZERO, evec2(4000.0, 1000.0));
+        let t = Transform::fit(screen, 2560.0);
+        assert!(t.offset.x > 0.0);
+        assert!((t.offset.x * 2.0 + 2560.0 * t.scale - 4000.0).abs() < 1e-3);
+        for (x, y) in [(0.0, 0.0), (100.0, 50.0), (2560.0, 1080.0)] {
+            let (rx, ry) = t.invert(t.apply(x, y));
+            assert!((rx - x).abs() < 1e-3 && (ry - y).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn virtual_camera_sets_this_frames_size() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(2000.0, 1000.0))),
+            ..Default::default()
+        };
+        let mut seen = (0.0, 0.0);
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            assert_eq!(virtual_size(), (VIRTUAL_W, VIRTUAL_H));
+            set_virtual_camera(virtual_width_for(2000.0, 1000.0));
+            seen = virtual_size();
+            end_frame();
+        });
+        out.textures_delta.clear();
+        assert_eq!(seen, (2160.0, 1080.0));
+    }
+
+    #[test]
     fn clipping_applies_to_shapes_drawn_inside_it_only() {
         let ctx = egui::Context::default();
         let input = egui::RawInput {
@@ -553,7 +637,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             draw_rectangle(0.0, 0.0, 100.0, 100.0, WHITE);
             set_clip(0.0, 200.0, 1920.0, 400.0);
             draw_rectangle(0.0, 0.0, 100.0, 1000.0, WHITE);
@@ -603,7 +687,7 @@ mod tests {
         let mut mapping = (Transform::IDENTITY, Transform::IDENTITY);
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             mapping.0 = virtual_transform();
             draw_rectangle(100.0, 100.0, 50.0, 50.0, WHITE);
             set_shake(8.0, -4.0);
@@ -636,7 +720,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             set_clip(0.0, 0.0, 400.0, 400.0);
             push_clip(100.0, 100.0, 1000.0, 100.0);
             draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
@@ -660,7 +744,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             push_clip(100.0, 100.0, 200.0, 200.0);
             set_clip(0.0, 0.0, 2000.0, 2000.0);
             draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
@@ -701,7 +785,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             assert!(upload_image("bad", &[0; 3], 2, 2).is_none());
             let img = upload_image("t", &[255; 16], 2, 2).expect("uploaded");
             assert_eq!(img.size(), (2, 2));
@@ -724,7 +808,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             begin_frame(ui.ctx());
-            set_virtual_camera();
+            set_virtual_camera(VIRTUAL_W);
             draw_rounded_rectangle(0.0, 0.0, 100.0, 100.0, 10.0, WHITE);
             draw_rounded_rectangle_lines(0.0, 0.0, 100.0, 100.0, 10.0, 2.0, WHITE);
             draw_rounded_rectangle(0.0, 0.0, 0.0, 100.0, 10.0, WHITE);

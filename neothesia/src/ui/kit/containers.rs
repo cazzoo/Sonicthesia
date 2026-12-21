@@ -739,7 +739,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| {
             crate::gfx::begin_frame(ui.ctx());
-            crate::gfx::set_virtual_camera();
+            crate::gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
             begin_frame_with(FrameInput::default());
             let r = |c: Rect| {
                 crate::gfx::draw_rectangle(c.x, c.y, c.w, c.h, crate::gfx::WHITE);

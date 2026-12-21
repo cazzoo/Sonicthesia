@@ -13,7 +13,7 @@ use super::id::WidgetId;
 use super::input;
 use super::interact::{Layer, Visual, block_rect, interact, with_layer};
 use crate::gfx::{
-    VIRTUAL_H, VIRTUAL_W, draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_corners,
+    draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_corners,
     draw_rounded_rectangle_lines, draw_shadow, draw_styled, text_width, wrap_lines,
 };
 use crate::ui::layout::Rect;
@@ -238,11 +238,12 @@ impl Toasts {
 
     /// Rects in list order (oldest first): the newest sits at the bottom.
     fn rects(&self) -> Vec<Rect> {
-        let mut bottom = VIRTUAL_H - MARGIN;
+        let (vw, vh) = crate::gfx::virtual_size();
+        let mut bottom = vh - MARGIN;
         let mut out = vec![Rect::new(0.0, 0.0, 0.0, 0.0); self.list.len()];
         for (i, t) in self.list.iter().enumerate().rev() {
             let h = t.height();
-            out[i] = Rect::new(VIRTUAL_W - MARGIN - TOAST_W, bottom - h, TOAST_W, h);
+            out[i] = Rect::new(vw - MARGIN - TOAST_W, bottom - h, TOAST_W, h);
             bottom -= h + GAP;
         }
         out
@@ -388,6 +389,26 @@ mod tests {
     /// Bottom-right corner area of the newest (bottom) toast.
     fn bottom_toast_point() -> (f32, f32) {
         (VIRTUAL_W - 24.0 - 100.0, VIRTUAL_H - 24.0 - 10.0)
+    }
+
+    #[test]
+    fn stack_anchors_to_this_frames_virtual_width() {
+        let mut t = Toasts::default();
+        t.show(ToastKind::Info, "hello");
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut rects = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::gfx::begin_frame(ui.ctx());
+            crate::gfx::set_virtual_camera(2560.0);
+            rects = t.rects();
+            crate::gfx::end_frame();
+        });
+        out.textures_delta.clear();
+                assert_eq!(rects[0].right(), 2560.0 - MARGIN);
     }
 
     #[test]

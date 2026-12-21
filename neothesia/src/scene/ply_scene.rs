@@ -26,6 +26,19 @@ use neothesia_core::design::{colors, spacing};
 use piano_layout::KeyboardLayout;
 
 const SIDEBAR_WIDTH: f32 = 256.0;
+/// How a scene wants the virtual canvas laid out in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[allow(dead_code)] // Shell/FullFlex are adopted by later 0c tasks
+pub enum SceneLayout {
+    /// The fixed 1920×1080 canvas, letterboxed.
+    #[default]
+    Letterbox,
+    /// Inside the app shell, on a flexible-width canvas.
+    Shell(crate::ui::shell::SidebarItem),
+    /// Full screen on a flexible-width canvas, without the shell.
+    FullFlex,
+}
+
 /// PLY-specific scene trait
 pub trait PlyScene {
     /// Update the scene logic
@@ -70,6 +83,11 @@ pub trait PlyScene {
     /// (playing, score, lesson cards, mic calibration).
     fn route(&self) -> Option<crate::nav::Route> {
         None
+    }
+
+    /// How this scene wants the virtual canvas laid out; legacy scenes keep the letterbox.
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::Letterbox
     }
 
     /// Short type name, for frame-time logs.
