@@ -48,6 +48,8 @@ mod tests {
             tempo_changes: 1,
             genre: None,
             labels: Vec::new(),
+            composer: None,
+            cover_path: None,
         };
         let id = repo.upsert_song(&metadata, Path::new("/x/test.mid")).unwrap();
         (dir, repo, id)

@@ -1,6 +1,7 @@
 //! Song library and song-selected scenes.
 
 pub mod list_page;
+pub mod query;
 pub mod selected_page;
 
 use crate::{
@@ -150,6 +151,9 @@ impl PlySongSelectedScene {
             created_at: chrono::Utc::now(),
             genre: Some("Classical".to_string()),
             labels: Vec::new(),
+            composer: None,
+            cover_path: None,
+            best_stars: 0,
         };
 
         Self {

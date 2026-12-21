@@ -58,6 +58,8 @@ impl Model {
             share_scores,
             ui_theme,
             setup_completed,
+            library_view,
+            library_sort,
         } = config;
 
         Self {
@@ -75,6 +77,8 @@ impl Model {
             share_scores,
             ui_theme,
             setup_completed,
+            library_view,
+            library_sort,
         }
     }
 
@@ -88,6 +92,8 @@ impl Model {
             share_scores: self.share_scores,
             ui_theme: self.ui_theme,
             setup_completed: self.setup_completed,
+            library_view: self.library_view,
+            library_sort: self.library_sort,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -129,6 +135,8 @@ pub struct Config {
     share_scores: bool,
     ui_theme: String,
     setup_completed: Option<bool>,
+    library_view: Option<String>,
+    library_sort: Option<String>,
 }
 
 impl Default for Config {
@@ -178,6 +186,24 @@ impl Config {
 
     pub fn set_ui_theme(&mut self, id: String) {
         self.ui_theme = id;
+    }
+
+    /// Saved Library view id (`"grid"` or `"list"`), if any.
+    pub fn library_view(&self) -> Option<&str> {
+        self.library_view.as_deref()
+    }
+
+    pub fn set_library_view(&mut self, id: Option<String>) {
+        self.library_view = id;
+    }
+
+    /// Saved Library sort id, if any.
+    pub fn library_sort(&self) -> Option<&str> {
+        self.library_sort.as_deref()
+    }
+
+    pub fn set_library_sort(&mut self, id: Option<String>) {
+        self.library_sort = id;
     }
 
     pub fn piano_range(&self) -> std::ops::RangeInclusive<u8> {
@@ -869,6 +895,14 @@ mod tests {
         cfg.set_share_scores(false);
         assert!(!cfg.share_scores());
         assert!(!parse("(share_scores: false)").share_scores());
+    }
+
+    #[test]
+    fn config_round_trips_library_prefs() {
+        assert_eq!(parse("(share_scores: true)").library_view(), None);
+        let cfg = parse("(library_view: Some(\"list\"), library_sort: Some(\"title\"))");
+        assert_eq!(cfg.library_view(), Some("list"));
+        assert_eq!(cfg.library_sort(), Some("title"));
     }
 
     #[test]

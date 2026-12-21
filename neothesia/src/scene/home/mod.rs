@@ -76,6 +76,9 @@ fn song_selected(song: crate::Song) -> NeothesiaEvent {
         created_at: chrono::Utc::now(),
         genre: None,
         labels: Vec::new(),
+        composer: None,
+        cover_path: None,
+        best_stars: 0,
     };
     NeothesiaEvent::ShowSongSelected { song, entry }
 }

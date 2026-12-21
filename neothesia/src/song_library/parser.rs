@@ -26,10 +26,15 @@ impl MidiParser for MidiFileParser {
     ) -> Result<crate::song_library::models::SongMetadata, ParseError> {
         let midi = midi_file::MidiFile::new(path).map_err(ParseError::MidiError)?;
 
-        let name = crate::create::store::recordings_dir()
-            .and_then(|dir| crate::create::store::library_title(path, &dir))
-            .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_string))
-            .unwrap_or_else(|| "Unknown".to_string());
+        let recording = crate::create::store::recordings_dir()
+            .and_then(|dir| crate::create::store::library_title(path, &dir));
+        let (name, composer) = match recording {
+            Some(title) => (title, None),
+            None => match path.file_stem().and_then(|s| s.to_str()) {
+                Some(stem) => crate::song_library::models::split_title_composer(stem),
+                None => ("Unknown".to_string(), None),
+            },
+        };
 
         let duration_secs = midi.measures.last().map(|d| d.as_secs()).unwrap_or(0) as u32;
 
@@ -45,6 +50,8 @@ impl MidiParser for MidiFileParser {
             tempo_changes,
             genre: None,
             labels: Vec::new(),
+            composer,
+            cover_path: None,
         })
     }
 }

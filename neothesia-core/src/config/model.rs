@@ -40,6 +40,12 @@ pub struct Model {
     /// skipped. `None` (a file from an earlier build) means the player is already set up.
     #[serde(default)]
     pub setup_completed: Option<bool>,
+    /// Library view: `"grid"` or `"list"`. `None` means grid.
+    #[serde(default)]
+    pub library_view: Option<String>,
+    /// Library sort id. `None` means recently added.
+    #[serde(default)]
+    pub library_sort: Option<String>,
 }
 
 fn default_share_scores() -> bool {
@@ -67,6 +73,8 @@ impl Default for Model {
             share_scores: true,
             setup_completed: None,
             ui_theme: default_ui_theme(),
+            library_view: None,
+            library_sort: None,
         }
     }
 }

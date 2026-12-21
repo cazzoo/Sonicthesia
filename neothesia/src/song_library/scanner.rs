@@ -95,7 +95,8 @@ impl SongScanner {
             }
 
             match self.parser.parse_metadata(path) {
-                Ok(metadata) => {
+                Ok(mut metadata) => {
+                    metadata.cover_path = crate::ui::kit::images::find_cover(path);
                     match repository.upsert_song(&metadata, path) {
                         Ok(_) => summary.songs_added += 1,
                         Err(e) => summary.errors.push(format!("{}: {}", path.display(), e)),
@@ -186,5 +187,21 @@ mod tests {
         std::os::unix::fs::symlink(d.path(), d.path().join("loop")).unwrap();
         SongScanner::new().index_directories(&[d.path().to_path_buf()], &repo, None);
         assert_eq!(repo.song_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn scan_stores_composer_and_cover() {
+        let (_db, repo) = repo();
+        let d = tempfile::tempdir().unwrap();
+        std::fs::copy(TEST_MID, d.path().join("Erik Satie - Gymnopedie.mid")).unwrap();
+        std::fs::write(d.path().join("Erik Satie - Gymnopedie.png"), b"x").unwrap();
+        SongScanner::new().index_directories(&[d.path().to_path_buf()], &repo, None);
+        let all = repo
+            .list_songs(&crate::song_library::SortPreference::NameAsc, &Default::default())
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].name, "Gymnopedie");
+        assert_eq!(all[0].composer.as_deref(), Some("Erik Satie"));
+        assert!(all[0].cover_path.as_ref().is_some_and(|p| p.ends_with("Erik Satie - Gymnopedie.png")));
     }
 }
