@@ -19,7 +19,7 @@ use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
-use super::interact::{pointer_over, 
+use super::interact::{cancel_press, pointer_over, 
     Layer, Visual, current_layer, interact, modal_rect, paint_focus_ring,
     prev_modal_layer, with_layer,
 };
@@ -547,14 +547,22 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
     if t < CONTENT_FROM {
         // The shell fades in first; content (and its buttons) appear once it is mostly there.
         // The buttons still take part in focus and keyboard, so Enter and Tab behave the same.
+        // The pointer is ignored: a press or click on a button nobody can see yet (a fast
+        // double-click on the page's "Delete") must not confirm the dialog.
+        let ptr = input::pointer();
         let mut result = None;
-        if interact(open.button_id(DialogButton::Primary), pr, true, true).clicked {
+        if interact(open.button_id(DialogButton::Primary), pr, true, true).clicked && !ptr.released {
             result = Some(OverlayResult::DialogPrimary);
         }
         if let Some(r) = sr
             && interact(open.button_id(DialogButton::Secondary), r, true, true).clicked
+            && !ptr.released
         {
             result = Some(OverlayResult::DialogSecondary);
+        }
+        if ptr.pressed {
+            // Its release must not click either, once the buttons have appeared.
+            cancel_press();
         }
         return result;
     }
@@ -1215,6 +1223,44 @@ mod tests {
             step(&mut ov, keys(&[crate::gfx::KeyCode::Enter]));
             assert!(!ov.is_open());
             assert!(focused().is_none());
+        });
+    }
+
+    #[test]
+    fn dialog_buttons_ignore_pointer_until_content_is_drawn() {
+        with_reduce_motion(false, || {
+            let mut ov = Overlays::default();
+            ov.open_dialog(dialog(false));
+            let panel = dialog_rect(canvas(), &dialog(false));
+            let (pr, sec) = dialog_buttons(panel, &dialog(false));
+            let sec = sec.unwrap();
+            let (x, y) = (sec.x + 10.0, sec.y + 10.0);
+            let _ = pr;
+            run(&mut ov, timed(FrameInput::default(), 300.0));
+            run(&mut ov, timed(FrameInput::default(), 300.01));
+            // A tap on the invisible Cancel button, and a press whose release comes later.
+            let (_, res) = run(&mut ov, timed(tap(x, y), 300.02));
+            assert_eq!(res, None);
+            run(&mut ov, timed(press(x, y), 300.03));
+            let (_, res) = run(&mut ov, timed(release(x, y), 300.5));
+            assert_eq!(res, None, "a press from before the content showed does not click");
+            assert!(ov.is_open());
+            // Once drawn, the pointer works.
+            run(&mut ov, timed(press(x, y), 300.6));
+            let (_, res) = run(&mut ov, timed(release(x, y), 300.7));
+            assert_eq!(res, Some(OverlayResult::DialogSecondary));
+        });
+    }
+
+    #[test]
+    fn dialog_keyboard_works_during_open_tween() {
+        with_reduce_motion(false, || {
+            let mut ov = Overlays::default();
+            ov.open_dialog(dialog(false));
+            run(&mut ov, timed(FrameInput::default(), 400.0));
+            run(&mut ov, timed(FrameInput::default(), 400.01));
+            let (_, res) = run(&mut ov, timed(keys(&[crate::gfx::KeyCode::Enter]), 400.02));
+            assert_eq!(res, Some(OverlayResult::DialogPrimary));
         });
     }
 }
