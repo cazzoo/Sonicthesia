@@ -76,6 +76,14 @@ pub fn claim_keys(id: WidgetId, keys: &[KeyCode]) {
     });
 }
 
+/// Like [`consume`], but false when the focused widget claimed `key` for itself.
+pub fn consume_unclaimed(key: KeyCode) -> bool {
+    if FOCUS.with_borrow(|f| f.claimed.contains(&key)) {
+        return false;
+    }
+    consume(key)
+}
+
 /// True once if `key` was pressed this frame and nobody consumed it yet. Valid only between
 /// `kit::begin_frame` and `kit::end_frame`.
 pub fn consume(key: KeyCode) -> bool {

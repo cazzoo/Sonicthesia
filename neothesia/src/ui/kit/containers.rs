@@ -129,18 +129,6 @@ pub fn scroll_area_on(
                 st.target = (st.target - input::wheel().1 * WHEEL_PX).clamp(0.0, max);
             }
             if focus::focused_in_scope(id) {
-                if focus::consume(KeyCode::PageDown) {
-                    st.target = (st.target + view.h * 0.9).clamp(0.0, max);
-                }
-                if focus::consume(KeyCode::PageUp) {
-                    st.target = (st.target - view.h * 0.9).clamp(0.0, max);
-                }
-                if focus::consume(KeyCode::Home) {
-                    st.target = 0.0;
-                }
-                if focus::consume(KeyCode::End) {
-                    st.target = max;
-                }
                 if focus::keyboard_moved_recently()
                     && let Some(r) = focus::focused_rect()
                 {
@@ -186,6 +174,32 @@ pub fn scroll_area_on(
     f(content);
     focus::pop_scope();
     pop_pointer_clip();
+    // After the children, so a slider or text field that claimed or consumed a key keeps it.
+    if max > 0.0 && !under_modal() && focus::focused_in_scope(id) {
+        let step = view.h * 0.9;
+        let mut delta: Option<f32> = None;
+        if focus::consume_unclaimed(KeyCode::PageDown) {
+            delta = Some(step);
+        }
+        if focus::consume_unclaimed(KeyCode::PageUp) {
+            delta = Some(-step);
+        }
+        let home = focus::consume_unclaimed(KeyCode::Home);
+        let end = focus::consume_unclaimed(KeyCode::End);
+        SCROLLS.with_borrow_mut(|m| {
+            if let Some(st) = m.get_mut(&id) {
+                if let Some(d) = delta {
+                    st.target = (st.target + d).clamp(0.0, max);
+                }
+                if home {
+                    st.target = 0.0;
+                }
+                if end {
+                    st.target = max;
+                }
+            }
+        });
+    }
     paint_scroll_chrome(view, offset, max, content_h, bar, fade);
     gfx::pop_clip();
     ScrollState { offset, max }
@@ -792,6 +806,89 @@ mod tests {
             }
             assert!(v.get() > 100.0, "slider followed the drag: {}", v.get());
             assert_eq!(st.offset, 0.0, "the area did not scroll");
+        });
+    }
+
+    #[test]
+    fn home_in_text_field_inside_scroll_area_keeps_offset() {
+        with_reduce_motion(true, || {
+            let id = WidgetId::new("sa");
+            let field = Rect::new(120.0, 150.0, 300.0, 56.0);
+            let fid = WidgetId::new("tf");
+            let text = std::cell::RefCell::new(text_input::TextInput::new(20, "x"));
+            let run = |input: FrameInput| {
+                let mut st = ScrollState::default();
+                frame(input, || {
+                    st = scroll_area(id, VIEW, 1000.0, |_| {
+                        text_input::text_field(fid, field, &mut text.borrow_mut(), None);
+                    });
+                });
+                st
+            };
+            run(FrameInput::default());
+            run(press(130.0, 170.0));
+            run(release(130.0, 170.0));
+            let st = run(at_wheel(300.0, 200.0, -2.0));
+            assert!(st.offset > 0.0, "scrolled by wheel");
+            let before = st.offset;
+            let st = run(keys(&[KeyCode::Home]));
+            assert_eq!(st.offset, before, "Home belongs to the text field");
+            let st = run(FrameInput::default());
+            assert_eq!(st.offset, before);
+        });
+    }
+
+    #[test]
+    fn page_keys_scroll_when_no_child_claims_them() {
+        with_reduce_motion(true, || {
+            let id = WidgetId::new("sa");
+            let btn = Rect::new(120.0, 150.0, 200.0, 56.0);
+            let run = |input: FrameInput| {
+                let mut st = ScrollState::default();
+                frame(input, || {
+                    st = scroll_area(id, VIEW, 1000.0, |_| {
+                        interact(WidgetId::new("b"), btn, true, true);
+                    });
+                });
+                st
+            };
+            run(FrameInput::default());
+            run(press(130.0, 170.0));
+            run(release(130.0, 170.0));
+            run(FrameInput::default());
+            run(keys(&[KeyCode::PageDown]));
+            let st = run(FrameInput::default());
+            assert!(st.offset > 100.0, "PageDown scrolled: {}", st.offset);
+            let st = run(keys(&[KeyCode::End]));
+            let st = run(FrameInput::default()).max.max(st.max);
+            assert_eq!(st, 800.0);
+        });
+    }
+
+    #[test]
+    fn page_down_under_modal_does_not_scroll() {
+        with_reduce_motion(true, || {
+            let id = WidgetId::new("sa");
+            let btn = Rect::new(120.0, 150.0, 200.0, 56.0);
+            let run = |input: FrameInput, modal: bool| {
+                let mut st = ScrollState::default();
+                frame(input, || {
+                    st = scroll_area(id, VIEW, 1000.0, |_| {
+                        interact(WidgetId::new("b"), btn, true, true);
+                    });
+                    if modal {
+                        with_layer(Layer::Overlay, || modal_rect(Rect::new(0.0, 0.0, 960.0, 540.0)));
+                    }
+                });
+                st
+            };
+            run(FrameInput::default(), false);
+            run(press(130.0, 170.0), false);
+            run(release(130.0, 170.0), false);
+            run(FrameInput::default(), true);
+            run(keys(&[KeyCode::PageDown]), true);
+            let st = run(FrameInput::default(), true);
+            assert_eq!(st.offset, 0.0, "the page under a modal does not scroll");
         });
     }
 
