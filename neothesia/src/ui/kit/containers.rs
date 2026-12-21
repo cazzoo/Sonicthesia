@@ -83,6 +83,15 @@ pub(super) fn reset() {
     SCROLLS.with_borrow_mut(|m| m.clear());
 }
 
+/// Jump the scroll area `id` to `offset` (clamped on its next draw). Unknown areas are ignored.
+pub fn scroll_to(id: WidgetId, offset: f32) {
+    SCROLLS.with_borrow_mut(|m| {
+        if let Some(st) = m.get_mut(&id) {
+            st.target = offset.max(0.0);
+        }
+    });
+}
+
 /// A vertically scrolling viewport. `f` draws the content into the rect it is given: already
 /// shifted by the scroll offset and `content_h` tall. It is clipped to `rect` (nesting inside
 /// outer clips), and pointer input reaches its widgets only inside `rect`. The fade at the

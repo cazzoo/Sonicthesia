@@ -30,6 +30,9 @@ pub enum Icon {
     Create,
     Community,
     Profile,
+    Grid,
+    List,
+    Keys,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -219,6 +222,24 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
         Icon::Profile => {
             pen.ring(12.0, 8.0, 4.0);
             pen.path(&[(4.0, 21.0), (5.5, 16.5), (12.0, 14.5), (18.5, 16.5), (20.0, 21.0)]);
+        }
+        Icon::Grid => {
+            pen.closed(&[(4.0, 4.0), (10.5, 4.0), (10.5, 10.5), (4.0, 10.5)]);
+            pen.closed(&[(13.5, 4.0), (20.0, 4.0), (20.0, 10.5), (13.5, 10.5)]);
+            pen.closed(&[(4.0, 13.5), (10.5, 13.5), (10.5, 20.0), (4.0, 20.0)]);
+            pen.closed(&[(13.5, 13.5), (20.0, 13.5), (20.0, 20.0), (13.5, 20.0)]);
+        }
+        Icon::List => {
+            for y in [6.0, 12.0, 18.0] {
+                pen.path(&[(4.0, y), (4.5, y)]);
+                pen.path(&[(9.0, y), (20.0, y)]);
+            }
+        }
+        Icon::Keys => {
+            pen.closed(&[(2.5, 6.0), (21.5, 6.0), (21.5, 18.0), (2.5, 18.0)]);
+            pen.path(&[(7.5, 6.0), (7.5, 13.0)]);
+            pen.path(&[(12.0, 6.0), (12.0, 13.0)]);
+            pen.path(&[(16.5, 6.0), (16.5, 13.0)]);
         }
     }
 }

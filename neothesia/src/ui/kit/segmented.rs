@@ -11,12 +11,12 @@ use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 use super::anim::tween;
 use super::button::{ButtonKind, hit_rect, icon_button, lerp, with_alpha};
 use super::focus;
-use super::icon::Icon;
+use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    KeyCode, draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width,
+    Color, KeyCode, draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -41,18 +41,64 @@ fn centred_top(rect: Rect, style: TextStyle) -> f32 {
 
 // ---------------------------------------------------------------- segmented control
 
-/// The sliding selection pill's rect for a (possibly fractional) segment position.
-fn segment_rects(rect: Rect, n: usize) -> Vec<Rect> {
+/// Each segment's rect; their widths are proportional to `weights`.
+fn segment_rects_by(rect: Rect, weights: &[f32]) -> Vec<Rect> {
     let inner = rect.inset(SEG_PAD);
-    let w = inner.w / n.max(1) as f32;
-    (0..n)
-        .map(|i| Rect::new(inner.x + i as f32 * w, inner.y, w, inner.h))
+    let total: f32 = weights.iter().sum::<f32>().max(f32::EPSILON);
+    let mut x = inner.x;
+    weights
+        .iter()
+        .map(|w| {
+            let seg = Rect::new(x, inner.y, inner.w * w / total, inner.h);
+            x += seg.w;
+            seg
+        })
         .collect()
+}
+
+fn segment_rects(rect: Rect, n: usize) -> Vec<Rect> {
+    segment_rects_by(rect, &vec![1.0; n])
+}
+
+const FIT_PAD: f32 = 16.0;
+
+/// The weights of a fitted segmented control: each label plus 16 px either side.
+fn fit_weights(options: &[&str]) -> Vec<f32> {
+    options.iter().map(|o| text_width(o, SEG_TEXT) + 2.0 * FIT_PAD).collect()
+}
+
+/// The width of a segmented control whose segments fit their labels.
+pub fn segmented_fit_width(options: &[&str]) -> f32 {
+    fit_weights(options).iter().sum::<f32>() + 2.0 * SEG_PAD
 }
 
 /// A segmented control with the selection pill at `pos` (a segment index, fractional while
 /// it slides).
 pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
+    paint_segments(rect, visual, &vec![1.0; options.len()], pos, |i, seg, fg, a| {
+        let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
+        let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
+        draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
+    });
+}
+
+/// A segmented control whose segments hold icons.
+pub fn paint_icon_segmented(rect: Rect, visual: Visual, icons: &[Icon], pos: f32) {
+    paint_segments(rect, visual, &vec![1.0; icons.len()], pos, |i, seg, fg, a| {
+        draw_icon(icons[i], seg.x + seg.w / 2.0, seg.y + seg.h / 2.0, 20.0, with_alpha(fg, a));
+    });
+}
+
+/// The frame of a segmented control: the track, the pill at `pos` and the focus ring;
+/// `content` draws segment `i` in `seg` with the colour `fg` and the disabled alpha.
+fn paint_segments(
+    rect: Rect,
+    visual: Visual,
+    weights: &[f32],
+    pos: f32,
+    content: impl Fn(usize, Rect, Color, f32),
+) {
+    let n = weights.len();
     let p = theme();
     let a = alpha_of(visual);
     draw_rounded_rectangle(
@@ -63,10 +109,18 @@ pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
         radius::CONTROL,
         with_alpha(c(p.surface_raised), a),
     );
-    let segs = segment_rects(rect, options.len());
+    let segs = segment_rects_by(rect, weights);
     let Some(first) = segs.first() else { return };
-    let pos = pos.clamp(0.0, (options.len() - 1) as f32);
-    let pill = Rect::new(first.x + pos * first.w, first.y, first.w, first.h);
+    let pos = pos.clamp(0.0, (n - 1) as f32);
+    // The pill slides between neighbouring segments, changing width as it goes.
+    let (lo, t) = (pos.floor() as usize, pos.fract());
+    let (a_seg, b_seg) = (segs[lo], segs[(lo + 1).min(n - 1)]);
+    let pill = Rect::new(
+        a_seg.x + (b_seg.x - a_seg.x) * t,
+        first.y,
+        a_seg.w + (b_seg.w - a_seg.w) * t,
+        first.h,
+    );
     draw_rounded_rectangle(
         pill.x,
         pill.y,
@@ -75,18 +129,10 @@ pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
         radius::CHIP,
         with_alpha(c(p.accent), a),
     );
-    for (i, (seg, label)) in segs.iter().zip(options).enumerate() {
+    for (i, seg) in segs.iter().enumerate() {
         let near = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
         let fg = lerp(c(p.text_muted), c(p.on_accent), near);
-        let text = ellipsize(label, SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
-        let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
-        draw_styled(
-            &text,
-            x,
-            centred_top(*seg, SEG_TEXT),
-            SEG_TEXT,
-            with_alpha(fg, a),
-        );
+        content(i, *seg, fg, a);
     }
     if visual.focused && !visual.disabled {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
@@ -102,10 +148,54 @@ pub fn segmented(
     selected: &mut usize,
     enabled: bool,
 ) -> Response {
+    segmented_with(id, rect, &vec![1.0; options.len()], selected, enabled, |visual, pos| {
+        paint_segmented(rect, visual, options, pos);
+    })
+}
+
+/// [`segmented`] whose segments fit their labels (see [`segmented_fit_width`] for `rect.w`).
+pub fn segmented_fit(
+    id: WidgetId,
+    rect: Rect,
+    options: &[&str],
+    selected: &mut usize,
+    enabled: bool,
+) -> Response {
+    let weights = fit_weights(options);
+    segmented_with(id, rect, &weights, selected, enabled, |visual, pos| {
+        paint_segments(rect, visual, &weights, pos, |i, seg, fg, a| {
+            let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
+            let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
+            draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
+        });
+    })
+}
+
+/// [`segmented`] with an icon in each segment.
+pub fn icon_segmented(
+    id: WidgetId,
+    rect: Rect,
+    icons: &[Icon],
+    selected: &mut usize,
+    enabled: bool,
+) -> Response {
+    segmented_with(id, rect, &vec![1.0; icons.len()], selected, enabled, |visual, pos| {
+        paint_icon_segmented(rect, visual, icons, pos);
+    })
+}
+
+fn segmented_with(
+    id: WidgetId,
+    rect: Rect,
+    weights: &[f32],
+    selected: &mut usize,
+    enabled: bool,
+    paint: impl FnOnce(Visual, f32),
+) -> Response {
+    let n = weights.len();
     // The group takes focus and the keyboard; the segments take the pointer.
     let mut group = interact(id, hit_rect(rect), enabled, true);
     group.clicked = false;
-    let n = options.len();
     let before = *selected;
     if n > 0 {
         *selected = (*selected).min(n - 1);
@@ -118,7 +208,7 @@ pub fn segmented(
                 *selected = (*selected + 1).min(n - 1);
             }
         }
-        for (i, seg) in segment_rects(rect, n).into_iter().enumerate() {
+        for (i, seg) in segment_rects_by(rect, weights).into_iter().enumerate() {
             if interact(id.with(i), seg, enabled, false).clicked {
                 *selected = i;
                 focus::focus(id);
@@ -126,7 +216,7 @@ pub fn segmented(
         }
     }
     let pos = tween(id.with("sel"), *selected as f32, motion::PANEL_MS);
-    paint_segmented(rect, group.visual, options, pos);
+    paint(group.visual, pos);
     group.clicked = *selected != before;
     group
 }
@@ -421,6 +511,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use crate::gfx::KeyCode;
+    use crate::ui::theme::with_reduce_motion;
 
     const SLIDER: Rect = Rect::new(100.0, 100.0, 400.0, 82.0);
     const SEG: Rect = Rect::new(0.0, 0.0, 360.0, 52.0);
@@ -439,6 +530,38 @@ mod tests {
         draw(FrameInput::default());
         draw(keys(&[KeyCode::Tab]));
         draw(FrameInput::default());
+    }
+
+    #[test]
+    fn fitted_segments_follow_their_labels_and_icons_switch() {
+        with_reduce_motion(true, || {
+            let opts = ["All 243", "My folders 212"];
+            let rect = Rect::new(0.0, 0.0, segmented_fit_width(&opts), 48.0);
+            let mut sel = 0;
+            let id = WidgetId::new("fit");
+            let segs = segment_rects_by(rect, &fit_weights(&opts));
+            assert!(segs[1].w > segs[0].w, "the longer label gets the wider segment");
+            let (x, y) = (segs[1].x + 10.0, 24.0);
+            for input in [FrameInput::default(), press(x, y), release(x, y)] {
+                frame(input, || {
+                    segmented_fit(id, rect, &opts, &mut sel, true);
+                });
+            }
+            assert_eq!(sel, 1);
+            let mut view = 0;
+            let rect = Rect::new(0.0, 100.0, 96.0, 48.0);
+            let id = WidgetId::new("icons");
+            frame(FrameInput::default(), || {
+                icon_segmented(id, rect, &[Icon::Grid, Icon::List], &mut view, true);
+            });
+            frame(keys(&[KeyCode::Tab]), || {
+                icon_segmented(id, rect, &[Icon::Grid, Icon::List], &mut view, true);
+            });
+            frame(keys(&[KeyCode::Right]), || {
+                icon_segmented(id, rect, &[Icon::Grid, Icon::List], &mut view, true);
+            });
+            assert_eq!(view, 1);
+        });
     }
 
     fn slider_frame(input: FrameInput, v: &mut f32, range: RangeInclusive<f32>) -> Response {

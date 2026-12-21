@@ -102,22 +102,18 @@ pub fn calculate_difficulty(metadata: &SongMetadata) -> u8 {
     score.clamp(1.0, 10.0) as u8
 }
 
-#[allow(dead_code)]
 pub fn difficulty_label(difficulty: u8) -> &'static str {
     DifficultyBand::of(difficulty).map_or("Unknown", DifficultyBand::label)
 }
 
 /// Difficulty grouped for filtering: Easy 1-3, Medium 4-7, Hard 8-10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Used by the Library scene in a later task.
-#[allow(dead_code)]
 pub enum DifficultyBand {
     Easy,
     Medium,
     Hard,
 }
 
-#[allow(dead_code)]
 impl DifficultyBand {
     pub const ALL: [DifficultyBand; 3] = [Self::Easy, Self::Medium, Self::Hard];
 
@@ -151,8 +147,6 @@ impl DifficultyBand {
 
 /// Song length grouped for filtering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Used by the Library scene in a later task.
-#[allow(dead_code)]
 pub enum LengthBucket {
     /// Under 120 s.
     Under2,
@@ -162,10 +156,11 @@ pub enum LengthBucket {
     Over5,
 }
 
-#[allow(dead_code)]
 impl LengthBucket {
     pub const ALL: [LengthBucket; 3] = [Self::Under2, Self::From2To5, Self::Over5];
 
+    // Mirrors the SQL length buckets; the tests keep the two in step.
+    #[cfg(test)]
     pub fn of(duration_secs: u32) -> Self {
         match duration_secs {
             0..=119 => Self::Under2,
@@ -185,8 +180,6 @@ impl LengthBucket {
 
 /// Whether a song has been played.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-// Used by the Library scene in a later task.
-#[allow(dead_code)]
 #[allow(clippy::enum_variant_names)]
 pub enum Played {
     #[default]

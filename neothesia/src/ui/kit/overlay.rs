@@ -47,6 +47,8 @@ const MENU_ITEM_PAD: f32 = 12.0;
 const MENU_GAP: f32 = 8.0;
 const SEPARATOR_H: f32 = 9.0;
 const DISABLED_ALPHA: f32 = 0.4;
+/// Room kept at a menu row's right end for its checkmark.
+const CHECK_W: f32 = 28.0;
 
 pub const TOOLTIP_MAX_W: f32 = 320.0;
 const TOOLTIP_PAD_X: f32 = 12.0;
@@ -84,6 +86,8 @@ pub struct MenuItem {
     pub danger: bool,
     pub separator_before: bool,
     pub enabled: bool,
+    /// `Some` shows a checkmark when true (a chosen option, or a ticked one in a multi-choice menu).
+    pub checked: Option<bool>,
 }
 
 impl MenuItem {
@@ -94,7 +98,14 @@ impl MenuItem {
             danger: false,
             separator_before: false,
             enabled: true,
+            checked: None,
         }
+    }
+
+    /// Show a checkmark when `on`.
+    pub fn checked(mut self, on: bool) -> Self {
+        self.checked = Some(on);
+        self
     }
 
     pub fn shortcut(mut self, shortcut: &str) -> Self {
@@ -242,7 +253,7 @@ pub fn paint_dialog(panel: Rect, spec: &DialogSpec, primary: Visual, secondary: 
 
 /// Label (ellipsized to fit a row of width `row_w`) and shortcut text of a menu item.
 pub(crate) fn menu_label_text(item: &MenuItem, row_w: f32) -> (String, Option<String>) {
-    let mut avail = row_w - 2.0 * MENU_ITEM_PAD;
+    let mut avail = row_w - 2.0 * MENU_ITEM_PAD - if item.checked.is_some() { CHECK_W } else { 0.0 };
     let shortcut = item.shortcut.as_ref().map(|s| {
         let s = ellipsize(s, TextStyle::Caption, (avail / 3.0).max(0.0)).into_owned();
         avail -= text_width(&s, TextStyle::Caption) + space::S16;
@@ -259,7 +270,7 @@ fn menu_content_width(items: &[MenuItem]) -> f32 {
             let sc = i.shortcut.as_ref().map_or(0.0, |s| {
                 text_width(s, TextStyle::Caption) + space::S16
             });
-            text_width(&i.label, TextStyle::Small) + sc
+            text_width(&i.label, TextStyle::Small) + sc + if i.checked.is_some() { CHECK_W } else { 0.0 }
         })
         .fold(0.0, f32::max);
     widest + 2.0 * MENU_ITEM_PAD + 2.0 * MENU_PAD
@@ -324,10 +335,13 @@ pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
         let (label, shortcut) = menu_label_text(item, row.w);
         let ty = row.y + (row.h - TextStyle::Small.spec().line_height) / 2.0;
         draw_styled(&label, row.x + MENU_ITEM_PAD, ty, TextStyle::Small, with_alpha(c(fg), a));
+        if item.checked == Some(true) {
+            draw_icon(Icon::Check, row.right() - MENU_ITEM_PAD - 10.0, row.y + row.h / 2.0, 20.0, c(p.accent_text));
+        }
         if let Some(s) = shortcut {
             let sw = text_width(&s, TextStyle::Caption);
             let sy = row.y + (row.h - TextStyle::Caption.spec().line_height) / 2.0;
-            draw_styled(&s, row.right() - MENU_ITEM_PAD - sw, sy, TextStyle::Caption, with_alpha(c(p.text_muted), a));
+            draw_styled(&s, row.right() - MENU_ITEM_PAD - sw - if item.checked.is_some() { CHECK_W } else { 0.0 }, sy, TextStyle::Caption, with_alpha(c(p.text_muted), a));
         }
     }
 }
@@ -705,6 +719,124 @@ pub fn select(
     }
 }
 
+// ---------------------------------------------------------------- filter select
+
+/// What a [`filter_select`] reports.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FilterPick {
+    /// Single choice: option `k` was chosen.
+    Pick(usize),
+    /// Multi choice: option `k` was ticked or unticked (the menu stays open).
+    Toggle(usize),
+    /// The trailing x was pressed: back to "Any".
+    Clear,
+}
+
+const FILTER_PAD: f32 = 16.0;
+const FILTER_ICON: f32 = 18.0;
+
+/// The width of a filter select whose value text is the widest of `values`.
+pub fn filter_select_width(name: &str, values: &[&str]) -> f32 {
+    let widest = values.iter().map(|v| text_width(v, TextStyle::Small)).fold(0.0, f32::max);
+    2.0 * FILTER_PAD + text_width(name, TextStyle::Small) + space::S8 + widest + space::S8 + FILTER_ICON
+}
+
+fn filter_clear_rect(rect: Rect) -> Rect {
+    let w = size::HIT_MIN.min(rect.w);
+    Rect::new(rect.right() - w, rect.y + (rect.h - size::HIT_MIN) / 2.0, w, size::HIT_MIN)
+}
+
+/// A closed filter select: a muted `name`, then the `value`; accent-styled with a trailing x
+/// when `active`, otherwise with a chevron.
+pub fn paint_filter_select(rect: Rect, visual: Visual, name: &str, value: &str, open: bool, active: bool) {
+    let p = theme();
+    let a = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
+    let base = if active { c(p.accent_soft) } else { c(p.surface_raised) };
+    let bg = super::button::lerp(base, c(p.surface_hover), visual.hover * if active { 0.4 } else { 1.0 });
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(bg, a));
+    let border = if active || open { c(p.accent_text) } else { c(p.border) };
+    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, with_alpha(border, a));
+    if visual.focused && !visual.disabled {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+    let ty = rect.y + (rect.h - TextStyle::Small.spec().line_height) / 2.0;
+    let name_w = text_width(name, TextStyle::Small);
+    draw_styled(name, rect.x + FILTER_PAD, ty, TextStyle::Small, with_alpha(c(p.text_muted), a));
+    let avail = (rect.w - 2.0 * FILTER_PAD - name_w - 2.0 * space::S8 - FILTER_ICON).max(0.0);
+    let text = ellipsize(value, TextStyle::Small, avail);
+    draw_styled(&text, rect.x + FILTER_PAD + name_w + space::S8, ty, TextStyle::Small, with_alpha(c(p.text), a));
+    let icon = if active { Icon::Close } else { Icon::ChevronDown };
+    draw_icon(
+        icon,
+        rect.right() - FILTER_PAD - FILTER_ICON / 2.0,
+        rect.y + rect.h / 2.0,
+        FILTER_ICON,
+        with_alpha(c(p.text_muted), a),
+    );
+}
+
+/// A filter select, for the Library's filter bar. `marked[k]` shows option `k`'s checkmark
+/// (the chosen one, or the ticked ones when `multi`). A multi-choice menu stays open while
+/// options are toggled. The trailing x of an `active` filter clears it; so does Delete while
+/// the select has focus.
+#[allow(clippy::too_many_arguments)]
+pub fn filter_select(
+    id: WidgetId,
+    rect: Rect,
+    name: &str,
+    value: &str,
+    active: bool,
+    options: &[&str],
+    marked: &[bool],
+    multi: bool,
+    overlays: &mut Overlays,
+    enabled: bool,
+) -> Option<FilterPick> {
+    let res = interact(id, rect, enabled, true);
+    let clear = active && enabled && interact(id.with("clear"), filter_clear_rect(rect), true, false).clicked;
+    let open = overlays.stack.iter().any(|o| o.owner == Some(id));
+    paint_filter_select(rect, res.visual, name, value, open, active);
+    if clear || (active && res.focused && !open && focus::consume(KeyCode::Delete)) {
+        return Some(FilterPick::Clear);
+    }
+    if res.clicked && !open {
+        let first = marked.iter().position(|m| *m).unwrap_or(0);
+        open_filter_menu(overlays, id, rect, options, marked, first);
+    }
+    match overlays.chosen {
+        Some((owner, k)) if owner == id => {
+            overlays.chosen = None;
+            if multi {
+                let mut next = marked.to_vec();
+                if let Some(m) = next.get_mut(k) {
+                    *m = !*m;
+                }
+                open_filter_menu(overlays, id, rect, options, &next, k);
+                Some(FilterPick::Toggle(k))
+            } else {
+                Some(FilterPick::Pick(k))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn open_filter_menu(overlays: &mut Overlays, id: WidgetId, rect: Rect, options: &[&str], marked: &[bool], active: usize) {
+    let items = options
+        .iter()
+        .enumerate()
+        .map(|(i, o)| MenuItem::new(o).checked(marked.get(i).copied().unwrap_or(false)))
+        .collect();
+    overlays.open_menu_for(Some(id), MenuSpec { anchor: rect, items }, rect.w);
+    let active = active.min(options.len().saturating_sub(1));
+    if let Some(Open { kind: Kind::Menu { active: a, .. }, .. }) = overlays.stack.last_mut() {
+        *a = active;
+    }
+    if let Some(last) = overlays.stack.last() {
+        focus::focus(last.item_id(active));
+    }
+}
+
 // ---------------------------------------------------------------- tooltip
 
 struct Hover {
@@ -1068,6 +1200,69 @@ mod tests {
             assert_eq!(got, Some(2));
             assert!(!ov.is_open());
             assert_eq!(step(&mut ov, FrameInput::default()), None, "reported once");
+        });
+    }
+
+    #[test]
+    fn multi_filter_select_toggles_and_stays_open() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            let id = WidgetId::new("filt");
+            let field = Rect::new(1000.0, 200.0, 300.0, 48.0);
+            let opts = ["Easy", "Medium", "Hard"];
+            let mut marked = vec![false; 3];
+            let mut got = None;
+            let mut step = |ov: &mut Overlays, input: FrameInput, marked: &mut Vec<bool>| {
+                frame(input, || {
+                    got = filter_select(id, field, "Difficulty", "Any", marked.iter().any(|m| *m), &opts, marked, true, ov, true);
+                    if let Some(FilterPick::Toggle(k)) = got {
+                        marked[k] = !marked[k];
+                    }
+                    ov.draw();
+                });
+                got
+            };
+            step(&mut ov, FrameInput::default(), &mut marked);
+            step(&mut ov, press(1100.0, 220.0), &mut marked);
+            step(&mut ov, release(1100.0, 220.0), &mut marked);
+            assert!(ov.is_open());
+            step(&mut ov, FrameInput::default(), &mut marked);
+            let menu = ov.top_menu_rect().unwrap();
+            let r = menu_item_rects(menu, &items(3))[1];
+            let (x, y) = (r.x + 20.0, r.y + 10.0);
+            step(&mut ov, press(x, y), &mut marked);
+            step(&mut ov, release(x, y), &mut marked);
+            let got = step(&mut ov, FrameInput::default(), &mut marked);
+            assert_eq!(got, Some(FilterPick::Toggle(1)));
+            assert_eq!(marked, vec![false, true, false]);
+            step(&mut ov, FrameInput::default(), &mut marked);
+            assert!(ov.is_open(), "a multi-choice menu stays open while options are toggled");
+        });
+    }
+
+    #[test]
+    fn active_filter_select_clears_with_its_x() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            let id = WidgetId::new("filt2");
+            let field = Rect::new(1000.0, 200.0, 300.0, 48.0);
+            let mut got = None;
+            let mut step = |ov: &mut Overlays, input: FrameInput, active: bool| {
+                frame(input, || {
+                    got = filter_select(id, field, "Length", "Over 5 min", active, &["Any", "Over 5 min"], &[false, true], false, ov, true);
+                    ov.draw();
+                });
+                got
+            };
+            step(&mut ov, FrameInput::default(), true);
+            let (x, y) = (field.right() - 20.0, field.y + 24.0);
+            step(&mut ov, press(x, y), true);
+            assert_eq!(step(&mut ov, release(x, y), true), Some(FilterPick::Clear));
+            assert!(!ov.is_open(), "the x clears; it does not open the menu");
+            // Inactive: the same spot opens the menu.
+            step(&mut ov, press(x, y), false);
+            step(&mut ov, release(x, y), false);
+            assert!(ov.is_open());
         });
     }
 

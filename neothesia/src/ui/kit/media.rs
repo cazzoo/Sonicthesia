@@ -6,11 +6,12 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 use super::button::{lerp, with_alpha};
 use super::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, skeleton_alpha};
 use super::id::WidgetId;
+use super::icon::{Icon, draw_icon};
 use super::images::{CoverState, paint_generated_cover_corners};
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_corners,
+    WHITE, draw_circle, draw_image_cover_corners, draw_styled, draw_rounded_rectangle, draw_rounded_rectangle_corners,
     draw_shadow, draw_styled_ellipsized, pop_clip, push_clip, text_width,
 };
 use crate::ui::layout::Rect;
@@ -26,6 +27,12 @@ pub struct MediaCardProps<'a> {
     pub meta: &'a [(&'a str, ChipTone)],
     /// Right-aligned text on the chip row (a duration, say).
     pub trailing: Option<&'a str>,
+    /// A star before `trailing` (a best score).
+    pub trailing_star: bool,
+    /// A small label pill on the cover's top right ("New").
+    pub badge: Option<&'a str>,
+    /// Show the round play button over the cover while hovered.
+    pub hover_play: bool,
     /// 0..=1: a 4 px bar at the very bottom.
     pub progress: Option<f32>,
     /// Image width / height.
@@ -41,6 +48,9 @@ impl Default for MediaCardProps<'_> {
             subtitle: None,
             meta: &[],
             trailing: None,
+            trailing_star: false,
+            badge: None,
+            hover_play: false,
             progress: None,
             aspect: 16.0 / 10.0,
         }
@@ -113,6 +123,23 @@ fn paint_cover(img: Rect, props: &MediaCardProps) {
     }
 }
 
+/// The badge and the hover play button on the cover.
+fn paint_cover_overlays(img: Rect, hover: f32, props: &MediaCardProps) {
+    let p = theme();
+    if let Some(text) = props.badge {
+        let w = text_width(text, TextStyle::Caption) + 2.0 * space::S12;
+        let h = 28.0;
+        let (x, y) = (img.right() - space::S12 - w, img.y + space::S12);
+        draw_rounded_rectangle(x, y, w, h, radius::CHIP, with_alpha(c(p.bg), 0.72));
+        draw_styled(text, x + space::S12, y + (h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, c(p.text));
+    }
+    if props.hover_play && hover > 0.01 {
+        let (cx, cy, d) = (img.x + img.w / 2.0, img.y + img.h / 2.0, 64.0);
+        draw_circle(cx, cy, d / 2.0, with_alpha(c(p.accent), hover));
+        draw_icon(Icon::Play, cx + d * 0.04, cy, d * 0.4, with_alpha(c(p.on_accent), hover));
+    }
+}
+
 /// The card in a given visual state: hover lifts it 2 px and swaps `surface` for
 /// `surface_hover`.
 pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
@@ -132,6 +159,7 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
     );
     let img = Rect::new(rect.x, rect.y, rect.w, image_height(rect.w, props).min(rect.h));
     paint_cover(img, props);
+    paint_cover_overlays(img, hover, props);
 
     let inner_x = rect.x + PAD;
     let inner_w = (rect.w - 2.0 * PAD).max(0.0);
@@ -156,6 +184,15 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
         }
         if let Some(t) = props.trailing {
             let line = TextStyle::Small.spec().line_height;
+            if props.trailing_star {
+                draw_icon(
+                    Icon::Star,
+                    inner_x + inner_w - trailing_w - space::S4 - 8.0,
+                    y + CHIP_H / 2.0,
+                    16.0,
+                    c(p.accent_text),
+                );
+            }
             draw_styled_ellipsized(
                 t,
                 inner_x + inner_w - trailing_w,

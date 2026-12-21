@@ -1,8 +1,5 @@
 //! The Library's filter, search and sort state, and how it maps to the song database.
 
-// The Library scene (a later task) is the only user of most of this.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 
 use crate::song_library::{

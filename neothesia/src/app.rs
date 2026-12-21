@@ -361,13 +361,8 @@ impl Sonicthesia {
         let ctx = &mut self.context;
         let scene: Box<dyn PlyScene> = match route {
             Route::Home => Box::new(crate::scene::home::HomeScene::new(ctx)),
-            Route::Library => {
-                let mut scene = PlySongLibraryScene::new();
-                // Home's search, read once.
-                scene.set_query(ctx.pending_library_query.take());
-                scene.load_songs(ctx);
-                Box::new(scene)
-            }
+            // Reads Home's pending search once.
+            Route::Library => Box::new(PlySongLibraryScene::new(ctx)),
             Route::Song(song) => Box::new(PlySongSelectedScene::new(*song)),
             Route::Courses { course } => {
                 let mut scene = crate::scene::courses::CoursesScene::new(ctx);

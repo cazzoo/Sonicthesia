@@ -1,128 +1,195 @@
 //! Song library and song-selected scenes.
 
-pub mod list_page;
+mod data;
 pub mod query;
 pub mod selected_page;
+mod view;
 
-use crate::{
-    context::Context,
-    scene::ply_scene::PlyScene,
-    song_library::SongRepository,
-    song::Song,
-    virtual_resolution::vmouse,
-    NeothesiaEvent,
-};
-use crate::gfx::prelude::*;
 use std::time::Duration;
 
+use crate::{
+    NeothesiaEvent,
+    context::Context,
+    scene::ply_scene::{PlyScene, SceneLayout},
+    song::Song,
+    song_library::{FilterState, SongEntry, SongRepository, SortPreference},
+    ui::shell::{SidebarItem, content_rect, shell_layout},
+};
+use crate::gfx::prelude::*;
+use crate::virtual_resolution::vmouse;
+use data::{Catalog, Debounce, filter_source};
+use query::{LibraryQuery, LibrarySort, LibraryView, SourceDirs};
+use view::{Change, LibraryUi};
+
+/// The song's details event, or `None` when its file cannot be read (it may be gone since
+/// the scan). Reads the file, so call it from `update`, never from `render`.
+fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
+    match midi_file::MidiFile::new(&entry.file_path) {
+        Ok(midi_file) => {
+            let mut song = Song::new(midi_file);
+            song.song_id = Some(entry.id);
+            song.path = Some(entry.file_path.clone());
+            Some(NeothesiaEvent::ShowSongSelected { song, entry: entry.clone() })
+        }
+        Err(e) => {
+            log::warn!("Library: could not open {}: {e}", entry.file_path.display());
+            None
+        }
+    }
+}
+
+/// The Library page: search, filters, sort and the song grid. The song list is read when the
+/// query or the library changes (in `update`), never while drawing.
 pub struct PlySongLibraryScene {
-    page: self::list_page::SongLibraryPage,
-    pending_event: Option<NeothesiaEvent>,
-    /// The song list was read from the database (it may be empty).
-    loaded: bool,
-    /// A search typed on Home: only songs matching it are listed.
-    query: Option<String>,
+    query: LibraryQuery,
+    catalog: Catalog,
+    /// The songs shown: the database's answer for `query`, narrowed to its source.
+    list: Vec<SongEntry>,
+    dirs: Option<SourceDirs>,
+    ui: LibraryUi,
+    debounce: Debounce,
+    /// The search text as of the last keystroke seen.
+    seen_search: String,
+    /// The query changed: read the list again.
+    dirty: bool,
+    changed: Option<Change>,
+    open_request: Option<usize>,
+    free_play: bool,
 }
 
 impl PlySongLibraryScene {
-    pub fn new() -> Self {
-        Self {
-            page: self::list_page::SongLibraryPage::new(),
-            pending_event: None,
-            loaded: false,
-            query: None,
-        }
+    /// Opens with Home's pending search, if any, and the saved view and sort.
+    pub fn new(ctx: &mut Context) -> Self {
+        let search = ctx.pending_library_query.take().unwrap_or_default().trim().to_string();
+        let query = LibraryQuery {
+            search: search.clone(),
+            sort: LibrarySort::from_id(ctx.config.library_sort()),
+            view: LibraryView::from_id(ctx.config.library_view()),
+            ..LibraryQuery::default()
+        };
+        let mut scene = Self {
+            query,
+            catalog: Catalog::default(),
+            list: Vec::new(),
+            dirs: SourceDirs::current(),
+            ui: LibraryUi::new(&search),
+            debounce: Debounce::default(),
+            seen_search: search,
+            dirty: false,
+            changed: None,
+            open_request: None,
+            free_play: false,
+        };
+        scene.refresh(ctx, true);
+        scene
     }
 
-    /// Start with the list narrowed to `query` (Home's search). Call before `load_songs`.
-    pub fn set_query(&mut self, query: Option<String>) {
-        self.query = query.filter(|q| !q.trim().is_empty());
-    }
-
-    /// Drop the search and list everything again.
-    fn clear_query(&mut self, ctx: &mut Context) {
-        self.query = None;
-        self.load_songs(ctx);
-    }
-
-    pub fn load_songs(&mut self, ctx: &mut Context) {
-        use crate::song_library::{FilterState, SortPreference};
-        // Once per scene (and again after a library scan), even when the library is empty:
-        // an empty library used to be re-queried, and logged, on every frame.
-        self.loaded = true;
-        let filter = FilterState { search_query: self.query.clone(), ..FilterState::default() };
-        let sort = SortPreference::default();
+    /// Read the song list for the current query; with `catalog`, the whole library too (its
+    /// counts feed the source tabs and the count line).
+    fn refresh(&mut self, ctx: &mut Context, catalog: bool) {
         let db = &ctx.song_library_db;
+        if catalog {
+            match db.list_songs(&SortPreference::default(), &FilterState::default()) {
+                Ok(all) => self.catalog = Catalog::from_entries(&all, self.dirs.as_ref()),
+                Err(e) => log::warn!("Could not read the song library: {e}"),
+            }
+        }
+        let (sort, filter) = self.query.to_db();
         match db.list_songs(&sort, &filter) {
             Ok(entries) => {
-                log::debug!("Song library: {} songs", entries.len());
-                // The stats describe the whole library, not the search.
-                let all = if self.query.is_some() {
-                    db.list_songs(&sort, &FilterState::default()).unwrap_or_else(|e| {
-                        log::warn!("Could not read the song library: {e}");
-                        entries.clone()
-                    })
-                } else {
-                    entries.clone()
-                };
-                self.page.filter = self.query.clone();
-                self.page.load_songs(entries, all);
+                self.list = filter_source(entries, self.query.source, self.dirs.as_ref());
+                log::debug!("Song library: {} songs listed", self.list.len());
             }
             Err(e) => log::warn!("Could not read the song library: {e}"),
         }
+        self.dirty = false;
+    }
+
+    /// Remember the view and sort for next time.
+    fn save_preferences(&self, ctx: &mut Context) {
+        ctx.config.set_library_view(Some(self.query.view.id().to_string()));
+        ctx.config.set_library_sort(Some(self.query.sort.id().to_string()));
+        ctx.config.save();
     }
 }
 
 impl PlyScene for PlySongLibraryScene {
     fn on_library_updated(&mut self, ctx: &mut Context) {
-        self.load_songs(ctx);
+        self.refresh(ctx, true);
     }
 
-    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        use crate::gfx::prelude::*;
-
-        if !self.loaded {
-            self.load_songs(ctx);
+    fn update(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
+        // Typing re-queries once the player pauses; every other change at once.
+        if self.ui.search.text != self.seen_search {
+            self.seen_search = self.ui.search.text.clone();
+            self.debounce.touch();
         }
-
-        if is_key_pressed(KeyCode::Escape) {
-            return Some(NeothesiaEvent::Back);
+        if self.debounce.tick(delta.as_secs_f32()) {
+            self.query.search = self.ui.search.text.clone();
+            self.dirty = true;
         }
-
-        self.pending_event.take()
+        if let Some(change) = self.changed.take() {
+            if matches!(change, Change::Sort | Change::View) {
+                self.save_preferences(ctx);
+            }
+            if self.query.search.is_empty() && self.ui.search.text.is_empty() {
+                // "Clear filters" emptied the search: nothing is waiting on a keystroke.
+                self.seen_search.clear();
+                self.debounce = Debounce::default();
+            }
+            // The view switch only changes how the list is drawn.
+            if change != Change::View {
+                self.dirty = true;
+            }
+        }
+        if self.dirty {
+            self.refresh(ctx, false);
+            self.ui.scroll_top = true;
+        }
+        if std::mem::take(&mut self.free_play) {
+            return Some(NeothesiaEvent::FreePlay(None));
+        }
+        if let Some(i) = self.open_request.take() {
+            let event = self.list.get(i).and_then(open_event);
+            if event.is_none() {
+                ctx.toast.show("Couldn't open this song");
+            }
+            return event;
+        }
+        None
     }
 
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::Library)
     }
 
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::Shell(SidebarItem::Library)
+    }
+
+    fn on_reselect(&mut self) {
+        self.ui.scroll_top = true;
+    }
+
     fn render(&mut self, ctx: &mut Context) {
-        let (mx, my) = vmouse();
-        let mouse_pressed = is_mouse_button_pressed(MouseButton::Left);
-        let mouse_down = is_mouse_button_down(MouseButton::Left);
-
-        use self::list_page::SongLibraryInteraction;
-
-        match self.page.render(mx, my, mouse_pressed, mouse_down) {
-            SongLibraryInteraction::SelectSong(entry) => {
-                match midi_file::MidiFile::new(&entry.file_path) {
-                    Ok(midi_file) => {
-                        let mut song = Song::new(midi_file);
-                        song.song_id = Some(entry.id);
-                        song.path = Some(entry.file_path.clone());
-                        self.pending_event = Some(NeothesiaEvent::ShowSongSelected { song, entry });
-                    }
-                    Err(e) => {
-                        log::error!("Failed to load song from {:?}: {}", entry.file_path, e);
-                    }
-                }
-            }
-            SongLibraryInteraction::Navigate(ev) => {
-                self.pending_event = Some(ev);
-            }
-            SongLibraryInteraction::ClearFilter => self.clear_query(ctx),
-            SongLibraryInteraction::None => {}
+        let (w, _) = crate::gfx::virtual_size();
+        let rail = shell_layout(w).rail;
+        let out = view::draw(
+            &mut self.ui,
+            &mut self.query,
+            &self.catalog,
+            &self.list,
+            &mut ctx.images,
+            content_rect(),
+            rail,
+        );
+        if out.changed.is_some() {
+            self.changed = out.changed;
         }
+        if out.open.is_some() {
+            self.open_request = out.open;
+        }
+        self.free_play |= out.free_play;
     }
 }
 
@@ -265,17 +332,30 @@ impl PlyScene for PlySongSelectedScene {
 }
 
 #[cfg(test)]
-mod query_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn a_blank_query_from_home_lists_everything() {
-        let mut s = PlySongLibraryScene::new();
-        s.set_query(Some("  ".into()));
-        assert_eq!(s.query, None);
-        s.set_query(Some("elise".into()));
-        assert_eq!(s.query.as_deref(), Some("elise"));
-        s.set_query(None);
-        assert_eq!(s.query, None);
+    fn opening_a_missing_file_gives_no_event() {
+        let entry = SongEntry {
+            id: 1,
+            file_path: "/definitely/not/here/Ode to Joy.mid".into(),
+            name: "Ode to Joy".into(),
+            difficulty: 3,
+            duration_secs: 80,
+            track_count: 1,
+            play_count: 0,
+            last_score: None,
+            best_score: None,
+            last_played_at: None,
+            created_at: chrono::Utc::now(),
+            genre: None,
+            labels: Vec::new(),
+            composer: None,
+            cover_path: None,
+            best_stars: 0,
+        };
+        // The scene turns this into the "Couldn't open this song" toast and stays put.
+        assert!(open_event(&entry).is_none());
     }
 }

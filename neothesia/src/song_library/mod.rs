@@ -6,9 +6,8 @@ pub mod results;
 pub mod scanner;
 
 pub use database::{SongRepository, SqliteSongRepository, DatabaseError};
-#[allow(unused_imports)]
 pub use models::{
-    difficulty_label, split_title_composer, DifficultyBand, FilterState, LengthBucket, Played,
+    DifficultyBand, FilterState, LengthBucket, Played,
     SongEntry, SortPreference,
 };
 pub use background_scan::{BackgroundScan, ScanProgress};
