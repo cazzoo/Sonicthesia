@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>1 Library — grid, dark</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.side{width:300px;flex-shrink:0;background:#19191C;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#A3A09A;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#3A3226;color:#F2F0EC;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#1E1E22}
+.dot{width:10px;height:10px;border-radius:50%;background:#5FD08A;box-shadow:0 0 0 5px rgba(95,208,138,.16);flex-shrink:0;margin:0 6px}
+.muted{color:#A3A09A}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.pill{display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:999px;background:#1E1E22;font-size:18px;font-weight:600}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #3A3A41;background:none;color:#F2F0EC}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.btn.lg{height:56px;padding:0 26px;font-weight:500}
+.card{background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#25252A}
+.link{color:#F2A93B;font-size:18px;font-weight:600;text-decoration:none}
+
+.field{display:flex;align-items:center;gap:12px;height:52px;width:440px;padding:0 18px;border-radius:12px;background:#1E1E22;border:1px solid #3A3A41;box-sizing:border-box;color:#A3A09A}
+.seg{display:flex;padding:4px;border-radius:12px;background:#1E1E22;gap:2px}
+.seg span{height:40px;padding:0 16px;border-radius:9px;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#A3A09A}
+.seg span.on{background:#3A3226;color:#F2F0EC;font-weight:600}
+.seg b{font-weight:500;font-size:16px;color:#7C7973}
+.seg span.on b{color:#F2A93B}
+.dd{height:48px;padding:0 16px;border-radius:12px;border:1px solid #3A3A41;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#F2F0EC}
+.dd i{font-style:normal;color:#A3A09A}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:28px 24px}
+.mc{border-radius:18px;overflow:hidden;background:#1E1E22;position:relative}
+.mc.hov{box-shadow:0 0 0 2px #F2A93B,0 16px 40px rgba(0,0,0,.45);transform:translateY(-4px)}
+.cv{height:176px;position:relative;overflow:hidden}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;font-size:16px;font-weight:600}
+.stars{color:#F2A93B;letter-spacing:2px;font-size:16px}
+.play{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:#F2A93B;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+</style>
+</helmet>
+<div class="app">
+<nav class="side" aria-label="Main">
+<div class="logo"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#F2F0EC"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#F2F0EC" opacity=".55"/></svg>Sonicthesia</div>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+<a class="nav on" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Library</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg>Learn</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>Create</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>Community</a>
+<div style="flex:1"></div>
+<div class="dev"><span class="dot"></span><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:18px;line-height:24px">Digital Piano</div><div class="cap muted">USB MIDI · ready</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></div>
+<a class="nav" href="#"><span style="width:30px;height:30px;border-radius:50%;background:#3A3226;color:#F2A93B;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">ME</span>Profile</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</a>
+</nav>
+<main class="main" style="gap:24px;padding-bottom:0">
+
+<header style="display:flex;align-items:flex-end;gap:20px">
+<div style="flex:1">
+<h1 style="margin:0;font:800 48px/52px Sora,sans-serif;letter-spacing:-.03em">Library</h1>
+<div class="muted" style="margin-top:6px">243 songs in 3 folders</div>
+</div>
+<div class="field"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span style="flex:1">Search songs or composers</span><span class="cap" style="border:1px solid #3A3A41;border-radius:6px;padding:0 7px">/</span></div>
+<button class="btn" style="height:52px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg>Free play</button>
+</header>
+
+<div style="display:flex;align-items:center;gap:12px">
+<div class="seg" role="tablist" aria-label="Source"><span class="on">All <b>243</b></span><span>My folders <b>212</b></span><span>Downloads <b>24</b></span><span>Recordings <b>7</b></span></div>
+<span class="dd"><i>Difficulty</i> Any<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+<span class="dd"><i>Length</i> Any<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+<span class="dd"><i>Played</i> Any<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+<div style="flex:1"></div>
+<span class="dd"><i>Sort</i> Recently added<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span>
+<div class="seg" aria-label="View"><span class="on" aria-label="Grid"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span><span aria-label="List"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></span></div>
+</div>
+
+<div class="grid">
+<sc-for list="{{songs}}" as="s" hint-placeholder-count="15">
+<article class="{{s.cls}}">
+<div class="cv" style="background:{{s.bg}}">
+<span style="position:absolute;left:16px;bottom:12px;font:800 44px/44px Sora,sans-serif;color:{{s.ink}};display:{{s.showInitial}}">{{s.initial}}</span>
+<span class="play" style="display:{{s.showPlay}}"><svg width="26" height="26" viewBox="0 0 24 24" fill="#1A1200"><path d="M7 4l13 8-13 8z"/></svg></span>
+<span class="chip" style="position:absolute;right:12px;top:12px;background:rgba(20,20,22,.72);color:#F2F0EC;display:{{s.showNew}}">New</span>
+</div>
+<div style="padding:14px 16px 16px;display:flex;flex-direction:column;gap:2px">
+<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{s.title}}</div>
+<div class="sm muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{s.composer}}</div>
+<div style="display:flex;align-items:center;gap:8px;margin-top:10px">
+<span class="chip" style="background:{{s.dbg}};color:{{s.dfg}}">{{s.diff}}</span>
+<span class="sm muted">{{s.len}}</span>
+<span style="flex:1"></span>
+<span class="sm" style="font-weight:600;display:{{s.showScore}};gap:6px;align-items:center"><span class="stars" style="letter-spacing:0">★</span>{{s.score}}</span>
+</div>
+</div>
+</article>
+</sc-for>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const seed = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+    const gen = (t, tint, rgb) => {
+      let r = seed(t); const layers = [];
+      for (let i = 0; i < 10; i++) {
+        r = (Math.imul(r, 1103515245) + 12345) >>> 0;
+        const a = ((r >>> 4) % 3 === 0) ? 0.85 : 0.3;
+        const c = 'rgba(' + rgb + ',' + a + ')';
+        layers.push('linear-gradient(' + c + ',' + c + ') ' + (16 + i * 27) + 'px ' + (10 + (r % 80)) + 'px / 18px ' + (24 + ((r >>> 8) % 56)) + 'px no-repeat');
+      }
+      return layers.join(',') + ',' + tint;
+    };
+    const T = {
+      amber: ['#33281A', '242,169,59', '#F2A93B'], blue: ['#1C2238', '120,156,255', '#8FAAFF'],
+      teal: ['#152B29', '72,196,178', '#5FD0BE'], violet: ['#251E38', '176,140,255', '#B79CFF'], rose: ['#341C22', '240,120,140', '#F28A9C']
+    };
+    const ART = {
+      moon: 'radial-gradient(circle at 70% 34%,#F6EBC8 0 22px,rgba(246,235,200,.25) 23px 40px,transparent 41px),linear-gradient(180deg,#0E1A3A 0%,#24366B 70%,#3B4E86 100%)',
+      dawn: 'radial-gradient(ellipse at 30% 110%,#F7B37A 0 30%,transparent 31%),linear-gradient(180deg,#F4D9C4 0%,#E7A9A0 55%,#B46F7E 100%)',
+      rag: 'repeating-linear-gradient(90deg,rgba(60,35,10,.18) 0 10px,transparent 10px 26px),linear-gradient(135deg,#E9C98E 0%,#C78B47 100%)',
+      night: 'radial-gradient(circle at 24% 30%,rgba(255,255,255,.9) 0 2px,transparent 3px),radial-gradient(circle at 62% 18%,rgba(255,255,255,.7) 0 1.5px,transparent 2.5px),radial-gradient(circle at 82% 44%,rgba(255,255,255,.8) 0 2px,transparent 3px),linear-gradient(180deg,#120F24 0%,#2B1E4A 100%)',
+      arch: 'radial-gradient(ellipse at 50% 100%,#2E1B10 0 34%,#7A3F1E 35% 46%,transparent 47%),linear-gradient(180deg,#F2B45A 0%,#D9733A 100%)'
+    };
+    const D = { Easy: ['rgba(95,208,138,.14)', '#5FD08A'], Medium: ['rgba(242,169,59,.16)', '#F2A93B'], Hard: ['rgba(240,112,112,.16)', '#F28080'] };
+    const rows = [
+      ['Clair de lune', 'Claude Debussy', 'Hard', '5:02', 0, 0, 'moon'],
+      ['Gymnopédie No. 1', 'Erik Satie', 'Medium', '3:10', 91, 4, 'dawn'],
+      ['Für Elise', 'Ludwig van Beethoven', 'Medium', '2:54', 88, 4, 'amber'],
+      ['Maple Leaf Rag', 'Scott Joplin', 'Hard', '3:22', 64, 2, 'rag'],
+      ['Nocturne Op. 9 No. 2', 'Frédéric Chopin', 'Hard', '4:30', 0, 0, 'night'],
+      ['Prelude in C major', 'Johann Sebastian Bach', 'Easy', '2:20', 97, 5, 'blue'],
+      ['Canon in D', 'Johann Pachelbel', 'Medium', '4:45', 79, 3, 'arch'],
+      ['Minuet in G major', 'Christian Petzold', 'Easy', '1:45', 100, 5, 'teal'],
+      ['The Entertainer', 'Scott Joplin', 'Medium', '3:40', 72, 3, 'violet'],
+      ['Träumerei', 'Robert Schumann', 'Medium', '2:48', 0, 0, 'rose'],
+      ['Ode to Joy', 'Ludwig van Beethoven', 'Easy', '1:20', 95, 5, 'amber'],
+      ['Greensleeves', 'Traditional', 'Easy', '2:05', 84, 4, 'teal'],
+      ['Arabesque No. 1', 'Claude Debussy', 'Hard', '4:12', 58, 2, 'blue'],
+      ['Turkish March', 'Wolfgang Amadeus Mozart', 'Hard', '3:30', 0, 0, 'violet'],
+      ['Prelude in E minor', 'Frédéric Chopin', 'Medium', '2:10', 81, 4, 'rose']
+    ];
+    const songs = rows.map(([title, composer, diff, len, score, st, look], i) => {
+      const art = ART[look]; const t = T[look];
+      return {
+        title, composer, diff, len,
+        cls: i === 6 ? 'mc hov' : 'mc',
+        bg: art || gen(title, t[0], t[1]), ink: t ? t[2] : '#fff', initial: title[0],
+        showInitial: art ? 'none' : 'block', showPlay: i === 6 ? 'flex' : 'none',
+        showNew: score ? 'none' : 'inline-flex', showScore: score ? 'inline-flex' : 'none',
+        score: score + '%', stars: '★'.repeat(st) + '☆'.repeat(5 - st),
+        dbg: D[diff][0], dfg: D[diff][1]
+      };
+    });
+    return { songs };
+  }
+}
+</script>
+</body>
+</html>

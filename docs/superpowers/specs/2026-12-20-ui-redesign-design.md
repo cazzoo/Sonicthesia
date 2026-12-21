@@ -174,8 +174,8 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 - *0c mockups*: `design/studio-stage/0c/` (Home, HomeFirst, HomeRail, Setup), approved 2026-12-21.
 
 **Batch 1: Library and song details.**
-- *Library*: PageHeader with search, filters (difficulty, length, source: My folders, Included, Community downloads), sort, and grid/list toggle. Song tiles are MediaCards: the song's cover image where one exists (an image with the MIDI file's name, or `cover`/`folder` in its folder; later, community downloads), otherwise the generated cover; then title, composer, difficulty, length and best score. Asked for by the user after the 0b mockups. Empty states for no folders, no results and still scanning (live scan progress).
-- *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (segmented: Watch, Practice/wait, Perform), hands (Both, Left, Right), speed, loop range on a mini timeline, track list with colour and instrument, and that song's leaderboard.
+- *Library*: PageHeader with search, filters (difficulty, length, source: All, My folders, Downloads, Recordings), sort, and grid/list toggle. Song tiles are MediaCards: the song's cover image where one exists (an image with the MIDI file's name, or `cover`/`folder` in its folder; later, community downloads), otherwise the generated cover; then title, composer, difficulty, length and best score. Asked for by the user after the 0b mockups. Empty states for no folders, no results and still scanning (live scan progress).
+- *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (cards: Learn, Practice, Play), hands (Both, Left, Right), speed, practice-a-section bar strip (loop, off in Play mode), track list with colour and instrument, and that song's leaderboard.
 
 **Batch 2: score and progress.**
 - *Score* (post-song): accuracy ring, stars, XP gained, streak, a timing chart (early/late), the hardest bars with "Practice these bars" (opens Song details with the loop range set), the coach advice panel and leaderboard placement. Actions: Retry, Next in course or Back to song.
@@ -230,6 +230,12 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
    - The Home device status card links to Settings, since no Devices sub-route exists yet.
    - "Pick your first song" suggests the 3 shortest songs in the library; an empty library shows an "Add a song folder" empty state.
    - Home search opens the Library with the query pre-filled via `ctx.pending_library_query`, which the Library reads once on open.
+11. **Batch 1 planning rulings** (Opus's calls, open to the user's correction):
+   - "Watch" becomes "Practice": the three mode cards are Learn, Practice and Play, since Watch (autoplay) has no playback implementation.
+   - Composer comes from the file name only (`"Composer - Title"`); otherwise the card shows the parent folder name, muted.
+   - Source is derived from the path when listing: community songs folder is Downloads, recordings folder is Recordings, anything else is My folders.
+   - Hands affect playback (Left or Right picks the matching track, as in lessons); the Hands control is hidden when a song has fewer than two note tracks.
+   - The section loop is set before playing, as bars from `BarMap`, and is passed into the play scene; it is disabled in Play mode.
 
 ## Left to the builder
 

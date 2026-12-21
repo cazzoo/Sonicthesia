@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>1 Library — empty, no results, scanning</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.side{width:300px;flex-shrink:0;background:#19191C;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#A3A09A;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#3A3226;color:#F2F0EC;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#1E1E22}
+.dot{width:10px;height:10px;border-radius:50%;background:#5FD08A;box-shadow:0 0 0 5px rgba(95,208,138,.16);flex-shrink:0;margin:0 6px}
+.muted{color:#A3A09A}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.pill{display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:999px;background:#1E1E22;font-size:18px;font-weight:600}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #3A3A41;background:none;color:#F2F0EC}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.btn.lg{height:56px;padding:0 26px;font-weight:500}
+.card{background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#25252A}
+.link{color:#F2A93B;font-size:18px;font-weight:600;text-decoration:none}
+
+.app{padding:48px;box-sizing:border-box;gap:32px}
+.panel{flex:1;min-width:0;border-radius:24px;background:#19191C;padding:36px;box-sizing:border-box;display:flex;flex-direction:column;gap:20px}
+.tag{font-size:16px;line-height:20px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#A3A09A}
+.mini{display:flex;align-items:center;gap:14px}
+.mini h1{flex:1;margin:0;font:800 36px/40px Sora,sans-serif;letter-spacing:-.03em}
+.fld{display:flex;align-items:center;gap:10px;height:44px;width:230px;padding:0 14px;border-radius:12px;background:#1E1E22;border:1px solid #3A3A41;box-sizing:border-box;color:#A3A09A;font-size:18px}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:0 20px}
+.ic{width:96px;height:96px;border-radius:50%;background:#25252A;display:flex;align-items:center;justify-content:center;margin-bottom:8px}
+.chipx{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:10px;background:#3A3226;color:#F2F0EC;font-size:17px;font-weight:500}
+.sk{border-radius:16px;background:#1E1E22;overflow:hidden}
+.sk i{display:block;border-radius:6px;background:linear-gradient(90deg,#25252A 0%,#2E2E34 50%,#25252A 100%)}
+</style>
+</helmet>
+<div class="app">
+
+<section class="panel">
+<span class="tag">No folders yet</span>
+<div class="mini"><h1>Library</h1></div>
+<div class="empty">
+<span class="ic"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></span>
+<h2 style="font-size:30px;line-height:36px">Your library is empty</h2>
+<div class="muted" style="max-width:420px">Point Sonicthesia at a folder of MIDI files. Songs in every subfolder show up here.</div>
+<button class="btn p" style="margin-top:10px">Add a folder</button>
+<button class="btn">Browse Community songs</button>
+<div class="cap muted" style="max-width:420px;margin-top:22px;padding:14px 16px;border-radius:12px;background:#1E1E22;text-align:left">Covers: put an image next to the song with the same name, or a <b style="color:#F2F0EC">cover.jpg</b> or <b style="color:#F2F0EC">folder.jpg</b> in its folder.</div>
+</div>
+</section>
+
+<section class="panel">
+<span class="tag">No results</span>
+<div class="mini"><h1>Library</h1><span class="fld" style="border:2px solid #F2A93B;color:#F2F0EC">nocturne in b</span></div>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><span class="chipx">Hard<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.5"><path d="M6 6l12 12M18 6L6 18"/></svg></span><span class="chipx">Under 2 min<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.5"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div>
+<div class="empty">
+<span class="ic"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8.5 8.5l5 5M13.5 8.5l-5 5"/></svg></span>
+<h2 style="font-size:30px;line-height:36px">No songs match</h2>
+<div class="muted" style="max-width:420px">Nothing for “nocturne in b” with these filters. 3 songs match without them.</div>
+<button class="btn p" style="margin-top:10px">Clear filters</button>
+<button class="btn">Search Community for it</button>
+</div>
+</section>
+
+<section class="panel">
+<span class="tag">Still scanning</span>
+<div class="mini"><h1>Library</h1><span class="fld">Search songs</span></div>
+<div style="padding:18px 20px;border-radius:16px;background:#1E1E22;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:center;gap:12px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg><span style="flex:1;font-weight:600">Scanning Piano / Classical</span><span class="sm muted">184 of 240</span></div>
+<span style="height:8px;border-radius:4px;background:#3A3A41;position:relative;overflow:hidden"><span style="position:absolute;left:0;top:0;bottom:0;width:77%;border-radius:4px;background:#F2A93B"></span></span>
+<div class="cap muted">You can play songs as they appear.</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+<sc-for list="{{found}}" as="s" hint-placeholder-count="2"><div class="sk"><div style="height:120px;background:{{s.bg}}"></div><div style="padding:12px 14px"><div style="font-weight:600;font-size:18px">{{s.title}}</div><div class="cap muted">{{s.composer}}</div></div></div></sc-for>
+<div class="sk"><i style="height:120px;border-radius:0"></i><div style="padding:14px;display:flex;flex-direction:column;gap:8px"><i style="height:16px;width:80%"></i><i style="height:12px;width:55%"></i></div></div>
+<div class="sk"><i style="height:120px;border-radius:0"></i><div style="padding:14px;display:flex;flex-direction:column;gap:8px"><i style="height:16px;width:70%"></i><i style="height:12px;width:45%"></i></div></div>
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const seed = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+    const gen = (t, tint, rgb) => {
+      let r = seed(t); const layers = [];
+      for (let i = 0; i < 8; i++) {
+        r = (Math.imul(r, 1103515245) + 12345) >>> 0;
+        const c = 'rgba(' + rgb + ',' + (((r >>> 4) % 3 === 0) ? 0.85 : 0.3) + ')';
+        layers.push('linear-gradient(' + c + ',' + c + ') ' + (12 + i * 26) + 'px ' + (8 + (r % 50)) + 'px / 16px ' + (20 + ((r >>> 8) % 40)) + 'px no-repeat');
+      }
+      return layers.join(',') + ',' + tint;
+    };
+    return { found: [
+      { title: 'Waltz in A minor', composer: 'Frédéric Chopin', bg: gen('Waltz in A minor', '#341C22', '240,120,140') },
+      { title: 'Swan Lake theme', composer: 'Pyotr Ilyich Tchaikovsky', bg: gen('Swan Lake theme', '#1C2238', '120,156,255') }
+    ] };
+  }
+}
+</script>
+</body>
+</html>

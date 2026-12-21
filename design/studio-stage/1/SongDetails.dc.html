@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>1 Song details — dark</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.side{width:300px;flex-shrink:0;background:#19191C;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#A3A09A;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#3A3226;color:#F2F0EC;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#1E1E22}
+.dot{width:10px;height:10px;border-radius:50%;background:#5FD08A;box-shadow:0 0 0 5px rgba(95,208,138,.16);flex-shrink:0;margin:0 6px}
+.muted{color:#A3A09A}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.pill{display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:999px;background:#1E1E22;font-size:18px;font-weight:600}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #3A3A41;background:none;color:#F2F0EC}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.btn.lg{height:56px;padding:0 26px;font-weight:500}
+.card{background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#25252A}
+.link{color:#F2A93B;font-size:18px;font-weight:600;text-decoration:none}
+
+.chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;font-size:17px;font-weight:600;background:#25252A;color:#D8D5CF}
+.seg{display:flex;padding:4px;border-radius:12px;background:#141416;gap:2px}
+.seg>span{flex:1;height:44px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:18px;font-weight:500;color:#A3A09A}
+.seg>span.on{background:#3A3226;color:#F2F0EC;font-weight:600;box-shadow:inset 0 0 0 1px rgba(242,169,59,.5)}
+.lbl{font-size:16px;line-height:20px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#A3A09A}
+.mode{flex:1;padding:16px 18px;border-radius:14px;background:#25252A;display:flex;flex-direction:column;gap:4px}
+.mode.on{background:#3A3226;box-shadow:inset 0 0 0 2px #F2A93B}
+.stars{color:#F2A93B;letter-spacing:3px}
+.tr{display:flex;align-items:center;gap:14px;height:64px;padding:0 16px;border-radius:12px;background:#25252A}
+.av{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700}
+</style>
+</helmet>
+<div class="app">
+<nav class="side" aria-label="Main">
+<div class="logo"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#F2F0EC"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#F2F0EC" opacity=".55"/></svg>Sonicthesia</div>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+<a class="nav on" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Library</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg>Learn</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>Create</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>Community</a>
+<div style="flex:1"></div>
+<div class="dev"><span class="dot"></span><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:18px;line-height:24px">Digital Piano</div><div class="cap muted">USB MIDI · ready</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></div>
+<a class="nav" href="#"><span style="width:30px;height:30px;border-radius:50%;background:#3A3226;color:#F2A93B;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">ME</span>Profile</a>
+<a class="nav" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</a>
+</nav>
+<main class="main" style="gap:24px">
+
+<a class="link" href="#" style="display:flex;align-items:center;gap:6px;color:#A3A09A;margin:-8px 0 -8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg>Library</a>
+
+<section style="display:flex;gap:44px;align-items:stretch;height:300px;flex-shrink:0">
+<div style="width:300px;height:300px;border-radius:22px;flex-shrink:0;background:{{cover}};position:relative;box-shadow:0 18px 40px rgba(0,0,0,.4)"><span style="position:absolute;left:22px;bottom:16px;font:800 96px/96px Sora,sans-serif;color:#F2A93B">F</span></div>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:14px">
+<div class="lbl" style="color:#F2A93B">Ludwig van Beethoven</div>
+<h1 style="margin:0;font:800 84px/84px Sora,sans-serif;letter-spacing:-.04em">Für Elise</h1>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><span class="chip" style="background:rgba(242,169,59,.16);color:#F2A93B">Medium · 5/10</span><span class="chip">2:54</span><span class="chip">2 tracks</span><span class="chip">Played 12 times</span></div>
+<div style="display:flex;align-items:center;gap:14px;margin-top:4px"><span style="font:700 26px Sora,sans-serif">88%</span><span class="stars">★★★★☆</span><span class="sm muted">best · last played 2 days ago</span></div>
+</div>
+<div style="display:flex;flex-direction:column;justify-content:center;gap:14px;width:300px">
+<button class="btn p" style="height:72px;font-size:24px;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="#1A1200"><path d="M7 4l13 8-13 8z"/></svg>Start</button>
+<button class="btn lg" style="justify-content:center">Resume at bar 24</button>
+<div class="cap muted" style="text-align:center">Learn · both hands · 75% · bars 9–16</div>
+</div>
+</section>
+
+<div style="display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:24px;flex:1;min-height:0">
+<section class="card" style="gap:22px">
+<h2>How you'll play</h2>
+<div style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Mode</span>
+<div style="display:flex;gap:12px">
+<div class="mode"><span style="font-weight:600;display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Watch</span><span class="sm muted">The song plays itself. Follow along.</span></div>
+<div class="mode on"><span style="font-weight:600;display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F2A93B" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Learn</span><span class="sm" style="color:#D8D5CF">Waits for you at every note.</span></div>
+<div class="mode"><span style="font-weight:600;display:flex;gap:10px;align-items:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/></svg>Play</span><span class="sm muted">Real time, scored and ranked.</span></div>
+</div></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:28px">
+<div style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Hands</span><div class="seg"><span class="on">Both</span><span>Left</span><span>Right</span></div></div>
+<div style="display:flex;flex-direction:column;gap:10px"><span class="lbl" style="display:flex;justify-content:space-between">Speed<span style="color:#F2F0EC;letter-spacing:0;font-size:18px">75%</span></span>
+<div style="position:relative;height:52px;display:flex;align-items:center"><span style="position:absolute;left:0;right:0;height:6px;border-radius:3px;background:#3A3A41"></span><span style="position:absolute;left:0;width:25%;height:6px;border-radius:3px;background:#F2A93B"></span><span style="position:absolute;left:25%;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:#F2F0EC;box-shadow:0 0 0 4px rgba(242,169,59,.35)"></span></div>
+<div class="cap muted" style="display:flex;justify-content:space-between;margin-top:-10px"><span>50%</span><span>100%</span><span>150%</span></div></div>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px"><span class="lbl" style="display:flex;justify-content:space-between">Practice a section<span style="letter-spacing:0;text-transform:none;font-size:18px;color:#F2F0EC">Bars 9–16 · 0:22–0:44 <a class="link" href="#" style="margin-left:14px">Clear</a></span></span>
+<div style="position:relative;height:76px;border-radius:12px;background:#141416;padding:10px 12px;box-sizing:border-box;display:flex;align-items:flex-end;gap:3px">
+<sc-for list="{{bars}}" as="b" hint-placeholder-count="48"><span style="flex:1;height:{{b.h}}px;border-radius:2px;background:{{b.c}}"></span></sc-for>
+<span style="position:absolute;top:4px;bottom:4px;left:{{loopL}}%;width:{{loopW}}%;border-radius:8px;box-shadow:inset 0 0 0 2px #F2A93B;background:rgba(242,169,59,.08)"></span>
+</div>
+<div class="cap muted" style="display:flex;justify-content:space-between"><span>Bar 1</span><span>Drag to pick bars. Loops until you stop.</span><span>Bar 48</span></div></div>
+</section>
+
+<div style="display:flex;flex-direction:column;gap:24px;min-height:0">
+<section class="card" style="gap:10px">
+<div class="ch"><h2>Tracks</h2><span class="sm muted">Colours match the notes</span></div>
+<div class="tr"><span style="width:14px;height:36px;border-radius:4px;background:#F2A93B"></span><div style="flex:1"><div style="font-weight:600">Right hand</div><div class="cap muted">Acoustic Grand Piano</div></div><span class="chip" style="background:#3A3226;color:#F2A93B">You play</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+<div class="tr"><span style="width:14px;height:36px;border-radius:4px;background:#8FAAFF"></span><div style="flex:1"><div style="font-weight:600">Left hand</div><div class="cap muted">Acoustic Grand Piano</div></div><span class="chip" style="background:#3A3226;color:#F2A93B">You play</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+</section>
+<section class="card" style="flex:1;min-height:0;gap:8px">
+<div class="ch"><h2>Leaderboard</h2><div class="seg" style="background:#141416"><span class="on" style="height:34px;padding:0 14px;flex:none;font-size:16px">All</span><span style="height:34px;padding:0 14px;flex:none;font-size:16px">Following</span></div></div>
+<sc-for list="{{board}}" as="r" hint-placeholder-count="4"><div style="display:flex;align-items:center;gap:14px;height:48px;padding:0 12px;border-radius:10px;background:{{r.bg}}"><span style="width:28px;font-weight:600;color:{{r.rc}}">{{r.rank}}</span><span class="av" style="background:{{r.ab}};color:{{r.af}}">{{r.ini}}</span><span style="flex:1;font-weight:{{r.fw}}">{{r.name}}</span><span class="stars" style="font-size:15px">{{r.st}}</span><span style="width:56px;text-align:right;font-weight:600">{{r.sc}}</span></div></sc-for>
+<div class="cap muted" style="margin-top:auto">1,204 players · Play mode only</div>
+</section>
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const seed = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+    let r = seed('Für Elise'); const layers = [];
+    for (let i = 0; i < 11; i++) {
+      r = (Math.imul(r, 1103515245) + 12345) >>> 0;
+      const a = ((r >>> 4) % 3 === 0) ? 0.85 : 0.3;
+      const c = 'rgba(242,169,59,' + a + ')';
+      layers.push('linear-gradient(' + c + ',' + c + ') ' + (22 + i * 25) + 'px ' + (16 + (r % 120)) + 'px / 18px ' + (30 + ((r >>> 8) % 80)) + 'px no-repeat');
+    }
+    const cover = layers.join(',') + ',#33281A';
+    let q = seed('bars'); const bars = [];
+    for (let i = 0; i < 48; i++) {
+      q = (Math.imul(q, 1103515245) + 12345) >>> 0;
+      const inLoop = i >= 8 && i < 16;
+      bars.push({ h: 14 + (q % 40), c: inLoop ? '#F2A93B' : '#3A3A41' });
+    }
+    const board = [
+      ['1', 'MN', 'moonlit_keys', '★★★★★', '99%', 0], ['2', 'TQ', 'tempo_quill', '★★★★★', '98%', 0],
+      ['3', 'AR', 'arpeggio_ray', '★★★★★', '97%', 0], ['14', 'ME', 'You', '★★★★☆', '88%', 1]
+    ].map(([rank, ini, name, st, sc, me]) => ({ rank, ini, name, st, sc,
+      bg: me ? '#3A3226' : 'transparent', rc: me ? '#F2A93B' : '#A3A09A', fw: me ? 700 : 500,
+      ab: me ? '#F2A93B' : '#2E2E34', af: me ? '#1A1200' : '#D8D5CF' }));
+    return { cover, bars, loopL: (8 / 48 * 100).toFixed(2), loopW: (8 / 48 * 100).toFixed(2), board };
+  }
+}
+</script>
+</body>
+</html>
