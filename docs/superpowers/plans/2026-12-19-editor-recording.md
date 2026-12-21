@@ -208,9 +208,9 @@ All of them use a temp dir.
 
 ## Execution notes
 
-| Batch | Tasks | Model |
+| Batch | Tasks | Tier |
 |---|---|---|
-| A | 1–3 | Sonnet. Task 2 could go to Haiku, but batching saves turns. |
-| B | 4–5 | Sonnet |
+| A | 1–3 | Standard. Task 2 could go to a light implementer, but batching saves turns. |
+| B | 4–5 | Standard |
 
 Then one whole-branch review on the most capable model, one fix round, and a scoped re-review.

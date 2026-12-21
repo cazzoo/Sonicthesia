@@ -81,5 +81,5 @@ Minor items recorded during batch 1, by task. Each is open.
 
 ## Product question (open)
 
-- Offer an option to colour waterfall notes by track (would let Tracks rows show matching swatches).
+- Offer an option to colour waterfall notes by track (would let Track rows show matching swatches).
 

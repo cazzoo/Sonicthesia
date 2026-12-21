@@ -6,7 +6,7 @@ Redesign every screen of Sonicthesia so it looks modern and finished and is easy
 
 The user chose a **new visual direction** instead of refining "Sonic Obsidian". Of three Home-screen directions (Studio, Daylight, Stage), they liked Studio and Stage and approved the merge, **Studio Stage**. Reference mockup: design canvas "Sonicthesia redesign — visual directions", artboard *A + C · Studio Stage — merged* (https://claude.ai/artifact/ADMsT6enCpA9evLHCE2vQf). A copy is in `design/studio-stage/home.dc.html` (drawn at 1440×900; multiply by 4/3 for virtual px). It's approved as the direction; Home's final 1920×1080 mockup is drawn at the start of batch 0c.
 
-**Working rule from the user:** Opus does the design and coordination (specs, mockups, plans, reviews). The build tasks go to subagents on **Sonnet** (screen and component work) or **Haiku** (mechanical work: replacing literals with tokens, renames, moving files, running checks).
+**Working rule from the user:** the main session does the design and coordination (specs, mockups, plans, reviews). The build tasks go to subagents: standard implementers (screen and component work) or light ones (mechanical work: replacing literals with tokens, renames, moving files, running checks).
 
 ## Goals
 
@@ -166,7 +166,7 @@ Sidebar (top to bottom): logo, **Home**, **Library**, **Learn**, **Create**, **C
 
 ## Screens and batches
 
-Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → plan → build (Sonnet/Haiku) → Opus review → screenshots → merge. Each batch moves every screen it touches fully onto the kit.
+Each batch is: mockups (1920×1080, on the canvas) → user approval → plan → build (subagents) → review → screenshots → merge. Each batch moves every screen it touches fully onto the kit.
 
 **Batch 0: foundation, shell, Home, first-run.**
 - *Home* (as the reference mockup): greeting and date, status pills (device, streak), search (opens Library with the query). The hero "Continue" panel shows the last song, its bar position and progress over falling-note art, with Resume and Practice settings. With no history it becomes a "Pick your first song" panel with three suggested songs. Below are three cards: *Today's practice* (from the course schedule; Start session), *This week* (minutes per day, level and XP), *Recently played* (four rows with best score). Quick actions: Free play, Open library.
@@ -175,7 +175,7 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 
 **Batch 1: Library and song details.**
 - *Library*: PageHeader with search, filters (difficulty, length, source: All, My folders, Downloads, Recordings), sort, and grid/list toggle. Song tiles are MediaCards: the song's cover image where one exists (an image with the MIDI file's name, or `cover`/`folder` in its folder; later, community downloads), otherwise the generated cover; then title, composer, difficulty, length and best score. Asked for by the user after the 0b mockups. Empty states for no folders, no results and still scanning (live scan progress).
-- *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (cards: Learn, Practice, Play), hands (Both, Left, Right), speed, practice-a-section bar strip (loop, off in Play mode), track list with colour and instrument, and that song's leaderboard.
+- *Song details*: a hero like Home (title in `display`, composer, difficulty, length, best score, stars) and a "Start" primary button. Below it: mode (cards: Learn, Practice, Play), hands (Both, Left, Right), speed, practice-a-section bar strip (loop, off in Play mode), track list with a numbered badge and instrument, and that song's leaderboard.
 
 **Batch 2: score and progress.**
 - *Score* (post-song): accuracy ring, stars, XP gained, streak, a timing chart (early/late), the hardest bars with "Practice these bars" (opens Song details with the loop range set), the coach advice panel and leaderboard placement. Actions: Retry, Next in course or Back to song.
@@ -200,13 +200,13 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
 
 ## Process and roles
 
-- **Opus (this session):** specs, mockups, plans, task breakdown, code review of every batch, screenshot review, final say on visual quality.
-- **Sonnet subagents:** implementing kit components, scenes and the screenshot harness. Each gets a self-contained task from the plan, with file paths, the mockup and the token names.
-- **Haiku subagents:** mechanical work: replacing colour and size literals with tokens, renames, moving the old mockups, running `cargo fmt`, `clippy` and `test`, and collecting screenshots.
+- **The main session:** specs, mockups, plans, task breakdown, code review of every batch, screenshot review, final say on visual quality.
+- **Standard subagents:** implementing kit components, scenes and the screenshot harness. Each gets a self-contained task from the plan, with file paths, the mockup and the token names.
+- **Light subagents:** mechanical work: replacing colour and size literals with tokens, renames, moving the old mockups, running `cargo fmt`, `clippy` and `test`, and collecting screenshots.
 - Each batch: mockups in `design/studio-stage/<batch>/` (HTML copied from the canvas, plus PNGs from the harness after build), committed with the batch.
-- Done for a batch means: builds, `cargo test` and `clippy` clean, no colour or pixel literals left in the touched screens outside tokens, keyboard path works, screenshots match the mockup, reviewed by Opus.
+- Done for a batch means: builds, `cargo test` and `clippy` clean, no colour or pixel literals left in the touched screens outside tokens, keyboard path works, screenshots match the mockup, reviewed by the main session.
 
-## Decisions made after the builder review (Opus's calls, open to correction)
+## Decisions made after the builder review (the main session's calls, open to correction)
 
 1. **Batch 0 is split** into three shippable steps:
    - **0a:** theme, fonts, text and layout helpers, and a screenshot-harness spike.
@@ -214,7 +214,7 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
    - **0c:** shell (sidebar, PageHeader, transitions, Back rules), Home and first-run.
 
    "Ships working" before any screen uses the kit means: the app runs unchanged, tests and clippy pass, and the gallery renders.
-2. **Screenshots: harness first, fallback second.** 0a spikes an offscreen render (egui_kittest/wgpu or similar). If it fails, the fallback is the real app under Xvfb with software GL, captured from the X display, run by a Haiku subagent. Either way, screenshots come from this environment, not from the user.
+2. **Screenshots: harness first, fallback second.** 0a spikes an offscreen render (egui_kittest/wgpu or similar). If it fails, the fallback is the real app under Xvfb with software GL, captured from the X display, run by a light subagent. Either way, screenshots come from this environment, not from the user.
 3. **Old tokens during the migration.** The old `design::colors` names become `const` aliases of the **Dark** theme's values in 0a. The whole app moves to the Studio Stage palette at once (purple becomes amber), while old widgets stay until their batch. Light and High contrast are hidden behind a dev flag until batch 5, and every batch is checked in all three themes before merge.
 4. **Window fill is per scene.** A scene opts in to the flexible width once it is migrated. Scenes not yet migrated, and the play view, stay letterboxed at 16:9.
 5. **Data the new screens need.** Scoring already has timing (early/late) and accuracy. Progress has active seconds and XP. Two things are missing, and adding them is allowed as "what the screens need to show": **practice seconds per calendar day** (for This week) and **last song plus position** (for Resume). Both go into the existing progress store in 0c, with a migration-safe default. "Hardest bars" comes from the coach analysis if it exposes per-bar errors, otherwise from the run's per-note results, computed at display time.
@@ -230,7 +230,7 @@ Each batch is: Opus mockups (1920×1080, on the canvas) → user approval → pl
    - The Home device status card links to Settings, since no Devices sub-route exists yet.
    - "Pick your first song" suggests the 3 shortest songs in the library; an empty library shows an "Add a song folder" empty state.
    - Home search opens the Library with the query pre-filled via `ctx.pending_library_query`, which the Library reads once on open.
-11. **Batch 1 planning rulings** (Opus's calls, open to the user's correction):
+11. **Batch 1 planning rulings** (the main session's calls, open to the user's correction):
    - "Watch" becomes "Practice": the three mode cards are Learn, Practice and Play, since Watch (autoplay) has no playback implementation.
    - Composer comes from the file name only (`"Composer - Title"`); otherwise the card shows the parent folder name, muted.
    - Source is derived from the path when listing: community songs folder is Downloads, recordings folder is Recordings, anything else is My folders.

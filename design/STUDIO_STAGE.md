@@ -282,4 +282,4 @@ Cover pipeline
 
 Track rows
 
-- Tracks rows use a neutral numbered badge, not a colour swatch. The waterfall colours notes by pitch class from the piano theme.
+- Track rows use a neutral numbered badge, not a colour swatch. The waterfall colours notes by pitch class from the piano theme.

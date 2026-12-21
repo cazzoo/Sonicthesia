@@ -75,7 +75,7 @@
 
 ---
 
-### Task 1 (haiku): mockup copies and spec amendments
+### Task 1: mockup copies and spec amendments
 
 **Files:**
 - Create: `design/studio-stage/0c/{Home,HomeFirst,HomeRail,Setup}.dc.html`, copied from the paths the controller gives.
@@ -83,7 +83,7 @@
 
 - [ ] Copy the files, edit the spec, commit `design: 0c mockups and planning rulings`.
 
-### Task 2 (sonnet): flexible virtual width
+### Task 2: flexible virtual width
 
 **Files:** `gfx/mod.rs`, `virtual_resolution.rs`, `scene/ply_scene.rs` (trait), `app.rs`, `ui/kit/{overlay,toast,media}.rs`.
 
@@ -108,7 +108,7 @@
 - [ ] Implement. `app.rs` picks the width from `current_scene.layout()`: `Letterbox` uses 1920, anything else uses `virtual_width_for(...)`.
 - [ ] Run the tests, then the full suite. Commit `gfx: flexible virtual width for opted-in scenes`.
 
-### Task 3 (sonnet): navigation, Home route, Escape
+### Task 3: navigation, Home route, Escape
 
 **Files:** `nav.rs`, `app.rs`, `ui/components/header.rs`, `scene/ply_scene.rs`, `context.rs`.
 
@@ -132,7 +132,7 @@
 - [ ] Implement. Start on Home unless a CLI song is given. Until Task 7, a placeholder `HomeScene` is allowed (an empty page using the shell).
 - [ ] Commit `nav: Home route, history root, global Escape for shell scenes`.
 
-### Task 4 (sonnet): shell (sidebar, content rect, page header use)
+### Task 4: shell (sidebar, content rect, page header use)
 
 **Files:** create `ui/shell/{mod.rs,sidebar.rs}`; modify `app.rs` and `ui/mod.rs`.
 
@@ -163,7 +163,7 @@
 - [ ] Implement. Add a "Shell" section to the dev Kit gallery's overlays page, only if it fits; otherwise skip it and note that in the report.
 - [ ] Commit `shell: sidebar and content rect for shell scenes`.
 
-### Task 5 (sonnet): page transitions
+### Task 5: page transitions
 
 **Files:** `ui/shell/transition.rs`, `app.rs` (`set_scene`), and `gfx/mod.rs` (a content-offset hook, reusing the mechanism `Transform::shaken` already uses for paint-only offsets).
 
@@ -189,7 +189,7 @@
   - `t > 220` stays `(0, 0)`.
 - [ ] Implement, then commit `shell: 220 ms page transition`.
 
-### Task 6 (sonnet): progress data for Home
+### Task 6: progress data for Home
 
 **Files:** `progress/store.rs`, `progress/engine.rs` (or a new `progress/resume.rs`), `song_library/database.rs`, and `scene/ply_scene.rs` (writing the resume record).
 
@@ -214,7 +214,7 @@
   - `shortest_songs` order.
 - [ ] Implement, then commit `progress: resume record, week seconds, recent and shortest songs`.
 
-### Task 7 (sonnet): Home scene
+### Task 7: Home scene
 
 **Files:** create `scene/home/{mod.rs,data.rs,view.rs}`; modify `app.rs` (`open` arm).
 
@@ -250,7 +250,7 @@
 - [ ] Add the ignored snapshot test `write_home_pngs`, which writes `design/studio-stage/0c/home-{returning,first}-{dark,light,high_contrast}.png` at 1920, plus `home-rail-dark.png` at 1440, from fixtures that use the public-domain titles in the mockups.
 - [ ] Commit `home: new start page on the shell`.
 
-### Task 8 (sonnet): first-run, part 1 (state, flag, Welcome, Keyboard, Done)
+### Task 8: first-run, part 1 (state, flag, Welcome, Keyboard, Done)
 
 **Files:** create `scene/first_run/{mod.rs,steps.rs,key_test.rs}`; modify `neothesia-core/src/config/{model.rs,mod.rs}` and `app.rs`.
 
@@ -285,7 +285,7 @@
   - headless draw of every step in 3 themes.
 - [ ] Commit `first-run: flow, keyboard step, key test`.
 
-### Task 9 (sonnet): first-run, part 2 (Songs, Sound check, restart from Settings)
+### Task 9: first-run, part 2 (Songs, Sound check, restart from Settings)
 
 **Files:** `scene/first_run/steps.rs`, `scene/ply_settings.rs` (or the General settings page).
 
@@ -303,7 +303,7 @@
 - [ ] Add the ignored snapshot test `write_first_run_pngs`. It writes `design/studio-stage/0c/first-run-{welcome,keyboard,songs,sound,done}-dark.png` and `first-run-keyboard-light.png`, using fixture devices "Digital Piano" and "MIDI Keyboard 61".
 - [ ] Commit `first-run: songs and sound check, restart from Settings`.
 
-### Task 10 (haiku): docs, screenshots, cleanup
+### Task 10: docs, screenshots, cleanup
 
 - [ ] `design/STUDIO_STAGE.md`: add a "Shell" section covering:
   - `SceneLayout`;

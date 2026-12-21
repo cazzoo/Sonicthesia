@@ -230,6 +230,8 @@ pub struct TrackRow {
     pub instrument: String,
     /// Whether the waterfall draws this track.
     pub visible: bool,
+    /// A drum-only track: never played by the player, so it can always be hidden.
+    pub drums: bool,
 }
 
 /// The song's note tracks for the Tracks card, and which two carry the hands.
@@ -256,6 +258,7 @@ impl TracksData {
                     .iter()
                     .find(|c| c.track_id == t.track_id)
                     .is_none_or(|c| c.visible),
+                drums: t.has_drums && !t.has_other_than_drums,
             })
             .collect();
         Self { rows, hand_tracks: midi_file::hand_tracks(file) }
@@ -268,8 +271,25 @@ impl TracksData {
 
     /// "You play" (true) or "Plays for you" (false) for a track, given the chosen hands.
     pub fn you_play(&self, track_id: usize, hands: HandSelection) -> bool {
+        if self.rows.iter().any(|r| r.track_id == track_id && r.drums) {
+            return false;
+        }
         crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks)
             .is_none_or(|f| f.plays(track_id))
+    }
+}
+
+impl TracksData {
+    /// Only "Plays for you" tracks can be hidden: show every "You play" track again. Call it
+    /// whenever the hands change, and before the toggles are copied to the song.
+    pub fn show_tracks_you_play(&mut self, hands: HandSelection) {
+        let focus = crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks);
+        for row in &mut self.rows {
+            let you_play = !row.drums && focus.is_none_or(|f| f.plays(row.track_id));
+            if you_play {
+                row.visible = true;
+            }
+        }
     }
 }
 
@@ -819,6 +839,27 @@ pub(crate) mod tests {
         // Without hand tracks a chosen hand changes nothing.
         let one = rows_of(&[(None, &[60])]);
         assert!(one.you_play(0, HandSelection::Left));
+    }
+
+    #[test]
+    fn only_tracks_that_play_for_you_stay_hidden() {
+        let mut t = rows_of(&[(None, &[72, 74]), (None, &[40, 43])]);
+        let (rh, lh) = t.hand_tracks.unwrap();
+        let set = |t: &mut TracksData, id: usize, v: bool| t.rows.iter_mut().find(|r| r.track_id == id).unwrap().visible = v;
+        let vis = |t: &TracksData, id: usize| t.rows.iter().find(|r| r.track_id == id).unwrap().visible;
+        // Right hand only: the left track plays for you and may stay hidden, the right may not.
+        set(&mut t, lh, false);
+        set(&mut t, rh, false);
+        t.show_tracks_you_play(HandSelection::Right);
+        assert!(vis(&t, rh), "a You play track is shown again");
+        assert!(!vis(&t, lh), "a Plays for you track stays hidden");
+        // Hands change to Left: the left track is now yours, so it comes back.
+        t.show_tracks_you_play(HandSelection::Left);
+        assert!(vis(&t, lh));
+        // Both hands: nothing can be hidden.
+        set(&mut t, rh, false);
+        t.show_tracks_you_play(HandSelection::Both);
+        assert!(t.rows.iter().all(|r| r.visible));
     }
 
     #[test]

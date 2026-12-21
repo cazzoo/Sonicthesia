@@ -15,7 +15,7 @@ use crate::{
     ui::shell::{SidebarItem, content_rect, shell_layout},
 };
 use data::{Catalog, Debounce, filter_source};
-use query::{LibraryQuery, LibrarySort, LibraryView, SourceDirs};
+use query::{LibraryQuery, LibrarySession, LibrarySort, LibraryView, SourceDirs};
 use view::{Change, LibraryUi, PageInfo};
 
 /// The song's details event, or `None` when its file cannot be read (it may be gone since
@@ -35,6 +35,18 @@ fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
     }
 }
 
+/// The scan state to show. Until the first progress report the folder walk is still going, so
+/// a running scan with no report yet shows an empty progress card rather than "empty library".
+fn shown_scan(progress: Option<ScanProgress>, running: bool) -> Option<ScanProgress> {
+    progress.or_else(|| running.then(|| ScanProgress { done: 0, total: 0, folder: String::new() }))
+}
+
+/// The entry a click opened, taken from the list as drawn. It is kept as a copy so a scan
+/// that reorders the list before `update` cannot make it open another song.
+fn request_open(list: &[SongEntry], index: usize) -> Option<SongEntry> {
+    list.get(index).cloned()
+}
+
 /// The Library page: search, filters, sort and the song grid. The song list is read when the
 /// query or the library changes (in `update`), never while drawing.
 pub struct PlySongLibraryScene {
@@ -50,7 +62,7 @@ pub struct PlySongLibraryScene {
     /// The query changed: read the list again.
     dirty: bool,
     changed: Option<Change>,
-    open_request: Option<usize>,
+    open_request: Option<SongEntry>,
     free_play: bool,
     /// The running scan's progress, as of the last frame.
     scan: Option<ScanProgress>,
@@ -68,13 +80,20 @@ const SCAN_REFRESH_SECS: f32 = 1.0;
 impl PlySongLibraryScene {
     /// Opens with Home's pending search, if any, and the saved view and sort.
     pub fn new(ctx: &mut Context) -> Self {
-        let search = ctx.pending_library_query.take().unwrap_or_default().trim().to_string();
-        let query = LibraryQuery {
-            search: search.clone(),
+        let pending = ctx.pending_library_query.take();
+        let base = LibraryQuery {
             sort: LibrarySort::from_id(ctx.config.library_sort()),
             view: LibraryView::from_id(ctx.config.library_view()),
             ..LibraryQuery::default()
         };
+        // Home's search wins; otherwise Back from a song restores this run's search, filters
+        // and scroll.
+        let (query, restore_scroll) = match (pending, ctx.library_session.as_ref()) {
+            (Some(q), _) => (LibraryQuery { search: q.trim().to_string(), ..base }, None),
+            (None, Some(session)) => (session.restore_into(base), Some(session.scroll)),
+            (None, None) => (base, None),
+        };
+        let search = query.search.clone();
         let mut scene = Self {
             query,
             catalog: Catalog::default(),
@@ -93,6 +112,7 @@ impl PlySongLibraryScene {
             add_folder: false,
             community: false,
         };
+        scene.ui.restore_scroll = restore_scroll;
         scene.refresh(ctx, true);
         scene
     }
@@ -167,16 +187,16 @@ impl PlyScene for PlySongLibraryScene {
         }
         // A scan adds songs as it goes: read them again once a second, and at once for the
         // first report.
-        let scan = ctx.library_scan_progress();
+        let progress = ctx.library_scan_progress();
         let mut scan_tick = false;
-        if scan.is_some() {
+        if progress.is_some() {
             self.scan_refresh += delta.as_secs_f32();
             if self.scan.is_none() || self.scan_refresh >= SCAN_REFRESH_SECS {
                 self.scan_refresh = 0.0;
                 scan_tick = true;
             }
         }
-        self.scan = scan;
+        self.scan = shown_scan(progress, ctx.library_scan.is_some());
         if self.dirty || scan_tick {
             // A refresh the scan asked for keeps the scroll position.
             let from_player = self.dirty;
@@ -199,8 +219,8 @@ impl PlyScene for PlySongLibraryScene {
         if std::mem::take(&mut self.free_play) {
             return Some(NeothesiaEvent::FreePlay(None));
         }
-        if let Some(i) = self.open_request.take() {
-            let event = self.list.get(i).and_then(open_event);
+        if let Some(entry) = self.open_request.take() {
+            let event = open_event(&entry);
             if event.is_none() {
                 ctx.toast.show("Couldn't open this song");
             }
@@ -237,9 +257,10 @@ impl PlyScene for PlySongLibraryScene {
         if out.changed.is_some() {
             self.changed = out.changed;
         }
-        if out.open.is_some() {
-            self.open_request = out.open;
+        if let Some(i) = out.open {
+            self.open_request = request_open(&self.list, i);
         }
+        ctx.library_session = Some(LibrarySession::capture(&self.query, self.ui.scroll));
         self.free_play |= out.free_play;
         self.add_folder |= out.add_folder;
         self.community |= out.community;
@@ -249,6 +270,50 @@ impl PlyScene for PlySongLibraryScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(id: i64, path: &str) -> SongEntry {
+        SongEntry {
+            id,
+            file_path: path.into(),
+            name: "Ode to Joy".into(),
+            difficulty: 3,
+            duration_secs: 80,
+            track_count: 1,
+            play_count: 0,
+            last_score: None,
+            best_score: None,
+            last_played_at: None,
+            created_at: chrono::Utc::now(),
+            genre: None,
+            labels: Vec::new(),
+            composer: None,
+            cover_path: None,
+            best_stars: 0,
+        }
+    }
+
+    #[test]
+    fn a_click_keeps_its_song_when_the_list_reorders() {
+        let mut list = vec![entry(1, "/a/Ode to Joy.mid"), entry(2, "/a/Greensleeves.mid")];
+        let clicked = request_open(&list, 1).unwrap();
+        // A scan reorders the list before update runs.
+        list.reverse();
+        assert_eq!(clicked.id, 2);
+        assert_eq!(list[1].id, 1, "the same index now names another song");
+        assert_eq!(clicked.file_path, std::path::PathBuf::from("/a/Greensleeves.mid"));
+        assert!(request_open(&list, 9).is_none());
+    }
+
+    #[test]
+    fn a_running_scan_with_no_report_shows_the_scanning_state() {
+        use data::{LibraryState, library_state};
+        let shown = shown_scan(None, true);
+        assert!(shown.is_some());
+        assert_eq!(library_state(shown.is_some(), 0, 0), LibraryState::Scanning);
+        assert!(shown_scan(None, false).is_none());
+        let real = ScanProgress { done: 2, total: 9, folder: "Folk".into() };
+        assert_eq!(shown_scan(Some(real.clone()), true), Some(real));
+    }
 
     #[test]
     fn opening_a_missing_file_gives_no_event() {

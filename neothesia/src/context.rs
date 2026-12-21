@@ -69,6 +69,10 @@ pub struct Context {
     /// A search typed on Home; the Library reads it once when it opens.
     pub pending_library_query: Option<String>,
 
+    /// The Library's search, filters and scroll for this run, so Back from a song returns to
+    /// the same list. Not saved to settings.
+    pub library_session: Option<crate::scene::library::query::LibrarySession>,
+
     pub toast: ToastManager,
 
     /// Cover images: decoded off-thread, uploaded by `images.poll()` once per frame.
@@ -178,6 +182,7 @@ impl Context {
             resume_playback_time: None,
             resume_song: None,
             pending_library_query: None,
+            library_session: None,
             toast: ToastManager::new(),
             images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),
             session: crate::common::SessionConfig::default(),

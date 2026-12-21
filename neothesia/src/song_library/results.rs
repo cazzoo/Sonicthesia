@@ -21,19 +21,22 @@ pub fn counts_as_high_score(hands: crate::common::HandSelection) -> bool {
     hands == crate::common::HandSelection::Both
 }
 
-/// Persist a finished play-through: high score entry plus play stats.
-pub fn record_result(repo: &dyn SongRepository, song_id: i64, score: &ScoreData) -> Result<()> {
-    repo.save_high_score(
-        song_id,
-        score.score,
-        score.accuracy,
-        score.max_streak,
-        score.stars,
-        score.perfect_count,
-        score.good_count,
-        score.okay_count,
-        score.missed_notes as u32,
-    )?;
+/// Persist a finished play-through: the high score entry (only when `save_score`, see
+/// [`counts_as_high_score`]) and always the play stats (play count, last played).
+pub fn record_result(repo: &dyn SongRepository, song_id: i64, score: &ScoreData, save_score: bool) -> Result<()> {
+    if save_score {
+        repo.save_high_score(
+            song_id,
+            score.score,
+            score.accuracy,
+            score.max_streak,
+            score.stars,
+            score.perfect_count,
+            score.good_count,
+            score.okay_count,
+            score.missed_notes as u32,
+        )?;
+    }
     repo.update_stats(song_id, Some(score.accuracy as f32))
 }
 
@@ -112,7 +115,7 @@ mod tests {
     #[test]
     fn record_result_saves_high_score() {
         let (_d, repo, id) = repo_with_song();
-        record_result(&repo, id, &sample_score()).unwrap();
+        record_result(&repo, id, &sample_score(), true).unwrap();
         let best = repo.get_best_score(id).unwrap().unwrap();
         assert_eq!(best.score, 1234);
         assert_eq!(best.stars, 3);
@@ -121,8 +124,18 @@ mod tests {
     #[test]
     fn record_result_updates_play_count() {
         let (_d, repo, id) = repo_with_song();
-        record_result(&repo, id, &sample_score()).unwrap();
-        record_result(&repo, id, &sample_score()).unwrap();
+        record_result(&repo, id, &sample_score(), true).unwrap();
+        record_result(&repo, id, &sample_score(), true).unwrap();
         assert_eq!(repo.get_song(id).unwrap().unwrap().play_count, 2);
+    }
+
+    #[test]
+    fn a_one_hand_run_updates_stats_but_saves_no_high_score() {
+        let (_d, repo, id) = repo_with_song();
+        record_result(&repo, id, &sample_score(), false).unwrap();
+        assert!(repo.get_best_score(id).unwrap().is_none());
+        let song = repo.get_song(id).unwrap().unwrap();
+        assert_eq!(song.play_count, 1);
+        assert!(song.last_played_at.is_some());
     }
 }

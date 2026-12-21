@@ -234,9 +234,9 @@
 
 ## Execution notes
 
-| Batch | Tasks | Implementer model |
+| Batch | Tasks | Implementer tier |
 |---|---|---|
-| A | 1–3 | Sonnet |
-| B | 4–5 | Sonnet |
+| A | 1–3 | Standard |
+| B | 4–5 | Standard |
 
 Then one whole-branch review on the most capable model, one fix round, and a scoped re-review.

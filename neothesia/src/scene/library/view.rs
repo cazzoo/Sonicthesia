@@ -16,7 +16,7 @@ use crate::gfx::{
 use crate::song_library::{DifficultyBand, LengthBucket, Played, ScanProgress, SongEntry};
 use neothesia_core::design::studio::radius;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button};
-use crate::ui::kit::containers::{scroll_area_on, scroll_to};
+use crate::ui::kit::containers::{scroll_area_on, scroll_start_at, scroll_to};
 use crate::ui::kit::button::with_alpha;
 use crate::ui::kit::display::{ChipTone, chip, empty_state, empty_state_height, paint_card, skeleton_alpha, star_rating};
 use crate::ui::kit::icon::draw_icon;
@@ -84,6 +84,10 @@ pub struct LibraryUi {
     pub overlays: Overlays,
     /// Scroll to the top on the next frame (the sidebar item was clicked again).
     pub scroll_top: bool,
+    /// Where the page scrolled to last frame (the scroll offset the scene remembers).
+    pub scroll: f32,
+    /// Start the scroll area here when it is first drawn (Back from a song).
+    pub restore_scroll: Option<f32>,
 }
 
 impl LibraryUi {
@@ -92,6 +96,8 @@ impl LibraryUi {
             search: TextInput::new(80, SEARCH_PLACEHOLDER).with_text(search),
             overlays: Overlays::default(),
             scroll_top: false,
+            scroll: 0.0,
+            restore_scroll: None,
         }
     }
 }
@@ -557,6 +563,9 @@ fn card_props<'a>(card: &'a CardData, meta: &'a [(&'a str, ChipTone)]) -> MediaC
 /// The grid inside `view`; returns the index of a card that was opened.
 fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut ImageCache, view: Rect) -> Option<usize> {
     let scroll_id = id("scroll");
+    if let Some(offset) = ui.restore_scroll.take() {
+        scroll_start_at(scroll_id, offset);
+    }
     if std::mem::take(&mut ui.scroll_top) {
         scroll_to(scroll_id, 0.0);
     }
@@ -567,7 +576,7 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut I
     };
     let layout = GridLayout::fit(view.w, view.h, SCROLL_GUTTER, list.len() + skeletons, |cw| media_card_height(cw, &template));
     let mut opened = None;
-    scroll_area_on(scroll_id, view, layout.content_h, theme().bg, |content| {
+    let state = scroll_area_on(scroll_id, view, layout.content_h, theme().bg, |content| {
         let offset = view.y - content.y;
         let rows = layout.visible_rows(offset, view.h, OVERSCAN_ROWS);
         for i in layout.cards_in(rows, list.len() + skeletons) {
@@ -590,6 +599,7 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut I
             }
         }
     });
+    ui.scroll = state.offset;
     opened
 }
 
@@ -885,6 +895,9 @@ fn list_view(
     out: &mut Outcome,
 ) -> Option<usize> {
     let scroll_id = id("scroll");
+    if let Some(offset) = ui.restore_scroll.take() {
+        scroll_start_at(scroll_id, offset);
+    }
     if std::mem::take(&mut ui.scroll_top) {
         scroll_to(scroll_id, 0.0);
     }
@@ -913,7 +926,7 @@ fn list_view(
 
     let today = chrono::Local::now().date_naive();
     let mut opened = None;
-    scroll_area_on(scroll_id, rows_view, content_h, theme().bg, |content| {
+    let state = scroll_area_on(scroll_id, rows_view, content_h, theme().bg, |content| {
         let offset = rows_view.y - content.y;
         let first = ((offset / LIST_ROW_H).floor().max(0.0) as usize).saturating_sub(OVERSCAN_ROWS);
         let last = (((offset + rows_view.h) / LIST_ROW_H).ceil().max(0.0) as usize + OVERSCAN_ROWS).min(list.len());
@@ -930,6 +943,7 @@ fn list_view(
             }
         }
     });
+    ui.scroll = state.offset;
     opened
 }
 

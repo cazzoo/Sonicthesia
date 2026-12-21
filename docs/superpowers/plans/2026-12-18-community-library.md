@@ -310,10 +310,10 @@
 
 ## Execution notes
 
-| Tasks | Implementer model | Why |
+| Tasks | Implementer tier | Why |
 |---|---|---|
-| 1, 2, 5 | Sonnet (Haiku is fine for 1) | Mostly mechanical: the files move and the interfaces are fixed. |
-| 3, 4, 6, 7, 8 | Sonnet | They carry real logic and wiring. |
+| 1, 2, 5 | Standard (light is fine for 1) | Mostly mechanical: the files move and the interfaces are fixed. |
+| 3, 4, 6, 7, 8 | Standard | They carry real logic and wiring. |
 
 Batch the work into three groups:
 1. Tasks 1 and 2, in parallel. They're independent.

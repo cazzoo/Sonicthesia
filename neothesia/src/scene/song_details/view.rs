@@ -536,7 +536,8 @@ fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::Tr
     } else {
         (Icon::EyeOff, format!("Show {}", row.name))
     };
-    if icon_button(wid.with("eye"), eye, icon, &tip, ButtonKind::Ghost, true).clicked {
+    // Only a track that plays for you can be hidden: on a "You play" row the eye is disabled.
+    if icon_button(wid.with("eye"), eye, icon, &tip, ButtonKind::Ghost, !you_play).clicked {
         row.visible = !row.visible;
     }
 }
@@ -934,6 +935,7 @@ mod tests {
             name: name.into(),
             instrument: "Acoustic Grand Piano".into(),
             visible: true,
+            drums: false,
         };
         let entry = |rank: u32, nick: &str, acc: f32| BoardEntry {
             rank,
@@ -1207,6 +1209,8 @@ mod tests {
     fn the_eye_toggles_a_tracks_visibility() {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
+        // The left-hand track (row 1) plays for you when the right hand is chosen.
+        plan.hands = HandSelection::Right;
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let sl = side_layout(l.right_col, false, 2);
         let (x, y) = centre(eye_rect(&sl, 1));
@@ -1215,6 +1219,19 @@ mod tests {
         assert!(!side.tracks.rows[1].visible, "the second track is hidden");
         side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
         assert!(side.tracks.rows[1].visible, "and shown again");
+    }
+
+    #[test]
+    fn the_eye_is_disabled_on_a_you_play_row() {
+        let mut side = side_of(true, BoardMode::Ranked);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        plan.hands = HandSelection::Right;
+        let l = layout(shell_layout(1920.0).content, false, false, true);
+        let sl = side_layout(l.right_col, false, 2);
+        // Row 0 is the right hand: it is yours, so a click does nothing.
+        let (x, y) = centre(eye_rect(&sl, 0));
+        side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        assert!(side.tracks.rows[0].visible);
     }
 
     #[test]
@@ -1518,7 +1535,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::Local);
         side.runs.clear();
         side.tracks.rows = (0..20)
-            .map(|i| TrackRow { track_id: i, name: format!("Track {}", i + 1), instrument: "Drums".into(), visible: i % 2 == 0 })
+            .map(|i| TrackRow { track_id: i, name: format!("Track {}", i + 1), instrument: "Drums".into(), visible: i % 2 == 0, drums: false })
             .collect();
         let mut images = ImageCache::new(4);
         let mut ui = DetailsUi::default();

@@ -188,6 +188,7 @@ impl PlyScene for PlySongSelectedScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.update_leaderboard(ctx);
         // The visibility toggles of the Tracks card go to the song that gets played.
+        self.side.tracks.show_tracks_you_play(self.plan.hands);
         data::sync_visibility(&mut self.song.config, &self.side.tracks);
         match self.pending.take()? {
             Pending::Back => Some(NeothesiaEvent::Back),

@@ -646,18 +646,18 @@ impl SqliteSongRepository {
 
     fn build_order_clause(sort: &SortPreference) -> &'static str {
         match sort {
-            SortPreference::NameAsc => "ORDER BY s.name ASC",
-            SortPreference::NameDesc => "ORDER BY s.name DESC",
-            SortPreference::DifficultyAsc => "ORDER BY s.difficulty ASC",
-            SortPreference::DifficultyDesc => "ORDER BY s.difficulty DESC",
-            SortPreference::PlayCountDesc => "ORDER BY stats.play_count DESC",
-            SortPreference::PlayCountAsc => "ORDER BY stats.play_count ASC",
-            SortPreference::LastPlayedDesc => "ORDER BY stats.last_played_at DESC",
-            SortPreference::LastPlayedAsc => "ORDER BY stats.last_played_at ASC",
-            SortPreference::LastScoreDesc => "ORDER BY stats.last_score DESC",
-            SortPreference::LastScoreAsc => "ORDER BY stats.last_score ASC",
-            SortPreference::GenreAsc => "ORDER BY s.genre ASC",
-            SortPreference::GenreDesc => "ORDER BY s.genre DESC",
+            SortPreference::NameAsc => "ORDER BY s.name ASC, s.id ASC",
+            SortPreference::NameDesc => "ORDER BY s.name DESC, s.id ASC",
+            SortPreference::DifficultyAsc => "ORDER BY s.difficulty ASC, s.id ASC",
+            SortPreference::DifficultyDesc => "ORDER BY s.difficulty DESC, s.id ASC",
+            SortPreference::PlayCountDesc => "ORDER BY stats.play_count DESC, s.id ASC",
+            SortPreference::PlayCountAsc => "ORDER BY stats.play_count ASC, s.id ASC",
+            SortPreference::LastPlayedDesc => "ORDER BY stats.last_played_at DESC, s.id ASC",
+            SortPreference::LastPlayedAsc => "ORDER BY stats.last_played_at ASC, s.id ASC",
+            SortPreference::LastScoreDesc => "ORDER BY stats.last_score DESC, s.id ASC",
+            SortPreference::LastScoreAsc => "ORDER BY stats.last_score ASC, s.id ASC",
+            SortPreference::GenreAsc => "ORDER BY s.genre ASC, s.id ASC",
+            SortPreference::GenreDesc => "ORDER BY s.genre DESC, s.id ASC",
             SortPreference::CreatedDesc => "ORDER BY s.created_at DESC, s.id DESC",
             SortPreference::DurationAsc => "ORDER BY s.duration ASC, s.id ASC",
             SortPreference::BestScoreDesc => {
@@ -1386,6 +1386,32 @@ mod tests {
 
     fn names(repo: &SqliteSongRepository, sort: SortPreference, filter: &FilterState) -> Vec<String> {
         repo.list_songs(&sort, filter).unwrap().into_iter().map(|s| s.name).collect()
+    }
+
+    #[test]
+    fn tied_sorts_fall_back_to_id_order() {
+        let (_dir, repo) = create_test_repo();
+        // Same duration and difficulty, no plays: every key ties. Ids ascend in insertion order.
+        for (i, n) in ["Greensleeves", "Ode to Joy", "Amazing Grace"].iter().enumerate() {
+            add_full(&repo, n, None, 60, 10, &format!("/s/{i}.mid"));
+        }
+        let expect = ["Greensleeves", "Ode to Joy", "Amazing Grace"];
+        for sort in [
+            SortPreference::PlayCountDesc,
+            SortPreference::PlayCountAsc,
+            SortPreference::LastPlayedDesc,
+            SortPreference::LastPlayedAsc,
+            SortPreference::LastScoreDesc,
+            SortPreference::LastScoreAsc,
+            SortPreference::DifficultyAsc,
+            SortPreference::DifficultyDesc,
+            SortPreference::GenreAsc,
+            SortPreference::GenreDesc,
+            SortPreference::DurationAsc,
+            SortPreference::BestScoreDesc,
+        ] {
+            assert_eq!(names(&repo, sort, &FilterState::default()), expect, "{sort:?}");
+        }
     }
 
     #[test]

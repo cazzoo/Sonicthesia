@@ -131,13 +131,13 @@ impl<P: Page> History<P> {
         self.stack.push(from);
     }
 
-    /// The page Back leads to from `current`: the most recent entry that is not `current`
-    /// itself. `None` means the history is empty (the caller shows the Library).
     /// The page [`back`](Self::back) would return to, without taking it off the history.
     pub fn peek_back(&self, current: Option<&P::Key>) -> Option<&P> {
         self.stack.iter().rev().find(|p| current != Some(&p.page_key()))
     }
 
+    /// The page Back leads to from `current`: the most recent entry that is not `current`
+    /// itself. `None` means the history is empty (the caller shows the Library).
     pub fn back(&mut self, current: Option<&P::Key>) -> Option<P> {
         while let Some(p) = self.stack.pop() {
             if current != Some(&p.page_key()) {

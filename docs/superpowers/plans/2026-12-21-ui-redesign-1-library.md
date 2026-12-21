@@ -61,7 +61,7 @@
 7. **The Library's bento panels and footer are dropped**, including the hard-coded device and soundfont placeholder text. Home now holds progress, and the sidebar shows the device.
 8. **View mode (grid or list) and sort are remembered** in `settings.ron`, as new optional fields with defaults. Filters and search are not remembered.
 9. **The 0c "Filtered" chip is replaced** by the real search field, which Home's query pre-fills.
-10. **Tracks colours match the notes.** The swatch uses the same colour the waterfall uses for that `track_color_id`. The Tracks card shows the name (the MIDI TrackName, else "Track N"), the instrument (General MIDI program name, "Drums" on channel 10) and a visibility toggle.
+10. **Tracks rows use a neutral numbered badge.** The waterfall colours notes by pitch class from the piano theme, so a per-track colour would not match it. The Tracks card shows the name (the MIDI TrackName, else "Track N"), the instrument (General MIDI program name, "Drums" on channel 10) and a visibility toggle.
 11. **No favourites** in this batch: no data exists for them.
 
 ## Review Focus
@@ -74,7 +74,7 @@
 
 ---
 
-### Task 1 (haiku): mockup copies and spec amendments
+### Task 1: mockup copies and spec amendments
 
 **Files:** copy the five board files from the canvas copies at `/tmp/claude-0/s/069448096964/scratchpad/canvas/project/{Library,LibraryList,LibraryStates,SongDetails,SongDetailsRail}.dc.html` into `design/studio-stage/1/`. Modify the spec's Batch 1 bullets and decisions list.
 
@@ -86,7 +86,7 @@
   - Add decision 11, which summarises rulings 1, 2, 5 and 6 of this plan in one line each.
 - [ ] Commit `design: batch 1 mockups and spec notes`.
 
-### Task 2 (sonnet): library data (schema v9, query model, SQL)
+### Task 2: library data (schema v9, query model, SQL)
 
 **Files:** `song_library/{models.rs,database.rs,scanner.rs,parser.rs}`; create `scene/library/query.rs`.
 
@@ -131,7 +131,7 @@
   - `source_counts`.
 - [ ] Implement, run the tests, run clippy, and commit `library: schema v9, composer, covers, query model`.
 
-### Task 3 (sonnet): scan progress, cover cache fix, Escape in search fields
+### Task 3: scan progress, cover cache fix, Escape in search fields
 
 **Files:** `song_library/background_scan.rs`, `database.rs` (`scan_directories`), `ui/kit/images.rs`, `ui/kit/text_input.rs`, `scene/home/view.rs`, `app.rs`.
 
@@ -151,7 +151,7 @@
   - Home's existing Escape test still passes.
 - [ ] Implement, test, run clippy, and commit `library: scan progress, single cover decode, search Escape`.
 
-### Task 4 (sonnet): Library scene, part 1 (shell, header, filter bar, grid)
+### Task 4: Library scene, part 1 (shell, header, filter bar, grid)
 
 **Files:** rewrite `scene/library/mod.rs`; create `scene/library/{data.rs,view.rs}`; modify `app.rs` and `ui/shell` if needed. Remove `list_page.rs`, `SongCard` and the legacy-only components once nothing references them.
 
@@ -192,7 +192,7 @@
   - headless: the grid draws in all 3 themes at 1440, 1920 and 2560 with 0, 1 and 5,000 fixture entries without panic, and the 5,000 case requests at most visible-count covers.
 - [ ] Implement, test, run clippy, and commit `library: shell scene, header, filters, grid`.
 
-### Task 5 (sonnet): Library scene, part 2 (list view, empty and scanning states)
+### Task 5: Library scene, part 2 (list view, empty and scanning states)
 
 **Files:** `scene/library/{view.rs,data.rs}`.
 
@@ -228,7 +228,7 @@
 - [ ] Add the ignored snapshot test `write_library_pngs`, which writes `design/studio-stage/1/library-{grid-dark,list-light,empty-dark,noresults-dark,scanning-dark,grid-high_contrast}.png` at 1920, plus `library-grid-rail-light.png` at 1440. The fixtures use the mockup titles, with covers taken from small generated test images.
 - [ ] Commit `library: list view and empty states`.
 
-### Task 6 (sonnet): Song details, part 1 (scene, hero, mode, hands, speed)
+### Task 6: Song details, part 1 (scene, hero, mode, hands, speed)
 
 **Files:** rewrite `PlySongSelectedScene` into `scene/song_details/{mod.rs,data.rs,view.rs}`. Remove `selected_page.rs`, `ModeSelector` and `SessionConfigWidget` once nothing references them. Modify `app.rs` (`StartSession`).
 
@@ -263,7 +263,7 @@
   - headless: the details draw in 3 themes at 1440 and 1920.
 - [ ] Commit `song details: shell scene, hero, mode, hands, speed`.
 
-### Task 7 (sonnet): Song details, part 2 (practice-a-section strip)
+### Task 7: Song details, part 2 (practice-a-section strip)
 
 **Files:** `scene/song_details/{data.rs,view.rs}`.
 
@@ -286,7 +286,7 @@
   - bucketing for a 300-bar song.
 - [ ] Commit `song details: practice a section`.
 
-### Task 8 (sonnet): Song details, part 3 (tracks, hands wiring, leaderboard)
+### Task 8: Song details, part 3 (tracks, hands wiring, leaderboard)
 
 **Files:** `midi-file/src/{file.rs,track.rs}`; `scene/song_details/*`; `scene/leaderboard_panel.rs` (render on the kit, logic kept); `scene/ply_scene.rs` (hands).
 
@@ -296,7 +296,7 @@
 - `pub fn hand_tracks(file: &MidiFile) -> Option<(usize, usize)>` returns (right, left): the two note tracks with the most notes, ordered by mean pitch (higher is right). It returns `None` if there are fewer than two note tracks.
 - Hands wiring: with Left or Right and `Some(hand_tracks)`, `PlyPlayingScene` scores and waits only on the chosen hand's track. The other track plays for you. Reuse the mechanism `new_lesson` uses for `LessonPlay { active, rh_track, lh_track }`; don't duplicate it.
 - Tracks card:
-  - a row per note track: a swatch in the waterfall colour for its `track_color_id`, the name (else "Track {n}"), the instrument, a chip "You play" or "Plays for you" (from Hands), and an eye toggle bound to `TrackConfig.visible`;
+  - a row per note track: a neutral numbered badge, the name (else "Track {n}"), the instrument, a chip "You play" or "Plays for you" (from Hands), and an eye toggle bound to `TrackConfig.visible`;
   - if the waterfall doesn't honour `visible` today, wire it, and say so in the report.
 - Leaderboard card:
   - the same `LeaderboardPanel` logic, drawn with kit rows: rank, avatar initials, nickname, stars, score, and the own row highlighted;
@@ -314,7 +314,7 @@
 - [ ] Add the ignored snapshot test `write_song_details_pngs`, which writes `design/studio-stage/1/song-details-{dark,light,high_contrast}.png` at 1920 and `song-details-rail-light.png` at 1440.
 - [ ] Commit `song details: tracks, hands, leaderboard`.
 
-### Task 9 (haiku): docs, screenshots, cleanup
+### Task 9: docs, screenshots, cleanup
 
 - [ ] In `design/STUDIO_STAGE.md`, add a short "Library and Song details" section: the grid formula, the states order, `LibraryQuery`, `PlanState`, the loop hand-off, and the cover pipeline.
 - [ ] In `docs/superpowers/notes/2026-12-21-0b-carry-forward.md`:

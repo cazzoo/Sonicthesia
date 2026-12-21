@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-20-ui-redesign-design.md` (sections: Visual language, Foundation items 1–4 and 8, Decisions 2, 3, 7, 8).
 
-**Roles:** Opus coordinates and reviews. Tasks 1–6 and 8 go to Sonnet implementers. Task 7 (mechanical literal sweep) goes to Haiku. Reviews of every task are by Opus.
+**Roles:** The controller coordinates and reviews. Tasks 1–6 and 8 go to standard implementers. Task 7 (mechanical literal sweep) goes to a light implementer. The controller reviews every task.
 
 ## Global Constraints
 
@@ -59,7 +59,7 @@
   - `theme_ids_round_trip`: `from_id(k.id()) == Some(k)` for all three kinds, and `from_id("nope") == None`.
 - [ ] **Step 2: Run:** `cargo test -p neothesia-core design::studio`. Expected: FAIL (module missing).
 - [ ] **Step 3: Implement** `studio.rs` with every value from the spec's colour table (the alpha tokens: Dark scrim `alpha(153)`, Light scrim `#1B1A17` `alpha(102)`, High-contrast scrim `alpha(204)`) and the type table. Use H1 tracking −0.02 and H2/H3 0.0. Use the weight 500 the spec allows for `Small`.
-- [ ] **Step 4: Run** the tests again. Expected: PASS. If a contrast assertion fails, **don't change the value silently**: stop and report the pair and its ratio for an Opus decision.
+- [ ] **Step 4: Run** the tests again. Expected: PASS. If a contrast assertion fails, **don't change the value silently**: stop and report the pair and its ratio for the controller's decision.
 - [ ] **Step 5: Commit:** `feat(design): Studio Stage tokens (palettes, note colours, type, metrics)`.
 
 ### Task 2: Remap the old palette onto Studio Stage Dark
@@ -186,7 +186,7 @@
 - [ ] **Step 4: Run** the tests. Expected: PASS. Run `cargo build -p neothesia`.
 - [ ] **Step 5: Commit:** `feat(ui): active theme with dev-only Light and High contrast`.
 
-### Task 7: Sweep old-palette literals onto the aliases (Haiku)
+### Task 7: Sweep old-palette literals onto the aliases
 
 **Files:**
 - Modify: any `.rs` file under `neothesia/src` that spells an Obsidian palette colour as a literal.
@@ -223,4 +223,4 @@
 - [ ] **Step 6: Verify:** the three PNGs exist at 1920×1080 (`python3 -c "import struct;…"` or `file`), and tests and the build still pass with the feature off.
 - [ ] **Step 7: Commit:** `feat(dev): type and colour specimen with screenshot harness`.
 
-**Opus review gate for Task 8:** look at the three PNGs. Text renders in Sora and Inter at the right weights, tracking shows on Overline and Display, the ellipsis and wrapping stay inside the outlined box, and the light and high-contrast swatches read correctly.
+**Review gate for Task 8:** look at the three PNGs. Text renders in Sora and Inter at the right weights, tracking shows on Overline and Display, the ellipsis and wrapping stay inside the outlined box, and the light and high-contrast swatches read correctly.

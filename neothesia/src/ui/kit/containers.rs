@@ -92,6 +92,14 @@ pub fn scroll_to(id: WidgetId, offset: f32) {
     });
 }
 
+/// Start the scroll area `id` at `offset` when it is first drawn (clamped then). Does nothing
+/// once the area exists: [`scroll_to`] moves a live one.
+pub fn scroll_start_at(id: WidgetId, offset: f32) {
+    SCROLLS.with_borrow_mut(|m| {
+        m.entry(id).or_insert_with(|| Scroll { target: offset.max(0.0), last_offset: offset.max(0.0), ..Scroll::default() });
+    });
+}
+
 /// A vertically scrolling viewport. `f` draws the content into the rect it is given: already
 /// shifted by the scroll offset and `content_h` tall. It is clipped to `rect` (nesting inside
 /// outer clips), and pointer input reaches its widgets only inside `rect`. The fade at the

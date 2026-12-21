@@ -118,10 +118,19 @@ fn with_content_clip(content: Option<crate::ui::layout::Rect>, dx: f32, draw: im
     }
 }
 
+/// A sidebar click is a reselect only when the current page is that item's own page. Song
+/// details sits under Library in the sidebar but is a different page, so Library navigates.
+fn sidebar_click_is_reselect(item: crate::ui::shell::SidebarItem, active: crate::ui::shell::SidebarItem, current: Option<&Route>) -> bool {
+    match current {
+        Some(route) => route.key() == item.route().key(),
+        None => item == active,
+    }
+}
+
 /// Resuming a song from Home is a navigation: remember Home so Back from the play view returns
 /// to it. Resuming from Settings (a paused song) is not.
 fn record_resume(history: &mut History<Route>, from: Option<Route>) {
-    if matches!(from, Some(Route::Home)) {
+    if matches!(from, Some(Route::Home | Route::Song(_))) {
         history.leave(from, None);
     }
 }
@@ -576,9 +585,9 @@ impl Sonicthesia {
                     .and_then(|id| crate::song_library::SongRepository::get_best_score(repo, id).ok().flatten())
                     .map(|best| best.score);
                 let saves = crate::song_library::results::counts_as_high_score(self.context.session.hand_selection);
+                // A one-hand run still counts as a play; only the high score is skipped.
                 if let Some((id, Err(e))) = id
-                    .filter(|_| saves)
-                    .map(|id| (id, crate::song_library::results::record_result(repo, id, &score_data)))
+                    .map(|id| (id, crate::song_library::results::record_result(repo, id, &score_data, saves)))
                 {
                     log::warn!("Failed to save score for song {id}: {e}");
                 }
@@ -609,7 +618,7 @@ impl Sonicthesia {
             crate::ui::shell::set_content_rect(Some(shell.content));
             let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
             if let Some(item) = crate::ui::shell::sidebar(&shell, active, &device) {
-                if item == active {
+                if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
                     self.current_scene.on_reselect();
                 } else {
                     self.event_queue.push(item.event());
@@ -846,6 +855,24 @@ mod tests {
                 assert!(r.min.x >= 300.0 - 0.01, "dx {dx}: {r:?}");
             }
         }
+    }
+
+    #[test]
+    fn sidebar_library_on_song_details_navigates() {
+        use crate::ui::shell::SidebarItem as S;
+        let song = Route::Song(Box::new(crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap())));
+        assert!(!super::sidebar_click_is_reselect(S::Library, S::Library, Some(&song)));
+        assert!(super::sidebar_click_is_reselect(S::Library, S::Library, Some(&Route::Library)));
+        assert!(!super::sidebar_click_is_reselect(S::Library, S::Home, Some(&Route::Home)));
+        assert!(super::sidebar_click_is_reselect(S::Home, S::Home, Some(&Route::Home)));
+    }
+
+    #[test]
+    fn resuming_from_song_details_records_the_song() {
+        let mut h: History<Route> = History::default();
+        let song = Route::Song(Box::new(crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap())));
+        super::record_resume(&mut h, Some(song));
+        assert!(matches!(h.back(None), Some(Route::Song(_))));
     }
 
     #[test]

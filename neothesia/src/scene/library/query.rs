@@ -48,10 +48,17 @@ pub struct SourceDirs {
 impl SourceDirs {
     /// The real folders, `None` when the platform has no config directory.
     pub fn current() -> Option<Self> {
-        Some(Self {
-            community: crate::community::download::community_songs_dir()?,
-            recordings: crate::create::store::recordings_dir()?,
-        })
+        Some(Self::canonical(
+            crate::community::download::community_songs_dir()?,
+            crate::create::store::recordings_dir()?,
+        ))
+    }
+
+    /// The scanner stores canonical paths, so the folders are compared the same way. A folder
+    /// that does not exist yet keeps its raw path.
+    pub fn canonical(community: PathBuf, recordings: PathBuf) -> Self {
+        let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        Self { community: canon(community), recordings: canon(recordings) }
     }
 }
 
@@ -170,6 +177,27 @@ pub struct LibraryQuery {
     pub view: LibraryView,
 }
 
+/// What the Library keeps for the session so Back from a song lands on the same list: the
+/// search and filters (not the sort and view, which are saved in settings) and the scroll
+/// offset. Never written to disk.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LibrarySession {
+    pub query: LibraryQuery,
+    pub scroll: f32,
+}
+
+impl LibrarySession {
+    /// Remember `query`'s search and filters; the sort and view are left at their defaults.
+    pub fn capture(query: &LibraryQuery, scroll: f32) -> Self {
+        Self { query: LibraryQuery { sort: LibrarySort::default(), view: LibraryView::default(), ..query.clone() }, scroll }
+    }
+
+    /// The remembered search and filters laid over `base` (which keeps its sort and view).
+    pub fn restore_into(&self, base: LibraryQuery) -> LibraryQuery {
+        LibraryQuery { sort: base.sort, view: base.view, ..self.query.clone() }
+    }
+}
+
 impl LibraryQuery {
     /// The database sort and filter. The source is not part of it (see `apply_source`).
     pub fn to_db(&self) -> (SortPreference, FilterState) {
@@ -248,6 +276,51 @@ mod tests {
             cover_path: None,
             best_stars: 0,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_config_dir_still_matches_canonical_song_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(real.join("community/songs")).unwrap();
+        std::fs::create_dir_all(real.join("recordings")).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let song = real.join("community/songs/a.mid");
+        std::fs::write(&song, b"x").unwrap();
+        let rec = real.join("recordings/r.mid");
+        std::fs::write(&rec, b"x").unwrap();
+        // The config says `link/...`; the scanner stored canonical paths.
+        let d = SourceDirs::canonical(link.join("community/songs"), link.join("recordings"));
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(source_of(&canon(&song), &d.community, &d.recordings), Source::Downloads);
+        assert_eq!(source_of(&canon(&rec), &d.community, &d.recordings), Source::Recordings);
+        // A folder that is missing keeps its raw path.
+        let missing = SourceDirs::canonical(link.join("nope"), link.join("nada"));
+        assert_eq!(missing.community, link.join("nope"));
+    }
+
+    #[test]
+    fn session_keeps_search_and_filters_but_not_sort_and_view() {
+        let q = LibraryQuery {
+            search: "bach".into(),
+            source: Source::Downloads,
+            bands: vec![DifficultyBand::Hard],
+            sort: LibrarySort::Title,
+            view: LibraryView::List,
+            ..LibraryQuery::default()
+        };
+        let s = LibrarySession::capture(&q, 420.0);
+        assert_eq!(s.scroll, 420.0);
+        assert_eq!(s.query.sort, LibrarySort::default());
+        let base = LibraryQuery { sort: LibrarySort::Length, view: LibraryView::Grid, ..LibraryQuery::default() };
+        let back = s.restore_into(base);
+        assert_eq!(back.search, "bach");
+        assert_eq!(back.source, Source::Downloads);
+        assert_eq!(back.bands, vec![DifficultyBand::Hard]);
+        assert_eq!(back.sort, LibrarySort::Length);
+        assert_eq!(back.view, LibraryView::Grid);
     }
 
     #[test]
