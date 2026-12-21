@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod button;
+pub mod containers;
 pub mod display;
 pub mod focus;
 pub mod gallery;
@@ -48,6 +49,7 @@ pub fn begin_frame_with(frame: FrameInput) {
     interact::begin_frame();
     focus::begin_frame();
     segmented::grabs_begin_frame();
+    containers::begin_frame();
 }
 
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
@@ -57,6 +59,7 @@ pub fn end_frame() {
     anim::end_frame();
     interact::end_frame();
     segmented::grabs_end_frame();
+    containers::end_frame();
     input::set_in_frame(false);
 }
 
@@ -66,6 +69,7 @@ pub fn reset() {
     focus::reset();
     interact::reset();
     segmented::grabs_reset();
+    containers::reset();
     overlay::reset();
     gallery::forget_images();
 }

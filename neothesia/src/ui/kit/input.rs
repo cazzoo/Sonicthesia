@@ -118,6 +118,10 @@ pub(super) fn pointer() -> Pointer {
     })
 }
 
+pub(super) fn wheel() -> (f32, f32) {
+    INPUT.with_borrow(|i| i.wheel)
+}
+
 pub(super) fn now() -> f64 {
     INPUT.with_borrow(|i| i.now)
 }

@@ -72,6 +72,53 @@ thread_local! {
     static LAYERS: RefCell<Layers> = RefCell::new(Layers::default());
     /// The widget a primary press started on, until the button is released.
     static PRESSED_ON: Cell<Option<WidgetId>> = const { Cell::new(None) };
+    /// Nested viewports (scroll areas): the pointer only reaches widgets inside the top one.
+    static POINTER_CLIPS: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+}
+
+/// While a pointer clip is on the stack, `interact` treats points outside it as misses, so a
+/// widget scrolled out of a viewport gets no hover or clicks. Clips nest by intersection.
+pub fn push_pointer_clip(rect: Rect) {
+    POINTER_CLIPS.with_borrow_mut(|stack| {
+        let rect = match stack.last() {
+            Some(top) => intersect(*top, rect),
+            None => rect,
+        };
+        stack.push(rect);
+    });
+}
+
+pub fn pop_pointer_clip() {
+    POINTER_CLIPS.with_borrow_mut(|stack| {
+        stack.pop();
+    });
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let (r, bt) = (a.right().min(b.right()), a.bottom().min(b.bottom()));
+    Rect::new(x, y, (r - x).max(0.0), (bt - y).max(0.0))
+}
+
+fn outside_pointer_clip(pos: (f32, f32)) -> bool {
+    POINTER_CLIPS.with_borrow(|s| s.last().is_some_and(|c| !c.contains(pos.0, pos.1)))
+}
+
+/// Forget the press in progress: its release will not click anything (a scroll drag began).
+pub fn cancel_press() {
+    PRESSED_ON.with(|p| p.set(None));
+}
+
+/// Whether the pointer is over `rect` for a widget on the current layer: inside the pointer
+/// clip, and not under a higher layer.
+pub(super) fn pointer_over(rect: Rect) -> bool {
+    let pos = input::pointer().pos;
+    rect.contains(pos.0, pos.1) && !outside_pointer_clip(pos) && !blocked(current_layer(), pos)
+}
+
+/// True when a modal layer above the current one owned focus in the previous frame.
+pub(super) fn under_modal() -> bool {
+    prev_modal_layer().is_some_and(|m| current_layer() < m)
 }
 
 /// Run `f` with widgets belonging to `layer`.
@@ -124,6 +171,7 @@ pub(super) fn begin_frame() {
         l.blocks.clear();
         l.modal = None;
     });
+    POINTER_CLIPS.with_borrow_mut(|s| s.clear());
 }
 
 pub(super) fn end_frame() {
@@ -140,6 +188,7 @@ pub(super) fn end_frame() {
 pub(super) fn reset() {
     LAYERS.with_borrow_mut(|l| *l = Layers::default());
     PRESSED_ON.with(|p| p.set(None));
+    POINTER_CLIPS.with_borrow_mut(|s| s.clear());
 }
 
 /// Pointer, focus and keyboard for one widget. `clicked` is a press and release inside
@@ -154,7 +203,7 @@ pub fn interact(id: WidgetId, rect: Rect, enabled: bool, focusable: bool) -> Res
         focus::register(id, rect, layer);
     }
 
-    let inside = enabled && rect.contains(ptr.pos.0, ptr.pos.1) && !blocked(layer, ptr.pos);
+    let inside = enabled && pointer_over(rect);
     if inside && ptr.pressed {
         PRESSED_ON.with(|p| p.set(Some(id)));
         if focusable {
@@ -169,7 +218,7 @@ pub fn interact(id: WidgetId, rect: Rect, enabled: bool, focusable: bool) -> Res
     }
     let focused = focusable && focus::is_focused(id);
     // A widget under a modal layer gets no keyboard activation and shows no ring.
-    let under_modal = prev_modal_layer().is_some_and(|m| layer < m);
+    let under_modal = under_modal();
     if focused && !under_modal && (focus::consume(KeyCode::Enter) || focus::consume(KeyCode::Space))
     {
         clicked = true;

@@ -1,7 +1,9 @@
 //! The dev-only Kit gallery: every component in every state, on the active theme. Each
 //! component task adds its sections to the page it belongs to.
 
-use neothesia_core::design::studio::{TextStyle, radius, space};
+use neothesia_core::design::studio::{TextStyle, radius, size, space};
+
+use super::containers::{paint_nav_item, paint_page_header, paint_scroll_chrome, paint_tabs};
 
 use super::toast::{TOAST_W, ToastKind, paint_toast, toast_height};
 use super::button::{
@@ -204,6 +206,8 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 "Dialogs" => dialogs_section(rect, body),
                 "Menus and tooltips" => menus_section(body),
                 "Toasts" => toasts_section(body),
+                "Page header and tabs" => header_section(body),
+                "Sidebar items and scroll" => sidebar_section(body),
                 _ => {}
             }
         }
@@ -255,6 +259,56 @@ fn dialogs_section(card: Rect, body: Rect) {
     let panel = dialog_rect(card, &spec);
     let focused = Visual { focused: true, ..Visual::default() };
     paint_dialog(panel, &spec, Visual::default(), focused);
+}
+
+/// A page header with a back button and an action, and tabs below it.
+fn header_section(body: Rect) {
+    let head = Rect::new(body.x, body.y, body.w, 56.0);
+    paint_page_header(head, "Learn", None, true, &[("Filter", ButtonKind::Secondary)]);
+    let strip = Rect::new(body.x, head.bottom() + space::S16, body.w, 44.0);
+    paint_tabs(strip, &["Today", "Courses", "Achievements"], 0, false);
+}
+
+/// Sidebar items in each state, one in the rail, and a part-way scrolled list.
+fn sidebar_section(body: Rect) {
+    const STATES: [(&str, Icon, bool, Visual, &str); 4] = [
+        ("Home", Icon::Play, true, Visual { hover: 0.0, pressed: false, focused: false, disabled: false, selected: true }, "Active"),
+        ("Library", Icon::Folder, false, Visual { hover: 1.0, pressed: false, focused: false, disabled: false, selected: false }, "Hover"),
+        ("Learn", Icon::Music, false, Visual { hover: 0.0, pressed: false, focused: true, disabled: false, selected: false }, "Focus"),
+        ("Create", Icon::Plus, false, Visual { hover: 0.0, pressed: false, focused: false, disabled: false, selected: false }, ""),
+    ];
+    let p = theme();
+    let left = Rect::new(body.x, body.y, body.w - 160.0 - space::S24, body.h);
+    let right = Rect::new(body.right() - 160.0, body.y, 160.0, body.h);
+    heading("Sidebar items", left.x, left.y);
+    let mut y = left.y + 40.0;
+    for (label, icon, active, visual, state) in STATES {
+        let r = Rect::new(left.x, y, left.w, 52.0);
+        paint_nav_item(r, visual, icon, label, active, None);
+        let w = crate::gfx::text_width(state, TextStyle::Caption);
+        draw_styled(state, r.right() - 14.0 - w, r.y + 16.0, TextStyle::Caption, c(p.text_muted));
+        y += 52.0 + 6.0;
+    }
+    y += space::S16;
+    heading("Rail", left.x, y);
+    let rail = Rect::new(left.x, y + 40.0, size::SIDEBAR_RAIL, 52.0);
+    paint_nav_item(rail, Visual::default(), Icon::Folder, "Library", false, Some(3));
+
+    heading("Scroll", right.x, right.y);
+    let view = Rect::new(right.x, right.y + 40.0, right.w, right.h - 40.0 - 36.0);
+    draw_rounded_rectangle(view.x, view.y, view.w, view.h, radius::CONTROL, c(p.surface_raised));
+    const ROWS: usize = 12;
+    let content_h = 8.0 + ROWS as f32 * 44.0;
+    let max = content_h - view.h;
+    let offset = max * 0.35;
+    crate::gfx::push_clip(view.x, view.y, view.w, view.h);
+    for i in 0..ROWS {
+        let y = view.y + 8.0 + i as f32 * 44.0 - offset;
+        draw_rounded_rectangle(view.x + 8.0, y, view.w - 26.0, 36.0, radius::CHIP, c(p.surface_hover));
+    }
+    paint_scroll_chrome(view, offset, max, content_h, 1.0, p.surface_raised);
+    crate::gfx::pop_clip();
+    draw_styled("Fade hints more", right.x, view.bottom() + 8.0, TextStyle::Caption, c(p.text_muted));
 }
 
 /// The four toast kinds, statically, as in the mockup.

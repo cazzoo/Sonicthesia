@@ -1,6 +1,7 @@
 //! Keyboard focus: Tab order, spatial arrow navigation and key claiming.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::id::WidgetId;
 use super::input;
@@ -28,6 +29,15 @@ struct Focus {
     press_hit: bool,
     /// Frame of the last programmatic `focus` call; its widget may appear a frame later.
     requested_at: u64,
+    /// Open scroll scopes while drawing, outermost first.
+    scopes: Vec<WidgetId>,
+    /// (widget, scope) pairs for widgets drawn inside a scope this frame / last frame.
+    members: Vec<(WidgetId, WidgetId)>,
+    prev_members: Vec<(WidgetId, WidgetId)>,
+    /// Rects of the focusable widgets drawn in the previous frame.
+    prev_rects: HashMap<WidgetId, Rect>,
+    /// Frame in which Tab or an arrow key last moved focus.
+    moved_at: Option<u64>,
 }
 
 thread_local! {
@@ -87,7 +97,42 @@ pub fn consume(key: KeyCode) -> bool {
 }
 
 pub(super) fn register(id: WidgetId, rect: Rect, layer: Layer) {
-    FOCUS.with_borrow_mut(|f| f.order.push(Entry { id, rect, layer }));
+    FOCUS.with_borrow_mut(|f| {
+        f.order.push(Entry { id, rect, layer });
+        let scopes = std::mem::take(&mut f.scopes);
+        f.members.extend(scopes.iter().map(|s| (id, *s)));
+        f.scopes = scopes;
+    });
+}
+
+/// Widgets registered until the matching [`pop_scope`] belong to `scope` (a scroll area).
+pub(super) fn push_scope(scope: WidgetId) {
+    FOCUS.with_borrow_mut(|f| f.scopes.push(scope));
+}
+
+pub(super) fn pop_scope() {
+    FOCUS.with_borrow_mut(|f| {
+        f.scopes.pop();
+    });
+}
+
+/// The rect the focused widget was drawn at in the previous frame.
+pub fn focused_rect() -> Option<Rect> {
+    FOCUS.with_borrow(|f| f.focused.and_then(|id| f.prev_rects.get(&id).copied()))
+}
+
+/// Whether the focused widget was drawn inside `scope` in the previous frame.
+pub(super) fn focused_in_scope(scope: WidgetId) -> bool {
+    FOCUS.with_borrow(|f| {
+        f.focused
+            .is_some_and(|id| f.prev_members.contains(&(id, scope)))
+    })
+}
+
+/// Tab or an arrow key moved focus this frame or last frame (the move resolves in
+/// `end_frame`, so the new focus is first visible to widgets one frame later).
+pub(super) fn keyboard_moved_recently() -> bool {
+    FOCUS.with_borrow(|f| f.moved_at.is_some_and(|m| f.frame <= m + 1))
 }
 
 /// A press on a focusable widget: take focus and hide the ring.
@@ -106,6 +151,8 @@ pub(super) fn begin_frame() {
         f.claimed.clear();
         f.consumed.clear();
         f.press_hit = false;
+        f.scopes.clear();
+        f.members.clear();
         f.frame += 1;
         if pressed {
             f.keyboard = false;
@@ -153,6 +200,7 @@ pub(super) fn end_frame(modal: Option<Layer>) {
             .copied()
             .filter(|e| modal.is_none_or(|m| e.layer == m))
             .collect();
+        let before = f.focused;
         let current = f
             .focused
             .and_then(|id| cands.iter().position(|e| e.id == id));
@@ -184,6 +232,10 @@ pub(super) fn end_frame(modal: Option<Layer>) {
             }
         }
 
+        if f.keyboard && f.focused != before && f.focused.is_some() {
+            f.moved_at = Some(f.frame);
+        }
+
         // A press that hit no focusable widget blurs, like a browser.
         if pressed && !f.press_hit {
             f.focused = None;
@@ -195,6 +247,8 @@ pub(super) fn end_frame(modal: Option<Layer>) {
         if !drawn && f.frame > f.requested_at + 1 {
             f.focused = None;
         }
+        f.prev_rects = f.order.iter().map(|e| (e.id, e.rect)).collect();
+        f.prev_members = std::mem::take(&mut f.members);
     });
 }
 
