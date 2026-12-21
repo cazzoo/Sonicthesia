@@ -12,14 +12,14 @@ use crate::{
     context::Context,
     scene::ply_scene::{PlyScene, SceneLayout},
     song::Song,
-    song_library::{FilterState, SongEntry, SongRepository, SortPreference},
+    song_library::{FilterState, ScanProgress, SongEntry, SongRepository, SortPreference},
     ui::shell::{SidebarItem, content_rect, shell_layout},
 };
 use crate::gfx::prelude::*;
 use crate::virtual_resolution::vmouse;
 use data::{Catalog, Debounce, filter_source};
 use query::{LibraryQuery, LibrarySort, LibraryView, SourceDirs};
-use view::{Change, LibraryUi};
+use view::{Change, LibraryUi, PageInfo};
 
 /// The song's details event, or `None` when its file cannot be read (it may be gone since
 /// the scan). Reads the file, so call it from `update`, never from `render`.
@@ -55,7 +55,18 @@ pub struct PlySongLibraryScene {
     changed: Option<Change>,
     open_request: Option<usize>,
     free_play: bool,
+    /// The running scan's progress, as of the last frame.
+    scan: Option<ScanProgress>,
+    /// Seconds since the list was last read while scanning.
+    scan_refresh: f32,
+    /// Songs that match the search alone; read only when the list is empty.
+    without_filters: usize,
+    add_folder: bool,
+    community: bool,
 }
+
+/// While a scan runs the list is read again at most this often.
+const SCAN_REFRESH_SECS: f32 = 1.0;
 
 impl PlySongLibraryScene {
     /// Opens with Home's pending search, if any, and the saved view and sort.
@@ -79,6 +90,11 @@ impl PlySongLibraryScene {
             changed: None,
             open_request: None,
             free_play: false,
+            scan: None,
+            scan_refresh: 0.0,
+            without_filters: 0,
+            add_folder: false,
+            community: false,
         };
         scene.refresh(ctx, true);
         scene
@@ -101,6 +117,15 @@ impl PlySongLibraryScene {
                 log::debug!("Song library: {} songs listed", self.list.len());
             }
             Err(e) => log::warn!("Could not read the song library: {e}"),
+        }
+        // "N songs match without the filters": one more query, only when nothing matched.
+        self.without_filters = 0;
+        if self.list.is_empty() && self.query.is_filtered() && self.catalog.songs[0] > 0 {
+            let (sort, filter) = self.query.search_only().to_db();
+            match db.list_songs(&sort, &filter) {
+                Ok(entries) => self.without_filters = entries.len(),
+                Err(e) => log::warn!("Could not read the song library: {e}"),
+            }
         }
         self.dirty = false;
     }
@@ -142,9 +167,36 @@ impl PlyScene for PlySongLibraryScene {
                 self.dirty = true;
             }
         }
-        if self.dirty {
-            self.refresh(ctx, false);
-            self.ui.scroll_top = true;
+        // A scan adds songs as it goes: read them again once a second, and at once for the
+        // first report.
+        let scan = ctx.library_scan_progress();
+        let mut scan_tick = false;
+        if scan.is_some() {
+            self.scan_refresh += delta.as_secs_f32();
+            if self.scan.is_none() || self.scan_refresh >= SCAN_REFRESH_SECS {
+                self.scan_refresh = 0.0;
+                scan_tick = true;
+            }
+        }
+        self.scan = scan;
+        if self.dirty || scan_tick {
+            // A refresh the scan asked for keeps the scroll position.
+            let from_player = self.dirty;
+            self.refresh(ctx, scan_tick);
+            if from_player {
+                self.ui.scroll_top = true;
+            }
+        }
+        if std::mem::take(&mut self.add_folder)
+            && let Some(folder) = rfd::FileDialog::new().pick_folder()
+        {
+            log::info!("Library: selected song directory {folder:?}");
+            ctx.config.add_song_directory(folder);
+            ctx.config.save();
+            ctx.rescan_library();
+        }
+        if std::mem::take(&mut self.community) {
+            return Some(NeothesiaEvent::ShowCommunity);
         }
         if std::mem::take(&mut self.free_play) {
             return Some(NeothesiaEvent::FreePlay(None));
@@ -179,6 +231,7 @@ impl PlyScene for PlySongLibraryScene {
             &mut self.query,
             &self.catalog,
             &self.list,
+            &PageInfo { scan: self.scan.clone(), without_filters: self.without_filters },
             &mut ctx.images,
             content_rect(),
             rail,
@@ -190,6 +243,8 @@ impl PlyScene for PlySongLibraryScene {
             self.open_request = out.open;
         }
         self.free_play |= out.free_play;
+        self.add_folder |= out.add_folder;
+        self.community |= out.community;
     }
 }
 

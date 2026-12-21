@@ -184,6 +184,12 @@ impl LibraryQuery {
         (self.sort.to_db(), filter)
     }
 
+    /// The same search with every filter, the source included, cleared: what "without them"
+    /// counts in the no-results message.
+    pub fn search_only(&self) -> LibraryQuery {
+        LibraryQuery { search: self.search.clone(), sort: self.sort, view: self.view, ..LibraryQuery::default() }
+    }
+
     /// True when anything other than sort or view narrows the list.
     pub fn is_filtered(&self) -> bool {
         !self.search.trim().is_empty()
@@ -294,6 +300,24 @@ mod tests {
         q.length = None;
         q.played = Played::NotYet;
         assert!(q.is_filtered());
+    }
+
+    #[test]
+    fn search_only_keeps_the_search_and_drops_the_filters() {
+        let q = LibraryQuery {
+            search: "bach".into(),
+            source: Source::Downloads,
+            bands: vec![DifficultyBand::Hard],
+            length: Some(LengthBucket::Under2),
+            played: Played::Played,
+            sort: LibrarySort::Title,
+            ..LibraryQuery::default()
+        };
+        let only = q.search_only();
+        assert_eq!(only.search, "bach");
+        assert_eq!(only.sort, LibrarySort::Title);
+        assert_eq!(only.source, Source::All);
+        assert!(only.bands.is_empty() && only.length.is_none() && only.played == Played::Any);
     }
 
     #[test]

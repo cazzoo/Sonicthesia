@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
-use super::query::{LibraryQuery, Source, SourceDirs, apply_source, source_counts, source_of};
+use super::query::{LibraryQuery, LibrarySort, Source, SourceDirs, apply_source, source_counts, source_of};
 use crate::song_library::{DifficultyBand, SongEntry};
 use crate::ui::kit::display::ChipTone;
 
@@ -286,6 +286,230 @@ pub fn card_data(e: &SongEntry) -> CardData {
     }
 }
 
+// ---------------------------------------------------------------- page state
+
+/// What the page shows under the filter bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryState {
+    /// A scan is running: the progress card, then the songs found so far.
+    Scanning,
+    /// The library holds no songs at all.
+    NoFolders,
+    /// Songs exist but none match the search and filters.
+    NoResults,
+    Songs,
+}
+
+/// Chosen in this order: scanning, empty library, no results, then the songs. `total` is the
+/// whole library, `shown` the songs the query lists. An empty library whose folders hold no
+/// MIDI files looks the same as one with no folders: both are fixed by adding a folder.
+pub fn library_state(scanning: bool, total: usize, shown: usize) -> LibraryState {
+    if scanning {
+        LibraryState::Scanning
+    } else if total == 0 {
+        LibraryState::NoFolders
+    } else if shown == 0 {
+        LibraryState::NoResults
+    } else {
+        LibraryState::Songs
+    }
+}
+
+/// The no-results line. `without` is how many songs match the search alone.
+pub fn no_results_body(search: &str, without: usize) -> String {
+    let search = search.trim();
+    if search.is_empty() {
+        return "Nothing matches these filters.".to_string();
+    }
+    let mut line = format!("Nothing for \u{201C}{search}\u{201D} with these filters.");
+    if without > 0 {
+        line.push_str(&format!(" {without} {} without them.", plural(without, "song matches", "songs match")));
+    }
+    line
+}
+
+/// How many skeleton cards follow the songs found so far: enough to fill the first row.
+pub fn skeleton_count(found: usize, columns: usize) -> usize {
+    columns.saturating_sub(found)
+}
+
+// ---------------------------------------------------------------- list view
+
+pub const LIST_ROW_H: f32 = 72.0;
+pub const LIST_HEAD_H: f32 = 52.0;
+pub const LIST_THUMB: f32 = 56.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Title,
+    Difficulty,
+    Length,
+    Best,
+    LastPlayed,
+    Plays,
+}
+
+impl Column {
+    pub const ALL: [Column; 6] =
+        [Self::Title, Self::Difficulty, Self::Length, Self::Best, Self::LastPlayed, Self::Plays];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Title => "Title",
+            Self::Difficulty => "Difficulty",
+            Self::Length => "Length",
+            Self::Best => "Best",
+            Self::LastPlayed => "Last played",
+            Self::Plays => "Plays",
+        }
+    }
+
+    /// The sort a click on the header sets.
+    pub fn sort(self) -> LibrarySort {
+        match self {
+            Self::Title => LibrarySort::Title,
+            Self::Difficulty => LibrarySort::Difficulty,
+            Self::Length => LibrarySort::Length,
+            Self::Best => LibrarySort::BestScore,
+            Self::LastPlayed => LibrarySort::LastPlayed,
+            Self::Plays => LibrarySort::MostPlayed,
+        }
+    }
+
+    /// The column that carries the arrow; "Recently added" has none.
+    pub fn of_sort(sort: LibrarySort) -> Option<Column> {
+        Self::ALL.into_iter().find(|c| c.sort() == sort)
+    }
+}
+
+/// The x offsets and widths of the list's columns, from the left edge of the list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListCols {
+    pub thumb_x: f32,
+    pub title_x: f32,
+    pub title_w: f32,
+    pub diff_x: f32,
+    pub len_x: f32,
+    pub best_x: f32,
+    pub last_x: f32,
+    pub plays_x: f32,
+    pub play_x: f32,
+}
+
+pub const COL_PAD: f32 = 16.0;
+pub const COL_DIFF_W: f32 = 120.0;
+pub const COL_LEN_W: f32 = 90.0;
+pub const COL_BEST_W: f32 = 150.0;
+pub const COL_LAST_W: f32 = 140.0;
+pub const COL_PLAYS_W: f32 = 80.0;
+pub const PLAY_BTN: f32 = 44.0;
+
+/// The title column takes what the fixed columns leave.
+pub fn list_cols(w: f32) -> ListCols {
+    let title_x = COL_PAD + LIST_THUMB + COL_PAD;
+    let play_x = w - COL_PAD - PLAY_BTN;
+    let plays_x = play_x - 8.0 - COL_PLAYS_W;
+    let last_x = plays_x - COL_LAST_W;
+    let best_x = last_x - COL_BEST_W;
+    let len_x = best_x - COL_LEN_W;
+    let diff_x = len_x - COL_DIFF_W;
+    ListCols {
+        thumb_x: COL_PAD,
+        title_x,
+        title_w: (diff_x - COL_PAD - title_x).max(0.0),
+        diff_x,
+        len_x,
+        best_x,
+        last_x,
+        plays_x,
+        play_x,
+    }
+}
+
+/// "Today", "Yesterday", "3 days ago", "Last week", "2 weeks ago", "Last month", then the
+/// date.
+pub fn relative_date(then: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    let days = (today - then).num_days();
+    match days {
+        i64::MIN..=0 => "Today".to_string(),
+        1 => "Yesterday".to_string(),
+        2..=6 => format!("{days} days ago"),
+        7..=13 => "Last week".to_string(),
+        14..=29 => format!("{} weeks ago", days / 7),
+        30..=59 => "Last month".to_string(),
+        _ => then.format("%b %-d, %Y").to_string(),
+    }
+}
+
+/// What one list row shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowData {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub difficulty: &'static str,
+    pub tone: ChipTone,
+    pub length: String,
+    /// "91%", "New" for a song never played, else "\u{2014}".
+    pub best: String,
+    pub stars: u8,
+    pub is_new: bool,
+    pub last_played: String,
+    pub plays: String,
+}
+
+pub fn row_data(e: &SongEntry, today: chrono::NaiveDate) -> RowData {
+    let card = card_data(e);
+    let best = if card.is_new {
+        "New".to_string()
+    } else {
+        card.score.clone().unwrap_or_else(|| DASH.to_string())
+    };
+    let last_played = e
+        .last_played_at
+        .map(|t| relative_date(t.with_timezone(&chrono::Local).date_naive(), today))
+        .unwrap_or_else(|| DASH.to_string());
+    RowData {
+        title: card.title,
+        subtitle: card.subtitle,
+        difficulty: card.difficulty,
+        tone: card.tone,
+        length: card.length,
+        stars: if card.score.is_some() { e.best_stars.min(5) } else { 0 },
+        is_new: card.is_new,
+        best,
+        last_played,
+        plays: if e.play_count == 0 { DASH.to_string() } else { e.play_count.to_string() },
+    }
+}
+
+const DASH: &str = "\u{2014}";
+
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// Byte ranges of `text` that match `query`, ignoring case, left to right without overlap.
+/// An empty (or blank) query matches nothing.
+pub fn highlight_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    let q: Vec<char> = query.trim().chars().map(fold).collect();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = Vec::new();
+    if q.is_empty() {
+        return out;
+    }
+    let mut i = 0;
+    while i + q.len() <= chars.len() {
+        if (0..q.len()).all(|k| fold(chars[i + k].1) == q[k]) {
+            let end = chars.get(i + q.len()).map_or(text.len(), |c| c.0);
+            out.push(chars[i].0..end);
+            i += q.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
@@ -536,5 +760,136 @@ pub(crate) mod tests {
         assert_eq!(c.score, None);
         assert_eq!(format_length(0), "0:00");
         assert_eq!(format_length(3600), "60:00");
+    }
+
+    #[test]
+    fn state_order_is_scanning_then_empty_then_no_results_then_songs() {
+        use LibraryState::*;
+        for (scanning, total, shown, want) in [
+            (true, 0, 0, Scanning),
+            (true, 10, 0, Scanning),
+            (true, 10, 5, Scanning),
+            (false, 0, 0, NoFolders),
+            (false, 10, 0, NoResults),
+            (false, 10, 3, Songs),
+        ] {
+            assert_eq!(library_state(scanning, total, shown), want, "{scanning} {total} {shown}");
+        }
+    }
+
+    #[test]
+    fn skeletons_fill_the_first_row() {
+        assert_eq!(skeleton_count(0, 5), 5);
+        assert_eq!(skeleton_count(2, 5), 3);
+        assert_eq!(skeleton_count(5, 5), 0);
+        assert_eq!(skeleton_count(40, 5), 0);
+    }
+
+    #[test]
+    fn no_results_copy() {
+        assert_eq!(no_results_body("", 0), "Nothing matches these filters.");
+        assert_eq!(
+            no_results_body(" nocturne in b ", 3),
+            "Nothing for \u{201C}nocturne in b\u{201D} with these filters. 3 songs match without them."
+        );
+        assert!(no_results_body("x", 1).ends_with("1 song matches without them."));
+        assert_eq!(no_results_body("x", 0), "Nothing for \u{201C}x\u{201D} with these filters.");
+    }
+
+    fn d(y: i32, m: u32, day: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn relative_dates_at_every_boundary() {
+        let today = d(2026, 12, 21);
+        let ago = |n: i64| relative_date(today - chrono::Duration::days(n), today);
+        assert_eq!(ago(-3), "Today");
+        assert_eq!(ago(0), "Today");
+        assert_eq!(ago(1), "Yesterday");
+        assert_eq!(ago(2), "2 days ago");
+        assert_eq!(ago(6), "6 days ago");
+        assert_eq!(ago(7), "Last week");
+        assert_eq!(ago(13), "Last week");
+        assert_eq!(ago(14), "2 weeks ago");
+        assert_eq!(ago(20), "2 weeks ago");
+        assert_eq!(ago(21), "3 weeks ago");
+        assert_eq!(ago(29), "4 weeks ago");
+        assert_eq!(ago(30), "Last month");
+        assert_eq!(ago(59), "Last month");
+        assert_eq!(ago(60), "Oct 22, 2026");
+        assert_eq!(relative_date(d(2025, 3, 4), today), "Mar 4, 2025");
+    }
+
+    #[test]
+    fn highlight_ignores_case_and_handles_multibyte() {
+        assert_eq!(highlight_ranges("Johann Sebastian Bach", "bach"), vec![17..21]);
+        assert_eq!(highlight_ranges("Bach and bach", " BACH "), vec![0..4, 9..13]);
+        // "é" is two bytes: the range is in bytes of the original text.
+        let t = "Gymnop\u{e9}die No. 1";
+        let r = highlight_ranges(t, "\u{c9}die");
+        assert_eq!(r.len(), 1);
+        assert_eq!(&t[r[0].clone()], "\u{e9}die");
+        assert_eq!(highlight_ranges(t, "gymnop"), vec![0..6]);
+        assert_eq!(highlight_ranges(t, "1"), vec![t.len() - 1..t.len()]);
+        assert!(highlight_ranges(t, "").is_empty());
+        assert!(highlight_ranges(t, "   ").is_empty());
+        assert!(highlight_ranges(t, "zzz").is_empty());
+        assert!(highlight_ranges("ab", "abc").is_empty());
+    }
+
+    #[test]
+    fn headers_map_to_sorts_and_back() {
+        assert_eq!(Column::Title.sort(), LibrarySort::Title);
+        assert_eq!(Column::Difficulty.sort(), LibrarySort::Difficulty);
+        assert_eq!(Column::Length.sort(), LibrarySort::Length);
+        assert_eq!(Column::Best.sort(), LibrarySort::BestScore);
+        assert_eq!(Column::LastPlayed.sort(), LibrarySort::LastPlayed);
+        assert_eq!(Column::Plays.sort(), LibrarySort::MostPlayed);
+        for c in Column::ALL {
+            assert_eq!(Column::of_sort(c.sort()), Some(c));
+        }
+        assert_eq!(Column::of_sort(LibrarySort::Recent), None);
+        let labels: Vec<_> = Column::ALL.iter().map(|c| c.label()).collect();
+        assert_eq!(labels, ["Title", "Difficulty", "Length", "Best", "Last played", "Plays"]);
+    }
+
+    #[test]
+    fn list_columns_do_not_overlap_and_leave_the_title_room() {
+        for w in [1210.0, 1494.0, 2000.0] {
+            let c = list_cols(w);
+            assert!(c.title_x + c.title_w + COL_PAD <= c.diff_x + 0.01, "{w}");
+            assert!(c.title_w >= 300.0, "{w}: {}", c.title_w);
+            assert!(c.diff_x + COL_DIFF_W <= c.len_x + 0.01);
+            assert!(c.len_x + COL_LEN_W <= c.best_x + 0.01);
+            assert!(c.best_x + COL_BEST_W <= c.last_x + 0.01);
+            assert!(c.last_x + COL_LAST_W <= c.plays_x + 0.01);
+            assert!(c.plays_x + COL_PLAYS_W <= c.play_x + 0.01);
+            assert!(c.play_x + PLAY_BTN <= w);
+        }
+    }
+
+    #[test]
+    fn an_unplayed_song_is_new_with_dashes_and_a_played_one_has_its_numbers() {
+        let today = d(2026, 12, 21);
+        let mut e = entry(0, "/music/a/s.mid");
+        e.play_count = 0;
+        e.best_score = None;
+        e.last_played_at = None;
+        let r = row_data(&e, today);
+        assert_eq!((r.best.as_str(), r.last_played.as_str(), r.plays.as_str()), ("New", "\u{2014}", "\u{2014}"));
+        assert!(r.is_new);
+        assert_eq!(r.stars, 0);
+        e.play_count = 9;
+        e.best_score = Some(91.0);
+        e.best_stars = 4;
+        e.last_played_at = Some(chrono::Utc::now());
+        let r = row_data(&e, chrono::Local::now().date_naive());
+        assert_eq!((r.best.as_str(), r.last_played.as_str(), r.plays.as_str()), ("91%", "Today", "9"));
+        assert_eq!(r.stars, 4);
+        assert!(!r.is_new);
+        // Played, but never scored: a dash, not "New".
+        e.best_score = None;
+        assert_eq!(row_data(&e, today).best, "\u{2014}");
     }
 }

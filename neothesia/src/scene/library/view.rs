@@ -3,13 +3,26 @@
 
 use neothesia_core::design::studio::{TextStyle, space};
 
-use super::data::{Catalog, CardData, GridLayout, Level, card_data, count_line, filter_bar_level, source_labels};
+use super::data::{
+    COL_BEST_W, COL_DIFF_W, COL_LAST_W, COL_LEN_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
+    LIST_ROW_H, LIST_THUMB, Level, LibraryState, PLAY_BTN, RowData, card_data, count_line, filter_bar_level, highlight_ranges,
+    library_state, list_cols, no_results_body, row_data, skeleton_count, source_labels,
+};
 use super::query::{LibraryQuery, LibrarySort, LibraryView, Source};
-use crate::gfx::{draw_styled_ellipsized, text_width};
-use crate::song_library::{DifficultyBand, LengthBucket, Played, SongEntry};
+use crate::gfx::{
+    WHITE, draw_circle, draw_image_cover, draw_line, draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_styled,
+    draw_styled_ellipsized, ellipsize, text_width,
+};
+use crate::song_library::{DifficultyBand, LengthBucket, Played, ScanProgress, SongEntry};
+use neothesia_core::design::studio::radius;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button};
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
-use crate::ui::kit::display::ChipTone;
+use crate::ui::kit::button::with_alpha;
+use crate::ui::kit::display::{ChipTone, chip, empty_state, empty_state_height, paint_card, skeleton_alpha, star_rating};
+use crate::ui::kit::icon::draw_icon;
+use crate::ui::kit::images::{CoverState, paint_generated_cover};
+use crate::ui::kit::interact::{interact, paint_focus_ring};
+use crate::ui::kit::progress::progress_bar;
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::images::ImageCache;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
@@ -19,7 +32,7 @@ use crate::ui::kit::segmented::{icon_segmented, segmented_fit, segmented_fit_wid
 use crate::ui::kit::text_input::{TextInput, search_field};
 use crate::ui::kit::{WidgetId, focus, input};
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme};
+use crate::ui::theme::{c, reduce_motion, theme};
 
 const SEARCH_W: f32 = 440.0;
 const SEARCH_W_RAIL: f32 = 320.0;
@@ -50,6 +63,19 @@ pub struct Outcome {
     pub open: Option<usize>,
     pub free_play: bool,
     pub changed: Option<Change>,
+    /// "Add a folder": the scene asks for a folder, saves it and scans again.
+    pub add_folder: bool,
+    /// Open Community ("Browse Community songs", "Search Community for it").
+    pub community: bool,
+}
+
+/// What the scene knows that the query and the list do not.
+#[derive(Debug, Default, Clone)]
+pub struct PageInfo {
+    /// A scan is running (and has reported).
+    pub scan: Option<ScanProgress>,
+    /// How many songs match the search alone (for the no-results line).
+    pub without_filters: usize,
 }
 
 /// State the page keeps between frames.
@@ -79,11 +105,13 @@ fn btn(label: &str, kind: ButtonKind, size: ButtonSize, icon: Option<Icon>) -> B
 }
 
 /// Draw the Library inside `content`; returns what the player chose.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     ui: &mut LibraryUi,
     query: &mut LibraryQuery,
     catalog: &Catalog,
     list: &[SongEntry],
+    info: &PageInfo,
     images: &mut ImageCache,
     content: Rect,
     rail: bool,
@@ -95,14 +123,42 @@ pub fn draw(
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
     let mut out = Outcome::default();
+    let state = library_state(info.scan.is_some(), catalog.songs[0], list.len());
 
     let (title_h, free_rect) = header(ui, query, catalog, list.len(), Rect::new(x, top, w, header_h()), rail);
     let bar_y = top + title_h + HEADER_GAP;
-    let tips = filter_bar(ui, query, catalog, Rect::new(x, bar_y, w, CONTROL_H), &mut out);
-    let grid_y = bar_y + CONTROL_H + HEADER_GAP;
-    let view = Rect::new(x, grid_y, w, (content.bottom() - grid_y).max(0.0));
-    if let Some(i) = grid(ui, list, images, view) {
-        out.open = Some(i);
+    let mut tips = Vec::new();
+    let mut body_y = bar_y;
+    // An empty library has nothing to filter.
+    if state != LibraryState::NoFolders {
+        tips = filter_bar(ui, query, catalog, Rect::new(x, bar_y, w, CONTROL_H), &mut out);
+        body_y = bar_y + CONTROL_H + HEADER_GAP;
+    }
+    let body = Rect::new(x, body_y, w, (content.bottom() - body_y).max(0.0));
+    match state {
+        LibraryState::NoFolders => empty_library(body, &mut out),
+        LibraryState::NoResults => no_results(ui, query, info, body, &mut out),
+        LibraryState::Scanning | LibraryState::Songs => {
+            let (songs_view, skeletons) = match &info.scan {
+                Some(scan) => {
+                    let card = Rect::new(body.x, body.y, body.w.min(SCAN_CARD_MAX_W), SCAN_CARD_H);
+                    scan_card(card, scan);
+                    let below = body.y + SCAN_CARD_H + HEADER_GAP;
+                    let view = Rect::new(body.x, below, body.w, (body.bottom() - below).max(0.0));
+                    let cols = super::data::grid_columns(view.w);
+                    let skeletons = if query.view == LibraryView::Grid { skeleton_count(list.len(), cols) } else { 0 };
+                    (view, skeletons)
+                }
+                None => (body, 0),
+            };
+            let opened = match query.view {
+                LibraryView::Grid => grid(ui, list, skeletons, images, songs_view),
+                LibraryView::List => list_view(ui, query, list, images, songs_view, &mut out),
+            };
+            if opened.is_some() {
+                out.open = opened;
+            }
+        }
     }
     // Last in the Tab order: search, the filter bar, the cards, then Free play.
     if button(id("free"), free_rect, &free_props()).clicked {
@@ -114,6 +170,13 @@ pub fn draw(
     ui.overlays.draw();
     pop_pointer_clip();
     out
+}
+
+/// Everything but sort and view goes back (the search and the source are filters too).
+fn clear_all(ui: &mut LibraryUi, q: &mut LibraryQuery) {
+    let (sort, view) = (q.sort, q.view);
+    *q = LibraryQuery { sort, view, ..LibraryQuery::default() };
+    ui.search.text.clear();
 }
 
 // ---------------------------------------------------------------- header
@@ -417,10 +480,7 @@ fn filter_bar(
             button(id("clear"), rect, &clear_props()).clicked
         };
         if clicked {
-            // Search and source are filters too: everything but sort and view goes back.
-            let (sort, view) = (q.sort, q.view);
-            *q = LibraryQuery { sort, view, ..LibraryQuery::default() };
-            ui.search.text.clear();
+            clear_all(ui, q);
             out.changed = Some(Change::Filter);
         }
     }
@@ -477,7 +537,7 @@ fn card_props<'a>(card: &'a CardData, meta: &'a [(&'a str, ChipTone)]) -> MediaC
 }
 
 /// The grid inside `view`; returns the index of a card that was opened.
-fn grid(ui: &mut LibraryUi, list: &[SongEntry], images: &mut ImageCache, view: Rect) -> Option<usize> {
+fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut ImageCache, view: Rect) -> Option<usize> {
     let scroll_id = id("scroll");
     if std::mem::take(&mut ui.scroll_top) {
         scroll_to(scroll_id, 0.0);
@@ -487,15 +547,18 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], images: &mut ImageCache, view: R
         meta: &[("Medium", ChipTone::Accent)],
         ..MediaCardProps::default()
     };
-    let layout = GridLayout::fit(view.w, view.h, SCROLL_GUTTER, list.len(), |cw| media_card_height(cw, &template));
+    let layout = GridLayout::fit(view.w, view.h, SCROLL_GUTTER, list.len() + skeletons, |cw| media_card_height(cw, &template));
     let mut opened = None;
     scroll_area_on(scroll_id, view, layout.content_h, theme().bg, |content| {
         let offset = view.y - content.y;
         let rows = layout.visible_rows(offset, view.h, OVERSCAN_ROWS);
-        for i in layout.cards_in(rows, list.len()) {
-            let entry = &list[i];
+        for i in layout.cards_in(rows, list.len() + skeletons) {
             let (ox, oy) = layout.card_origin(i);
             let rect = Rect::new(content.x + ox, content.y + oy, layout.card_w, layout.card_h);
+            let Some(entry) = list.get(i) else {
+                skeleton_card(rect);
+                continue;
+            };
             let card = card_data(entry);
             let meta = [(card.difficulty, card.tone), (card.length.as_str(), ChipTone::Neutral)];
             let mut props = card_props(&card, &meta);
@@ -505,6 +568,345 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], images: &mut ImageCache, view: R
                 props.cover = Some(images.request(path));
             }
             if media_card(id("card").with(entry.id), rect, &props).clicked {
+                opened = Some(i);
+            }
+        }
+    });
+    opened
+}
+
+// ---------------------------------------------------------------- scanning
+
+const SCAN_CARD_H: f32 = 124.0;
+const SCAN_CARD_MAX_W: f32 = 720.0;
+
+/// A quarter-less ring turning once a second (still when motion is reduced).
+fn spinner(cx: f32, cy: f32, r: f32, color: crate::gfx::Color) {
+    const SEGMENTS: usize = 18;
+    let start = if reduce_motion() { 0.0 } else { crate::ui::kit::input::now() as f32 * std::f32::consts::TAU };
+    let sweep = std::f32::consts::TAU * 0.75;
+    let point = |a: f32| (cx + r * a.cos(), cy + r * a.sin());
+    for i in 0..SEGMENTS {
+        let a0 = start + sweep * i as f32 / SEGMENTS as f32;
+        let a1 = start + sweep * (i + 1) as f32 / SEGMENTS as f32;
+        let (p0, p1) = (point(a0), point(a1));
+        draw_line(p0.0, p0.1, p1.0, p1.1, 3.0, color);
+    }
+}
+
+/// "Scanning Piano / Classical", "184 of 240", the bar and the reassurance.
+fn scan_card(rect: Rect, scan: &ScanProgress) {
+    let p = theme();
+    paint_card(rect, true);
+    let pad = space::S20;
+    let inner = Rect::new(rect.x + pad, rect.y + pad, (rect.w - 2.0 * pad).max(0.0), (rect.h - 2.0 * pad).max(0.0));
+    let line = TextStyle::BodyStrong.spec().line_height;
+    spinner(inner.x + 11.0, inner.y + line / 2.0, 9.0, c(p.accent));
+    let counts = format!("{} of {}", scan.done, scan.total);
+    let counts_w = text_width(&counts, TextStyle::Small);
+    draw_styled(
+        &counts,
+        inner.right() - counts_w,
+        inner.y + (line - TextStyle::Small.spec().line_height) / 2.0,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
+    let title = if scan.folder.is_empty() { "Scanning your folders".to_string() } else { format!("Scanning {}", scan.folder) };
+    let text_x = inner.x + 22.0 + space::S12;
+    draw_styled_ellipsized(&title, text_x, inner.y, (inner.right() - counts_w - space::S12 - text_x).max(0.0), TextStyle::BodyStrong, c(p.text));
+    let value = if scan.total == 0 { 0.0 } else { scan.done as f32 / scan.total as f32 };
+    let bar_y = inner.y + line + space::S12;
+    progress_bar(Rect::new(inner.x, bar_y, inner.w, 6.0), value, ChipTone::Accent, None, None);
+    draw_styled(
+        "You can play songs as they appear.",
+        inner.x,
+        bar_y + 6.0 + space::S12,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
+}
+
+/// A card-shaped placeholder that pulses once a second.
+fn skeleton_card(rect: Rect) {
+    let p = theme();
+    let a = skeleton_alpha(crate::ui::kit::input::now());
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, c(p.surface));
+    let img_h = rect.w / (16.0 / 10.0);
+    draw_rounded_rectangle_corners(
+        rect.x,
+        rect.y,
+        rect.w,
+        img_h,
+        [radius::CARD, radius::CARD, 0.0, 0.0],
+        with_alpha(c(p.surface_hover), a),
+    );
+    let (x, mut y) = (rect.x + space::S16, rect.y + img_h + space::S16);
+    let inner = rect.w - 2.0 * space::S16;
+    draw_rounded_rectangle(x, y, inner * 0.8, 16.0, 6.0, with_alpha(c(p.surface_hover), a));
+    y += 16.0 + space::S8;
+    draw_rounded_rectangle(x, y, inner * 0.55, 12.0, 6.0, with_alpha(c(p.surface_raised), a));
+}
+
+// ---------------------------------------------------------------- empty and no results
+
+const TIP_W: f32 = 420.0;
+const TIP_GAP: f32 = 22.0;
+
+/// The tip under the empty library, in runs of (text, bold), flowed word by word.
+const TIP: [(&str, bool); 5] = [
+    ("Covers: put an image next to the song with the same name, or a ", false),
+    ("cover.jpg", true),
+    (" or ", false),
+    ("folder.jpg", true),
+    (" in its folder.", false),
+];
+
+/// Where each word of the tip goes: (word, bold, x, line) with `x` from the left of the text
+/// column of width `w`.
+fn tip_words(w: f32) -> (Vec<(String, bool, f32, usize)>, usize) {
+    let space_w = text_width(" ", TextStyle::Caption);
+    let (mut x, mut line) = (0.0_f32, 0usize);
+    let mut out = Vec::new();
+    for (text, bold) in TIP {
+        let style = if bold { TextStyle::BodyStrong } else { TextStyle::Caption };
+        for (i, word) in text.split(' ').enumerate() {
+            if i > 0 {
+                x += space_w;
+            }
+            if word.is_empty() {
+                continue;
+            }
+            let ww = text_width(word, style);
+            if x > 0.0 && x + ww > w {
+                x = 0.0;
+                line += 1;
+            }
+            out.push((word.to_string(), bold, x, line));
+            x += ww;
+        }
+    }
+    (out, line + 1)
+}
+
+fn tip_height(w: f32) -> f32 {
+    let (_, lines) = tip_words((w - 2.0 * space::S16).max(0.0));
+    lines as f32 * TextStyle::Caption.spec().line_height + 2.0 * 14.0
+}
+
+fn tip_card(rect: Rect) {
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface));
+    let (words, _) = tip_words((rect.w - 2.0 * space::S16).max(0.0));
+    let line_h = TextStyle::Caption.spec().line_height;
+    for (word, bold, x, line) in words {
+        let (style, color) = if bold { (TextStyle::BodyStrong, c(p.text)) } else { (TextStyle::Caption, c(p.text_muted)) };
+        // The bold run is bigger than a caption line: centre it on the same line.
+        let top = rect.y + 14.0 + line as f32 * line_h + (line_h - style.spec().line_height) / 2.0;
+        draw_styled(&word, rect.x + space::S16 + x, top, style, color);
+    }
+}
+
+/// A centred group: the empty state, then (when given) a tip card.
+#[allow(clippy::too_many_arguments)]
+fn empty_page(body: Rect, icon: Icon, title: &str, copy: &str, primary: &str, secondary: Option<&str>, tip: bool, name: &str)
+    -> crate::ui::kit::display::EmptyStateResponse
+{
+    let group_h = empty_state_height(body.w, copy, true);
+    let tip_w = TIP_W.min(body.w);
+    let extra = if tip { TIP_GAP + tip_height(tip_w) } else { 0.0 };
+    // Centre the empty state plus the tip as one group.
+    let top = body.y - extra / 2.0;
+    let res = empty_state(id(name), Rect::new(body.x, top, body.w, body.h), icon, title, copy, Some(primary), secondary);
+    if tip {
+        let y = top + (body.h - group_h) / 2.0 + group_h + TIP_GAP;
+        tip_card(Rect::new(body.x + (body.w - tip_w) / 2.0, y, tip_w, tip_height(tip_w)));
+    }
+    res
+}
+
+fn empty_library(body: Rect, out: &mut Outcome) {
+    let res = empty_page(
+        body,
+        Icon::Folder,
+        "Your library is empty",
+        "Point Sonicthesia at a folder of MIDI files. Songs in every subfolder show up here.",
+        "Add a folder",
+        Some("Browse Community songs"),
+        true,
+        "empty",
+    );
+    out.add_folder |= res.primary;
+    out.community |= res.secondary;
+}
+
+fn no_results(ui: &mut LibraryUi, q: &mut LibraryQuery, info: &PageInfo, body: Rect, out: &mut Outcome) {
+    let copy = no_results_body(&q.search, info.without_filters);
+    let has_search = !q.search.trim().is_empty();
+    let res = empty_page(
+        body,
+        Icon::Search,
+        "No songs match",
+        &copy,
+        "Clear filters",
+        has_search.then_some("Search Community for it"),
+        false,
+        "none",
+    );
+    if res.primary {
+        clear_all(ui, q);
+        out.changed = Some(Change::Filter);
+    }
+    out.community |= res.secondary;
+}
+
+// ---------------------------------------------------------------- list
+
+/// `text` with the parts that match `search` on the accent tint, in a column `w` wide.
+#[allow(clippy::too_many_arguments)]
+fn highlighted(text: &str, search: &str, x: f32, y: f32, w: f32, style: TextStyle, color: crate::gfx::Color) {
+    let p = theme();
+    let shown = ellipsize(text, style, w);
+    let line = style.spec().line_height;
+    let (mut cx, mut at) = (x, 0);
+    for r in highlight_ranges(&shown, search) {
+        cx += draw_styled(&shown[at..r.start], cx, y, style, color);
+        let piece = &shown[r.clone()];
+        let pw = text_width(piece, style);
+        draw_rounded_rectangle(cx - 1.0, y + 1.0, pw + 2.0, line - 2.0, 4.0, c(p.accent_soft));
+        cx += draw_styled(piece, cx, y, style, c(p.accent_text));
+        at = r.end;
+    }
+    draw_styled(&shown[at..], cx, y, style, color);
+}
+
+fn header_cell(ui_search_sort: LibrarySort, col: Column, rect: Rect) -> bool {
+    let p = theme();
+    let res = interact(id("col").with(col.label()), rect, true, true);
+    let active = Column::of_sort(ui_search_sort) == Some(col);
+    if res.visual.hover > 0.01 {
+        draw_rounded_rectangle(rect.x, rect.y + 6.0, rect.w, rect.h - 12.0, radius::CHIP, with_alpha(c(p.surface_hover), res.visual.hover));
+    }
+    let color = if active { c(p.accent_text) } else { c(p.text_muted) };
+    let style = TextStyle::Small;
+    let arrow = if active { 16.0 + space::S4 } else { 0.0 };
+    let label = ellipsize(col.label(), style, (rect.w - arrow).max(0.0));
+    let line = style.spec().line_height;
+    let tw = draw_styled(&label, rect.x, rect.y + (rect.h - line) / 2.0, style, color);
+    if active {
+        draw_icon(Icon::ChevronDown, rect.x + tw + space::S4 + 8.0, rect.y + rect.h / 2.0, 16.0, color);
+    }
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CHIP, c(p.bg));
+    }
+    res.clicked
+}
+
+/// One list row: thumbnail, title and composer, then the columns, then the hover play button.
+fn list_row(rect: Rect, row: &RowData, search: &str, cover: Option<&CoverState>, id_: crate::ui::kit::WidgetId) -> bool {
+    let p = theme();
+    let cols = list_cols(rect.w);
+    let res = interact(id_, rect, true, true);
+    let hover = res.visual.hover.clamp(0.0, 1.0);
+    if hover > 0.01 {
+        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(c(p.surface_hover), hover));
+    } else {
+        draw_line(rect.x, rect.bottom() - 0.5, rect.right(), rect.bottom() - 0.5, 1.0, c(p.border));
+    }
+    let mid = rect.y + rect.h / 2.0;
+    let thumb = Rect::new(rect.x + cols.thumb_x, mid - LIST_THUMB / 2.0, LIST_THUMB, LIST_THUMB);
+    match cover {
+        Some(CoverState::Ready(handle)) => draw_image_cover(handle, thumb.x, thumb.y, thumb.w, thumb.h, radius::CONTROL, WHITE),
+        Some(CoverState::Loading) => {
+            paint_generated_cover(thumb, radius::CONTROL, &row.title);
+            let wash = (1.0 - skeleton_alpha(crate::ui::kit::input::now())).clamp(0.0, 1.0);
+            draw_rounded_rectangle(thumb.x, thumb.y, thumb.w, thumb.h, radius::CONTROL, with_alpha(c(p.surface_hover), wash));
+        }
+        _ => paint_generated_cover(thumb, radius::CONTROL, &row.title),
+    }
+    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Small.spec().line_height);
+    let text_top = mid - (title_h + sub_h) / 2.0;
+    let tx = rect.x + cols.title_x;
+    highlighted(&row.title, search, tx, text_top, cols.title_w, TextStyle::BodyStrong, c(p.text));
+    if let Some(sub) = &row.subtitle {
+        highlighted(sub, search, tx, text_top + title_h, cols.title_w, TextStyle::Small, c(p.text_muted));
+    }
+    let cell = |x: f32, w: f32, text: &str, style: TextStyle, color: crate::gfx::Color| {
+        let line = style.spec().line_height;
+        draw_styled_ellipsized(text, rect.x + x, mid - line / 2.0, w, style, color);
+    };
+    chip((rect.x + cols.diff_x, mid - crate::ui::kit::display::CHIP_H / 2.0), row.difficulty, row.tone, false);
+    cell(cols.len_x, COL_LEN_W - COL_PAD, &row.length, TextStyle::Body, c(p.text_muted));
+    let best_color = if row.is_new { c(p.accent_text) } else { c(p.text) };
+    cell(cols.best_x, 60.0, &row.best, TextStyle::BodyStrong, best_color);
+    if row.stars > 0 {
+        star_rating(rect.x + cols.best_x + 64.0, mid - 6.0, 12.0, row.stars, 5);
+    }
+    cell(cols.last_x, COL_LAST_W - COL_PAD, &row.last_played, TextStyle::Small, c(p.text_muted));
+    cell(cols.plays_x, COL_PLAYS_W - COL_PAD, &row.plays, TextStyle::Body, c(p.text_muted));
+    let show_play = hover.max(f32::from(res.visual.focused));
+    if show_play > 0.01 {
+        let (cx, cy) = (rect.x + cols.play_x + PLAY_BTN / 2.0, mid);
+        draw_circle(cx, cy, PLAY_BTN / 2.0, with_alpha(c(p.accent), show_play));
+        draw_icon(Icon::Play, cx + 2.0, cy, 18.0, with_alpha(c(p.on_accent), show_play));
+    }
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.bg));
+    }
+    res.clicked
+}
+
+/// The list inside `view`: a header that stays put and rows that scroll under it. A click on a
+/// column header sets the sort. Returns the index of a row that was opened.
+fn list_view(
+    ui: &mut LibraryUi,
+    q: &mut LibraryQuery,
+    list: &[SongEntry],
+    images: &mut ImageCache,
+    view: Rect,
+    out: &mut Outcome,
+) -> Option<usize> {
+    let scroll_id = id("scroll");
+    if std::mem::take(&mut ui.scroll_top) {
+        scroll_to(scroll_id, 0.0);
+    }
+    let rows_view = Rect::new(view.x, view.y + LIST_HEAD_H, view.w, (view.h - LIST_HEAD_H).max(0.0));
+    let content_h = list.len() as f32 * LIST_ROW_H;
+    // Without a scrollbar the rows use the whole width.
+    let w = if content_h > rows_view.h { (view.w - SCROLL_GUTTER).max(0.0) } else { view.w };
+    let cols = list_cols(w);
+    // The header first in the Tab order, then the rows.
+    let head = |x: f32, cw: f32| Rect::new(view.x + x, view.y, cw, LIST_HEAD_H);
+    let heads = [
+        (Column::Title, head(cols.title_x, cols.title_w)),
+        (Column::Difficulty, head(cols.diff_x, COL_DIFF_W - COL_PAD)),
+        (Column::Length, head(cols.len_x, COL_LEN_W - COL_PAD)),
+        (Column::Best, head(cols.best_x, COL_BEST_W - COL_PAD)),
+        (Column::LastPlayed, head(cols.last_x, COL_LAST_W - COL_PAD)),
+        (Column::Plays, head(cols.plays_x, COL_PLAYS_W - COL_PAD)),
+    ];
+    for (col, rect) in heads {
+        if header_cell(q.sort, col, rect) {
+            q.sort = col.sort();
+            out.changed = Some(Change::Sort);
+        }
+    }
+    draw_line(view.x, rows_view.y - 0.5, view.right(), rows_view.y - 0.5, 1.0, c(theme().border));
+
+    let today = chrono::Local::now().date_naive();
+    let mut opened = None;
+    scroll_area_on(scroll_id, rows_view, content_h, theme().bg, |content| {
+        let offset = rows_view.y - content.y;
+        let first = ((offset / LIST_ROW_H).floor().max(0.0) as usize).saturating_sub(OVERSCAN_ROWS);
+        let last = (((offset + rows_view.h) / LIST_ROW_H).ceil().max(0.0) as usize + OVERSCAN_ROWS).min(list.len());
+        for (i, entry) in list.iter().enumerate().take(last).skip(first) {
+            let rect = Rect::new(content.x, content.y + i as f32 * LIST_ROW_H, w, LIST_ROW_H);
+            let on_screen = rect.bottom() > rows_view.y && rect.y < rows_view.bottom();
+            let cover = match (&entry.cover_path, on_screen) {
+                (Some(path), true) => Some(images.request(path)),
+                _ => None,
+            };
+            let data = row_data(entry, today);
+            if list_row(rect, &data, &q.search, cover, id("row").with(entry.id)) {
                 opened = Some(i);
             }
         }
@@ -542,7 +944,7 @@ mod tests {
             .map(|input| {
                 let mut out = Outcome::default();
                 frame(input.clone(), || {
-                    out = draw(ui, q, &catalog, list, &mut images, layout.content, layout.rail);
+                    out = draw(ui, q, &catalog, list, &PageInfo::default(), &mut images, layout.content, layout.rail);
                 });
                 out
             })
@@ -568,7 +970,7 @@ mod tests {
         inputs.push(FrameInput::default());
         for input in inputs {
             frame(input, || {
-                draw(&mut ui, &mut q, &catalog, &list, &mut images, layout.content, layout.rail);
+                draw(&mut ui, &mut q, &catalog, &list, &PageInfo::default(), &mut images, layout.content, layout.rail);
                 seen.push(kit::focused());
             });
         }
@@ -760,21 +1162,35 @@ mod tests {
         let mut q = LibraryQuery::default();
         kit::reset();
         frame(FrameInput::default(), || {
-            draw(&mut ui, &mut q, &catalog, &list, &mut images, layout.content, layout.rail);
+            draw(&mut ui, &mut q, &catalog, &list, &PageInfo::default(), &mut images, layout.content, layout.rail);
         });
         // A screenful, not the library: at most a few rows of five.
         assert!(images.len() > 0 && images.len() <= 5 * 4, "requested {}", images.len());
     }
 
+    /// A scene to draw: what the page is given.
+    struct Scene {
+        list: Vec<SongEntry>,
+        q: LibraryQuery,
+        info: PageInfo,
+        catalog: Catalog,
+    }
+
+    impl Scene {
+        fn of(list: Vec<SongEntry>) -> Self {
+            let catalog = catalog_of(&list);
+            Self { list, q: LibraryQuery::default(), info: PageInfo::default(), catalog }
+        }
+    }
+
     /// Draw the page in a plain egui pass at virtual width `w`; returns the shape count.
-    fn draw_headless(list: &[SongEntry], kind: ThemeKind, w: f32, images: &mut ImageCache) -> usize {
+    fn draw_headless(scene: &Scene, kind: ThemeKind, w: f32, images: &mut ImageCache) -> usize {
         use crate::gfx;
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
-        let mut ui = LibraryUi::new("");
-        let mut q = LibraryQuery::default();
+        let mut ui = LibraryUi::new(&scene.q.search);
+        let mut q = scene.q.clone();
         let layout = shell_layout(w);
-        let catalog = catalog_of(list);
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
@@ -786,7 +1202,7 @@ mod tests {
                     gfx::begin_frame(egui_ui.ctx());
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
-                    draw(&mut ui, &mut q, &catalog, list, images, layout.content, layout.rail);
+                    draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, images, layout.content, layout.rail);
                     kit::end_frame();
                     gfx::end_frame();
                 })
@@ -801,11 +1217,11 @@ mod tests {
     #[test]
     fn the_grid_draws_in_every_theme_width_and_size() {
         for n in [0, 1, 5000] {
-            let list = fixture(n);
+            let scene = Scene::of(fixture(n));
             for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
                 for w in [1440.0, 1920.0, 2560.0] {
                     let mut images = ImageCache::new(64);
-                    let shapes = draw_headless(&list, kind, w, &mut images);
+                    let shapes = draw_headless(&scene, kind, w, &mut images);
                     assert!(shapes > 0, "{kind:?} {w} n={n}");
                     if n == 5000 {
                         assert!(images.len() <= 8 * 5, "no covers here, but never the whole library");
@@ -815,15 +1231,283 @@ mod tests {
         }
     }
 
-    /// Render the page to a PNG (wgpu offscreen) with a hovered, scrolled-in set of songs.
-    fn render_png(list: &[SongEntry], q: &mut LibraryQuery, kind: ThemeKind, w: f32) -> image::RgbaImage {
+    fn scanning_info(found: usize) -> (PageInfo, usize) {
+        (PageInfo { scan: Some(ScanProgress { done: 184, total: 240, folder: "Piano / Classical".into() }), without_filters: 0 }, found)
+    }
+
+    /// One scene per state, as the page would see it.
+    fn state_scenes() -> Vec<(&'static str, Scene)> {
+        let mut out = Vec::new();
+        // No folders: an empty library.
+        out.push(("empty", Scene::of(Vec::new())));
+        // No results: songs exist, the search finds none.
+        let mut none = Scene::of(Vec::new());
+        none.catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        none.q = LibraryQuery { search: "nocturne in b".into(), bands: vec![DifficultyBand::Hard], length: Some(LengthBucket::Under2), ..LibraryQuery::default() };
+        none.info.without_filters = 3;
+        out.push(("no results", none));
+        let mut none_plain = Scene::of(Vec::new());
+        none_plain.catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        none_plain.q.bands = vec![DifficultyBand::Hard];
+        out.push(("no results, no search", none_plain));
+        // Scanning: with nothing found, with a few, with a full row.
+        for found in [0, 2, 40] {
+            let mut scene = Scene::of(showcase().into_iter().cycle().take(found).collect());
+            (scene.info, _) = scanning_info(found);
+            out.push(("scanning", scene));
+        }
+        // The list view, empty and full.
+        let mut list = Scene::of(showcase());
+        list.q.view = LibraryView::List;
+        list.q.sort = LibrarySort::Title;
+        out.push(("list", list));
+        let mut list5k = Scene::of(fixture(5000));
+        list5k.q.view = LibraryView::List;
+        out.push(("list 5000", list5k));
+        out
+    }
+
+    #[test]
+    fn every_state_draws_in_every_theme() {
+        for (name, scene) in state_scenes() {
+            for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+                for w in [1440.0, 1920.0] {
+                    let mut images = ImageCache::new(64);
+                    assert!(draw_headless(&scene, kind, w, &mut images) > 0, "{name} {kind:?} {w}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_of_5000_asks_only_for_the_covers_on_screen() {
+        let mut list = fixture(5000);
+        for e in &mut list {
+            e.cover_path = Some(format!("/covers/{}.png", e.id).into());
+        }
+        let mut scene = Scene::of(list);
+        scene.q.view = LibraryView::List;
+        let mut images = ImageCache::new(64);
+        draw_headless(&scene, ThemeKind::Dark, 1920.0, &mut images);
+        assert!(images.len() > 0 && images.len() <= 16, "requested {}", images.len());
+    }
+
+    /// Run `frames` of the page for `scene`, returning the outcomes.
+    fn run_scene(scene: &Scene, inputs: &[FrameInput]) -> (Vec<Outcome>, LibraryQuery) {
+        let layout = shell_layout(1920.0);
+        let mut ui = LibraryUi::new(&scene.q.search);
+        let mut q = scene.q.clone();
+        let mut images = ImageCache::new(8);
+        let outs = inputs
+            .iter()
+            .map(|input| {
+                let mut out = Outcome::default();
+                frame(input.clone(), || {
+                    out = draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
+                });
+                out
+            })
+            .collect();
+        (outs, q)
+    }
+
+    /// The centre of the first (primary) or second button of the empty state at 1920.
+    fn empty_buttons(scene: &Scene) -> (Rect, Option<Rect>) {
+        use crate::ui::kit::display::empty_button_rects;
+        let layout = shell_layout(1920.0);
+        let top = layout.content.y + space::PAGE_TOP;
+        let bar = scene.catalog.songs[0] > 0;
+        let body_y = top + header_h() + HEADER_GAP + if bar { CONTROL_H + HEADER_GAP } else { 0.0 };
+        let body = Rect::new(
+            layout.content.x + space::PAGE_X,
+            body_y,
+            layout.content.w - 2.0 * space::PAGE_X,
+            layout.content.bottom() - body_y,
+        );
+        let (copy, primary, secondary) = if bar {
+            (no_results_body(&scene.q.search, scene.info.without_filters), "Clear filters", (!scene.q.search.trim().is_empty()).then_some("Search Community for it"))
+        } else {
+            (
+                "Point Sonicthesia at a folder of MIDI files. Songs in every subfolder show up here.".to_string(),
+                "Add a folder",
+                Some("Browse Community songs"),
+            )
+        };
+        let extra = if bar { 0.0 } else { TIP_GAP + tip_height(TIP_W.min(body.w)) };
+        let rect = Rect::new(body.x, body.y - extra / 2.0, body.w, body.h);
+        empty_button_rects(rect, "", &copy, Some(primary), secondary)
+    }
+
+    fn click_at(r: Rect) -> [FrameInput; 3] {
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        [at(x, y), press(x, y), release(x, y)]
+    }
+
+    #[test]
+    fn the_empty_library_buttons_ask_to_add_a_folder_and_to_browse_community() {
+        let scene = Scene::of(Vec::new());
+        let (primary, secondary) = empty_buttons(&scene);
+        let (outs, _) = run_scene(&scene, &click_at(primary));
+        assert!(outs[2].add_folder && !outs[2].community);
+        let (outs, _) = run_scene(&scene, &click_at(secondary.expect("two buttons")));
+        assert!(outs[2].community && !outs[2].add_folder);
+    }
+
+    #[test]
+    fn no_results_clears_the_filters_or_searches_community() {
+        let scene = state_scenes().into_iter().find(|(n, _)| *n == "no results").unwrap().1;
+        let (primary, secondary) = empty_buttons(&scene);
+        let (outs, q) = run_scene(&scene, &click_at(primary));
+        assert_eq!(outs[2].changed, Some(Change::Filter));
+        assert!(!q.is_filtered(), "everything but sort and view is reset");
+        let (outs, _) = run_scene(&scene, &click_at(secondary.expect("a search is set")));
+        assert!(outs[2].community);
+    }
+
+    #[test]
+    fn no_results_without_a_search_has_no_community_button() {
+        let scene = state_scenes().into_iter().find(|(n, _)| *n == "no results, no search").unwrap().1;
+        assert!(empty_buttons(&scene).1.is_none());
+    }
+
+    #[test]
+    fn a_column_header_sets_the_sort() {
+        let mut scene = Scene::of(showcase());
+        scene.q.view = LibraryView::List;
+        let layout = shell_layout(1920.0);
+        let top = layout.content.y + space::PAGE_TOP;
+        let head_y = top + header_h() + HEADER_GAP + CONTROL_H + HEADER_GAP + LIST_HEAD_H / 2.0;
+        let content_w = layout.content.w - 2.0 * space::PAGE_X;
+        let cols = list_cols(content_w);
+        let x0 = layout.content.x + space::PAGE_X;
+        for (col, x) in [
+            (Column::Title, cols.title_x),
+            (Column::Difficulty, cols.diff_x),
+            (Column::Length, cols.len_x),
+            (Column::Best, cols.best_x),
+            (Column::LastPlayed, cols.last_x),
+            (Column::Plays, cols.plays_x),
+        ] {
+            let (px, py) = (x0 + x + 10.0, head_y);
+            let (outs, q) = run_scene(&scene, &[at(px, py), press(px, py), release(px, py)]);
+            assert_eq!(outs[2].changed, Some(Change::Sort), "{col:?}");
+            assert_eq!(q.sort, col.sort(), "{col:?}");
+        }
+    }
+
+    #[test]
+    fn clicking_a_list_row_opens_that_song() {
+        let mut scene = Scene::of(showcase());
+        scene.q.view = LibraryView::List;
+        let layout = shell_layout(1920.0);
+        let top = layout.content.y + space::PAGE_TOP;
+        let rows_y = top + header_h() + HEADER_GAP + CONTROL_H + HEADER_GAP + LIST_HEAD_H;
+        let (px, py) = (layout.content.x + space::PAGE_X + 300.0, rows_y + 2.0 * LIST_ROW_H + LIST_ROW_H / 2.0);
+        let (outs, _) = run_scene(&scene, &[at(px, py), press(px, py), release(px, py)]);
+        assert_eq!(outs[2].open, Some(2));
+    }
+
+    /// The mockup's songs: (title, composer, difficulty 1-10, seconds, best %, stars).
+    const SHOWCASE: [(&str, &str, u8, u32, u8, u8); 15] = [
+        ("Clair de lune", "Claude Debussy", 9, 302, 0, 0),
+        ("Gymnop\u{e9}die No. 1", "Erik Satie", 5, 190, 91, 4),
+        ("F\u{fc}r Elise", "Ludwig van Beethoven", 5, 174, 88, 4),
+        ("Maple Leaf Rag", "Scott Joplin", 8, 202, 64, 2),
+        ("Nocturne Op. 9 No. 2", "Fr\u{e9}d\u{e9}ric Chopin", 8, 270, 0, 0),
+        ("Prelude in C major", "Johann Sebastian Bach", 2, 140, 97, 5),
+        ("Canon in D", "Johann Pachelbel", 6, 285, 79, 3),
+        ("Minuet in G major", "Christian Petzold", 2, 105, 100, 5),
+        ("The Entertainer", "Scott Joplin", 5, 220, 72, 3),
+        ("Tr\u{e4}umerei", "Robert Schumann", 5, 168, 0, 0),
+        ("Ode to Joy", "Ludwig van Beethoven", 2, 80, 95, 5),
+        ("Greensleeves", "Traditional", 3, 125, 84, 4),
+        ("Arabesque No. 1", "Claude Debussy", 9, 252, 58, 2),
+        ("Turkish March", "Wolfgang Amadeus Mozart", 9, 210, 0, 0),
+        ("Prelude in E minor", "Fr\u{e9}d\u{e9}ric Chopin", 5, 130, 81, 4),
+    ];
+
+    fn song(i: usize, title: &str, composer: &str, difficulty: u8, secs: u32, best: u8, stars: u8) -> SongEntry {
+        let mut e = entry(i, &format!("/music/{}/{}.mid", composer.replace(' ', "_"), i));
+        e.name = title.to_string();
+        e.composer = Some(composer.to_string());
+        e.difficulty = difficulty;
+        e.duration_secs = secs;
+        e.best_score = (best > 0).then_some(f32::from(best));
+        e.best_stars = stars;
+        e.play_count = if best > 0 { 3 + (i as u32 * 7) % 25 } else { 0 };
+        e.last_played_at =
+            (best > 0).then(|| chrono::Utc::now() - chrono::Duration::days([0, 1, 3, 9, 16, 0, 40, 2][i % 8]));
+        e
+    }
+
+    /// The Library mockup's songs.
+    fn showcase() -> Vec<SongEntry> {
+        SHOWCASE.iter().enumerate().map(|(i, s)| song(i, s.0, s.1, s.2, s.3, s.4, s.5)).collect()
+    }
+
+    /// The list mockup's songs, A to Z.
+    fn bach() -> Vec<SongEntry> {
+        const LIST: [(&str, u8, u32, u8, u8); 10] = [
+            ("Air on the G String", 5, 185, 86, 4),
+            ("Invention No. 1 in C major", 5, 90, 92, 4),
+            ("Invention No. 4 in D minor", 5, 70, 0, 0),
+            ("Invention No. 8 in F major", 5, 65, 74, 3),
+            ("Invention No. 13 in A minor", 5, 85, 0, 0),
+            ("Jesu, Joy of Man\u{2019}s Desiring", 5, 200, 69, 3),
+            ("Little Prelude in C major", 2, 50, 100, 5),
+            ("Little Prelude in F major", 2, 75, 98, 5),
+            ("Prelude in C major", 2, 140, 97, 5),
+            ("Prelude in C minor", 5, 100, 81, 4),
+        ];
+        LIST.iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut e = song(i, s.0, "Johann Sebastian Bach", s.1, s.2, s.3, s.4);
+                e.file_path = format!("/music/bach/{i}.mid").into();
+                e.last_played_at = (s.3 > 0).then(|| chrono::Utc::now() - chrono::Duration::days([1, 3, 0, 9, 0, 10, 16, 0, 0, 45][i]));
+                e
+            })
+            .collect()
+    }
+
+    /// Write a small gradient PNG and return its path.
+    fn gradient_png(dir: &std::path::Path, name: &str, a: [u8; 3], b: [u8; 3]) -> std::path::PathBuf {
+        let img = image::RgbaImage::from_fn(160, 100, |x, y| {
+            let t = (x as f32 / 159.0 + y as f32 / 99.0) / 2.0;
+            let mix = |i: usize| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t) as u8;
+            image::Rgba([mix(0), mix(1), mix(2), 255])
+        });
+        let path = dir.join(name);
+        img.save(&path).unwrap();
+        path
+    }
+
+    /// Give some songs a real cover image (a generated gradient), the rest none.
+    fn with_covers(list: &mut [SongEntry], dir: &std::path::Path, every: usize) {
+        const PALETTE: [([u8; 3], [u8; 3]); 5] = [
+            ([14, 26, 58], [59, 78, 134]),
+            ([244, 217, 196], [180, 111, 126]),
+            ([233, 201, 142], [199, 139, 71]),
+            ([21, 43, 41], [95, 208, 190]),
+            ([37, 30, 56], [183, 156, 255]),
+        ];
+        for (i, e) in list.iter_mut().enumerate() {
+            if i % every == 0 {
+                let (a, b) = PALETTE[(i / every) % PALETTE.len()];
+                e.cover_path = Some(gradient_png(dir, &format!("cover{i}.png"), a, b));
+            }
+        }
+    }
+
+    /// Render the page to a PNG (wgpu offscreen). Covers are waited for.
+    fn render_png(scene: &Scene, kind: ThemeKind, w: f32) -> image::RgbaImage {
         use crate::gfx;
         use crate::ui::shell::{DeviceStatus, SidebarItem, sidebar};
         kit::reset();
-        let mut ui = LibraryUi::new(&q.search);
+        let mut ui = LibraryUi::new(&scene.q.search);
+        let mut q = scene.q.clone();
         let layout = shell_layout(w);
-        let catalog = catalog_of(list);
-        let mut images = ImageCache::new(8);
+        let mut images = ImageCache::new(32);
         let device = DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
@@ -836,13 +1520,19 @@ mod tests {
                     gfx::begin_frame(&ctx);
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
+                    images.poll();
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
                     sidebar(&layout, SidebarItem::Library, &device);
-                    draw(&mut ui, q, &catalog, list, &mut images, layout.content, layout.rail);
+                    draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
                     kit::end_frame();
                     gfx::end_frame();
                 });
+            // Let the cover decoder finish, then show the covers.
+            for _ in 0..40 {
+                harness.step();
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
             harness.run();
             harness.render().expect("offscreen render")
         });
@@ -859,16 +1549,46 @@ mod tests {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/1"));
         std::fs::create_dir_all(&out).unwrap();
-        let list = fixture(15);
-        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
-            let mut q = LibraryQuery::default();
-            render_png(&list, &mut q, kind, 1920.0).save(out.join(format!("library-grid-{}.png", kind.id()))).unwrap();
+        let covers = tempfile::tempdir().unwrap();
+        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+
+        let mut grid = showcase();
+        with_covers(&mut grid, covers.path(), 3);
+        let mut grid_scene = Scene::of(grid);
+        grid_scene.catalog = catalog.clone();
+        for kind in [ThemeKind::Dark, ThemeKind::HighContrast] {
+            render_png(&grid_scene, kind, 1920.0).save(out.join(format!("library-grid-{}.png", kind.id()))).unwrap();
         }
-        let mut q = LibraryQuery { search: "ode".into(), bands: vec![DifficultyBand::Easy, DifficultyBand::Medium], ..LibraryQuery::default() };
-        render_png(&list, &mut q, ThemeKind::Light, 1920.0).save(out.join("library-grid-filtered-light.png")).unwrap();
-        let mut q = LibraryQuery::default();
-        render_png(&list, &mut q, ThemeKind::Dark, 1440.0).save(out.join("library-grid-rail-dark.png")).unwrap();
-        let mut q = heaviest();
-        render_png(&list, &mut q, ThemeKind::Dark, 1440.0).save(out.join("library-grid-rail-filtered-dark.png")).unwrap();
+        render_png(&grid_scene, ThemeKind::Light, 1440.0).save(out.join("library-grid-rail-light.png")).unwrap();
+
+        let mut rows = bach();
+        with_covers(&mut rows, covers.path(), 2);
+        let mut list_scene = Scene::of(rows);
+        list_scene.catalog = catalog.clone();
+        list_scene.q = LibraryQuery {
+            search: "bach".into(),
+            source: Source::MyFolders,
+            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium],
+            sort: LibrarySort::Title,
+            view: LibraryView::List,
+            ..LibraryQuery::default()
+        };
+        render_png(&list_scene, ThemeKind::Light, 1920.0).save(out.join("library-list-light.png")).unwrap();
+
+        let empty = Scene::of(Vec::new());
+        render_png(&empty, ThemeKind::Dark, 1920.0).save(out.join("library-empty-dark.png")).unwrap();
+
+        let none = state_scenes().into_iter().find(|(n, _)| *n == "no results").unwrap().1;
+        render_png(&none, ThemeKind::Dark, 1920.0).save(out.join("library-noresults-dark.png")).unwrap();
+
+        let mut found = vec![
+            song(0, "Waltz in A minor", "Fr\u{e9}d\u{e9}ric Chopin", 5, 150, 0, 0),
+            song(1, "Swan Lake theme", "Pyotr Ilyich Tchaikovsky", 5, 190, 0, 0),
+        ];
+        with_covers(&mut found, covers.path(), 2);
+        let mut scanning = Scene::of(found);
+        scanning.catalog = Catalog { songs: [184, 184, 0, 0], folders: [3, 3, 0, 0] };
+        (scanning.info, _) = scanning_info(2);
+        render_png(&scanning, ThemeKind::Dark, 1920.0).save(out.join("library-scanning-dark.png")).unwrap();
     }
 }

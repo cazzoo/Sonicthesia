@@ -387,6 +387,15 @@ fn empty_layout(rect: Rect, title: &str, body: &str, primary: Option<&str>, seco
     }
 }
 
+/// The height of an empty state's centred group: tile, title, body and the button row.
+pub fn empty_state_height(width: f32, body: &str, has_buttons: bool) -> f32 {
+    let lines = wrap_lines(body, TextStyle::Body, BODY_MAX_W.min(width), None);
+    EMPTY_ICON_TILE
+        + 20.0 + 32.0
+        + 14.0 + lines.len() as f32 * 28.0
+        + if has_buttons { 20.0 + ButtonSize::Medium.height() } else { 0.0 }
+}
+
 /// The rects of the primary and secondary buttons of an empty state (tests, tooling).
 pub fn empty_button_rects(
     rect: Rect,
