@@ -36,7 +36,6 @@ pub fn is_learn(mode: PlayMode) -> bool {
 
 /// What the score screen's ranking row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // consumed by the Score and Profile scenes (Tasks 4 and 5)
 pub enum RankView {
     Hidden,
     NotRanked(&'static str),
@@ -46,7 +45,6 @@ pub enum RankView {
 }
 
 /// Same branches as the old rank line: nothing without sharing, a verdict, or the server's answer.
-#[allow(dead_code)] // consumed by the Score and Profile scenes (Tasks 4 and 5)
 pub fn rank_view(
     sharing: bool,
     ranked: Option<Result<(), NotRanked>>,

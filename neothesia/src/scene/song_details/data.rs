@@ -87,6 +87,16 @@ impl PlanState {
         session
     }
 
+    /// Loop these bars (clamped to a song of `total` bars) and switch to Practice, where loops
+    /// apply.
+    pub fn set_loop(&mut self, bars: (u32, u32), total: u32) {
+        let total = total.max(1);
+        let a = bars.0.min(bars.1).clamp(1, total);
+        let b = bars.0.max(bars.1).clamp(a, total);
+        self.loop_bars = Some((a, b));
+        self.set_mode(PlayMode::Practice);
+    }
+
     /// Shift+Arrow on the strip: move the end of the section by `delta` bars. With no section
     /// yet, it starts from bar 1.
     pub fn extend_selection(&mut self, delta: i32, total: u32) {
@@ -951,6 +961,21 @@ pub(crate) mod tests {
         assert_eq!(section_label(Some((2, 3)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
         assert_eq!(section_label(Some((3, 2)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
         assert_eq!(section_label(Some((1, 1)), &bars), "Bar 1 \u{b7} 0:00\u{2013}0:02");
+    }
+
+    #[test]
+    fn set_loop_clamps_to_the_song_and_switches_to_practice() {
+        let mut plan = PlanState::new(PlayMode::Play);
+        plan.set_loop((12, 16), 40);
+        assert_eq!((plan.loop_bars, plan.mode), (Some((12, 16)), PlayMode::Practice));
+        plan.set_loop((38, 99), 40);
+        assert_eq!(plan.loop_bars, Some((38, 40)));
+        plan.set_loop((0, 0), 40);
+        assert_eq!(plan.loop_bars, Some((1, 1)));
+        plan.set_loop((9, 3), 40);
+        assert_eq!(plan.loop_bars, Some((3, 9)), "a reversed range is put in order");
+        plan.set_loop((50, 60), 40);
+        assert_eq!(plan.loop_bars, Some((40, 40)));
     }
 
     #[test]

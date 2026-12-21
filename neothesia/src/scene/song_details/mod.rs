@@ -222,6 +222,10 @@ impl PlyScene for PlySongSelectedScene {
         self.back_label = label;
     }
 
+    fn set_loop_bars(&mut self, bars: (u32, u32)) {
+        self.plan.set_loop(bars, self.section.total());
+    }
+
     fn layout(&self) -> SceneLayout {
         SceneLayout::Shell(SidebarItem::Library)
     }

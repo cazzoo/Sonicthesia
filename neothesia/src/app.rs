@@ -36,7 +36,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     Some(match event {
         E::ShowHome => Some(RouteKey::Home),
         E::ShowSongLibrary(_) => Some(RouteKey::Library),
-        E::ShowSongSelected { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
+        E::ShowSongSelected { song, .. } | E::ShowSongWithLoop { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
         E::ShowCourses => Some(RouteKey::Courses(None)),
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
@@ -438,6 +438,13 @@ impl Sonicthesia {
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
+        // A song whose file is gone cannot open: stay on Score with a toast.
+        if let NeothesiaEvent::ShowSongWithLoop { song, .. } = &event
+            && song.path.as_deref().is_some_and(|p| !p.exists())
+        {
+            self.context.toast.show("This song's file is missing".to_string());
+            return;
+        }
         if !self.record_navigation(&event) {
             return;
         }
@@ -566,6 +573,10 @@ impl Sonicthesia {
             NeothesiaEvent::ShowSongLibrary(_) => self.open(Route::Library),
             NeothesiaEvent::ShowSongSelected { song, entry: _ } => {
                 self.open(Route::Song(Box::new(song)));
+            }
+            NeothesiaEvent::ShowSongWithLoop { song, bars } => {
+                self.open(Route::Song(Box::new(song)));
+                self.current_scene.set_loop_bars(bars);
             }
             NeothesiaEvent::ShowScore { song, score_data } => {
                 self.context.resume_playback_time = None;
@@ -989,6 +1000,9 @@ mod tests {
 
     #[test]
     fn pages_and_screens() {
+        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let key = RouteKey::Song(crate::nav::song_key(&song));
+        assert_eq!(destination(&E::ShowSongWithLoop { song, bars: (3, 5) }), Some(Some(key)), "opens Song details, recorded in history");
         assert_eq!(destination(&E::ShowCourses), Some(Some(RouteKey::Courses(None))));
         assert_eq!(destination(&E::ShowSongLibrary(None)), Some(Some(RouteKey::Library)));
         assert_eq!(destination(&E::StartPractice), Some(Some(RouteKey::Practice)));

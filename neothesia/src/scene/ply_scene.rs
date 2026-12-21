@@ -85,6 +85,9 @@ pub trait PlyScene {
     /// What the Back link should say: the name of the page Back leads to.
     fn set_back_label(&mut self, _label: &'static str) {}
 
+    /// Song details: set the practice loop (1-based, inclusive bars) and the Practice mode.
+    fn set_loop_bars(&mut self, _bars: (u32, u32)) {}
+
     /// The player clicked the sidebar item of the page they are already on (scroll to top).
     fn on_reselect(&mut self) {}
 

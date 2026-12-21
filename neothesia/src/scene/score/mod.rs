@@ -16,7 +16,7 @@ use crate::scoring::run_summary::{VsBest, song_title};
 use crate::scoring_data::ScoreData;
 use crate::song::Song;
 use crate::ui::shell::content_rect;
-use data::{ScoreView, score_view};
+use data::{SideCards, ScoreView, hardest_view, rank_row, score_view, streak_row, xp_view};
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,22 +34,25 @@ pub struct ScoreScene {
     /// The song's composer, read once on the first update.
     composer: Option<String>,
     composer_loaded: bool,
-    /// Coach advice, computed once on the first frame; `None` hides the panel.
-    panel: Option<crate::scene::coach_panel::CoachPanel>,
-    panel_loaded: bool,
+    /// Coach advice, computed once on the first frame.
+    advice_loaded: bool,
     pending: Option<Pending>,
-    /// A drill or lesson the coach panel asked for.
-    coach_event: Option<NeothesiaEvent>,
-    /// XP earned by the run (label, xp) and the progression notes worth a line (challenges,
-    /// level-ups, achievements). Drawn by the XP card.
+    /// A lesson or the loop the cards asked for.
+    card_event: Option<NeothesiaEvent>,
+    /// XP earned by the run (label, xp) and the names of the achievements it unlocked.
     xp_lines: Vec<(String, u32)>,
-    progress_notes: Vec<String>,
+    achievements: Vec<String>,
     /// Level, XP into the level, level cost.
     level_bar: Option<(u32, u32, u32)>,
+    /// Consecutive days and freezes, read once with the progress snapshot.
+    streak: (u32, u8),
     /// Comparison with the best earlier score of this song.
     vs_best: VsBest,
-    /// Rank (or why there is none) for the leaderboards, kept up to date every frame.
-    rank_line: Option<String>,
+    /// What the Hardest bars, XP and ranking cards draw.
+    cards: SideCards,
+    /// The community outcome the ranking row was built for (rebuilt when it changes).
+    rank_outcome: Option<crate::community::scores::ScoreOutcome>,
+    rank_built: bool,
 }
 
 impl ScoreScene {
@@ -61,15 +64,17 @@ impl ScoreScene {
             view,
             composer: None,
             composer_loaded: false,
-            panel: None,
-            panel_loaded: false,
+            advice_loaded: false,
             pending: None,
-            coach_event: None,
+            card_event: None,
             xp_lines: Vec::new(),
-            progress_notes: Vec::new(),
+            achievements: Vec::new(),
             level_bar: None,
+            streak: (0, 0),
             vs_best: VsBest::FirstRun,
-            rank_line: None,
+            cards: SideCards::default(),
+            rank_outcome: None,
+            rank_built: false,
         }
     }
 
@@ -92,19 +97,19 @@ impl ScoreScene {
                     Some((_, xp)) => *xp += line.xp,
                     None => self.xp_lines.push((line.label.clone(), line.xp)),
                 },
-                other => {
-                    if let Some(text) = crate::progress::toasts::toast_text(other) {
-                        self.progress_notes.push(text);
-                    }
-                }
+                Reward::Achievement(def) => self.achievements.push(def.name.to_string()),
+                _ => {}
             }
         }
-        self.level_bar = snapshot.map(|s| (s.level, s.xp_into_level, s.level_cost));
+        self.level_bar = snapshot.as_ref().map(|s| (s.level, s.xp_into_level, s.level_cost));
+        self.streak = snapshot.map_or((0, 0), |s| (s.streak.current, s.streak.freezes));
+        self.cards.xp = xp_view(&self.xp_lines, &self.achievements, self.level_bar);
+        self.cards.streak = streak_row(self.streak.0, self.streak.1);
     }
 
-    /// Build the coach panel from the recorded runs (once).
-    fn load_coach_panel(&mut self, ctx: &mut Context) {
-        self.panel_loaded = true;
+    /// Read the coach advice from the recorded runs (once) and build the Hardest bars card.
+    fn load_advice(&mut self, ctx: &mut Context) {
+        self.advice_loaded = true;
         let Some(path) = self.song.path.clone() else {
             return;
         };
@@ -113,7 +118,7 @@ impl ScoreScene {
         let courses = crate::scene::courses::load_all_courses();
         let advice = crate::coach::advice::song_advice(&ctx.song_library_db, &key, &bars, &courses);
         self.report_analysis(ctx, &key, &bars, &advice);
-        self.panel = crate::scene::coach_panel::CoachPanel::new(&advice, &courses);
+        self.cards.hardest = hardest_view(&advice, &courses);
     }
 
     /// Tell progression what the analysis found: the weak techniques (for "no longer weak"),
@@ -172,19 +177,24 @@ impl PlyScene for ScoreScene {
         if !self.composer_loaded {
             self.load_composer(ctx);
         }
-        if !self.panel_loaded {
-            self.load_coach_panel(ctx);
+        if !self.advice_loaded {
+            self.load_advice(ctx);
         }
-        self.rank_line = crate::scene::leaderboard_panel::score_line(
-            crate::community::ranking_on(
-                ctx.config.share_scores(),
-                crate::community::server_url::server_url().is_some(),
-                ctx.community.has_key,
-            ),
-            self.score_data.ranked,
-            self.song.path.as_deref().and_then(|p| ctx.community.score_outcome(p)),
-        );
-        if let Some(event) = self.coach_event.take() {
+        let outcome = self.song.path.as_deref().and_then(|p| ctx.community.score_outcome(p)).cloned();
+        if !self.rank_built || outcome != self.rank_outcome {
+            self.cards.rank = rank_row(&crate::community::ranked::rank_view(
+                crate::community::ranking_on(
+                    ctx.config.share_scores(),
+                    crate::community::server_url::server_url().is_some(),
+                    ctx.community.has_key,
+                ),
+                self.score_data.ranked,
+                outcome.as_ref(),
+            ));
+            self.rank_outcome = outcome;
+            self.rank_built = true;
+        }
+        if let Some(event) = self.card_event.take() {
             return Some(event);
         }
         match self.pending.take()? {
@@ -208,8 +218,13 @@ impl PlyScene for ScoreScene {
 
     fn render(&mut self, _ctx: &mut Context) {
         let content = content_rect();
-        let out = view::draw(&self.view, self.title(), self.composer.as_deref(), content);
-        self.draw_temporary_slots(content);
+        let out = view::draw(&self.view, &self.cards, self.title(), self.composer.as_deref(), content);
+        if let Some((course_id, lesson_id)) = out.lesson.clone() {
+            self.card_event = Some(NeothesiaEvent::StartLesson { course_id, lesson_id });
+        }
+        if let Some(bars) = out.practice {
+            self.card_event = Some(NeothesiaEvent::ShowSongWithLoop { song: self.song.clone(), bars });
+        }
         // Escape goes back, Enter opens the Library, R retries (the keys are read in `draw`).
         self.pending = if out.retry {
             Some(Pending::Retry)
@@ -222,35 +237,5 @@ impl PlyScene for ScoreScene {
         } else {
             self.pending
         };
-    }
-}
-
-impl ScoreScene {
-    /// The coach panel and the rank line, drawn in the second and third card slots until
-    /// the Hardest bars, XP and ranking cards replace them.
-    fn draw_temporary_slots(&mut self, content: crate::ui::layout::Rect) {
-        use crate::gfx::{MouseButton, is_mouse_button_pressed};
-        let l = view::layout(content);
-        let slots = crate::ui::layout::Rect::new(l.cards[1].x, l.cards[1].y, l.cards[2].right() - l.cards[1].x, l.cards[1].h);
-        if let Some(panel) = &self.panel {
-            let (mx, my) = crate::virtual_resolution::vmouse();
-            let input = (mx, my, is_mouse_button_pressed(MouseButton::Left));
-            match panel.render(slots.x, slots.y, slots.w, input) {
-                Some(crate::scene::coach_panel::CoachAction::Drill(section)) => {
-                    if let Some(path) = self.song.path.clone() {
-                        self.coach_event = Some(NeothesiaEvent::StartDrill { song_path: path, section });
-                    }
-                }
-                Some(crate::scene::coach_panel::CoachAction::Lesson(course_id, lesson_id)) => {
-                    self.coach_event = Some(NeothesiaEvent::StartLesson { course_id, lesson_id });
-                }
-                None => {}
-            }
-        }
-        if let Some(line) = &self.rank_line {
-            use crate::ui::theme::{c, theme};
-            let y = slots.y + self.panel.as_ref().map_or(0.0, |p| p.height() + 16.0);
-            crate::gfx::draw_styled_ellipsized(line, slots.x, y, slots.w, neothesia_core::design::studio::TextStyle::Body, c(theme().text_muted));
-        }
     }
 }

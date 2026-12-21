@@ -1,8 +1,6 @@
-//! Per-song leaderboard on the song page, and the score-screen rank line.
+//! Per-song leaderboard on the song page.
 
 use crate::community::client::ClientError;
-use crate::community::ranked::NotRanked;
-use crate::community::scores::ScoreOutcome;
 use crate::community::{Request, SongRef};
 use crate::scene::community::user_message;
 use community_proto::api::{Board, BoardEntry, Scope};
@@ -148,37 +146,6 @@ impl LeaderboardPanel {
     }
 }
 
-/// The rank line of the score screen. `None` shows nothing.
-pub fn score_line(
-    sharing: bool,
-    ranked: Option<Result<(), NotRanked>>,
-    outcome: Option<&ScoreOutcome>,
-) -> Option<String> {
-    if !sharing {
-        return None;
-    }
-    match ranked? {
-        Err(reason) => Some(format!("Not ranked: {}", reason.label())),
-        Ok(()) => match outcome? {
-            ScoreOutcome::Pending => {
-                Some("Ranking will be sent when the server is reachable".to_string())
-            }
-            ScoreOutcome::Rejected => Some("The server did not accept this score".to_string()),
-            ScoreOutcome::Sent(ack) if ack.improved => {
-                let mut line = format!("New best! #{} of {}", ack.rank, ack.total_players);
-                if let Some(f) = ack.following_rank {
-                    line.push_str(&format!(" · #{f} among people you follow"));
-                }
-                Some(line)
-            }
-            ScoreOutcome::Sent(ack) => Some(format!(
-                "Your best stays #{} of {}",
-                ack.rank, ack.total_players
-            )),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,52 +221,5 @@ mod tests {
         assert!(p.select(Scope::Following).is_none());
         assert!(p.select(Scope::All).is_some());
         assert_eq!(p.rows().len(), 12);
-    }
-
-    #[test]
-    fn score_line_texts() {
-        let ack = |improved, following_rank| {
-            ScoreOutcome::Sent(ScoreAck {
-                improved,
-                rank: 4,
-                total_players: 20,
-                following_rank,
-            })
-        };
-        let ok = Some(Ok(()));
-        assert_eq!(
-            score_line(true, ok, Some(&ack(true, None))).as_deref(),
-            Some("New best! #4 of 20")
-        );
-        assert_eq!(
-            score_line(true, ok, Some(&ack(true, Some(2)))).as_deref(),
-            Some("New best! #4 of 20 · #2 among people you follow")
-        );
-        assert_eq!(
-            score_line(true, ok, Some(&ack(false, None))).as_deref(),
-            Some("Your best stays #4 of 20")
-        );
-        assert_eq!(
-            score_line(true, ok, Some(&ScoreOutcome::Pending)).as_deref(),
-            Some("Ranking will be sent when the server is reachable")
-        );
-        assert_eq!(
-            score_line(true, Some(Err(NotRanked::SlowedDown)), None).as_deref(),
-            Some("Not ranked: slowed down")
-        );
-        assert_eq!(
-            score_line(true, ok, None),
-            None,
-            "nothing until the server answered"
-        );
-        assert_eq!(
-            score_line(false, Some(Err(NotRanked::WaitMode)), None),
-            None
-        );
-        assert_eq!(
-            score_line(true, ok, Some(&ScoreOutcome::Rejected)).as_deref(),
-            Some("The server did not accept this score")
-        );
-        assert_eq!(score_line(true, None, None), None);
     }
 }

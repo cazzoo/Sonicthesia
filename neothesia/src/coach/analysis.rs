@@ -245,7 +245,7 @@ pub fn suggest_lessons(
     passed.into_iter().chain(unlocked).take(max).collect()
 }
 
-fn tag_phrase(tag: &str) -> &'static str {
+pub fn tag_phrase(tag: &str) -> &'static str {
     match tag {
         "leap" => "leaps",
         "big_leap" => "big leaps",
