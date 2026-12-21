@@ -14,6 +14,8 @@ use crate::song::Song;
 use crate::song_library::SongEntry;
 use crate::song_library::models::difficulty_label;
 use crate::ui::kit::display::ChipTone;
+use crate::ui::layout::Rect;
+use midi_file::MidiFile;
 
 /// The slowest and fastest speed the slider offers, in percent.
 pub const SPEED_MIN: f32 = 50.0;
@@ -83,6 +85,16 @@ impl PlanState {
         session
     }
 
+    /// Shift+Arrow on the strip: move the end of the section by `delta` bars. With no section
+    /// yet, it starts from bar 1.
+    pub fn extend_selection(&mut self, delta: i32, total: u32) {
+        let total = total.max(1);
+        let (a, b) = self.loop_bars.unwrap_or((1, 1));
+        let a = a.clamp(1, total);
+        let b = (b as i64 + delta as i64).clamp(a as i64, total as i64) as u32;
+        self.loop_bars = Some((a, b));
+    }
+
     /// The loop in seconds, `None` in Play mode or without a chosen section.
     pub fn loop_secs(&self, bars: &BarMap) -> Option<(f32, f32)> {
         if self.mode == PlayMode::Play {
@@ -111,6 +123,76 @@ impl PlanState {
         });
         parts.join(" \u{b7} ")
     }
+}
+
+/// The most columns the section strip draws; longer songs put several bars in one column.
+pub const MAX_COLUMNS: u32 = 120;
+
+/// The notes in each bar (bar 1 first), scaled so the busiest bar is 1.0. At least one bar,
+/// so an empty song still has a strip to draw.
+pub fn bar_density(file: &MidiFile, bars: &BarMap) -> Vec<f32> {
+    let mut counts: Vec<u32> = vec![0];
+    for track in file.tracks.iter() {
+        for note in track.notes.iter() {
+            let bar = bars.bar_at(note.start.as_secs_f32()).max(1) as usize;
+            if counts.len() < bar {
+                counts.resize(bar, 0);
+            }
+            counts[bar - 1] += 1;
+        }
+    }
+    let max = counts.iter().copied().max().unwrap_or(0).max(1) as f32;
+    counts.into_iter().map(|n| n as f32 / max).collect()
+}
+
+/// How many bars share a column, and how many columns the strip draws.
+pub fn bucketing(total: u32) -> (u32, u32) {
+    let per = total.div_ceil(MAX_COLUMNS).max(1);
+    (per, total.div_ceil(per).max(1))
+}
+
+/// One height per column: the busiest bar among the `per` bars it covers.
+pub fn bucket_density(density: &[f32], per: u32) -> Vec<f32> {
+    density
+        .chunks(per.max(1) as usize)
+        .map(|c| c.iter().copied().fold(0.0, f32::max))
+        .collect()
+}
+
+/// The bars between where a drag started and where the pointer is: ordered, clamped to
+/// `1..=total` and at least one bar.
+pub fn drag_select(start_bar: u32, current_bar: u32, total: u32) -> (u32, u32) {
+    let total = total.max(1);
+    let a = start_bar.clamp(1, total);
+    let b = current_bar.clamp(1, total);
+    (a.min(b), a.max(b))
+}
+
+/// The bar under pointer `x` on a strip `total` bars wide.
+pub fn bar_at_x(x: f32, strip: Rect, total: u32) -> u32 {
+    let total = total.max(1);
+    if strip.w <= 0.0 {
+        return 1;
+    }
+    let f = ((x - strip.x) / strip.w).clamp(0.0, 1.0);
+    ((f * total as f32).floor() as u32 + 1).min(total)
+}
+
+/// "0:22" for 22 seconds.
+fn clock(secs: f32) -> String {
+    let s = secs.max(0.0).round() as u32;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The label over the strip: "Bars 9\u{2013}16 \u{b7} 0:22\u{2013}0:44", or "Whole song".
+pub fn section_label(selection: Option<(u32, u32)>, bars: &BarMap) -> String {
+    let Some((a, b)) = selection else {
+        return "Whole song".to_string();
+    };
+    let (first, last) = (a.min(b).max(1), a.max(b).max(1));
+    let (from, to) = bars.bar_range_secs(first, last);
+    let which = if first == last { format!("Bar {first}") } else { format!("Bars {first}\u{2013}{last}") };
+    format!("{which} \u{b7} {}\u{2013}{}", clock(from), clock(to))
 }
 
 /// An action in the overflow menu beside Start.
@@ -269,7 +351,17 @@ impl SongDetailsData {
 /// A one-track, four-bar MIDI file in 4/4 at 120 bpm (two seconds a bar).
 #[cfg(test)]
 pub(crate) fn test_midi_bytes() -> Vec<u8> {
+    midi_bytes(None)
+}
+
+/// The same sixteen quarter notes, optionally with a time signature (`n`/`2^d` as `(n, d)`
+/// where `d` is the power of two the MIDI event stores).
+#[cfg(test)]
+pub(crate) fn midi_bytes(sig: Option<(u8, u8)>) -> Vec<u8> {
     let mut track: Vec<u8> = vec![0, 0xFF, 0x51, 3, 0x07, 0xA1, 0x20];
+    if let Some((n, d)) = sig {
+        track.extend([0, 0xFF, 0x58, 4, n, d, 24, 8]);
+    }
     for i in 0..16u8 {
         track.extend([0, 0x90, 60 + i % 5, 80]);
         // 480 ticks: a variable-length quantity of two bytes.
@@ -329,6 +421,96 @@ pub(crate) mod tests {
             mode: None,
             bar: None,
         }
+    }
+
+    fn density_of(sig: Option<(u8, u8)>) -> Vec<f32> {
+        let file = midi_file::MidiFile::from_bytes("t", &midi_bytes(sig)).unwrap();
+        bar_density(&file, &BarMap::from_file(&file))
+    }
+
+    #[test]
+    fn density_defaults_to_four_four() {
+        assert_eq!(density_of(None), vec![1.0; 4]);
+    }
+
+    #[test]
+    fn density_follows_a_three_four_signature() {
+        // Sixteen quarters in 3/4: five full bars and a bar with one note.
+        let d = density_of(Some((3, 2)));
+        assert_eq!(d.len(), 6);
+        assert!(d[..5].iter().all(|v| *v == 1.0));
+        assert!((d[5] - 1.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_empty_song_has_one_empty_bar() {
+        let mut track: Vec<u8> = vec![0, 0xFF, 0x2F, 0];
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0]);
+        bytes.extend(b"MTrk");
+        bytes.extend((track.len() as u32).to_be_bytes());
+        bytes.append(&mut track);
+        let file = midi_file::MidiFile::from_bytes("t", &bytes).unwrap();
+        assert_eq!(bar_density(&file, &BarMap::from_file(&file)), vec![0.0]);
+    }
+
+    #[test]
+    fn drag_select_orders_and_clamps() {
+        assert_eq!(drag_select(9, 4, 48), (4, 9));
+        assert_eq!(drag_select(4, 9, 48), (4, 9));
+        assert_eq!(drag_select(0, 99, 48), (1, 48));
+        assert_eq!(drag_select(7, 7, 48), (7, 7), "at least one bar");
+        assert_eq!(drag_select(5, 9, 0), (1, 1));
+    }
+
+    #[test]
+    fn bar_at_x_at_the_edges() {
+        let strip = Rect::new(100.0, 0.0, 480.0, 50.0);
+        assert_eq!(bar_at_x(100.0, strip, 48), 1);
+        assert_eq!(bar_at_x(-50.0, strip, 48), 1);
+        assert_eq!(bar_at_x(579.9, strip, 48), 48);
+        assert_eq!(bar_at_x(580.0, strip, 48), 48);
+        assert_eq!(bar_at_x(900.0, strip, 48), 48);
+        assert_eq!(bar_at_x(110.0, strip, 48), 2);
+        assert_eq!(bar_at_x(100.0, Rect::new(0.0, 0.0, 0.0, 0.0), 48), 1);
+    }
+
+    #[test]
+    fn long_songs_bucket_bars_into_at_most_120_columns() {
+        assert_eq!(bucketing(48), (1, 48));
+        assert_eq!(bucketing(120), (1, 120));
+        assert_eq!(bucketing(121), (2, 61));
+        assert_eq!(bucketing(300), (3, 100));
+        let density: Vec<f32> = (0..300).map(|i| if i == 4 { 1.0 } else { 0.1 }).collect();
+        let cols = bucket_density(&density, 3);
+        assert_eq!(cols.len(), 100);
+        assert_eq!(cols[1], 1.0, "the busiest bar of bars 4 to 6 shows");
+        assert_eq!(cols[0], 0.1);
+    }
+
+    #[test]
+    fn the_label_names_the_bars_and_times() {
+        let bars = bars();
+        assert_eq!(section_label(None, &bars), "Whole song");
+        // Two seconds a bar: bars 2-3 are 0:02 to 0:06.
+        assert_eq!(section_label(Some((2, 3)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
+        assert_eq!(section_label(Some((3, 2)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
+        assert_eq!(section_label(Some((1, 1)), &bars), "Bar 1 \u{b7} 0:00\u{2013}0:02");
+    }
+
+    #[test]
+    fn shift_arrows_extend_from_the_first_bar() {
+        let mut plan = PlanState::new(PlayMode::Learn);
+        plan.extend_selection(-1, 10);
+        assert_eq!(plan.loop_bars, Some((1, 1)));
+        plan.extend_selection(1, 10);
+        plan.extend_selection(1, 10);
+        assert_eq!(plan.loop_bars, Some((1, 3)));
+        plan.extend_selection(-5, 10);
+        assert_eq!(plan.loop_bars, Some((1, 1)));
+        plan.loop_bars = Some((4, 9));
+        plan.extend_selection(5, 10);
+        assert_eq!(plan.loop_bars, Some((4, 10)));
     }
 
     #[test]

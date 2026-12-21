@@ -31,7 +31,7 @@ enum Pending {
 pub struct PlySongSelectedScene {
     song: Song,
     data: SongDetailsData,
-    bars: BarMap,
+    section: view::SectionData,
     plan: PlanState,
     pending: Option<Pending>,
     /// The song's leaderboard, polled here and drawn by the Leaderboard card.
@@ -91,6 +91,7 @@ impl PlySongSelectedScene {
         let bars = BarMap::from_file(&song.file);
         let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
         let data = SongDetailsData::build(&entry, &song, resume.as_ref(), &bars);
+        let section = view::SectionData::new(&song.file, bars);
         let file = entry.file_path.clone();
         let own = crate::create::store::recordings_dir()
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
@@ -102,7 +103,7 @@ impl PlySongSelectedScene {
         Self {
             song,
             data,
-            bars,
+            section,
             plan: PlanState::new(ctx.session.mode),
             pending: None,
             leaderboard: None,
@@ -168,7 +169,7 @@ impl PlyScene for PlySongSelectedScene {
             Pending::Start => Some(NeothesiaEvent::StartSession {
                 song: self.song.clone(),
                 config: self.plan.session(&ctx.session),
-                loop_secs: self.plan.loop_secs(&self.bars),
+                loop_secs: self.plan.loop_secs(&self.section.bars),
             }),
             Pending::Resume => self.resume_event(ctx),
             Pending::Overflow(Overflow::Share) => Some(NeothesiaEvent::ShareToCommunity(
@@ -200,6 +201,7 @@ impl PlyScene for PlySongSelectedScene {
             &mut self.ui,
             &self.data,
             &mut self.plan,
+            &self.section,
             &summary,
             self.back_label,
             &self.overflow,

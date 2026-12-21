@@ -1,12 +1,16 @@
 //! Song details' painting and widgets. Pure of `Context`: it reads a [`SongDetailsData`],
 //! edits the [`PlanState`] and says what the player chose, so tests can drive it headless.
 
-use neothesia_core::design::studio::{TextStyle, radius, space};
+use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
-use super::data::{Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData};
+use super::data::{
+    Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData, bar_at_x, bar_density,
+    bucket_density, bucketing, drag_select, section_label,
+};
+use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
-    WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
+    KeyCode, WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
     draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, text_width,
 };
 use crate::ui::kit::button::{
@@ -22,6 +26,7 @@ use crate::ui::kit::interact::{
     interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip,
 };
 use crate::ui::kit::segmented::{segmented, slider};
+use crate::ui::kit::{focus, input};
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
@@ -43,8 +48,12 @@ const CHIP_GAP: f32 = 10.0;
 const MORE_SIZE: f32 = 44.0;
 const LOCK_H: f32 = 24.0;
 const LOCK_GAP: f32 = 12.0;
-/// The room kept for the section strip, which is drawn by a later task.
-const STRIP_H: f32 = 110.0;
+/// The section strip: label row, the plot, and the caption row under it.
+const STRIP_LABEL_H: f32 = 24.0;
+const STRIP_PLOT_H: f32 = 76.0;
+const STRIP_GAP: f32 = 10.0;
+const STRIP_CAPTION_GAP: f32 = 6.0;
+const STRIP_H: f32 = STRIP_LABEL_H + STRIP_GAP + STRIP_PLOT_H + STRIP_CAPTION_GAP + 20.0;
 
 /// What the player chose this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,6 +68,24 @@ pub struct Outcome {
 #[derive(Default)]
 pub struct DetailsUi {
     pub overlays: Overlays,
+    /// The bar a section drag started on.
+    drag_from: Option<u32>,
+}
+
+/// What the section strip draws: the notes in each bar, and the bar map for its times.
+pub struct SectionData {
+    pub density: Vec<f32>,
+    pub bars: BarMap,
+}
+
+impl SectionData {
+    pub fn new(file: &midi_file::MidiFile, bars: BarMap) -> Self {
+        Self { density: bar_density(file, &bars), bars }
+    }
+
+    pub fn total(&self) -> u32 {
+        self.density.len().max(1) as u32
+    }
 }
 
 fn id(name: &str) -> WidgetId {
@@ -179,6 +206,7 @@ pub fn draw(
     ui: &mut DetailsUi,
     data: &SongDetailsData,
     plan: &mut PlanState,
+    section: &SectionData,
     summary: &str,
     back_label: &str,
     overflow: &[Overflow],
@@ -216,7 +244,7 @@ pub fn draw(
         });
     }
 
-    how_youll_play(plan, &l);
+    how_youll_play(ui, plan, section, &l);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
         out.overflow = overflow.get(i).copied();
     }
@@ -350,7 +378,7 @@ fn hands_of(i: usize) -> HandSelection {
     }
 }
 
-fn how_youll_play(plan: &mut PlanState, l: &Layout) {
+fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData, l: &Layout) {
     let p = theme();
     card_chrome(l.left_card);
     draw_styled_ellipsized("How you'll play", l.heading.x, l.heading.y, l.heading.w, TextStyle::H2, c(p.text));
@@ -390,7 +418,173 @@ fn how_youll_play(plan: &mut PlanState, l: &Layout) {
         draw_icon(Icon::Lock, lock.x + 9.0, lock.y + lock.h / 2.0, 18.0, c(p.text_muted));
         draw_wrapped(LOCK_COPY, lock.x + 28.0, lock.y, lock.w - 28.0, TextStyle::Small, c(p.text_muted), Some(1));
     }
-    // `l.strip` stays empty: the section strip is drawn here by a later task.
+    section_strip(ui, plan, section, l.strip);
+}
+
+// ---------------------------------------------------------------- practice a section
+
+/// Where the strip's parts go inside its rect.
+struct StripRects {
+    label: Rect,
+    /// The rounded box.
+    plot: Rect,
+    /// Where the bars are drawn and where the pointer maps to a bar.
+    bars: Rect,
+    caption: Rect,
+}
+
+fn strip_rects(strip: Rect) -> StripRects {
+    let label = Rect::new(strip.x, strip.y, strip.w, STRIP_LABEL_H);
+    let plot = Rect::new(strip.x, label.bottom() + STRIP_GAP, strip.w, STRIP_PLOT_H);
+    let bars = Rect::new(plot.x + 12.0, plot.y + 10.0, (plot.w - 24.0).max(0.0), (plot.h - 20.0).max(0.0));
+    let caption = Rect::new(strip.x, plot.bottom() + STRIP_CAPTION_GAP, strip.w, 20.0);
+    StripRects { label, plot, bars, caption }
+}
+
+/// The x range a selection covers inside `bars`.
+fn selection_x(sel: (u32, u32), bars: Rect, total: u32) -> (f32, f32) {
+    let per_bar = bars.w / total.max(1) as f32;
+    (bars.x + (sel.0 - 1) as f32 * per_bar, bars.x + sel.1 as f32 * per_bar)
+}
+
+fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: bool, focused: bool) {
+    let p = theme();
+    let total = section.total();
+    let sel = plan.loop_bars.map(|(a, b)| drag_select(a, b, total));
+    let fade = |mut col: crate::gfx::Color| {
+        if dim {
+            col.a *= 0.45;
+        }
+        col
+    };
+    draw_rounded_rectangle(r.plot.x, r.plot.y, r.plot.w, r.plot.h, radius::CONTROL, fade(c(p.bg)));
+    if theme_kind() == ThemeKind::HighContrast {
+        draw_rounded_rectangle_lines(r.plot.x, r.plot.y, r.plot.w, r.plot.h, radius::CONTROL, 1.0, fade(c(p.border)));
+    }
+    let sel_x = sel.map(|s| selection_x(s, r.bars, total));
+    if let Some((x0, x1)) = sel_x {
+        let mut tint = c(p.accent);
+        tint.a = 0.12;
+        draw_rounded_rectangle(x0, r.plot.y + 4.0, x1 - x0, r.plot.h - 8.0, radius::CHIP, fade(tint));
+    }
+
+    let (per, cols) = bucketing(total);
+    let heights = bucket_density(&section.density, per);
+    let col_w = r.bars.w / cols as f32;
+    let gap = if col_w >= 6.0 { 3.0 } else { 1.0 };
+    for (i, h) in heights.iter().enumerate() {
+        let first = i as u32 * per + 1;
+        let last = (first + per - 1).min(total);
+        let inside = sel.is_some_and(|(a, b)| first <= b && last >= a);
+        let color = if inside { c(p.accent) } else { lerp(c(p.bg), c(p.text_muted), 0.55) };
+        let bar_h = (h.clamp(0.0, 1.0) * r.bars.h).max(4.0);
+        let x = r.bars.x + i as f32 * col_w;
+        draw_rounded_rectangle(x, r.bars.bottom() - bar_h, (col_w - gap).max(1.0), bar_h, 2.0, fade(color));
+    }
+    if let Some((x0, x1)) = sel_x {
+        draw_rounded_rectangle_lines(x0, r.plot.y + 4.0, x1 - x0, r.plot.h - 8.0, radius::CHIP, 2.0, fade(c(p.accent)));
+    }
+    if focused {
+        paint_focus_ring(r.plot, radius::CONTROL, c(p.surface));
+    }
+}
+
+/// "Practice a section": label and Clear link, the bar strip and its caption. Drag to pick
+/// bars; with the strip focused, Shift+Left/Right extend the section and Escape clears it.
+fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData, strip: Rect) {
+    if strip.w <= 0.0 || strip.h < STRIP_H {
+        return;
+    }
+    let p = theme();
+    let r = strip_rects(strip);
+    let total = section.total();
+    let enabled = plan.mode != PlayMode::Play;
+    let sid = id("section");
+
+    // Label row: "Practice a section" left, the section and a Clear link right.
+    draw_styled("Practice a section", r.label.x, r.label.y, TextStyle::Overline, c(p.text_muted));
+    let sel = plan.loop_bars.map(|(a, b)| drag_select(a, b, total));
+    let text = section_label(sel, &section.bars);
+    let style = TextStyle::Small;
+    let line_h = style.spec().line_height;
+    let text_y = r.label.y + (r.label.h - line_h) / 2.0;
+    let clear_w = text_width("Clear", style);
+    let show_clear = sel.is_some() && enabled;
+    let link_gap = 14.0;
+    let mut right = r.label.right();
+    if show_clear {
+        let hit = Rect::new(right - clear_w - 16.0, r.label.y + (r.label.h - size::HIT_MIN) / 2.0, clear_w + 16.0, size::HIT_MIN);
+        let res = interact(sid.with("clear"), hit, true, true);
+        let color = if res.hovered { c(p.accent_hover) } else { c(p.accent_text) };
+        draw_styled("Clear", right - clear_w, text_y, style, color);
+        if res.visual.focused {
+            paint_focus_ring(Rect::new(right - clear_w - 4.0, text_y, clear_w + 8.0, line_h), radius::CHIP, c(p.surface));
+        }
+        if res.clicked {
+            plan.loop_bars = None;
+        }
+        right -= clear_w + link_gap;
+    }
+    let label_color = if sel.is_some() && enabled { c(p.text) } else { c(p.text_muted) };
+    let shown = crate::gfx::ellipsize(&text, style, (right - r.label.x - 220.0).max(0.0));
+    draw_styled(&shown, right - text_width(&shown, style), text_y, style, label_color);
+
+    // The plot: pointer drag.
+    let res = interact(sid, r.plot, enabled, true);
+    let inp = input::input();
+    if enabled {
+        if res.hovered && inp.primary_pressed && r.bars.w > 0.0 {
+            ui.drag_from = Some(bar_at_x(inp.pointer.0, r.bars, total));
+        }
+        if let Some(from) = ui.drag_from {
+            if inp.primary_down || inp.primary_pressed {
+                crate::ui::kit::interact::claim_drag(sid);
+                let now = bar_at_x(inp.pointer.0, r.bars, total);
+                plan.loop_bars = Some(drag_select(from, now, total));
+            }
+            if !inp.primary_down {
+                ui.drag_from = None;
+            }
+        }
+    } else {
+        ui.drag_from = None;
+    }
+    // Keyboard: Shift+Arrows extend, Escape clears. Claimed, so focus does not move and the
+    // global Back does not fire.
+    if enabled && res.focused {
+        if inp.shift {
+            focus::claim_keys(sid, &[KeyCode::Left, KeyCode::Right]);
+            if focus::consume(KeyCode::Left) {
+                plan.extend_selection(-1, total);
+            }
+            if focus::consume(KeyCode::Right) {
+                plan.extend_selection(1, total);
+            }
+        }
+        if plan.loop_bars.is_some() {
+            focus::claim_keys(sid, &[KeyCode::Escape]);
+            if focus::consume(KeyCode::Escape) {
+                plan.loop_bars = None;
+            }
+        }
+    }
+    paint_strip(plan, section, &r, !enabled, res.visual.focused);
+
+    // Captions under the plot.
+    let muted = c(p.text_muted);
+    let cap = TextStyle::Caption;
+    let (left, mid, end) = ("Bar 1".to_string(), centre_caption(enabled), format!("Bar {total}"));
+    draw_styled(&left, r.caption.x, r.caption.y, cap, muted);
+    let ew = text_width(&end, cap);
+    draw_styled(&end, r.caption.right() - ew, r.caption.y, cap, muted);
+    let room = (r.caption.w - text_width(&left, cap) - ew - 2.0 * space::S16).max(0.0);
+    let mid = crate::gfx::ellipsize(mid, cap, room);
+    let mw = text_width(&mid, cap);
+    draw_styled(&mid, r.caption.x + (r.caption.w - mw) / 2.0, r.caption.y, cap, muted);
+}
+
+fn centre_caption(enabled: bool) -> &'static str {
+    if enabled { "Drag to pick bars. Loops until you stop." } else { "Loops are off in Play mode." }
 }
 
 /// One mode choice. Returns whether it was clicked.
@@ -429,6 +623,12 @@ mod tests {
     use crate::ui::kit::{self, FrameInput};
     use crate::ui::shell::shell_layout;
     use crate::coach::bars::BarMap;
+    use crate::gfx::KeyCode;
+
+    pub(crate) fn section_of() -> SectionData {
+        let s = song();
+        SectionData::new(&s.file, BarMap::from_file(&s.file))
+    }
 
     pub(crate) fn data(resume: bool, played: bool) -> SongDetailsData {
         let mut e = entry();
@@ -459,11 +659,130 @@ mod tests {
         for input in inputs {
             frame(input.clone(), || {
                 let summary = plan.summary();
-                outs.push(draw(&mut ui, data, plan, &summary, "Library", &[], &mut images, layout.content, layout.rail, true));
+                outs.push(draw(&mut ui, data, plan, &section_of(), &summary, "Library", &[], &mut images, layout.content, layout.rail, true));
             });
         }
         kit::reset();
         outs
+    }
+
+    fn held(x: f32, y: f32) -> FrameInput {
+        FrameInput { primary_down: true, ..at(x, y) }
+    }
+
+    fn strip_plot(w: f32, plan: &PlanState) -> StripRects {
+        let l = layout(shell_layout(w).content, w < 1600.0, plan.speed_locked(), true);
+        strip_rects(l.strip)
+    }
+
+    fn bar_x(r: &StripRects, bar: u32, total: u32) -> f32 {
+        r.bars.x + (bar as f32 - 0.5) / total as f32 * r.bars.w
+    }
+
+    #[test]
+    fn dragging_across_the_strip_picks_bars_in_either_direction() {
+        let d = data(false, false);
+        let total = section_of().total();
+        assert_eq!(total, 4);
+        for (from, to, want) in [(1, 3, (1, 3)), (4, 2, (2, 4)), (2, 2, (2, 2))] {
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let r = strip_plot(1440.0, &plan);
+            let y = r.bars.y + 20.0;
+            let (x0, x1) = (bar_x(&r, from, total), bar_x(&r, to, total));
+            frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
+            assert_eq!(plan.loop_bars, Some(want), "drag {from} to {to}");
+        }
+    }
+
+    #[test]
+    fn the_summary_follows_the_strip() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let r = strip_plot(1440.0, &plan);
+        let y = r.bars.y + 20.0;
+        let (x0, x1) = (bar_x(&r, 2, 4), bar_x(&r, 3, 4));
+        frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
+        assert!(plan.summary().ends_with("bars 2\u{2013}3"), "{}", plan.summary());
+    }
+
+    #[test]
+    fn shift_arrows_extend_and_escape_clears_without_going_back() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let r = strip_plot(1440.0, &plan);
+        let (x, y) = (bar_x(&r, 2, 4), r.bars.y + 20.0);
+        let layout_ = shell_layout(1440.0);
+        let mut ui = DetailsUi::default();
+        let mut images = ImageCache::new(4);
+        let section = section_of();
+        kit::reset();
+        let mut escape_free = true;
+        let inputs = [at(x, y), press(x, y), release(x, y), shift_keys(&[KeyCode::Right]), shift_keys(&[KeyCode::Right]), keys(&[KeyCode::Escape])];
+        let mut seen = Vec::new();
+        for input in inputs {
+            frame(input, || {
+                let summary = plan.summary();
+                draw(&mut ui, &d, &mut plan, &section, &summary, "Library", &[], &mut images, layout_.content, layout_.rail, true);
+                escape_free = kit::focus::consume_unclaimed(KeyCode::Escape);
+            });
+            seen.push((plan.loop_bars, escape_free));
+        }
+        kit::reset();
+        assert_eq!(seen[2].0, Some((2, 2)));
+        assert_eq!(seen[3].0, Some((2, 3)));
+        assert_eq!(seen[4].0, Some((2, 4)));
+        assert_eq!(seen[5].0, None, "Escape clears the section");
+        assert!(!seen[5].1, "and the strip claimed it, so Back does not fire");
+    }
+
+    #[test]
+    fn escape_without_a_section_is_left_for_back() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let r = strip_plot(1440.0, &plan);
+        let (x, y) = (bar_x(&r, 2, 4), r.bars.y + 20.0);
+        let layout_ = shell_layout(1440.0);
+        let mut ui = DetailsUi::default();
+        let mut images = ImageCache::new(4);
+        let section = section_of();
+        kit::reset();
+        let mut free = false;
+        for input in [at(x, y), press(x, y), release(x, y), keys(&[KeyCode::Escape])] {
+            if input.keys.contains(&KeyCode::Escape) {
+                plan.loop_bars = None;
+            }
+            frame(input, || {
+                let summary = plan.summary();
+                draw(&mut ui, &d, &mut plan, &section, &summary, "Library", &[], &mut images, layout_.content, layout_.rail, true);
+                free = kit::focus::consume_unclaimed(KeyCode::Escape);
+            });
+        }
+        kit::reset();
+        assert!(free);
+    }
+
+    #[test]
+    fn the_clear_link_drops_the_section() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        plan.loop_bars = Some((2, 3));
+        let l = layout(shell_layout(1440.0).content, true, false, true);
+        let r = strip_rects(l.strip);
+        let (x, y) = (r.label.right() - 10.0, r.label.y + r.label.h / 2.0);
+        frames(&[at(x, y), press(x, y), release(x, y)], &d, &mut plan, 1440.0);
+        assert_eq!(plan.loop_bars, None);
+    }
+
+    #[test]
+    fn in_play_mode_the_strip_ignores_the_pointer() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Play);
+        let r = strip_plot(1440.0, &plan);
+        let y = r.bars.y + 20.0;
+        let (x0, x1) = (bar_x(&r, 1, 4), bar_x(&r, 3, 4));
+        frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
+        assert_eq!(plan.loop_bars, None);
+        assert_eq!(centre_caption(false), "Loops are off in Play mode.");
     }
 
     fn centre(r: Rect) -> (f32, f32) {
@@ -544,7 +863,7 @@ mod tests {
         for input in [at(x, y), press(x, y), release(x, y), at(x, y), keys(&[crate::gfx::KeyCode::Enter]), at(x, y)] {
             frame(input, || {
                 let summary = plan.summary();
-                let out = draw(&mut ui, &d, &mut plan, &summary, "Library", &items, &mut images, layout_.content, layout_.rail, true);
+                let out = draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &items, &mut images, layout_.content, layout_.rail, true);
                 chosen.push((ui.overlays.is_open(), out.overflow));
             });
         }
@@ -621,7 +940,7 @@ mod tests {
         for input in inputs {
             frame(input, || {
                 let summary = plan.summary();
-                draw(&mut ui, &d, &mut plan, &summary, "Library", &[Overflow::Share], &mut images, layout_.content, layout_.rail, true);
+                draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &[Overflow::Share], &mut images, layout_.content, layout_.rail, true);
                 if let Some(f) = kit::focused() {
                     seen.insert(f);
                 }
@@ -652,7 +971,7 @@ mod tests {
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
                     let summary = plan.summary();
-                    draw(&mut ui, d, plan, &summary, "Home", &[Overflow::Share, Overflow::EditRecording], &mut images, layout.content, layout.rail, true);
+                    draw(&mut ui, d, plan, &section_of(), &summary, "Home", &[Overflow::Share, Overflow::EditRecording], &mut images, layout.content, layout.rail, true);
                     kit::end_frame();
                     gfx::end_frame();
                 })
@@ -707,6 +1026,13 @@ mod tests {
 
 #[cfg(test)]
 mod snapshot {
+    /// 48 bars of a made-up density, so the strip looks like a real song.
+    fn mockup_section() -> super::SectionData {
+        let s = crate::scene::song_details::data::tests::song();
+        let density = (0..48u32).map(|i| 0.25 + 0.75 * (((i * 37 + 11) % 17) as f32 / 16.0)).collect();
+        super::SectionData { density, bars: crate::coach::bars::BarMap::from_file(&s.file) }
+    }
+
     use super::tests::data;
     use super::*;
     use crate::gfx;
@@ -735,7 +1061,7 @@ mod snapshot {
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
                     sidebar(&layout, SidebarItem::Library, &device);
                     let summary = plan.summary();
-                    draw(&mut ui, d, plan, &summary, "Library", &[Overflow::Share], &mut images, layout.content, layout.rail, true);
+                    draw(&mut ui, d, plan, &mockup_section(), &summary, "Library", &[Overflow::Share], &mut images, layout.content, layout.rail, true);
                     kit::end_frame();
                     gfx::end_frame();
                 });
