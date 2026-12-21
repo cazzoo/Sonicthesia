@@ -641,7 +641,9 @@ impl PlyPlayingScene {
         let Some(path) = self.song.path.as_ref().filter(|_| self.lesson.is_none()) else {
             return;
         };
-        if !logic::should_save_resume(self.playback_time, self.song_length) {
+        if logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, false)
+            != logic::ResumeAction::Save
+        {
             return;
         }
         ctx.progress_save_resume(&crate::progress::store::ResumeRecord {
@@ -932,7 +934,11 @@ impl PlyPlayingScene {
         self.feed_lumi(ctx);
 
         if !self.paused && !self.looper_active && self.playback_time >= self.song_length {
-            ctx.progress_clear_resume();
+            if logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, true)
+                == logic::ResumeAction::Clear
+            {
+                ctx.progress_clear_resume();
+            }
             let run = self.save_run(ctx);
             if let Some(lesson) = &self.lesson {
                 let all: Vec<midi_file::MidiNote> = self

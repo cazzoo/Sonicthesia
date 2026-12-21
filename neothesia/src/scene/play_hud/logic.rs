@@ -77,6 +77,28 @@ pub fn should_save_resume(pos: f32, len: f32) -> bool {
     pos > RESUME_EDGE_SECS && len - pos > RESUME_EDGE_SECS
 }
 
+/// What to do with the resume record at a song exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeAction {
+    Save,
+    Clear,
+    Keep,
+}
+
+/// Lesson rungs never touch the record (Home's Continue is for free songs only). A finished
+/// free song clears it; leaving one mid-way saves it.
+pub fn resume_action(is_lesson: bool, pos: f32, len: f32, finished: bool) -> ResumeAction {
+    if is_lesson {
+        ResumeAction::Keep
+    } else if finished {
+        ResumeAction::Clear
+    } else if should_save_resume(pos, len) {
+        ResumeAction::Save
+    } else {
+        ResumeAction::Keep
+    }
+}
+
 /// (current bar, total bars), 1-based, when the song has bar data. The bar before the first
 /// downbeat (the lead-in) counts as bar 1.
 pub fn bar_position(measures: &[Duration], pos: f32) -> Option<(u32, u32)> {
@@ -651,5 +673,16 @@ mod resume_tests {
         assert_eq!(bar_position(&m, 3.9), Some((2, 10)));
         assert_eq!(bar_position(&m, 4.0), Some((3, 10)));
         assert_eq!(bar_position(&m, 999.0), Some((10, 10)));
+    }
+
+    #[test]
+    fn resume_action_ignores_lessons_and_clears_finished_free_songs() {
+        use ResumeAction::*;
+        assert_eq!(resume_action(true, 50.0, 100.0, false), Keep);
+        assert_eq!(resume_action(true, 100.0, 100.0, true), Keep, "a finished rung keeps the record");
+        assert_eq!(resume_action(false, 100.0, 100.0, true), Clear);
+        assert_eq!(resume_action(false, 50.0, 100.0, false), Save);
+        assert_eq!(resume_action(false, 2.0, 100.0, false), Keep);
+        assert_eq!(resume_action(false, 98.0, 100.0, false), Keep);
     }
 }
