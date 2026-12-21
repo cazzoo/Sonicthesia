@@ -99,6 +99,37 @@ heights from `TextStyle::X.spec().line_height`.
 - An open overlay owns input: pointer, Tab and arrows never reach the page beneath. Escape closes only
   the top overlay and returns focus to the widget that opened it.
 
+## Shell
+
+Code: `neothesia/src/ui/shell/` (`mod.rs`, `sidebar.rs`, `transition.rs`), `app.rs`.
+
+- A scene opts in with `PlyScene::layout()`, returning a `SceneLayout`:
+  `Letterbox` (default, fixed 1920×1080 letterbox, no shell), `Shell(SidebarItem)` (sidebar plus
+  content rect), or `FullFlex` (full screen, flexible width, no sidebar, e.g. first-run).
+- Flexible width (`gfx::virtual_width_for`): the virtual height stays 1080 and
+  `virtual_w = clamp(1080 × window_aspect, 1440, 2560)`. Only `Shell` and `FullFlex` use it; every
+  other scene and the play view keep 1920.
+- `shell::shell_layout(virtual_w)` gives a `ShellLayout { sidebar, content, rail }`. The sidebar is
+  300 wide, or a 104 rail when `virtual_w < 1600`.
+- `app.rs` sets the content rect before the scene renders (`set_content_rect`).
+  `shell::content_rect()` returns it, or the whole canvas outside the shell. Shell scenes draw only
+  inside it.
+- `shell::sidebar(&layout, active, &device_status)` draws the sidebar and returns the clicked
+  `SidebarItem`. `app.rs` turns that into `SidebarItem::event()`. A click on the active item calls
+  `on_reselect()` instead (scroll to top). The keyboard card shows the first enabled, connected
+  device, otherwise "No keyboard".
+- Page change: `Transition` (220 ms, ease-out cubic). The content slides 16 px in the direction of
+  travel and fades in from `bg`. The sidebar never moves. Only changes between two non-`Letterbox`
+  layouts animate. Under reduce motion the offset and veil are zero from the first frame.
+  `app.rs` clips the sliding scene to the content rect.
+- Back and Escape:
+  - Home is the history root. A sidebar click navigates without clearing history.
+  - Escape on a `Shell` scene is handled in this order: kit overlay, then a focused widget that
+    claimed the key, then Back (`escape_goes_back`). `FullFlex` and `Letterbox` scenes handle
+    Escape themselves.
+- Moving a scene into the shell (a later batch): return `SceneLayout::Shell(item)` from `layout()`,
+  draw inside `shell::content_rect()`, and delete its legacy `Header`.
+
 ## Using the kit
 
 `app.rs` owns the frame. Each frame it runs, in this order:
