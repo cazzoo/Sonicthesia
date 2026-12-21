@@ -130,7 +130,8 @@ pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], toda
         let r = radius::CHIP.min(h / 2.0);
         draw_rounded_rectangle(col.x, base - h, col.w, h, r, fill);
         let centered = |text: &str, y: f32, color| {
-            let text = ellipsize(text, style, col.w);
+            // A label may spill into the gap beside its bar ("Today" is wider than a bar).
+            let text = ellipsize(text, style, col.w + 2.0 * CHART_GAP);
             let w = text_width(&text, style);
             draw_styled(&text, col.x + (col.w - w) / 2.0, y, style, color);
         };

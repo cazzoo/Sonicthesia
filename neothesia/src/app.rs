@@ -74,6 +74,24 @@ fn escape_goes_back(layout: crate::scene::ply_scene::SceneLayout) -> bool {
         && crate::ui::kit::focus::consume_unclaimed(KeyCode::Escape)
 }
 
+/// Run `draw` clipped to the shell's content rect and shifted `dx` px (the page slide), so a
+/// sliding page never paints over the sidebar. Without a rect (scenes outside the shell) it
+/// only shifts.
+fn with_content_clip(content: Option<crate::ui::layout::Rect>, dx: f32, draw: impl FnOnce()) {
+    if let Some(r) = content {
+        // Before the offset: the clip stays on the content area while the page slides in it.
+        crate::gfx::push_clip(r.x, r.y, r.w, r.h);
+    }
+    if dx != 0.0 {
+        crate::gfx::set_paint_offset(dx);
+    }
+    draw();
+    crate::gfx::clear_paint_offset();
+    if content.is_some() {
+        crate::gfx::pop_clip();
+    }
+}
+
 /// The virtual width a scene with `layout` gets in a `screen_w` × `screen_h` window.
 fn virtual_width_for_layout(
     layout: crate::scene::ply_scene::SceneLayout,
@@ -88,7 +106,7 @@ fn virtual_width_for_layout(
 
 impl Sonicthesia {
     fn new() -> Self {
-        let context = Context::new();
+        let mut context = Context::new();
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
         let song = if std::env::args().len() > 1 {
@@ -96,9 +114,10 @@ impl Sonicthesia {
         } else {
             None
         };
+        let home = Box::new(crate::scene::home::HomeScene::new(&mut context));
         let mut app = Self {
             context,
-            current_scene: Box::new(crate::scene::home::HomeScene::new()),
+            current_scene: home,
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
@@ -298,9 +317,11 @@ impl Sonicthesia {
     fn open(&mut self, route: Route) {
         let ctx = &mut self.context;
         let scene: Box<dyn PlyScene> = match route {
-            Route::Home => Box::new(crate::scene::home::HomeScene::new()),
+            Route::Home => Box::new(crate::scene::home::HomeScene::new(ctx)),
             Route::Library => {
                 let mut scene = PlySongLibraryScene::new();
+                // Home's search, read once.
+                scene.set_query(ctx.pending_library_query.take());
                 scene.load_songs(ctx);
                 Box::new(scene)
             }
@@ -536,11 +557,11 @@ impl Sonicthesia {
         if slide.is_none() {
             self.transition = None;
         }
-        if let Some((dx, _)) = slide {
-            crate::gfx::set_paint_offset(dx);
-        }
-        self.current_scene.render(&mut self.context);
-        crate::gfx::clear_paint_offset();
+        let content = matches!(layout, crate::scene::ply_scene::SceneLayout::Shell(_))
+            .then(crate::ui::shell::content_rect);
+        let scene = &mut self.current_scene;
+        let context = &mut self.context;
+        with_content_clip(content, slide.map_or(0.0, |(dx, _)| dx), || scene.render(context));
         if let Some((_, alpha)) = slide {
             // The live content rect, so a resize mid-transition is picked up at once.
             let r = crate::ui::shell::content_rect();
@@ -715,6 +736,49 @@ mod tests {
         assert_eq!(tu.invert(p), tr.invert(p));
         // Letterbox scenes stay on 1920.
         assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
+    }
+
+    /// Shapes (with their clip rects) from drawing a huge rectangle through `with_content_clip`.
+    fn clips_of_a_page_slide(content: Option<crate::ui::layout::Rect>, dx: f32) -> Vec<egui::Rect> {
+        use crate::gfx;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            gfx::begin_frame(ui.ctx());
+            gfx::set_virtual_camera(gfx::VIRTUAL_W);
+            super::with_content_clip(content, dx, || {
+                gfx::draw_rectangle(0.0, 0.0, 2000.0, 2000.0, gfx::WHITE);
+            });
+            gfx::end_frame();
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .map(|s| s.clip_rect)
+            .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+            .collect()
+    }
+
+    #[test]
+    fn a_sliding_page_never_paints_over_the_sidebar() {
+        use crate::ui::layout::Rect;
+        let content = Rect::new(300.0, 0.0, 1620.0, 1080.0);
+        // Back slides the page in from the left (dx < 0): without the clip it reaches the sidebar.
+        let free = clips_of_a_page_slide(None, -16.0);
+        assert!(!free.is_empty() && free.iter().any(|r| r.min.x < 300.0), "control: {free:?}");
+        for dx in [-16.0, 16.0, 0.0] {
+            let clips = clips_of_a_page_slide(Some(content), dx);
+            assert!(!clips.is_empty());
+            for r in clips {
+                assert!(r.min.x >= 300.0 - 0.01, "dx {dx}: {r:?}");
+            }
+        }
     }
 
     use super::{back_target, destination, escape_goes_back, shows_back};

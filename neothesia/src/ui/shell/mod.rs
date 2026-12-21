@@ -11,6 +11,8 @@ use neothesia_core::design::studio::size;
 use crate::ui::layout::Rect;
 
 pub use sidebar::sidebar;
+#[cfg(test)]
+pub(crate) use sidebar::item_rect;
 
 /// A sidebar destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +106,6 @@ pub fn set_content_rect(rect: Option<Rect>) {
 }
 
 /// Where a scene draws its page: the shell's content area, or the whole canvas outside the shell.
-#[allow(dead_code)] // read by the Home page and later shell scenes
 pub fn content_rect() -> Rect {
     CONTENT.with(|c| c.get()).unwrap_or_else(|| {
         let (w, h) = crate::gfx::virtual_size();

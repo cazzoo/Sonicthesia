@@ -99,9 +99,7 @@ pub fn difficulty_label(difficulty: u8) -> &'static str {
 }
 
 /// A song played recently, for Home's recent list.
-// Read by Home (a later 0c task); remove the allow then.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RecentSong {
     pub title: String,
     pub composer: Option<String>,
@@ -112,9 +110,7 @@ pub struct RecentSong {
 }
 
 /// A library song named by its file, for suggestions.
-// Read by Home (a later 0c task); remove the allow then.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SongRef {
     pub title: String,
     pub path: std::path::PathBuf,

@@ -19,6 +19,8 @@ pub struct PlySongLibraryScene {
     pending_event: Option<NeothesiaEvent>,
     /// The song list was read from the database (it may be empty).
     loaded: bool,
+    /// A search typed on Home: only songs matching it are listed.
+    query: Option<String>,
 }
 
 impl PlySongLibraryScene {
@@ -27,7 +29,13 @@ impl PlySongLibraryScene {
             page: self::list_page::SongLibraryPage::new(),
             pending_event: None,
             loaded: false,
+            query: None,
         }
+    }
+
+    /// Start with the list narrowed to `query` (Home's search). Call before `load_songs`.
+    pub fn set_query(&mut self, query: Option<String>) {
+        self.query = query.filter(|q| !q.trim().is_empty());
     }
 
     pub fn load_songs(&mut self, ctx: &mut Context) {
@@ -35,9 +43,10 @@ impl PlySongLibraryScene {
         // Once per scene (and again after a library scan), even when the library is empty:
         // an empty library used to be re-queried, and logged, on every frame.
         self.loaded = true;
+        let filter = FilterState { search_query: self.query.clone(), ..FilterState::default() };
         match ctx
             .song_library_db
-            .list_songs(&SortPreference::default(), &FilterState::default())
+            .list_songs(&SortPreference::default(), &filter)
         {
             Ok(entries) => {
                 log::debug!("Song library: {} songs", entries.len());
@@ -232,5 +241,21 @@ impl PlyScene for PlySongSelectedScene {
                 SongSelectedInteraction::None => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_query_from_home_lists_everything() {
+        let mut s = PlySongLibraryScene::new();
+        s.set_query(Some("  ".into()));
+        assert_eq!(s.query, None);
+        s.set_query(Some("elise".into()));
+        assert_eq!(s.query.as_deref(), Some("elise"));
+        s.set_query(None);
+        assert_eq!(s.query, None);
     }
 }

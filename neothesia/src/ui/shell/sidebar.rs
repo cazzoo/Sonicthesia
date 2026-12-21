@@ -85,7 +85,7 @@ fn bottom_item_rect(layout: &ShellLayout, from_bottom: usize) -> Rect {
 }
 
 /// The rect of a sidebar item.
-pub(super) fn item_rect(layout: &ShellLayout, item: SidebarItem) -> Rect {
+pub(crate) fn item_rect(layout: &ShellLayout, item: SidebarItem) -> Rect {
     let (w, h) = (item_w(layout), item_h(layout));
     match item {
         SidebarItem::Settings => bottom_item_rect(layout, 0),
