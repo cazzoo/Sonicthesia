@@ -450,7 +450,6 @@ fn side_cards(cards: &SideCards, slot: Rect) {
     let (xp, rest) = side_layout(slot, rows);
     xp_card(&cards.xp, xp);
     let Some(rect) = rest else { return };
-    let p = theme();
     card_chrome(rect);
     let inner = rect.inset(space::CARD_PAD);
     let mut y = inner.y;

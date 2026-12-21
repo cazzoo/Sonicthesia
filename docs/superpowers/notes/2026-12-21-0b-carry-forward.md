@@ -83,3 +83,45 @@ Minor items recorded during batch 1, by task. Each is open.
 
 - Offer an option to colour waterfall notes by track (would let Track rows show matching swatches).
 
+
+## Batch 2 (Score and Profile)
+
+Open question, not decided:
+
+- Watch mode (autoplay) and favourites, still not built.
+
+Carry-forward (open):
+
+- [ ] Hermetic Context test constructor (temp dir or in-memory DB), so app-level event glue can be tested. Until it exists, the `NeothesiaEvent::ShowSongWithLoop` arm in `app.rs` (about line 570, which opens Song details and calls `set_loop_bars`) has no test. It is two lines over tested parts (`destination()` and `PlanState::set_loop`).
+- [ ] Link buttons. They render in the kit Link (info/blue) tone, but the Profile mockup shows accent. Decide once in the kit so Score and Profile links match. Changing it costs one kit tone change and a PNG re-render.
+
+Deferred minors, by task:
+
+- T1: the "*2 mockups*" spec line has its path outside backticks (the 0c lines use them).
+- T2 (data layer): items sit after the test module in `song_library/models.rs`; some lines are long and unwrapped; the day wording is duplicated between `run_meta` and `relative_time`.
+- T3 (score view): stars are dropped silently when they do not fit; magic numbers in `scene/score/view.rs`; the ring "inside" test bound uses the outer radius.
+- T4 (hardest bars and XP): the XP total sums more than the 4 lines shown; raw literals; the stacked-row branch is untested; a magic 24.0 pitch for the tip lines; the first-run PNG reuses the full-run timing; the link test checks the Small height, not `link_h`.
+- T6 (recent runs and achievements): a stale test comment; rustfmt and import-order nits; the new-user fixture shows "0 of 0" and no empty calendar cells; "Show fewer" is only layout-tested.
+
+Rulings (summaries):
+
+- T2: `RecentRun` and `run_meta` live in `song_library/models.rs`, and `RankView` and `rank_view` live in `community/ranked.rs`, not in scene files. Later tasks import from there.
+- T1: docs and design copy were checked by the controller, not a task reviewer.
+- T2: `relative_time` moved to `song_library/models.rs`. Accuracy is the hit flag. Lesson runs store no metadata.
+- T2 and T3: temporary `#[allow(dead_code)]` on `run_meta`, `RankView` and `rank_view` until T4 and T5 consume them. Those allows are now removed.
+- T3: "Grade X" uses the `Display` text style, the hero headline, not `H1`.
+- T3: `Icon::Retry` (circular arrow) is added to the kit, so Retry does not reuse Play.
+- T3: the uncapped pill moves into the kit as a chip with a max-width parameter, not a scene-local helper.
+- T3 and T4: the unused-import warning in `score/view.rs` is folded into T4, not a second fix round.
+- T4: per-row "Practice these bars" buttons, as in the approved mockup.
+- T4: the first-run state uses a real `NotRanked` reason (Learn mode), so the copy is truthful.
+- T4: the lesson link is a ghost kit button (44 px hit area).
+- T4: `Icon::Flame` and `Icon::Lightbulb` are added to the kit, and the tone fill helper is public, not a local fill.
+- T4: the missing-file guard on `ShowSongWithLoop` is dropped. The song is already parsed in memory, so Start surfaces a missing file as it does today.
+- T4: tests must never touch real user state. The full-app test was replaced by a hermetic one.
+- T4: the `ShowSongWithLoop` arm stays untested, parked as the carry-forward item above.
+- T5: the snapshot is read in `new()` and after a swap. The scene is rebuilt on each navigation, so there is no focus refresh.
+- T5: a partial first calendar column is accepted. Today anchors the last column.
+- T5: the name uses `Display` at wide widths and `H1` in the rail. The 6 px bars are accepted.
+- T5: the 44 px icon pills come from the kit (the kit pill gains an optional icon and a 44 px size), not custom paint.
+- T6: Link buttons use the kit Link tone, not accent. This is the open carry-forward item above.
