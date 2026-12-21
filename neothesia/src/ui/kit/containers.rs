@@ -262,18 +262,19 @@ pub fn tab_rects(rect: Rect, labels: &[&str]) -> Vec<Rect> {
 }
 
 /// Tabs with the underline at `bar` = (x, width); `focused` rings the selected label.
-fn paint_tabs_bar(rect: Rect, labels: &[&str], selected: usize, bar: (f32, f32), focused: bool) {
+fn paint_tabs_bar(rect: Rect, labels: &[&str], selected: usize, bar: (f32, f32), focused: bool, enabled: bool) {
     let p = theme();
+    let a = if enabled { 1.0 } else { 0.4 };
     let rects = tab_rects(rect, labels);
-    draw_rectangle(rect.x, rect.bottom() - 1.0, rect.w, 1.0, c(p.border));
+    draw_rectangle(rect.x, rect.bottom() - 1.0, rect.w, 1.0, with_alpha(c(p.border), a));
     let lh = TextStyle::Small.spec().line_height;
     for (i, (label, r)) in labels.iter().zip(&rects).enumerate() {
         let col = if i == selected { p.text } else { p.text_muted };
         let y = r.y + (r.h - BAR_H - lh) / 2.0;
-        draw_styled_ellipsized(label, r.x, y, r.w, TextStyle::Small, c(col));
+        draw_styled_ellipsized(label, r.x, y, r.w, TextStyle::Small, with_alpha(c(col), a));
     }
-    draw_rectangle(bar.0, rect.bottom() - BAR_H, bar.1, BAR_H, c(p.accent));
-    if focused && let Some(r) = rects.get(selected) {
+    draw_rectangle(bar.0, rect.bottom() - BAR_H, bar.1, BAR_H, with_alpha(c(p.accent), a));
+    if focused && enabled && let Some(r) = rects.get(selected) {
         let ring = Rect::new(r.x - 6.0, r.y + 2.0, r.w + 12.0, r.h - 4.0);
         paint_focus_ring(ring, radius::CHIP, c(p.surface));
     }
@@ -283,14 +284,14 @@ fn paint_tabs_bar(rect: Rect, labels: &[&str], selected: usize, bar: (f32, f32),
 pub fn paint_tabs(rect: Rect, labels: &[&str], selected: usize, focused: bool) {
     let rects = tab_rects(rect, labels);
     let bar = rects.get(selected).map_or((rect.x, 0.0), |r| (r.x, r.w));
-    paint_tabs_bar(rect, labels, selected, bar, focused);
+    paint_tabs_bar(rect, labels, selected, bar, focused, true);
 }
 
 /// Underline tabs. One focus stop: Left and Right (claimed) change the selection while it is
 /// focused, a click selects the label nearest the pointer. The underline slides over
 /// `PANEL_MS`. `clicked` in the response means the selection changed.
-pub fn tabs(id: WidgetId, rect: Rect, labels: &[&str], selected: &mut usize) -> Response {
-    let mut res = interact(id, rect, !labels.is_empty(), true);
+pub fn tabs(id: WidgetId, rect: Rect, labels: &[&str], selected: &mut usize, enabled: bool) -> Response {
+    let mut res = interact(id, rect, enabled && !labels.is_empty(), true);
     if labels.is_empty() {
         return res;
     }
@@ -318,7 +319,7 @@ pub fn tabs(id: WidgetId, rect: Rect, labels: &[&str], selected: &mut usize) -> 
         tween(id.with("bar_x"), r.x, motion::PANEL_MS),
         tween(id.with("bar_w"), r.w, motion::PANEL_MS),
     );
-    paint_tabs_bar(rect, labels, *selected, bar, res.visual.focused);
+    paint_tabs_bar(rect, labels, *selected, bar, res.visual.focused, enabled);
     res.clicked = *selected != before;
     res
 }
@@ -517,7 +518,7 @@ pub fn page_header(
     paint_header_text(&l, title, subtitle);
     let mut out = PageHeaderResponse::default();
     if let Some(r) = l.back {
-        out.back = icon_button(id.with("back"), r, Icon::Back, "Back", ButtonKind::Secondary).clicked;
+        out.back = icon_button(id.with("back"), r, Icon::Back, "Back", ButtonKind::Secondary, true).clicked;
     }
     for (i, (r, (label, kind))) in l.actions.iter().zip(actions).enumerate() {
         if button(id.with(("action", i)), *r, &action_props(label, *kind)).clicked {
@@ -667,7 +668,7 @@ mod tests {
             let run = |input: FrameInput| {
                 let mut s = sel.get();
                 frame(input, || {
-                    tabs(id, r, &["Today", "Courses", "Achievements"], &mut s);
+                    tabs(id, r, &["Today", "Courses", "Achievements"], &mut s, true);
                 });
                 sel.set(s);
             };
@@ -789,6 +790,7 @@ mod tests {
                             1.0,
                             "Volume",
                             |x| format!("{x}"),
+                            true,
                         );
                     });
                 });
@@ -820,7 +822,7 @@ mod tests {
                 let mut st = ScrollState::default();
                 frame(input, || {
                     st = scroll_area(id, VIEW, 1000.0, |_| {
-                        text_input::text_field(fid, field, &mut text.borrow_mut(), None);
+                        text_input::text_field(fid, field, &mut text.borrow_mut(), None, true);
                     });
                 });
                 st
@@ -934,5 +936,27 @@ mod tests {
             assert_eq!(run(t, false), 0);
         }
         assert_eq!(run(5.6, false), 1, "visible: queued for the end of the frame");
+    }
+
+    #[test]
+    fn disabled_tabs_ignore_click_and_focus() {
+        with_reduce_motion(true, || {
+            let r = Rect::new(100.0, 100.0, 600.0, 48.0);
+            let mut s = 0usize;
+            let mut vis = Visual::default();
+            let mut run = |input: FrameInput, s: &mut usize| {
+                frame(input, || {
+                    vis = tabs(WidgetId::new("t"), r, &["Today", "Courses", "Achievements"], s, false).visual;
+                });
+            };
+            run(FrameInput::default(), &mut s);
+            run(press(500.0, 120.0), &mut s);
+            run(release(500.0, 120.0), &mut s);
+            run(keys(&[KeyCode::Tab]), &mut s);
+            run(keys(&[KeyCode::Right]), &mut s);
+            assert_eq!(s, 0);
+            assert!(focused().is_none());
+            assert!(vis.disabled);
+        });
     }
 }

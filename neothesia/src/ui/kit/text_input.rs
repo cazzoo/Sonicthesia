@@ -248,8 +248,9 @@ pub fn text_field(
     rect: Rect,
     input_state: &mut TextInput,
     error: Option<&str>,
+    enabled: bool,
 ) -> Response {
-    let res = field_response(id, hit_rect(rect), input_state, true);
+    let res = field_response(id, hit_rect(rect), input_state, enabled);
     let props = TextFieldProps {
         text: &input_state.text,
         placeholder: input_state.placeholder,
@@ -314,8 +315,8 @@ fn clear_rect(rect: Rect) -> Rect {
 
 /// A pill-shaped search field. The × button appears once the text is non-empty and clears it;
 /// the field keeps focus. `Response.clicked` means Enter was pressed.
-pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput) -> Response {
-    let res = field_response(id, hit_rect(rect), input_state, true);
+pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput, enabled: bool) -> Response {
+    let res = field_response(id, hit_rect(rect), input_state, enabled);
     let props = TextFieldProps {
         text: &input_state.text,
         placeholder: input_state.placeholder,
@@ -324,7 +325,7 @@ pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput) -> Re
     };
     paint_search_field(rect, res.visual, &props);
     if !input_state.text.is_empty() {
-        let r = interact(id.with("clear"), hit_rect(clear_rect(rect)), true, false);
+        let r = interact(id.with("clear"), hit_rect(clear_rect(rect)), enabled, false);
         if r.clicked {
             input_state.text.clear();
             focus::focus(id);
@@ -350,7 +351,7 @@ mod tests {
 
     fn field_frame(id: WidgetId, input: FrameInput, t: &mut TextInput) -> Response {
         let mut out = Response::default();
-        frame(input, || out = text_field(id, R, t, None));
+        frame(input, || out = text_field(id, R, t, None, true));
         out
     }
 
@@ -402,7 +403,7 @@ mod tests {
         let mut both = |input: FrameInput, t: &mut TextInput| {
             let mut c = (false, false);
             frame(input, || {
-                c.0 = text_field(id, R, t, None).clicked;
+                c.0 = text_field(id, R, t, None, true).clicked;
                 c.1 = super::super::interact(other, rect2, true, true).clicked;
             });
             c
@@ -441,7 +442,7 @@ mod tests {
         let mut t = TextInput::new(20, "Search").with_text("piano");
         let mut f = |input: FrameInput, t: &mut TextInput| {
             frame(input, || {
-                search_field(id, rect, t);
+                search_field(id, rect, t, true);
             });
         };
         f(FrameInput::default(), &mut t);
@@ -469,7 +470,7 @@ mod tests {
         let rect = Rect::new(0.0, 0.0, 400.0, 44.0);
         let mut f = |input: FrameInput, t: &mut TextInput| {
             let mut out = Response::default();
-            frame(input, || out = search_field(sid, rect, t));
+            frame(input, || out = search_field(sid, rect, t, true));
             out
         };
         f(FrameInput::default(), &mut t);
@@ -499,5 +500,33 @@ mod tests {
         assert!(text_width(shown, TEXT_STYLE) <= max_w);
         assert_eq!(tail_fit("short", max_w), "short");
         assert_eq!(tail_fit("anything", 0.0), "");
+    }
+
+    #[test]
+    fn disabled_fields_ignore_click_typing_and_focus() {
+        crate::ui::theme::with_reduce_motion(true, || {
+            let mut a = TextInput::new(20, "a");
+            let mut b = TextInput::new(20, "b");
+            let (fa, fb) = (WidgetId::new("fa"), WidgetId::new("fb"));
+            let rb = Rect::new(0.0, 100.0, 400.0, 48.0);
+            let mut vis = (Visual::default(), Visual::default());
+            let mut run = |input: FrameInput, a: &mut TextInput, b: &mut TextInput| {
+                frame(input, || {
+                    vis.0 = text_field(fa, R, a, None, false).visual;
+                    vis.1 = search_field(fb, rb, b, false).visual;
+                });
+            };
+            run(FrameInput::default(), &mut a, &mut b);
+            for (x, y) in [(50.0, 24.0), (50.0, 124.0)] {
+                run(press(x, y), &mut a, &mut b);
+                run(release(x, y), &mut a, &mut b);
+                run(FrameInput { typed: "x".into(), ..at(x, y) }, &mut a, &mut b);
+            }
+            run(keys(&[crate::gfx::KeyCode::Tab]), &mut a, &mut b);
+            run(FrameInput { typed: "y".into(), ..FrameInput::default() }, &mut a, &mut b);
+            assert!(a.text.is_empty() && b.text.is_empty());
+            assert!(focused().is_none());
+            assert!(vis.0.disabled && vis.1.disabled);
+        });
     }
 }

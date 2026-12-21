@@ -632,6 +632,9 @@ fn text_fields_section(body: Rect) {
     let r = cell("Search \u{b7} with text", body.x, y2 + 128.0);
     let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
     paint_search_field(r, focus, &TextFieldProps { caret: true, ..field("piano") });
+    let r = cell("Search \u{b7} disabled", x2, y2 + 128.0);
+    let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
+    paint_search_field(r, Visual { disabled: true, ..Visual::default() }, &field("piano"));
 }
 
 /// The Selection section: checkbox and radio columns, then the segmented control, speed

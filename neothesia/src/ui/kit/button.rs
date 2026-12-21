@@ -232,19 +232,9 @@ pub fn button(id: WidgetId, rect: Rect, props: &ButtonProps) -> Response {
     res
 }
 
-/// A square button with an icon. `label` names it for tooltips and screen readers.
+/// A square button with an icon. `label` names it for tooltips and screen readers. A
+/// disabled one draws at 40% and ignores input.
 pub fn icon_button(
-    id: WidgetId,
-    rect: Rect,
-    icon: Icon,
-    label: &str,
-    kind: ButtonKind,
-) -> Response {
-    icon_button_enabled(id, rect, icon, label, kind, true)
-}
-
-/// An icon button that can be disabled: it draws at 40% and ignores input.
-pub fn icon_button_enabled(
     id: WidgetId,
     rect: Rect,
     icon: Icon,
@@ -412,7 +402,7 @@ mod tests {
     fn small_icon_button_has_44px_hit_area() {
         let id = WidgetId::new("ib");
         let r = Rect::new(100.0, 100.0, 32.0, 32.0);
-        let draw = || icon_button(id, r, Icon::Close, "Close", ButtonKind::Ghost);
+        let draw = || icon_button(id, r, Icon::Close, "Close", ButtonKind::Ghost, true);
         // 20 px from the centre (116, 116): outside the 32 px rect, inside 44 px.
         assert!(tap_at(draw, 136.0, 116.0));
         assert!(!tap_at(draw, 116.0 + 23.0, 116.0));
@@ -446,5 +436,23 @@ mod tests {
             clicked = button(id, r, &busy).clicked;
         });
         assert!(!clicked);
+    }
+
+    #[test]
+    fn disabled_icon_button_ignores_click_and_focus() {
+        let id = WidgetId::new("ibd");
+        let r = Rect::new(100.0, 100.0, 44.0, 44.0);
+        let draw = || icon_button(id, r, Icon::Close, "Close", ButtonKind::Ghost, false);
+        assert!(!tap_at(draw, 120.0, 120.0));
+        frame(keys(&[crate::gfx::KeyCode::Tab]), || {
+            draw();
+        });
+        frame(keys(&[crate::gfx::KeyCode::Enter]), || {
+            assert!(!draw().clicked);
+        });
+        assert!(focused().is_none());
+        let mut vis = Visual::default();
+        frame(FrameInput::default(), || vis = draw().visual);
+        assert!(vis.disabled);
     }
 }

@@ -669,8 +669,9 @@ pub fn select(
     options: &[&str],
     selected: usize,
     overlays: &mut Overlays,
+    enabled: bool,
 ) -> Option<usize> {
-    let res = interact(id, rect, true, true);
+    let res = interact(id, rect, enabled, true);
     let open = overlays.stack.iter().any(|o| o.owner == Some(id));
     let label = options.get(selected).copied().unwrap_or("");
     paint_select(rect, res.visual, label, open);
@@ -1036,7 +1037,7 @@ mod tests {
             let mut out = None;
             let mut step = |ov: &mut Overlays, input: FrameInput| {
                 frame(input, || {
-                    out = select(id, field, &opts, 0, ov);
+                    out = select(id, field, &opts, 0, ov, true);
                     ov.draw();
                 });
                 out
@@ -1192,6 +1193,28 @@ mod tests {
             run(&mut ov, timed(FrameInput::default(), 200.02));
             let (_, res) = run(&mut ov, timed(keys(&[crate::gfx::KeyCode::Enter]), 200.04));
             assert_eq!(res, Some(OverlayResult::DialogSecondary));
+        });
+    }
+
+    #[test]
+    fn disabled_select_does_not_open_or_take_focus() {
+        with_reduce_motion(true, || {
+            let mut ov = Overlays::default();
+            let id = WidgetId::new("sel-off");
+            let field = Rect::new(1000.0, 200.0, 400.0, 48.0);
+            let mut step = |ov: &mut Overlays, input: FrameInput| {
+                frame(input, || {
+                    select(id, field, &["A", "B"], 0, ov, false);
+                    ov.draw();
+                });
+            };
+            step(&mut ov, FrameInput::default());
+            step(&mut ov, press(1100.0, 220.0));
+            step(&mut ov, release(1100.0, 220.0));
+            step(&mut ov, keys(&[crate::gfx::KeyCode::Tab]));
+            step(&mut ov, keys(&[crate::gfx::KeyCode::Enter]));
+            assert!(!ov.is_open());
+            assert!(focused().is_none());
         });
     }
 }

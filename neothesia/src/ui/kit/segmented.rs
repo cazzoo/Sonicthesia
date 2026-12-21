@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
-use super::button::{ButtonKind, hit_rect, icon_button_enabled, lerp, with_alpha};
+use super::button::{ButtonKind, hit_rect, icon_button, lerp, with_alpha};
 use super::focus;
 use super::icon::Icon;
 use super::id::WidgetId;
@@ -95,9 +95,15 @@ pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
 
 /// An interactive segmented control. Left and Right change the selection without wrapping.
 /// `Response.clicked` means the selection changed.
-pub fn segmented(id: WidgetId, rect: Rect, options: &[&str], selected: &mut usize) -> Response {
+pub fn segmented(
+    id: WidgetId,
+    rect: Rect,
+    options: &[&str],
+    selected: &mut usize,
+    enabled: bool,
+) -> Response {
     // The group takes focus and the keyboard; the segments take the pointer.
-    let mut group = interact(id, hit_rect(rect), true, true);
+    let mut group = interact(id, hit_rect(rect), enabled, true);
     group.clicked = false;
     let n = options.len();
     let before = *selected;
@@ -113,7 +119,7 @@ pub fn segmented(id: WidgetId, rect: Rect, options: &[&str], selected: &mut usiz
             }
         }
         for (i, seg) in segment_rects(rect, n).into_iter().enumerate() {
-            if interact(id.with(i), seg, true, false).clicked {
+            if interact(id.with(i), seg, enabled, false).clicked {
                 *selected = i;
                 focus::focus(id);
             }
@@ -242,10 +248,11 @@ pub fn slider(
     step: f32,
     label: &str,
     format: fn(f32) -> String,
+    enabled: bool,
 ) -> Response {
     let t = slider_track(rect);
     let hit = Rect::new(rect.x, t.y, rect.w, t.h);
-    let mut res = interact(id, hit, true, true);
+    let mut res = interact(id, hit, enabled, true);
     let before = *value;
     let (lo, hi) = (*range.start(), *range.end());
     let mut next = before;
@@ -368,29 +375,30 @@ pub fn stepper(
     range: RangeInclusive<i32>,
     step: i32,
     format: fn(i32) -> String,
+    enabled: bool,
 ) -> Response {
     let (lo, hi) = (*range.start(), *range.end());
     let before = *value;
     *value = (*value).clamp(lo, hi);
-    paint_stepper_body(rect, true, &format(*value));
+    paint_stepper_body(rect, enabled, &format(*value));
     let b = rect.h;
     let minus = Rect::new(rect.x, rect.y, b, b);
     let plus = Rect::new(rect.right() - b, rect.y, b, b);
-    let dec = icon_button_enabled(
+    let dec = icon_button(
         id.with("minus"),
         minus,
         Icon::Minus,
         "Decrease",
         ButtonKind::Ghost,
-        *value > lo,
+        enabled && *value > lo,
     );
-    let inc = icon_button_enabled(
+    let inc = icon_button(
         id.with("plus"),
         plus,
         Icon::Plus,
         "Increase",
         ButtonKind::Ghost,
-        *value < hi,
+        enabled && *value < hi,
     );
     if dec.clicked {
         *value = (*value - step).max(lo);
@@ -402,7 +410,7 @@ pub fn stepper(
         clicked: *value != before,
         hovered: dec.hovered || inc.hovered,
         focused: dec.focused || inc.focused,
-        visual: Visual::default(),
+        visual: Visual { disabled: !enabled, ..Visual::default() },
     }
 }
 
@@ -435,7 +443,7 @@ mod tests {
     fn slider_frame(input: FrameInput, v: &mut f32, range: RangeInclusive<f32>) -> Response {
         let mut out = Response::default();
         frame(input, || {
-            out = slider(WidgetId::new("s"), SLIDER, v, range, 5.0, "Speed", pct);
+            out = slider(WidgetId::new("s"), SLIDER, v, range, 5.0, "Speed", pct, true);
         });
         out
     }
@@ -511,7 +519,7 @@ mod tests {
         let mut sel = 1usize;
         let draw = |input: FrameInput, sel: &mut usize| {
             frame(input, || {
-                segmented(id, SEG, &opts, sel);
+                segmented(id, SEG, &opts, sel, true);
             });
         };
         draw(FrameInput::default(), &mut sel);
@@ -536,7 +544,7 @@ mod tests {
         let mut sel = 0usize;
         let draw = |input: FrameInput, sel: &mut usize| {
             frame(input, || {
-                segmented(id, SEG, &opts, sel);
+                segmented(id, SEG, &opts, sel, true);
             });
         };
         draw(FrameInput::default(), &mut sel);
@@ -553,7 +561,7 @@ mod tests {
         let draw = |input: FrameInput, v: &mut i32| {
             let mut out = Response::default();
             frame(input, || {
-                out = stepper(WidgetId::new("t"), STEP, v, 60..=62, 1, bpm);
+                out = stepper(WidgetId::new("t"), STEP, v, 60..=62, 1, bpm, true);
             });
             out
         };
@@ -615,6 +623,7 @@ mod tests {
                     0.05,
                     "X",
                     |_| String::new(),
+                    true,
                 );
             });
             out
@@ -627,5 +636,33 @@ mod tests {
         let r = draw(keys(&[KeyCode::Right]), &mut v);
         assert!(r.clicked);
         assert!((v - 1.0).abs() < 1e-6, "{v}");
+    }
+
+    #[test]
+    fn disabled_segmented_slider_stepper_ignore_input_and_focus() {
+        crate::ui::theme::with_reduce_motion(true, || {
+            let (mut sel, mut val, mut num) = (0usize, 100.0f32, 61i32);
+            let t = slider_track(SLIDER);
+            let step_plus = (STEP.right() - STEP.h / 2.0, STEP.y + STEP.h / 2.0);
+            let mut vis = (Visual::default(), Visual::default(), Visual::default());
+            let mut run = |input: FrameInput, sel: &mut usize, val: &mut f32, num: &mut i32| {
+                frame(input, || {
+                    vis.0 = segmented(WidgetId::new("seg"), SEG, &["a", "b", "c"], sel, false).visual;
+                    vis.1 = slider(WidgetId::new("sl"), SLIDER, val, 0.0..=200.0, 5.0, "V", pct, false).visual;
+                    vis.2 = stepper(WidgetId::new("st"), STEP, num, 60..=62, 1, bpm, false).visual;
+                });
+            };
+            run(FrameInput::default(), &mut sel, &mut val, &mut num);
+            // Click the last segment, the slider's right end and the stepper's plus.
+            for (x, y) in [(340.0, 26.0), (t.right(), t.y + t.h / 2.0), step_plus] {
+                run(press(x, y), &mut sel, &mut val, &mut num);
+                run(release(x, y), &mut sel, &mut val, &mut num);
+            }
+            run(keys(&[crate::gfx::KeyCode::Tab]), &mut sel, &mut val, &mut num);
+            run(keys(&[crate::gfx::KeyCode::Right]), &mut sel, &mut val, &mut num);
+            assert_eq!((sel, val, num), (0, 100.0, 61), "no input reached the widgets");
+            assert!(focused().is_none(), "disabled widgets are skipped by focus");
+            assert!(vis.0.disabled && vis.1.disabled && vis.2.disabled);
+        });
     }
 }
