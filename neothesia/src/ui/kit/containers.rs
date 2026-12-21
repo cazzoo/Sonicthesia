@@ -128,20 +128,19 @@ pub fn scroll_area_on(
             if hovered && input::wheel().1 != 0.0 {
                 st.target = (st.target - input::wheel().1 * WHEEL_PX).clamp(0.0, max);
             }
-            if focus::focused_in_scope(id) {
-                if focus::keyboard_moved_recently()
-                    && let Some(r) = focus::focused_rect()
-                {
-                    // Last frame's screen rect, in content space.
-                    let (top, bottom) = (
-                        r.y + st.last_offset - view.y,
-                        r.bottom() + st.last_offset - view.y,
-                    );
-                    if top - FOCUS_MARGIN < st.target {
-                        st.target = (top - FOCUS_MARGIN).clamp(0.0, max);
-                    } else if bottom + FOCUS_MARGIN > st.target + view.h {
-                        st.target = (bottom + FOCUS_MARGIN - view.h).clamp(0.0, max);
-                    }
+            if focus::focused_in_scope(id)
+                && focus::keyboard_moved_recently()
+                && let Some(r) = focus::focused_rect()
+            {
+                // Last frame's screen rect, in content space.
+                let (top, bottom) = (
+                    r.y + st.last_offset - view.y,
+                    r.bottom() + st.last_offset - view.y,
+                );
+                if top - FOCUS_MARGIN < st.target {
+                    st.target = (top - FOCUS_MARGIN).clamp(0.0, max);
+                } else if bottom + FOCUS_MARGIN > st.target + view.h {
+                    st.target = (bottom + FOCUS_MARGIN - view.h).clamp(0.0, max);
                 }
             }
         }

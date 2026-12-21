@@ -240,6 +240,7 @@ pub fn paint_slider(rect: Rect, visual: Visual, fraction: f32, label: &str, show
 /// An interactive slider. A press on the track or knob starts a drag that follows the pointer
 /// until release, even outside `rect`. Left and Right move one `step`, PageUp and PageDown
 /// ten. `Response.clicked` means the value changed.
+#[allow(clippy::too_many_arguments)]
 pub fn slider(
     id: WidgetId,
     rect: Rect,
