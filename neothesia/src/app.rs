@@ -8,7 +8,7 @@ use crate::gfx::prelude::*;
 use crate::context::Context;
 use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
-use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, PlyScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
+use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
 
 struct Sonicthesia {
@@ -591,7 +591,7 @@ impl Sonicthesia {
                 {
                     log::warn!("Failed to save score for song {id}: {e}");
                 }
-                let mut scene = PlyScoreScene::new(song, score_data);
+                let mut scene = ScoreScene::new(song, score_data);
                 scene.set_previous_best(previous_best);
                 scene.set_progress(
                     std::mem::take(&mut self.context.run_rewards),
