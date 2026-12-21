@@ -4,7 +4,7 @@
 //! the bar map into the texts of the hero. [`PlanState`] is what the player chose in "How
 //! you'll play" and turns into a `SessionConfig` plus an optional loop.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode, SessionConfig};
@@ -113,6 +113,35 @@ impl PlanState {
     }
 }
 
+/// An action in the overflow menu beside Start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overflow {
+    Share,
+    EditRecording,
+}
+
+impl Overflow {
+    pub fn label(self) -> &'static str {
+        match self {
+            Overflow::Share => "Share to Community",
+            Overflow::EditRecording => "Edit recording",
+        }
+    }
+}
+
+/// The menu's items. Sharing needs a community server and a song that did not come from the
+/// community; editing is for the player's own recordings.
+pub fn overflow_items(community: bool, community_file: bool, own_recording: bool) -> Vec<Overflow> {
+    let mut items = Vec::new();
+    if community && !community_file {
+        items.push(Overflow::Share);
+    }
+    if own_recording {
+        items.push(Overflow::EditRecording);
+    }
+    items
+}
+
 /// The best-score line of the hero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScoreLine {
@@ -152,10 +181,6 @@ pub struct SongDetailsData {
     /// Bars in the song, for the section strip.
     pub total_bars: u32,
     pub cover_path: Option<PathBuf>,
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    a == b
 }
 
 /// "last played yesterday" / "last played 3 days ago" / "last played Dec 3, 2026".
@@ -215,7 +240,7 @@ impl SongDetailsData {
         });
         let path = song.path.as_deref().unwrap_or(&entry.file_path);
         let resume = resume
-            .filter(|r| same_file(&r.song_path, path) || same_file(&r.song_path, &entry.file_path))
+            .filter(|r| r.song_path == path || r.song_path == entry.file_path)
             .filter(|r| r.position_secs > 0.0)
             .map(|r| ResumeInfo {
                 bar: bars.bar_at(r.position_secs),
@@ -429,6 +454,18 @@ pub(crate) mod tests {
         assert!(SongDetailsData::build_on(&e, &song(), Some(&other), &bars(), today).resume.is_none());
         let at_start = record("/music/Fur Elise.mid", 0.0);
         assert!(SongDetailsData::build_on(&e, &song(), Some(&at_start), &bars(), today).resume.is_none());
+    }
+
+    #[test]
+    fn overflow_item_visibility() {
+        use Overflow::{EditRecording, Share};
+        assert_eq!(overflow_items(true, false, false), vec![Share]);
+        assert_eq!(overflow_items(true, false, true), vec![Share, EditRecording]);
+        // A downloaded community song is not offered for sharing again.
+        assert!(overflow_items(true, true, false).is_empty());
+        // No community server: no sharing.
+        assert_eq!(overflow_items(false, false, true), vec![EditRecording]);
+        assert!(overflow_items(false, false, false).is_empty());
     }
 
     #[test]

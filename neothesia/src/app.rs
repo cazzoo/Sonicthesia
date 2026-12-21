@@ -382,6 +382,10 @@ impl Sonicthesia {
             }
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
+        let mut scene = scene;
+        let key = scene.route().map(|r| r.key());
+        let label = self.history.peek_back(key.as_ref()).map_or("Home", Route::back_label);
+        scene.set_back_label(label);
         self.set_scene(scene);
     }
 

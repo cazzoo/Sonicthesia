@@ -37,6 +37,7 @@ pub enum Icon {
     Clock,
     Trophy,
     Lock,
+    More,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -278,6 +279,11 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
                 (16.0, 7.5),
                 (16.0, 11.0),
             ]);
+        }
+        Icon::More => {
+            pen.dot(5.0, 12.0, 1.8);
+            pen.dot(12.0, 12.0, 1.8);
+            pen.dot(19.0, 12.0, 1.8);
         }
     }
 }

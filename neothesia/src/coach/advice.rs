@@ -178,20 +178,6 @@ pub fn song_advice(
     Advice { sections, techniques }
 }
 
-/// Error rates of the song's main (highest error rate) weak section, one per run, oldest first. `None` until
-/// the song has a weak section.
-pub fn progress_trend(
-    db: &SongLibraryDatabase,
-    song_key: &str,
-    bars: &BarMap,
-) -> Option<((u32, u32), Vec<f32>)> {
-    let runs = db.recent_runs(song_key, 20).ok()?;
-    let tagger = Tagger::new(Some((song_key, bars)), &[]);
-    let section = sections_of(&runs, bars, &tagger).into_iter().next()?;
-    let range = (section.first_bar, section.last_bar);
-    Some((range, section_trend(&runs, bars, range)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

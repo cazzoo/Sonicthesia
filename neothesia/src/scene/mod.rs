@@ -5,9 +5,6 @@ pub mod create;
 pub mod first_run;
 pub mod home;
 pub mod kit_gallery;
-// The page that drew the panel moved to Song details; its Leaderboard card (batch 1, Task 8)
-// draws it again.
-#[allow(dead_code)]
 pub mod leaderboard_panel;
 pub mod library;
 pub mod mic_calibration_scene;

@@ -3,13 +3,16 @@
 
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
-use super::data::{PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData};
+use super::data::{Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData};
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
     WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
     draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, text_width,
 };
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, lerp};
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
+};
+use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::display::{
     CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, star_rating,
 };
@@ -36,6 +39,8 @@ const HEADING_GAP: f32 = 22.0;
 const CONTROLS_H: f32 = 78.0;
 const SEG_H: f32 = 48.0;
 const CHIP_GAP: f32 = 10.0;
+/// The overflow button: the kit's minimum hit area.
+const MORE_SIZE: f32 = 44.0;
 const LOCK_H: f32 = 24.0;
 const LOCK_GAP: f32 = 12.0;
 /// The room kept for the section strip, which is drawn by a later task.
@@ -47,6 +52,13 @@ pub struct Outcome {
     pub start: bool,
     pub resume: bool,
     pub back: bool,
+    pub overflow: Option<Overflow>,
+}
+
+/// State the page keeps between frames.
+#[derive(Default)]
+pub struct DetailsUi {
+    pub overlays: Overlays,
 }
 
 fn id(name: &str) -> WidgetId {
@@ -162,22 +174,27 @@ fn pct(v: f32) -> String {
 }
 
 /// Draw the page inside `content` and say what the player chose.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
+    ui: &mut DetailsUi,
     data: &SongDetailsData,
     plan: &mut PlanState,
     summary: &str,
+    back_label: &str,
+    overflow: &[Overflow],
     images: &mut ImageCache,
     content: Rect,
     rail: bool,
     show_hands: bool,
 ) -> Outcome {
+    ui.overlays.handle_escape();
     // Nothing outside the content area gets the pointer (the sidebar owns its own).
     push_pointer_clip(content);
     let l = layout(content, rail, plan.speed_locked(), show_hands);
     let mut out = Outcome::default();
 
     let back = ButtonProps {
-        label: "Library",
+        label: back_label,
         kind: ButtonKind::Ghost,
         size: ButtonSize::Small,
         icon: Some(Icon::Back),
@@ -189,11 +206,20 @@ pub fn draw(
     let cover = data.cover_path.as_deref().map(|p| images.request(p));
     paint_cover(l.cover, cover, &data.title);
     info(data, l.info, rail);
-    let (start, resume) = actions(data, summary, l.actions, rail);
+    let (start, resume, more) = actions(data, summary, overflow, l.actions, rail);
     out.start = start;
     out.resume = resume;
+    if let Some(anchor) = more {
+        ui.overlays.open_menu(MenuSpec {
+            anchor,
+            items: overflow.iter().map(|o| MenuItem::new(o.label())).collect(),
+        });
+    }
 
     how_youll_play(plan, &l);
+    if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
+        out.overflow = overflow.get(i).copied();
+    }
     pop_pointer_clip();
     out
 }
@@ -256,7 +282,14 @@ fn score_line(score: Option<&ScoreLine>, x: f32, y: f32, w: f32) {
 }
 
 /// Start, Resume and the summary under them, centred in the hero's height.
-fn actions(data: &SongDetailsData, summary: &str, area: Rect, rail: bool) -> (bool, bool) {
+/// Returns (Start clicked, Resume clicked, the overflow button's rect when it was clicked).
+fn actions(
+    data: &SongDetailsData,
+    summary: &str,
+    overflow: &[Overflow],
+    area: Rect,
+    rail: bool,
+) -> (bool, bool, Option<Rect>) {
     let gap = if rail { 10.0 } else { 14.0 };
     let start_h = if rail { 68.0 } else { 72.0 };
     let resume_h = 56.0;
@@ -271,7 +304,15 @@ fn actions(data: &SongDetailsData, summary: &str, area: Rect, rail: bool) -> (bo
         icon: Some(Icon::Play),
         ..ButtonProps::default()
     };
-    let started = button(id("start"), Rect::new(area.x, y, area.w, start_h), &start).clicked;
+    let more_w = if overflow.is_empty() { 0.0 } else { MORE_SIZE + space::S8 };
+    let started = button(id("start"), Rect::new(area.x, y, area.w - more_w, start_h), &start).clicked;
+    let mut more = None;
+    if !overflow.is_empty() {
+        let rect = Rect::new(area.right() - MORE_SIZE, y + (start_h - MORE_SIZE) / 2.0, MORE_SIZE, MORE_SIZE);
+        if icon_button(id("more"), rect, Icon::More, "More actions", ButtonKind::Secondary, true).clicked {
+            more = Some(rect);
+        }
+    }
     y += start_h + gap;
     let mut resumed = false;
     if let Some(r) = &data.resume {
@@ -288,7 +329,7 @@ fn actions(data: &SongDetailsData, summary: &str, area: Rect, rail: bool) -> (bo
     let text = crate::gfx::ellipsize(summary, TextStyle::Caption, area.w);
     let tw = text_width(&text, TextStyle::Caption);
     draw_styled(&text, area.x + (area.w - tw) / 2.0, y, TextStyle::Caption, c(theme().text_muted));
-    (started, resumed)
+    (started, resumed, more)
 }
 
 // ---------------------------------------------------------------- how you'll play
@@ -411,13 +452,14 @@ mod tests {
     /// Run kit frames of the page with the given inputs; returns each frame's outcome.
     fn frames(inputs: &[FrameInput], data: &SongDetailsData, plan: &mut PlanState, w: f32) -> Vec<Outcome> {
         let layout = shell_layout(w);
+        let mut ui = DetailsUi::default();
         let mut images = ImageCache::new(4);
         kit::reset();
         let mut outs = Vec::new();
         for input in inputs {
             frame(input.clone(), || {
                 let summary = plan.summary();
-                outs.push(draw(data, plan, &summary, &mut images, layout.content, layout.rail, true));
+                outs.push(draw(&mut ui, data, plan, &summary, "Library", &[], &mut images, layout.content, layout.rail, true));
             });
         }
         kit::reset();
@@ -486,6 +528,32 @@ mod tests {
     }
 
     #[test]
+    fn the_overflow_menu_opens_and_its_choice_comes_back() {
+        let d = data(false, true);
+        let layout_ = shell_layout(1920.0);
+        let l = layout(layout_.content, false, false, true);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let mut ui = DetailsUi::default();
+        let mut images = ImageCache::new(4);
+        let items = [Overflow::Share, Overflow::EditRecording];
+        // Start 72, gap 14, caption: centred in 300; the button sits at the right of Start.
+        let top = l.actions.y + (l.actions.h - (72.0 + 14.0 + 20.0)) / 2.0;
+        let (x, y) = (l.actions.right() - 22.0, top + 36.0);
+        let mut chosen = Vec::new();
+        kit::reset();
+        for input in [at(x, y), press(x, y), release(x, y), at(x, y), keys(&[crate::gfx::KeyCode::Enter]), at(x, y)] {
+            frame(input, || {
+                let summary = plan.summary();
+                let out = draw(&mut ui, &d, &mut plan, &summary, "Library", &items, &mut images, layout_.content, layout_.rail, true);
+                chosen.push((ui.overlays.is_open(), out.overflow));
+            });
+        }
+        kit::reset();
+        assert!(chosen.iter().any(|(open, _)| *open), "the menu opened");
+        assert_eq!(chosen.iter().find_map(|(_, o)| *o), Some(Overflow::Share));
+    }
+
+    #[test]
     fn resume_button_only_with_a_matching_record() {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let with = data(true, true);
@@ -547,12 +615,13 @@ mod tests {
         let inputs = vec![tab.clone(); 12];
         let layout_ = shell_layout(1920.0);
         let mut images = ImageCache::new(4);
+        let mut ui = DetailsUi::default();
         kit::reset();
         let mut seen = std::collections::HashSet::new();
         for input in inputs {
             frame(input, || {
                 let summary = plan.summary();
-                draw(&d, &mut plan, &summary, &mut images, layout_.content, layout_.rail, true);
+                draw(&mut ui, &d, &mut plan, &summary, "Library", &[Overflow::Share], &mut images, layout_.content, layout_.rail, true);
                 if let Some(f) = kit::focused() {
                     seen.insert(f);
                 }
@@ -570,6 +639,7 @@ mod tests {
         ctx.set_fonts(gfx::font_definitions());
         let layout = shell_layout(w);
         let mut images = ImageCache::new(4);
+        let mut ui = DetailsUi::default();
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
@@ -582,7 +652,7 @@ mod tests {
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
                     let summary = plan.summary();
-                    draw(d, plan, &summary, &mut images, layout.content, layout.rail, true);
+                    draw(&mut ui, d, plan, &summary, "Home", &[Overflow::Share, Overflow::EditRecording], &mut images, layout.content, layout.rail, true);
                     kit::end_frame();
                     gfx::end_frame();
                 })
@@ -647,6 +717,7 @@ mod snapshot {
         kit::reset();
         let layout = shell_layout(w);
         let mut images = ImageCache::new(8);
+        let mut ui = DetailsUi::default();
         let device = DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
@@ -664,7 +735,7 @@ mod snapshot {
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
                     sidebar(&layout, SidebarItem::Library, &device);
                     let summary = plan.summary();
-                    draw(d, plan, &summary, &mut images, layout.content, layout.rail, true);
+                    draw(&mut ui, d, plan, &summary, "Library", &[Overflow::Share], &mut images, layout.content, layout.rail, true);
                     kit::end_frame();
                     gfx::end_frame();
                 });

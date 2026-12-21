@@ -62,9 +62,7 @@ pub fn all_versions(c: &Connection, kind: ItemKind) -> Vec<(String, u32)> {
         .unwrap_or_default()
 }
 
-/// True for a song file that lives in the community songs folder. The Share link of Song
-/// details used it; see the Song details report.
-#[allow(dead_code)]
+/// True for a song file that lives in the community songs folder.
 pub fn is_community_file(path: &Path) -> bool {
     community_songs_dir().is_some_and(|d| path.starts_with(d))
 }

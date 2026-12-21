@@ -50,6 +50,21 @@ pub fn song_key(song: &Song) -> String {
 }
 
 impl Route {
+    /// What a Back link to this page says.
+    pub fn back_label(&self) -> &'static str {
+        match self {
+            Route::Home => "Home",
+            Route::Library => "Library",
+            Route::Courses { .. } | Route::Practice => "Learn",
+            Route::Create => "Create",
+            Route::Community => "Community",
+            Route::Profile => "Profile",
+            Route::Settings => "Settings",
+            Route::FreePlay(_) => "Free play",
+            Route::Song(_) => "Song",
+        }
+    }
+
     pub fn key(&self) -> RouteKey {
         match self {
             Route::Home => RouteKey::Home,
@@ -118,6 +133,11 @@ impl<P: Page> History<P> {
 
     /// The page Back leads to from `current`: the most recent entry that is not `current`
     /// itself. `None` means the history is empty (the caller shows the Library).
+    /// The page [`back`](Self::back) would return to, without taking it off the history.
+    pub fn peek_back(&self, current: Option<&P::Key>) -> Option<&P> {
+        self.stack.iter().rev().find(|p| current != Some(&p.page_key()))
+    }
+
     pub fn back(&mut self, current: Option<&P::Key>) -> Option<P> {
         while let Some(p) = self.stack.pop() {
             if current != Some(&p.page_key()) {
@@ -144,6 +164,18 @@ mod tests {
 
     fn back(h: &mut History<P>, current: &'static str) -> Option<&'static str> {
         h.back(Some(&current)).map(|p| p.0)
+    }
+
+    #[test]
+    fn peek_back_names_the_target_without_taking_it() {
+        let mut h: History<P> = History::default();
+        h.leave(Some(P("home")), Some(&"lib"));
+        h.leave(Some(P("lib")), Some(&"song"));
+        assert_eq!(h.peek_back(Some(&"song")), Some(&P("lib")));
+        assert_eq!(h.peek_back(Some(&"song")), Some(&P("lib")));
+        assert_eq!(h.back(Some(&"song")), Some(P("lib")));
+        assert_eq!(h.peek_back(Some(&"song")), Some(&P("home")));
+        assert!(History::<P>::default().peek_back(None).is_none());
     }
 
     #[test]

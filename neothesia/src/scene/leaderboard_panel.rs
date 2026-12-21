@@ -12,15 +12,19 @@ use community_proto::api::{Board, BoardEntry, Scope};
 use neothesia_core::design::colors;
 use std::path::PathBuf;
 
+#[allow(dead_code)] // T8 consumes
 pub const EMPTY_TEXT: &str = "No scores yet — be the first";
+#[allow(dead_code)] // T8 consumes
 pub const SIGN_IN_TEXT: &str = "Sign in to Community to see rankings";
 
 #[derive(Default)]
 struct Slot {
+    #[allow(dead_code)] // T8 consumes
     board: Option<Board>,
     error: Option<String>,
 }
 
+#[allow(dead_code)] // T8 consumes
 /// What one line of the panel shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PanelRow {
@@ -28,6 +32,7 @@ pub enum PanelRow {
     Separator,
 }
 
+#[allow(dead_code)] // T8 consumes
 pub enum PanelAction {
     /// The player picked this tab; ask the server for it.
     Scope(Scope),
@@ -47,6 +52,7 @@ impl LeaderboardPanel {
         Self { scope: Scope::All, signed_in, song, all: Slot::default(), following: Slot::default() }
     }
 
+    #[allow(dead_code)] // T8 consumes
     fn slot(&self, scope: Scope) -> &Slot {
         match scope {
             Scope::All => &self.all,
@@ -69,6 +75,7 @@ impl LeaderboardPanel {
         Some(Request::Board { song: SongRef::Path(self.song.clone()), scope: self.scope })
     }
 
+    #[allow(dead_code)] // T8 consumes
     /// Switch tab; every switch asks the server again.
     pub fn select(&mut self, scope: Scope) -> Option<Request> {
         self.scope = scope;
@@ -90,6 +97,7 @@ impl LeaderboardPanel {
         self.slot_mut(scope).error = Some(msg);
     }
 
+    #[allow(dead_code)] // T8 consumes
     /// A line instead of rows: not signed in, loading, an error or an empty board.
     pub fn message(&self) -> Option<String> {
         if self.scope == Scope::Following && !self.signed_in {
@@ -103,6 +111,7 @@ impl LeaderboardPanel {
         }
     }
 
+    #[allow(dead_code)] // T8 consumes
     /// Up to ten rows; then a separator and the player's own row when it is not among them.
     pub fn rows(&self) -> Vec<PanelRow> {
         if self.message().is_some() {
@@ -125,10 +134,12 @@ impl LeaderboardPanel {
         rows
     }
 
+    #[allow(dead_code)] // T8 consumes
     pub fn total_players(&self) -> Option<u32> {
         self.slot(self.scope).board.as_ref().map(|b| b.total_players)
     }
 
+    #[allow(dead_code)] // T8 consumes
     /// Draw the panel inside this box; returns a clicked tab.
     pub fn render(&self, x: f32, y: f32, w: f32, input: (f32, f32, bool)) -> Option<PanelAction> {
         let mut action = None;
@@ -167,6 +178,7 @@ impl LeaderboardPanel {
     }
 }
 
+#[allow(dead_code)] // T8 consumes
 fn stars(n: u8) -> String {
     (1..=5).map(|i| if i <= n { '\u{2605}' } else { '\u{2606}' }).collect()
 }

@@ -84,6 +84,9 @@ pub trait PlyScene {
         None
     }
 
+    /// What the Back link should say: the name of the page Back leads to.
+    fn set_back_label(&mut self, _label: &'static str) {}
+
     /// The player clicked the sidebar item of the page they are already on (scroll to top).
     fn on_reselect(&mut self) {}
 

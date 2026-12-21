@@ -16,7 +16,8 @@ use crate::scene::ply_scene::SceneLayout;
 use crate::song::Song;
 use crate::song_library::{SongEntry, SongRepository};
 use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
-use data::{PlanState, SongDetailsData};
+use data::{Overflow, PlanState, SongDetailsData, overflow_items};
+use view::DetailsUi;
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ enum Pending {
     Back,
     Start,
     Resume,
+    Overflow(Overflow),
 }
 
 pub struct PlySongSelectedScene {
@@ -35,6 +37,12 @@ pub struct PlySongSelectedScene {
     /// The song's leaderboard, polled here and drawn by the Leaderboard card.
     leaderboard: Option<LeaderboardPanel>,
     leaderboard_opened: bool,
+    ui: DetailsUi,
+    /// The page Back leads to, for the Back link.
+    back_label: &'static str,
+    overflow: Vec<Overflow>,
+    /// The song's file, for the overflow actions.
+    file: std::path::PathBuf,
 }
 
 /// The library entry of `song`, from the database; a plain entry built from the file when the
@@ -83,6 +91,14 @@ impl PlySongSelectedScene {
         let bars = BarMap::from_file(&song.file);
         let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
         let data = SongDetailsData::build(&entry, &song, resume.as_ref(), &bars);
+        let file = entry.file_path.clone();
+        let own = crate::create::store::recordings_dir()
+            .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
+        let overflow = overflow_items(
+            crate::community::server_url::server_url().is_some(),
+            crate::community::local::is_community_file(&file),
+            own,
+        );
         Self {
             song,
             data,
@@ -91,6 +107,10 @@ impl PlySongSelectedScene {
             pending: None,
             leaderboard: None,
             leaderboard_opened: false,
+            ui: DetailsUi::default(),
+            back_label: "Library",
+            overflow,
+            file,
         }
     }
 
@@ -151,11 +171,21 @@ impl PlyScene for PlySongSelectedScene {
                 loop_secs: self.plan.loop_secs(&self.bars),
             }),
             Pending::Resume => self.resume_event(ctx),
+            Pending::Overflow(Overflow::Share) => Some(NeothesiaEvent::ShareToCommunity(
+                crate::community::share::ShareTarget::Song(self.file.clone()),
+            )),
+            Pending::Overflow(Overflow::EditRecording) => Some(NeothesiaEvent::ShowCreate {
+                open: Some(self.file.clone()),
+            }),
         }
     }
 
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::Song(Box::new(self.song.clone())))
+    }
+
+    fn set_back_label(&mut self, label: &'static str) {
+        self.back_label = label;
     }
 
     fn layout(&self) -> SceneLayout {
@@ -167,15 +197,20 @@ impl PlyScene for PlySongSelectedScene {
         let rail = shell_layout(w).rail;
         let summary = self.plan.summary();
         let out = view::draw(
+            &mut self.ui,
             &self.data,
             &mut self.plan,
             &summary,
+            self.back_label,
+            &self.overflow,
             &mut ctx.images,
             content_rect(),
             rail,
             true,
         );
-        if out.back {
+        if let Some(item) = out.overflow {
+            self.pending = Some(Pending::Overflow(item));
+        } else if out.back {
             self.pending = Some(Pending::Back);
         } else if out.resume {
             self.pending = Some(Pending::Resume);
