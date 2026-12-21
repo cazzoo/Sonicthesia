@@ -52,6 +52,14 @@ pub fn begin_frame_with(frame: FrameInput) {
     containers::begin_frame();
 }
 
+/// Hide the gfx pointer buttons from legacy scenes while the pointer is over a toast or
+/// overlay. Call before the scene's `update`; the kit still sees the raw input.
+pub fn suppress_legacy_pointer_if_blocked(pos: (f32, f32)) {
+    if interact::page_pointer_blocked(pos) {
+        crate::gfx::suppress_pointer();
+    }
+}
+
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
 /// layers for the next frame.
 pub fn end_frame() {

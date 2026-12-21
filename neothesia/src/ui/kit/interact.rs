@@ -178,6 +178,12 @@ fn blocked(layer: Layer, pos: (f32, f32)) -> bool {
     })
 }
 
+/// True when a toast or overlay block rect from the previous frame covers `pos` (virtual
+/// canvas px): the page, including legacy screens, must not see a press there.
+pub fn page_pointer_blocked(pos: (f32, f32)) -> bool {
+    blocked(Layer::Page, pos)
+}
+
 pub(super) fn begin_frame() {
     LAYERS.with_borrow_mut(|l| {
         l.current = Layer::Page;
@@ -287,6 +293,21 @@ mod tests {
             out = interact(WidgetId::new("w"), R, enabled, true);
         });
         out
+    }
+
+    #[test]
+    fn page_pointer_blocked_under_previous_frame_toast_block() {
+        frame(at(0.0, 0.0), || {
+            with_layer(Layer::Toast, || block_rect(Rect::new(100.0, 100.0, 50.0, 50.0)));
+            // Registered this frame: takes effect next frame.
+            assert!(!super::page_pointer_blocked((120.0, 120.0)));
+        });
+        assert!(super::page_pointer_blocked((120.0, 120.0)));
+        assert!(!super::page_pointer_blocked((10.0, 10.0)));
+        // A page-layer block does not block the page.
+        frame(at(0.0, 0.0), || block_rect(Rect::new(0.0, 0.0, 5.0, 5.0)));
+        assert!(!super::page_pointer_blocked((2.0, 2.0)));
+        reset();
     }
 
     #[test]

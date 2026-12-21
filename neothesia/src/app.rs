@@ -102,6 +102,10 @@ impl Sonicthesia {
             None => {}
         }
 
+        // A toast or overlay owns the pointer over its rect: legacy scenes must not see a
+        // press there (the kit reads the raw input and still does).
+        crate::ui::kit::suppress_legacy_pointer_if_blocked(crate::virtual_resolution::vmouse());
+
         if let Some(event) = self.current_scene.update(&mut self.context, delta) {
             self.event_queue.push(event);
         }

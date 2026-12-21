@@ -77,6 +77,8 @@ struct Input {
     pressed: Vec<Key>,
     buttons_pressed: Vec<PointerButton>,
     buttons_down: Vec<PointerButton>,
+    /// Legacy pointer getters report no buttons this frame (see `suppress_pointer`).
+    pointer_suppressed: bool,
     /// Keys currently held.
     keys_down: Vec<Key>,
     pointer: egui::Pos2,
@@ -102,6 +104,7 @@ pub(super) fn capture(ctx: &egui::Context) {
     ctx.input(|i| {
         INPUT.with_borrow_mut(|s| {
             s.pressed.clear();
+            s.pointer_suppressed = false;
             s.buttons_pressed.clear();
             s.wheel = egui::Vec2::ZERO;
             s.typed.clear();
@@ -182,12 +185,49 @@ pub fn backspaces() -> usize {
     INPUT.with_borrow(|s| s.backspaces)
 }
 
+/// Hide the pointer buttons from [`is_mouse_button_pressed`] / [`is_mouse_button_down`] for
+/// the rest of this frame (a toast or overlay owns the pointer there). The kit reads the
+/// `raw_` getters, which are not affected.
+pub fn suppress_pointer() {
+    INPUT.with_borrow_mut(|s| s.pointer_suppressed = true);
+}
+
 pub fn is_mouse_button_pressed(button: MouseButton) -> bool {
-    INPUT.with_borrow(|s| s.buttons_pressed.contains(&button.to_egui()))
+    INPUT.with_borrow(|s| !s.pointer_suppressed && s.buttons_pressed.contains(&button.to_egui()))
 }
 
 pub fn is_mouse_button_down(button: MouseButton) -> bool {
+    INPUT.with_borrow(|s| !s.pointer_suppressed && s.buttons_down.contains(&button.to_egui()))
+}
+
+/// Like [`is_mouse_button_pressed`], ignoring [`suppress_pointer`].
+pub fn raw_mouse_button_pressed(button: MouseButton) -> bool {
+    INPUT.with_borrow(|s| s.buttons_pressed.contains(&button.to_egui()))
+}
+
+/// Like [`is_mouse_button_down`], ignoring [`suppress_pointer`].
+pub fn raw_mouse_button_down(button: MouseButton) -> bool {
     INPUT.with_borrow(|s| s.buttons_down.contains(&button.to_egui()))
+}
+
+#[cfg(test)]
+mod suppress_tests {
+    use super::*;
+
+    #[test]
+    fn suppressed_pointer_hides_buttons_from_legacy_getters_only() {
+        INPUT.with_borrow_mut(|s| {
+            s.pointer_suppressed = false;
+            s.buttons_pressed = vec![PointerButton::Primary];
+            s.buttons_down = vec![PointerButton::Primary];
+        });
+        assert!(is_mouse_button_pressed(MouseButton::Left));
+        suppress_pointer();
+        assert!(!is_mouse_button_pressed(MouseButton::Left));
+        assert!(!is_mouse_button_down(MouseButton::Left));
+        assert!(raw_mouse_button_pressed(MouseButton::Left));
+        assert!(raw_mouse_button_down(MouseButton::Left));
+    }
 }
 
 /// Pointer position in window coordinates (egui points).

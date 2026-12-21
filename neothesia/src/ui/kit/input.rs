@@ -89,8 +89,8 @@ pub(super) fn set(input: FrameInput) {
 
 /// Read this frame's input from `gfx`; "released" comes from the previous frame's `down`.
 pub(super) fn capture() -> FrameInput {
-    let down = gfx::is_mouse_button_down(MouseButton::Left);
-    let pressed = gfx::is_mouse_button_pressed(MouseButton::Left);
+    let down = gfx::raw_mouse_button_down(MouseButton::Left);
+    let pressed = gfx::raw_mouse_button_pressed(MouseButton::Left);
     let released = released(PREV_DOWN.with(|p| p.replace(down)), pressed, down);
     FrameInput {
         pointer: crate::virtual_resolution::vmouse(),
