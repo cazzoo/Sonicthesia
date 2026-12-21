@@ -219,10 +219,17 @@ pub(super) fn hit_rect(rect: Rect) -> Rect {
     )
 }
 
-/// An interactive button. A loading or disabled button ignores clicks.
+/// An interactive button. A loading or disabled button ignores clicks; a loading one keeps
+/// keyboard focus, a disabled one is skipped by focus.
 pub fn button(id: WidgetId, rect: Rect, props: &ButtonProps) -> Response {
-    let mut res = interact(id, rect, props.enabled && !props.loading, true);
+    // A loading button stays registered (a focused one keeps keyboard focus) but acts dead.
+    let mut res = interact(id, rect, props.enabled, true);
     res.visual.disabled = !props.enabled;
+    if props.loading {
+        res.clicked = false;
+        res.visual.hover = 0.0;
+        res.visual.pressed = false;
+    }
     let press = tween(
         id.with("press"),
         res.visual.pressed as u32 as f32,
@@ -454,5 +461,36 @@ mod tests {
         let mut vis = Visual::default();
         frame(FrameInput::default(), || vis = draw().visual);
         assert!(vis.disabled);
+    }
+
+    #[test]
+    fn focused_button_keeps_focus_when_it_starts_loading() {
+        let id = WidgetId::new("keepfocus");
+        let r = Rect::new(0.0, 0.0, 200.0, 48.0);
+        let idle = props("Save");
+        let busy = ButtonProps { loading: true, ..props("Save") };
+        frame(FrameInput::default(), || {
+            button(id, r, &idle);
+        });
+        frame(keys(&[crate::gfx::KeyCode::Tab]), || {
+            button(id, r, &idle);
+        });
+        frame(FrameInput::default(), || {
+            button(id, r, &idle);
+        });
+        assert_eq!(focused(), Some(id));
+        let mut clicked = false;
+        for _ in 0..2 {
+            frame(keys(&[crate::gfx::KeyCode::Enter]), || {
+                clicked |= button(id, r, &busy).clicked;
+            });
+        }
+        assert!(!clicked, "loading ignores Enter");
+        assert_eq!(focused(), Some(id), "focus survives loading");
+        // Loading ends: Enter works again.
+        frame(keys(&[crate::gfx::KeyCode::Enter]), || {
+            clicked = button(id, r, &idle).clicked;
+        });
+        assert!(clicked);
     }
 }
