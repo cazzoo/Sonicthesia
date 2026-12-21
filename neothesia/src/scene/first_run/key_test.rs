@@ -7,8 +7,8 @@ use crate::gfx::{
 };
 use crate::ui::kit::button::with_alpha;
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme, theme_kind};
-use neothesia_core::design::studio::ThemeKind;
+use crate::ui::theme::{c, theme};
+use neothesia_core::design::studio::{Palette, Rgba};
 
 /// C3.
 pub const FIRST_NOTE: u8 = 48;
@@ -98,6 +98,21 @@ impl Played {
     }
 }
 
+fn luma(t: Rgba) -> f32 {
+    0.2126 * t.r as f32 + 0.7152 * t.g as f32 + 0.0722 * t.b as f32
+}
+
+/// Resting fills of the white and the black keys. The theme's text and page colours are one
+/// light and one dark in every theme, so the lighter is the white key and the darker the
+/// black key, whichever way the theme runs.
+pub fn key_fills(p: &Palette) -> (Rgba, Rgba) {
+    if luma(p.text) >= luma(p.bg) {
+        (p.text, p.bg)
+    } else {
+        (p.bg, p.text)
+    }
+}
+
 const KEYS_H: f32 = 160.0;
 const KEY_GAP: f32 = 3.0;
 
@@ -121,11 +136,8 @@ pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>) {
 
     let keys = Rect::new(rect.x, rect.bottom() - KEYS_H, rect.w, KEYS_H);
     let white_w = keys.w / WHITE_KEYS as f32;
-    let unlit = if theme_kind() == ThemeKind::Light {
-        c(p.track)
-    } else {
-        c(p.text)
-    };
+    let (white_fill, black_fill) = key_fills(p);
+    let unlit = c(white_fill);
     for note in FIRST_NOTE..FIRST_NOTE + NOTE_COUNT {
         let Some(wi) = white_index(note) else {
             continue;
@@ -159,7 +171,7 @@ pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>) {
             continue;
         };
         let on = lit.contains(&note);
-        let ink = if on { lit_color(note) } else { c(p.bg) };
+        let ink = if on { lit_color(note) } else { c(black_fill) };
         draw_rounded_rectangle_corners(
             keys.x + f * keys.w - black_w / 2.0,
             keys.y,
@@ -238,6 +250,20 @@ mod tests {
         assert!(p.lit.is_empty());
         // The label stays after release.
         assert_eq!(p.last, Some((64, 70)));
+    }
+
+    #[test]
+    fn black_keys_are_darker_than_white_keys_in_every_theme() {
+        use neothesia_core::design::studio::ThemeKind;
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            let (white, black) = key_fills(kind.palette());
+            assert!(
+                luma(black) < luma(white),
+                "{kind:?}: black key {black:?} is not darker than white key {white:?}"
+            );
+            // Clearly apart, not merely ordered.
+            assert!(luma(white) - luma(black) > 128.0, "{kind:?}");
+        }
     }
 
     #[test]

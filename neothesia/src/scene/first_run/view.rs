@@ -150,7 +150,15 @@ fn step_indicator(current: Step, row: Rect) {
     let p = theme();
     let labels: Vec<f32> = Step::ALL
         .iter()
-        .map(|s| text_width(s.label(), TextStyle::Small))
+        .map(|s| {
+            // Measured in the style it is drawn in: the current step's label is bolder.
+            let style = if *s == current {
+                TextStyle::BodyStrong
+            } else {
+                TextStyle::Small
+            };
+            text_width(s.label(), style)
+        })
         .collect();
     let item_w = |i: usize| DOT + 10.0 + labels[i];
     let gap = 14.0;
