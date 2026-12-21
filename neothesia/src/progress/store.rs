@@ -4,6 +4,7 @@ use super::achievements::Stats;
 use super::challenges::{Challenge, ChallengeKind};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 /// Progression tables. Idempotent; also run by the schema migration.
 pub const SCHEMA: &str = "
@@ -53,6 +54,16 @@ pub const SCHEMA: &str = "
         song_key TEXT PRIMARY KEY,
         day INTEGER NOT NULL,
         last_day INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS resume_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        song_path TEXT NOT NULL,
+        position_secs REAL NOT NULL,
+        duration_secs REAL NOT NULL,
+        hand TEXT,
+        mode TEXT,
+        bar_current INTEGER,
+        bar_total INTEGER
     );
 ";
 
@@ -148,6 +159,66 @@ pub fn save_day(conn: &Connection, day: i64, row: &DayRow) -> Result<()> {
             new_stars = excluded.new_stars",
         params![day, row.active_secs as f64, row.practice_done as i64, row.lessons as i64, row.new_stars as i64],
     )?;
+    Ok(())
+}
+
+/// Where the player left a song mid-way, for Home's "Continue" card. Single row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResumeRecord {
+    pub song_path: PathBuf,
+    pub position_secs: f32,
+    pub duration_secs: f32,
+    pub hand: Option<String>,
+    pub mode: Option<String>,
+    /// (current bar, total bars), when the song's measures are known.
+    pub bar: Option<(u32, u32)>,
+}
+
+pub fn save_resume(conn: &Connection, r: &ResumeRecord) -> Result<()> {
+    conn.execute(
+        "INSERT INTO resume_state (id, song_path, position_secs, duration_secs, hand, mode, bar_current, bar_total)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET song_path = excluded.song_path,
+            position_secs = excluded.position_secs, duration_secs = excluded.duration_secs,
+            hand = excluded.hand, mode = excluded.mode,
+            bar_current = excluded.bar_current, bar_total = excluded.bar_total",
+        params![
+            r.song_path.to_string_lossy(),
+            r.position_secs as f64,
+            r.duration_secs as f64,
+            r.hand,
+            r.mode,
+            r.bar.map(|b| b.0 as i64),
+            r.bar.map(|b| b.1 as i64),
+        ],
+    )?;
+    Ok(())
+}
+
+/// `None` when nothing is saved, or when the table is missing or unreadable.
+pub fn load_resume(conn: &Connection) -> Option<ResumeRecord> {
+    conn.query_row(
+        "SELECT song_path, position_secs, duration_secs, hand, mode, bar_current, bar_total
+         FROM resume_state WHERE id = 1",
+        [],
+        |r| {
+            let cur: Option<i64> = r.get(5)?;
+            let total: Option<i64> = r.get(6)?;
+            Ok(ResumeRecord {
+                song_path: PathBuf::from(r.get::<_, String>(0)?),
+                position_secs: r.get::<_, f64>(1)? as f32,
+                duration_secs: r.get::<_, f64>(2)? as f32,
+                hand: r.get(3)?,
+                mode: r.get(4)?,
+                bar: cur.zip(total).map(|(c, t)| (c.max(0) as u32, t.max(0) as u32)),
+            })
+        },
+    )
+    .ok()
+}
+
+pub fn clear_resume(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM resume_state", [])?;
     Ok(())
 }
 
@@ -298,3 +369,62 @@ pub fn songs_played(conn: &Connection) -> Result<u32> {
         .map(|n| n as u32)
 }
 
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    fn rec() -> ResumeRecord {
+        ResumeRecord {
+            song_path: PathBuf::from("/songs/Ode to Joy.mid"),
+            position_secs: 41.5,
+            duration_secs: 120.0,
+            hand: Some("Right hand".into()),
+            mode: Some("Practice".into()),
+            bar: Some((17, 48)),
+        }
+    }
+
+    #[test]
+    fn resume_round_trip_and_overwrite_and_clear() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        save_resume(&conn, &rec()).unwrap();
+        assert_eq!(load_resume(&conn), Some(rec()));
+        let second = ResumeRecord { song_path: PathBuf::from("/songs/Greensleeves.mid"), hand: None, mode: None, bar: None, ..rec() };
+        save_resume(&conn, &second).unwrap();
+        assert_eq!(load_resume(&conn), Some(second), "single row: the second save replaces the first");
+        clear_resume(&conn).unwrap();
+        assert_eq!(load_resume(&conn), None);
+    }
+
+    #[test]
+    fn load_resume_on_fresh_db_is_none() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        assert_eq!(load_resume(&conn), None);
+    }
+
+    #[test]
+    fn load_resume_without_table_is_none() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert_eq!(load_resume(&conn), None);
+    }
+
+    #[test]
+    fn old_db_without_resume_table_migrates() {
+        let conn = Connection::open_in_memory().unwrap();
+        // A database created before the resume table existed: every older table, no resume_state.
+        let old = SCHEMA.split("CREATE TABLE IF NOT EXISTS resume_state").next().unwrap().to_string();
+        conn.execute_batch(&old).unwrap();
+        let has = |c: &Connection| {
+            c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'resume_state'", [], |r| r.get::<_, i64>(0)).unwrap() > 0
+        };
+        assert!(!has(&conn));
+        ensure_schema(&conn).unwrap();
+        assert!(has(&conn));
+        assert_eq!(load_resume(&conn), None);
+        save_resume(&conn, &rec()).unwrap();
+        assert_eq!(load_resume(&conn), Some(rec()));
+    }
+}

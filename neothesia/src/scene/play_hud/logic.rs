@@ -68,6 +68,25 @@ fn bar_len(measures: &[Duration], at: f32) -> Option<f32> {
     (len > 0.0).then_some(len)
 }
 
+/// Leaving a song mid-way is worth remembering only when more than this much was played and
+/// more than this much remains.
+pub const RESUME_EDGE_SECS: f32 = 5.0;
+
+/// Whether leaving at `pos` of a `len`-second song should save a resume record.
+pub fn should_save_resume(pos: f32, len: f32) -> bool {
+    pos > RESUME_EDGE_SECS && len - pos > RESUME_EDGE_SECS
+}
+
+/// (current bar, total bars), 1-based, when the song has bar data. The bar before the first
+/// downbeat (the lead-in) counts as bar 1.
+pub fn bar_position(measures: &[Duration], pos: f32) -> Option<(u32, u32)> {
+    if measures.is_empty() {
+        return None;
+    }
+    let cur = measures.partition_point(|m| secs(m) <= pos).max(1);
+    Some((cur as u32, measures.len() as u32))
+}
+
 /// The region Loop starts with: the bar containing `now` plus the next three, snapped to bar
 /// lines and clamped to the song. Without bar data: `now` and four seconds. At least one
 /// second (or the whole song when it is shorter).
@@ -602,5 +621,35 @@ mod tests {
         assert_eq!(format_score(1_000), "1,000");
         assert_eq!(format_score(142_850), "142,850");
         assert_eq!(format_score(1_234_567), "1,234,567");
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    fn bars(n: u64) -> Vec<Duration> {
+        (0..n).map(|i| Duration::from_secs(i * 2)).collect()
+    }
+
+    #[test]
+    fn resume_is_saved_only_away_from_both_ends() {
+        assert!(!should_save_resume(-2.0, 100.0), "still in the lead-in");
+        assert!(!should_save_resume(5.0, 100.0), "exactly 5 s played is not more than 5 s");
+        assert!(should_save_resume(5.1, 100.0));
+        assert!(should_save_resume(94.9, 100.0));
+        assert!(!should_save_resume(95.0, 100.0), "exactly 5 s left is not more than 5 s");
+        assert!(!should_save_resume(100.0, 100.0));
+    }
+
+    #[test]
+    fn bar_position_is_one_based_and_needs_bar_data() {
+        let m = bars(10);
+        assert_eq!(bar_position(&[], 12.0), None);
+        assert_eq!(bar_position(&m, -3.0), Some((1, 10)));
+        assert_eq!(bar_position(&m, 0.0), Some((1, 10)));
+        assert_eq!(bar_position(&m, 3.9), Some((2, 10)));
+        assert_eq!(bar_position(&m, 4.0), Some((3, 10)));
+        assert_eq!(bar_position(&m, 999.0), Some((10, 10)));
     }
 }

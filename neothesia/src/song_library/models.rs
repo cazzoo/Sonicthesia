@@ -97,3 +97,26 @@ pub fn difficulty_label(difficulty: u8) -> &'static str {
         _ => "Unknown",
     }
 }
+
+/// A song played recently, for Home's recent list.
+// Read by Home (a later 0c task); remove the allow then.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct RecentSong {
+    pub title: String,
+    pub composer: Option<String>,
+    pub path: std::path::PathBuf,
+    /// Best accuracy, 0 to 100.
+    pub best_score: Option<u8>,
+    pub last_played_at: DateTime<Utc>,
+}
+
+/// A library song named by its file, for suggestions.
+// Read by Home (a later 0c task); remove the allow then.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct SongRef {
+    pub title: String,
+    pub path: std::path::PathBuf,
+    pub duration_secs: u32,
+}

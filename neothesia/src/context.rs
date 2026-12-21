@@ -247,6 +247,20 @@ impl Context {
         ));
     }
 
+    /// Remember where a song was left, for Home's Continue card. No-op without progression.
+    pub fn progress_save_resume(&self, record: &crate::progress::store::ResumeRecord) {
+        if let Some(engine) = self.progress.as_ref() {
+            engine.save_resume(record);
+        }
+    }
+
+    /// Forget the resume record (the song was finished). No-op without progression.
+    pub fn progress_clear_resume(&self) {
+        if let Some(engine) = self.progress.as_ref() {
+            engine.clear_resume();
+        }
+    }
+
     /// Feed a game event to the progression engine; toasts and the celebration are queued,
     /// and the rewards are kept for the score screen. Never affects play.
     pub fn progress_event(&mut self, ev: crate::progress::events::ProgressEvent) {

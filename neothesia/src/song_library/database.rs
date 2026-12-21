@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 use crate::song_library::models::{
-    calculate_difficulty, FilterState, HighScoreEntry, SongEntry, SongMetadata, SortPreference,
+    calculate_difficulty, FilterState, HighScoreEntry, RecentSong, SongEntry, SongRef, SongMetadata, SortPreference,
 };
 use crate::song_library::scanner::SongScanner;
 
@@ -48,6 +48,10 @@ pub trait SongRepository: Send + Sync {
     fn get_high_scores(&self, song_id: i64, limit: i64) -> Result<Vec<HighScoreEntry>>;
     fn get_best_score(&self, song_id: i64) -> Result<Option<HighScoreEntry>>;
     fn find_song_id_by_path(&self, path: &Path) -> Result<Option<i64>>;
+    /// Songs played before, most recent first. Never-played songs are left out.
+    fn recent_songs(&self, limit: usize) -> Result<Vec<RecentSong>>;
+    /// The shortest songs with a known duration, shortest first.
+    fn shortest_songs(&self, limit: usize) -> Result<Vec<SongRef>>;
     fn scan_directories(&self, _directories: &[PathBuf]) -> Result<usize> {
         Ok(0)
     }
@@ -780,6 +784,47 @@ impl SongRepository for SqliteSongRepository {
         Ok(entries)
     }
 
+    fn recent_songs(&self, limit: usize) -> Result<Vec<RecentSong>> {
+        let conn = self.get_connection()?;
+        // The songs table has no composer column, so `composer` stays None until one exists.
+        let mut stmt = conn.prepare(
+            "SELECT s.name, s.file_path, st.best_score, st.last_played_at
+             FROM songs s JOIN song_stats st ON st.song_id = s.id
+             WHERE st.last_played_at IS NOT NULL
+             ORDER BY st.last_played_at DESC, s.id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            let best: Option<f64> = row.get(2)?;
+            Ok(RecentSong {
+                title: row.get(0)?,
+                composer: None,
+                path: PathBuf::from(row.get::<_, String>(1)?),
+                best_score: best.map(|b| b.round().clamp(0.0, 100.0) as u8),
+                last_played_at: DateTime::from_timestamp(row.get(3)?, 0).unwrap_or_default(),
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    fn shortest_songs(&self, limit: usize) -> Result<Vec<SongRef>> {
+        let conn = self.get_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT name, file_path, duration FROM songs
+             WHERE duration > 0
+             ORDER BY duration ASC, id ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(SongRef {
+                title: row.get(0)?,
+                path: PathBuf::from(row.get::<_, String>(1)?),
+                duration_secs: row.get::<_, i64>(2)?.max(0) as u32,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     fn update_stats(&self, song_id: i64, score: Option<f32>) -> Result<()> {
         let conn = self.get_connection()?;
 
@@ -1052,6 +1097,76 @@ mod tests {
         let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
         assert!(has("song_fingerprints") && has("pending_scores"));
         assert_eq!(v, 8);
+    }
+
+    fn add_song(repo: &SqliteSongRepository, name: &str, secs: u32, path: &str) -> i64 {
+        let metadata = SongMetadata {
+            name: name.to_string(),
+            duration_secs: secs,
+            track_count: 1,
+            note_count: 10,
+            tempo_changes: 1,
+            genre: None,
+            labels: Vec::new(),
+        };
+        repo.upsert_song(&metadata, Path::new(path)).unwrap()
+    }
+
+    fn set_last_played(repo: &SqliteSongRepository, id: i64, at: i64, best: Option<f32>) {
+        let c = repo.connection().unwrap();
+        c.execute(
+            "INSERT INTO song_stats (song_id, play_count, best_score, last_played_at) VALUES (?1, 1, ?2, ?3)
+             ON CONFLICT(song_id) DO UPDATE SET best_score = excluded.best_score, last_played_at = excluded.last_played_at",
+            params![id, best, at],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn recent_songs_orders_by_last_played_and_skips_unplayed() {
+        let (_dir, repo) = create_test_repo();
+        let a = add_song(&repo, "Ode to Joy", 100, "/s/a.mid");
+        let b = add_song(&repo, "Greensleeves", 200, "/s/b.mid");
+        let c = add_song(&repo, "Fur Elise", 300, "/s/c.mid");
+        let _never = add_song(&repo, "Canon in D", 400, "/s/d.mid");
+        let d = add_song(&repo, "Danny Boy", 500, "/s/e.mid");
+        set_last_played(&repo, a, 1_000, Some(91.6));
+        set_last_played(&repo, b, 3_000, None);
+        set_last_played(&repo, c, 2_000, Some(40.0));
+        // A stats row whose last_played_at is NULL does not count as played.
+        repo.connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO song_stats (song_id, play_count) VALUES (?1, 0)
+                 ON CONFLICT(song_id) DO UPDATE SET last_played_at = NULL",
+                params![d],
+            )
+            .unwrap();
+        let all = repo.recent_songs(10).unwrap();
+        let names: Vec<_> = all.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(names, ["Greensleeves", "Fur Elise", "Ode to Joy"]);
+        assert_eq!(all[0].best_score, None);
+        assert_eq!(all[2].best_score, Some(92));
+        assert_eq!(all[0].path, PathBuf::from("/s/b.mid"));
+        assert_eq!(all[0].composer, None);
+        assert_eq!(all[0].last_played_at.timestamp(), 3_000);
+        assert_eq!(repo.recent_songs(2).unwrap().len(), 2);
+        assert!(repo.recent_songs(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn shortest_songs_orders_by_duration_and_skips_unknown() {
+        let (_dir, repo) = create_test_repo();
+        add_song(&repo, "Canon in D", 400, "/s/a.mid");
+        add_song(&repo, "Ode to Joy", 90, "/s/b.mid");
+        add_song(&repo, "Unknown Length", 0, "/s/c.mid");
+        add_song(&repo, "Greensleeves", 150, "/s/d.mid");
+        let two = repo.shortest_songs(2).unwrap();
+        let names: Vec<_> = two.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(names, ["Ode to Joy", "Greensleeves"]);
+        assert_eq!(two[0].duration_secs, 90);
+        assert_eq!(two[0].path, PathBuf::from("/s/b.mid"));
+        assert_eq!(repo.shortest_songs(10).unwrap().len(), 3, "the zero-length song is skipped");
     }
 
     #[test]

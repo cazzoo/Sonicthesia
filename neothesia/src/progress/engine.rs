@@ -621,6 +621,30 @@ impl Engine {
         }
     }
 
+    /// Seconds practised on each of the last 7 local days, oldest first, ending with `today`
+    /// (same day numbering as `streak_days`). Days without a row are 0.
+    pub fn week_secs(&self, today: i64) -> [u32; 7] {
+        let mut out = [0u32; 7];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let day = today - 6 + i as i64;
+            *slot = self.days.get(&day).map_or(0, |r| r.active_secs.max(0.0).round() as u32);
+        }
+        out
+    }
+
+    /// Remember where the player left a song. Never affects play; storage errors are logged.
+    pub fn save_resume(&self, r: &store::ResumeRecord) {
+        db(store::save_resume(&self.conn, r));
+    }
+
+    pub fn load_resume(&self) -> Option<store::ResumeRecord> {
+        store::load_resume(&self.conn)
+    }
+
+    pub fn clear_resume(&self) {
+        db(store::clear_resume(&self.conn));
+    }
+
     pub fn group_achievements(snap: &ProfileSnapshot, group: AchGroup) -> impl Iterator<Item = &AchievementView> {
         snap.achievements.iter().filter(move |a| a.def.group == group)
     }
@@ -651,6 +675,38 @@ mod tests {
             at_full_speed: true,
             devices: vec![],
         }
+    }
+
+    #[test]
+    fn week_secs_is_oldest_first_with_zero_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = open(&dir, T0);
+        let today = local_day(T0, 0);
+        e.days.insert(today, DayRow { active_secs: 300.0, ..Default::default() });
+        e.days.insert(today - 2, DayRow { active_secs: 90.4, ..Default::default() });
+        e.days.insert(today - 6, DayRow { active_secs: 60.0, ..Default::default() });
+        e.days.insert(today - 7, DayRow { active_secs: 999.0, ..Default::default() });
+        assert_eq!(e.week_secs(today), [60, 0, 0, 0, 90, 0, 300]);
+        assert_eq!(e.week_secs(today + 10), [0; 7]);
+    }
+
+    #[test]
+    fn resume_record_round_trips_through_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = open(&dir, T0);
+        assert_eq!(e.load_resume(), None);
+        let r = store::ResumeRecord {
+            song_path: "/songs/Ode to Joy.mid".into(),
+            position_secs: 12.0,
+            duration_secs: 90.0,
+            hand: None,
+            mode: None,
+            bar: None,
+        };
+        e.save_resume(&r);
+        assert_eq!(e.load_resume(), Some(r));
+        e.clear_resume();
+        assert_eq!(e.load_resume(), None);
     }
 
     fn has_line(rw: &[Reward], label: &str) -> bool {

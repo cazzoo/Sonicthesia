@@ -458,6 +458,7 @@ impl PlyPlayingScene {
             HudAction::Restart => self.restart(ctx),
             HudAction::Leave => {
                 self.paused = true;
+                self.save_resume_on_leave(ctx);
                 return Some(if locked { self.lesson_exit() } else { NeothesiaEvent::Back });
             }
             HudAction::SpeedSteps(n) if !locked => {
@@ -633,6 +634,33 @@ impl PlyPlayingScene {
     }
 
     /// Record this run (every expected note with its outcome) at song end.
+    /// Remember where a free song was left (more than 5 s in, more than 5 s to go) so Home can
+    /// offer to continue. Lesson rungs and songs without a file are not remembered.
+    fn save_resume_on_leave(&self, ctx: &Context) {
+        use crate::scene::play_hud::logic;
+        let Some(path) = self.song.path.as_ref().filter(|_| self.lesson.is_none()) else {
+            return;
+        };
+        if !logic::should_save_resume(self.playback_time, self.song_length) {
+            return;
+        }
+        ctx.progress_save_resume(&crate::progress::store::ResumeRecord {
+            song_path: path.clone(),
+            position_secs: self.playback_time,
+            duration_secs: self.song_length,
+            hand: Some(
+                match ctx.session.hand_selection {
+                    crate::common::HandSelection::Left => "Left hand",
+                    crate::common::HandSelection::Right => "Right hand",
+                    crate::common::HandSelection::Both => "Both hands",
+                }
+                .to_string(),
+            ),
+            mode: Some(ctx.session.mode.label().to_string()),
+            bar: logic::bar_position(&self.song.file.measures, self.playback_time),
+        });
+    }
+
     /// Leaving a lesson rung returns to the page the lesson was started from.
     fn lesson_exit(&self) -> NeothesiaEvent {
         NeothesiaEvent::Back
@@ -904,6 +932,7 @@ impl PlyPlayingScene {
         self.feed_lumi(ctx);
 
         if !self.paused && !self.looper_active && self.playback_time >= self.song_length {
+            ctx.progress_clear_resume();
             let run = self.save_run(ctx);
             if let Some(lesson) = &self.lesson {
                 let all: Vec<midi_file::MidiNote> = self
