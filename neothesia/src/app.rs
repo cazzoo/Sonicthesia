@@ -21,6 +21,10 @@ struct Sonicthesia {
     mic_guard: crate::mic_filter::MicGuard,
     /// A song scene is the current scene (celebrations wait while this is true).
     song_playing: bool,
+    /// The page change in progress, if any.
+    transition: Option<crate::ui::shell::transition::Transition>,
+    /// Direction of the navigation event being handled.
+    nav_direction: crate::ui::shell::transition::Direction,
 }
 
 /// Where a navigation event leads: `Some(Some(page))` opens a page, `Some(None)` a screen
@@ -99,6 +103,8 @@ impl Sonicthesia {
             history: History::default(),
             mic_guard: Default::default(),
             song_playing: false,
+            transition: None,
+            nav_direction: crate::ui::shell::transition::Direction::Forward,
         };
         if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
             // Dev only: start on the Kit gallery instead of the Library or a song page.
@@ -331,6 +337,11 @@ impl Sonicthesia {
     /// Switch scenes; the kit forgets focus, tweens and overlays of the old one.
     fn set_scene(&mut self, scene: Box<dyn PlyScene>) {
         crate::ui::kit::reset();
+        self.transition = crate::ui::shell::transition::should_transition(
+            &self.current_scene.layout(),
+            &scene.layout(),
+        )
+        .then(|| crate::ui::shell::transition::Transition::new(self.nav_direction));
         self.current_scene = scene;
     }
 
@@ -357,6 +368,11 @@ impl Sonicthesia {
         if !self.record_navigation(&event) {
             return;
         }
+        self.nav_direction = if matches!(event, NeothesiaEvent::Back) {
+            crate::ui::shell::transition::Direction::Back
+        } else {
+            crate::ui::shell::transition::Direction::Forward
+        };
         self.sync_lumi_lifecycle(&event);
         if !matches!(event, NeothesiaEvent::MidiInput { .. }) {
             // Day rollover: streak evaluation and new daily challenges.
@@ -515,7 +531,23 @@ impl Sonicthesia {
         } else {
             crate::ui::shell::set_content_rect(None);
         }
+        // The offset wraps the scene alone, so the sidebar, toasts and overlays never move.
+        let slide = self.transition.as_ref().and_then(|t| t.state());
+        if slide.is_none() {
+            self.transition = None;
+        }
+        if let Some((dx, _)) = slide {
+            crate::gfx::set_paint_offset(dx);
+        }
         self.current_scene.render(&mut self.context);
+        crate::gfx::clear_paint_offset();
+        if let Some((_, alpha)) = slide {
+            // The live content rect, so a resize mid-transition is picked up at once.
+            let r = crate::ui::shell::content_rect();
+            let mut bg: crate::gfx::Color = crate::ui::theme::theme().bg.into();
+            bg.a = alpha;
+            crate::gfx::draw_rectangle(r.x, r.y, r.w, r.h, bg);
+        }
         if escape_goes_back(self.current_scene.layout()) {
             self.event_queue.push(NeothesiaEvent::Back);
         }

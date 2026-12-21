@@ -1,6 +1,7 @@
 //! The app shell: the sidebar and the content rect that shell scenes draw into.
 
 mod sidebar;
+pub mod transition;
 
 use std::cell::Cell;
 

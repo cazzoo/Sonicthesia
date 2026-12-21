@@ -24,7 +24,7 @@ thread_local! {
     static TWEENS: RefCell<Tweens> = RefCell::new(Tweens::default());
 }
 
-fn ease_out_cubic(t: f32) -> f32 {
+pub(crate) fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 

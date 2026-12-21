@@ -121,6 +121,8 @@ struct Frame {
     virtual_on: bool,
     /// Screen shake in virtual-canvas units: moves what is painted, never the pointer mapping.
     shake: (f32, f32),
+    /// A horizontal paint-only shift in virtual units (page transitions); adds to the shake.
+    paint_offset: f32,
     /// Shapes outside this rectangle (egui points) are cut off.
     clip: Rect,
     /// Clips saved by [`push_clip`], restored by [`pop_clip`].
@@ -133,6 +135,12 @@ struct Frame {
 }
 
 impl Frame {
+    /// The transform shapes are painted with: shake and paint offset on top of the mapping.
+    fn painted_transform(&self) -> Transform {
+        self.transform
+            .shaken(self.shake.0 + self.paint_offset, self.shake.1)
+    }
+
     /// Hand the pending shapes to egui with the current clip, keeping draw order.
     fn flush(&mut self) {
         if !self.shapes.is_empty() {
@@ -167,6 +175,7 @@ pub fn begin_frame(ctx: &egui::Context) {
             virtual_w: VIRTUAL_W,
             virtual_on: false,
             shake: (0.0, 0.0),
+            paint_offset: 0.0,
             clip: screen,
             clip_stack: Vec::new(),
             clip_base: Vec::new(),
@@ -190,7 +199,7 @@ pub fn set_clip(x: f32, y: f32, w: f32, h: f32) {
     with_frame(|f| {
         f.flush();
         let t = if f.virtual_on {
-            f.transform.shaken(f.shake.0, f.shake.1)
+            f.painted_transform()
         } else {
             Transform::IDENTITY
         };
@@ -206,7 +215,7 @@ pub fn push_clip(x: f32, y: f32, w: f32, h: f32) {
     with_frame(|f| {
         f.flush();
         let t = if f.virtual_on {
-            f.transform.shaken(f.shake.0, f.shake.1)
+            f.painted_transform()
         } else {
             Transform::IDENTITY
         };
@@ -269,6 +278,21 @@ pub fn set_shake(dx: f32, dy: f32) {
     });
 }
 
+/// Shift everything painted from now on by `dx` virtual px, until [`clear_paint_offset`]
+/// (page transitions). Like the shake it moves painting only, never the pointer mapping, and
+/// the two add up when both are active.
+pub fn set_paint_offset(dx: f32) {
+    with_frame(|f| {
+        f.flush();
+        f.paint_offset = dx;
+    });
+}
+
+/// Stop shifting what is painted.
+pub fn clear_paint_offset() {
+    set_paint_offset(0.0);
+}
+
 /// Draw in window coordinates (egui points).
 pub fn set_default_camera() {
     with_frame(|f| f.virtual_on = false);
@@ -310,7 +334,7 @@ fn with_frame(draw: impl FnOnce(&mut Frame)) {
 fn paint(draw: impl FnOnce(&Transform, &mut Vec<Shape>)) {
     with_frame(|f| {
         let t = if f.virtual_on {
-            f.transform.shaken(f.shake.0, f.shake.1)
+            f.painted_transform()
         } else {
             Transform::IDENTITY
         };
@@ -765,6 +789,46 @@ mod tests {
         // Half-size window: 8 virtual px right is 4 points, 4 up is 2 points.
         assert!((rects[1].min.x - rects[0].min.x - 4.0).abs() < 0.01);
         assert!((rects[1].min.y - rects[0].min.y + 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn paint_offset_composes_with_shake_and_leaves_the_mapping_alone() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut mapping = (Transform::IDENTITY, Transform::IDENTITY);
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera(VIRTUAL_W);
+            mapping.0 = virtual_transform();
+            draw_rectangle(100.0, 100.0, 50.0, 50.0, WHITE);
+            set_paint_offset(16.0);
+            mapping.1 = virtual_transform();
+            draw_rectangle(100.0, 100.0, 50.0, 50.0, WHITE);
+            set_shake(8.0, 0.0);
+            draw_rectangle(100.0, 100.0, 50.0, 50.0, WHITE);
+            clear_paint_offset();
+            set_shake(0.0, 0.0);
+            draw_rectangle(100.0, 100.0, 50.0, 50.0, WHITE);
+            end_frame();
+        });
+        out.textures_delta.clear();
+        assert_eq!(mapping.0, mapping.1);
+        let xs: Vec<f32> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) => Some(r.rect.min.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(xs.len(), 4);
+        // Half-size window: 16 virtual px is 8 points; shake 8 adds 4 more.
+        assert!((xs[1] - xs[0] - 8.0).abs() < 0.01);
+        assert!((xs[2] - xs[0] - 12.0).abs() < 0.01);
+        assert!((xs[3] - xs[0]).abs() < 0.01);
     }
 
     #[test]
