@@ -156,3 +156,4 @@ Rulings (summaries):
 - T4: `skip_lesson` moved into `course/progress.rs` and is shared with `LessonScene::skip`.
 - T5: `Context.practice_size` records the Today run length for the session pill. `ButtonProps` gains `sub_label`. `Ladder` gains `fails()`.
 - T5: after any offer, including Keep trying, the Instruction card for the new step is shown.
+- The Today session pill can read "Session 3 of 3 done · +0 XP": the engine awards the 50 XP only the first time each day, but `finish_practice_if_last` returns the pill data for every earned run. Fix: omit "· +N XP" when the XP is 0 (`lesson_data.rs`, result card pill).

@@ -17,14 +17,34 @@ pub enum Leave {
     Course,
     Learn,
     Song,
+    Home,
+    Back,
 }
 
 impl Leave {
+    /// A drill returns to its song; a lesson to the page it was started from.
+    pub fn resolve(drill: bool, origin: Option<Leave>) -> Self {
+        if drill { Leave::Song } else { origin.unwrap_or(Leave::Back) }
+    }
+
+    /// The button for the page Back really returns to: the page the lesson was started from.
+    pub fn from_origin(origin: Option<&crate::nav::Route>) -> Self {
+        use crate::nav::Route;
+        match origin {
+            Some(Route::Courses { course: Some(_) }) => Leave::Course,
+            Some(Route::Courses { course: None } | Route::Practice) => Leave::Learn,
+            Some(Route::Home) => Leave::Home,
+            _ => Leave::Back,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Leave::Course => "Back to course",
             Leave::Learn => "Back to Learn",
             Leave::Song => "Back to song",
+            Leave::Home => "Back to Home",
+            Leave::Back => "Back",
         }
     }
 }
@@ -535,6 +555,26 @@ mod tests {
         assert_eq!(Leave::Course.label(), "Back to course");
         assert_eq!(Leave::Learn.label(), "Back to Learn");
         assert_eq!(Leave::Song.label(), "Back to song");
+        assert_eq!(Leave::Home.label(), "Back to Home");
+        assert_eq!(Leave::Back.label(), "Back");
+    }
+
+    #[test]
+    fn a_drill_always_goes_back_to_its_song() {
+        assert_eq!(Leave::resolve(true, Some(Leave::Learn)), Leave::Song);
+        assert_eq!(Leave::resolve(false, Some(Leave::Home)), Leave::Home);
+        assert_eq!(Leave::resolve(false, None), Leave::Back);
+    }
+
+    #[test]
+    fn back_names_the_page_the_lesson_was_started_from() {
+        use crate::nav::Route;
+        assert_eq!(Leave::from_origin(Some(&Route::Practice)), Leave::Learn);
+        assert_eq!(Leave::from_origin(Some(&Route::Courses { course: None })), Leave::Learn);
+        assert_eq!(Leave::from_origin(Some(&Route::Courses { course: Some("piano".into()) })), Leave::Course);
+        assert_eq!(Leave::from_origin(Some(&Route::Home)), Leave::Home);
+        assert_eq!(Leave::from_origin(Some(&Route::Library)), Leave::Back);
+        assert_eq!(Leave::from_origin(None), Leave::Back);
     }
 
     #[test]

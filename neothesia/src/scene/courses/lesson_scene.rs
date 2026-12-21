@@ -73,11 +73,8 @@ impl LessonScene {
     fn identity_for(ctx: &Context, mic_only: bool) -> Option<Identity> {
         let s = ctx.lesson.as_ref()?;
         let chords = s.lesson().is_some_and(|l| chord_warning(l, mic_only).is_some());
-        let (leave, drill) = match &s.drill {
-            Some(d) => (Leave::Song, Some(DrillText { song: d.song_title.clone(), first_bar: d.first_bar, last_bar: d.last_bar })),
-            None if ctx.practice_run => (Leave::Learn, None),
-            None => (Leave::Course, None),
-        };
+        let drill = s.drill.as_ref().map(|d| DrillText { song: d.song_title.clone(), first_bar: d.first_bar, last_bar: d.last_bar });
+        let leave = Leave::resolve(drill.is_some(), ctx.lesson_leave);
         Some(Identity::new(&s.course, &s.lesson_id, leave, drill, chords))
     }
 

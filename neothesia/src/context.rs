@@ -96,6 +96,8 @@ pub struct Context {
     pub run_rewards: Vec<crate::progress::engine::Reward>,
     /// Today's practice is being played through (set by its Start button).
     pub practice_run: bool,
+    /// The page Back returns to from a lesson: where it was started from.
+    pub lesson_leave: Option<crate::scene::courses::lesson_data::Leave>,
     /// How many lessons Today's practice holds, for the "Session n of n" line.
     pub practice_size: usize,
     /// At least one part of today's practice was played to completion with a star.
@@ -195,6 +197,7 @@ impl Context {
             celebration: Default::default(),
             run_rewards: Vec::new(),
             practice_run: false,
+            lesson_leave: None,
             practice_size: 0,
             practice_passed: false,
             library_scan: None,

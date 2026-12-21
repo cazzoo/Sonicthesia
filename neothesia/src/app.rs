@@ -433,6 +433,13 @@ impl Sonicthesia {
         true
     }
 
+    /// A lesson's Back goes to the page it was started from: the newest history entry, which
+    /// `record_navigation` has just pushed.
+    fn set_lesson_leave(&mut self) {
+        let origin = self.history.peek_back(None);
+        self.context.lesson_leave = Some(crate::scene::courses::lesson_data::Leave::from_origin(origin));
+    }
+
     fn handle_event(&mut self, event: NeothesiaEvent) {
         if !self.record_navigation(&event) {
             return;
@@ -493,12 +500,14 @@ impl Sonicthesia {
             NeothesiaEvent::ShowCourse(id) => self.open(Route::Courses { course: Some(id) }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
             NeothesiaEvent::StartLesson { course_id, lesson_id } => {
+                self.set_lesson_leave();
                 match crate::scene::courses::LessonScene::begin(&mut self.context, &course_id, &lesson_id) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::StartDrill { song_path, section } => {
+                self.set_lesson_leave();
                 match crate::scene::courses::LessonScene::begin_drill(&mut self.context, &song_path, &section) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
