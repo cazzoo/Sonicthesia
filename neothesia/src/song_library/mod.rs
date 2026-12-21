@@ -11,7 +11,7 @@ pub use models::{
     difficulty_label, split_title_composer, DifficultyBand, FilterState, LengthBucket, Played,
     SongEntry, SortPreference,
 };
-pub use background_scan::BackgroundScan;
+pub use background_scan::{BackgroundScan, ScanProgress};
 pub use scanner::SongScanner;
 
 // Re-export commonly used types

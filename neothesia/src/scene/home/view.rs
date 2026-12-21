@@ -140,7 +140,6 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
             (!q.is_empty()).then(|| q.to_string()),
         ));
     }
-    search_escape(search_id, &mut ui.search);
     // "/" focuses the search; the frame it is typed in has already passed the field by.
     if focus::focused().is_none() && input::input().typed.contains('/') {
         focus::focus(search_id);
@@ -217,22 +216,6 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
         c(p.text),
     );
     action
-}
-
-/// Escape in the focused search clears the text, or leaves the field when it is empty. Either
-/// way the key is the field's, so the global Back does not fire.
-fn search_escape(search_id: WidgetId, search: &mut TextInput) {
-    if !focus::is_focused(search_id) {
-        return;
-    }
-    focus::claim_keys(search_id, &[crate::gfx::KeyCode::Escape]);
-    if focus::consume(crate::gfx::KeyCode::Escape) {
-        if search.text.is_empty() {
-            focus::blur();
-        } else {
-            search.text.clear();
-        }
-    }
 }
 
 // ---------------------------------------------------------------- hero

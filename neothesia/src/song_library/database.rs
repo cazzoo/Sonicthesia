@@ -52,7 +52,11 @@ pub trait SongRepository: Send + Sync {
     fn recent_songs(&self, limit: usize) -> Result<Vec<RecentSong>>;
     /// The shortest songs with a known duration, shortest first.
     fn shortest_songs(&self, limit: usize) -> Result<Vec<SongRef>>;
-    fn scan_directories(&self, _directories: &[PathBuf]) -> Result<usize> {
+    fn scan_directories(
+        &self,
+        _directories: &[PathBuf],
+        _progress: Option<&dyn crate::song_library::scanner::ProgressCallback>,
+    ) -> Result<usize> {
         Ok(0)
     }
 }
@@ -888,9 +892,13 @@ impl SongRepository for SqliteSongRepository {
         Ok(count as usize)
     }
 
-    fn scan_directories(&self, directories: &[PathBuf]) -> Result<usize> {
+    fn scan_directories(
+        &self,
+        directories: &[PathBuf],
+        progress: Option<&dyn crate::song_library::scanner::ProgressCallback>,
+    ) -> Result<usize> {
         let scanner = SongScanner::new();
-        let summary = scanner.index_directories(directories, self, None);
+        let summary = scanner.index_directories(directories, self, progress);
 
         if !summary.errors.is_empty() {
             log::warn!(

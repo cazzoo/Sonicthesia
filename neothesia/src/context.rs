@@ -239,6 +239,11 @@ impl Context {
         }
     }
 
+    /// The running library scan's latest progress, if a scan is running and has reported.
+    pub fn library_scan_progress(&self) -> Option<crate::song_library::ScanProgress> {
+        self.library_scan.as_ref().and_then(|s| s.progress())
+    }
+
     /// Scan the song folders again in the background.
     pub fn rescan_library(&mut self) {
         self.library_scan = Some(crate::song_library::BackgroundScan::start(

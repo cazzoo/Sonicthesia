@@ -18,7 +18,7 @@ use crate::ui::theme::{c, theme};
 /// Files above this size are never decoded.
 pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Decoded images are downscaled so their long side is at most this.
-pub const MAX_SIDE: u32 = 1024;
+pub const MAX_SIDE: u32 = 512;
 /// At most this many decoded covers are uploaded to the GPU per frame.
 pub const UPLOADS_PER_FRAME: usize = 4;
 /// The default cache size, in textures.
@@ -42,6 +42,15 @@ impl Queue {
     fn push_or_touch(&mut self, path: &Path, frame: u64) {
         self.items.retain(|(p, _)| p != path);
         self.items.push((path.to_path_buf(), frame));
+    }
+
+    /// Refresh `path` as the newest request, only if it is still waiting in the queue. A path
+    /// the worker already took is not queued again: that would decode it twice.
+    fn touch(&mut self, path: &Path, frame: u64) {
+        if let Some(i) = self.items.iter().position(|(p, _)| p == path) {
+            self.items.remove(i);
+            self.items.push((path.to_path_buf(), frame));
+        }
     }
 
     /// Remove and return the requests not seen in the last [`STALE_FRAMES`] frames, then the
@@ -140,6 +149,8 @@ pub enum CoverState {
 
 pub struct ImageCache {
     entries: HashMap<PathBuf, (CoverState, u64)>,
+    /// Covers whose decode failed this session: never retried, even after eviction.
+    failed: std::collections::HashSet<PathBuf>,
     tick: u64,
     max_textures: usize,
     shared: Arc<Shared>,
@@ -205,6 +216,7 @@ impl ImageCache {
         }
         Self {
             entries: HashMap::new(),
+            failed: Default::default(),
             tick: 0,
             max_textures: max_textures.max(1),
             shared,
@@ -220,11 +232,17 @@ impl ImageCache {
         let tick = self.tick;
         let frame = self.shared.frame.load(Ordering::Relaxed);
         if !self.entries.contains_key(path) {
-            self.queue(path, frame);
-            self.entries.insert(path.to_path_buf(), (CoverState::Loading, tick));
+            let state = if self.failed.contains(path) {
+                CoverState::Missing
+            } else {
+                self.queue(path, frame);
+                CoverState::Loading
+            };
+            self.entries.insert(path.to_path_buf(), (state, tick));
         } else if matches!(self.entries.get(path), Some((CoverState::Loading, _))) {
-            // Still wanted: keep it queued, as the newest request.
-            self.queue(path, frame);
+            // Still wanted: keep it fresh as the newest request, if it has not started.
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.touch(path, frame);
         }
         let entry = self.entries.get_mut(path).expect("just inserted");
         entry.1 = tick;
@@ -233,8 +251,6 @@ impl ImageCache {
 
     fn queue(&self, path: &Path, frame: u64) {
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-        // `push_or_touch` of a path the worker already took just queues it again; the result
-        // of the first decode settles the entry and a second decode is harmless.
         q.push_or_touch(path, frame);
         self.shared.wake.notify_one();
     }
@@ -274,6 +290,7 @@ impl ImageCache {
                 }
                 Err(reason) => {
                     log::debug!("cover {}: {reason}", path.display());
+                    self.failed.insert(path.clone());
                     CoverState::Missing
                 }
             };
@@ -480,12 +497,12 @@ mod tests {
     }
 
     #[test]
-    fn large_image_downscaled_to_1024() {
+    fn large_image_downscaled_to_max_side() {
         let d = tempfile::tempdir().unwrap();
         fixtures(d.path());
         let (w, h) = decode(&d.path().join("wide.jpg")).unwrap().dimensions();
-        assert_eq!(w, 1024);
-        assert!((h as i32 - 427).abs() <= 1, "{h}");
+        assert_eq!(w, MAX_SIDE);
+        assert!((h as i32 - 213).abs() <= 1, "{h}");
     }
 
     #[test]
@@ -512,6 +529,56 @@ mod tests {
         }
         assert_eq!(uploaded, vec![(ok, (64, 48))]);
         assert!(matches!(cache.request(&bad), CoverState::Missing));
+    }
+
+    #[test]
+    fn touch_refreshes_only_queued_paths() {
+        let mut q = Queue::default();
+        let p = |s: &str| PathBuf::from(s);
+        q.push_or_touch(&p("a"), 1);
+        q.touch(&p("a"), 5);
+        q.touch(&p("taken"), 5);
+        assert_eq!(q.items, vec![(p("a"), 5)], "a path not in the queue is not added");
+    }
+
+    #[test]
+    fn repeated_requests_decode_a_loading_path_once() {
+        let d = tempfile::tempdir().unwrap();
+        fixtures(d.path());
+        let mut cache = ImageCache::new(8);
+        let ok = d.path().join("ok.png");
+        let mut decoded = 0;
+        for _ in 0..40 {
+            cache.request(&ok);
+            cache.poll_with(UPLOADS_PER_FRAME, |_, _| {
+                decoded += 1;
+                CoverState::Missing
+            });
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(decoded, 1);
+        let q = cache.shared.queue.lock().unwrap();
+        assert!(q.items.is_empty(), "nothing re-queued after the worker took it");
+    }
+
+    #[test]
+    fn a_failed_decode_is_never_retried_even_after_eviction() {
+        let d = tempfile::tempdir().unwrap();
+        fixtures(d.path());
+        let mut cache = ImageCache::new(1);
+        let bad = d.path().join("broken.png");
+        cache.request(&bad);
+        for _ in 0..200 {
+            cache.poll_with(UPLOADS_PER_FRAME, |_, _| CoverState::Missing);
+            if cache.failed.contains(&bad) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cache.failed.contains(&bad));
+        cache.entries.remove(&bad);
+        assert!(matches!(cache.request(&bad), CoverState::Missing));
+        assert!(cache.shared.queue.lock().unwrap().items.is_empty());
     }
 
     #[test]

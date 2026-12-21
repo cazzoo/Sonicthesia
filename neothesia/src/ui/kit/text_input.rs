@@ -314,7 +314,8 @@ fn clear_rect(rect: Rect) -> Rect {
 }
 
 /// A pill-shaped search field. The × button appears once the text is non-empty and clears it;
-/// the field keeps focus. `Response.clicked` means Enter was pressed.
+/// the field keeps focus. `Response.clicked` means Enter was pressed. Escape clears the text,
+/// then blurs.
 pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput, enabled: bool) -> Response {
     let res = field_response(id, hit_rect(rect), input_state, enabled);
     let props = TextFieldProps {
@@ -324,6 +325,18 @@ pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput, enabl
         error: None,
     };
     paint_search_field(rect, res.visual, &props);
+    // Escape is the field's while focused: it clears the text, or leaves the field when
+    // there is none. Either way the global Back does not fire.
+    if focus::is_focused(id) {
+        focus::claim_keys(id, &[crate::gfx::KeyCode::Escape]);
+        if focus::consume(crate::gfx::KeyCode::Escape) {
+            if input_state.text.is_empty() {
+                focus::blur();
+            } else {
+                input_state.text.clear();
+            }
+        }
+    }
     if !input_state.text.is_empty() {
         let r = interact(id.with("clear"), hit_rect(clear_rect(rect)), enabled, false);
         if r.clicked {
@@ -528,5 +541,27 @@ mod tests {
             assert!(focused().is_none());
             assert!(vis.0.disabled && vis.1.disabled);
         });
+    }
+
+    #[test]
+    fn escape_in_a_focused_search_field_clears_then_blurs() {
+        use crate::gfx::KeyCode;
+        reset();
+        let id = WidgetId::new("s");
+        let mut t = TextInput::new(20, "");
+        t.text = "elise".into();
+        let run = |input: FrameInput, t: &mut TextInput| {
+            frame(input, || {
+                search_field(id, R, t, true);
+            });
+        };
+        run(FrameInput::default(), &mut t);
+        focus::focus(id);
+        run(FrameInput::default(), &mut t);
+        run(keys(&[KeyCode::Escape]), &mut t);
+        assert_eq!(t.text, "");
+        assert_eq!(focused(), Some(id), "first Escape clears and keeps focus");
+        run(keys(&[KeyCode::Escape]), &mut t);
+        assert_eq!(focused(), None, "second Escape blurs");
     }
 }
