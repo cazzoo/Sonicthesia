@@ -1,0 +1,104 @@
+# AGENTS.md: Sonicthesia follow-up for any coding agent
+
+This file is for every coding agent and harness that works on this repository. It holds the working rules, the current state of the UI redesign, and what to do next. Update the "Current state" and "Next steps" sections whenever a batch lands.
+
+Sonicthesia is a piano learning app written in Rust and forked from Neothesia. The main crate is `neothesia/` (a binary). Shared code lives in `neothesia-core/`, `course-model/`, `midi-*`, `piano-layout/` and the other workspace crates.
+
+## Working rules
+
+### Roles
+
+- **Lead agent (the most capable model you have):** it thinks, plans and orchestrates. It writes specs, mockups, plans and task briefs (with pseudo-code for hard logic), makes rulings, and does the final whole-branch review. It does not edit production code, tests, build files or repo docs itself.
+- **Standard agent (a mid-tier model):** it handles judgment work: multi-file integration, debugging, work from a prose description, and per-task code reviews.
+- **Light agent (the cheapest model):** it handles mechanical work, where the brief already contains the code or pseudo-code: single-file fixes, renames, sweeps, doc edits, running tests and regenerating screenshots.
+- Always pick the tier explicitly when delegating. Delegate wide code reading (exploration) too, and keep only the conclusions.
+- If your harness has no subagents, follow the same order yourself, and still keep a per-task review step.
+
+### Process
+
+Every batch follows this order:
+1. mockups;
+2. user approval;
+3. a plan;
+4. the build, one task at a time, each with a review;
+5. a final whole-branch review;
+6. screenshots;
+7. merge.
+
+Never skip the user's approval of the mockups, or their approval before merging to `master`.
+
+### Content rules
+
+- Fixtures, mockups and screenshots use only public-domain song titles and invented nicknames. Never use real people's data.
+- Never put model or product names of AI assistants in code, docs or design files. Commit trailers are the only exception.
+- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases.
+
+### Git
+
+- Commit and push only on the working branch you were given.
+- Pushing `master` needs the user's explicit permission every time.
+- Do not open pull requests unless asked.
+
+## Where things are
+
+- **The redesign spec:** `docs/superpowers/specs/2026-12-20-ui-redesign-design.md`.
+- **Plans (one per batch):** `docs/superpowers/plans/2026-12-2*-ui-redesign-*.md`. Each plan has Global Constraints, Rulings and Review Focus sections, and those bind every task in it.
+- **The visual language and the kit index:** `design/STUDIO_STAGE.md`.
+- **Mockups and screenshots per batch:** `design/studio-stage/<batch>/`. The `*.dc.html` files are the approved mockups, and the `*.png` files come from the snapshot tests. The live design canvas is https://claude.ai/artifact/ADMsT6enCpA9evLHCE2vQf. It is private to the owner, and the committed HTML is the source of truth for everyone else.
+- **Deferred items and open questions:** `docs/superpowers/notes/2026-12-21-0b-carry-forward.md`.
+- **Code layout:**
+  - Design tokens are in `neothesia-core/src/design/studio.rs`.
+  - The UI kit is in `neothesia/src/ui/kit/`.
+  - The shell (sidebar and rail) is in `neothesia/src/ui/shell/`.
+  - Each redesigned scene is in `neothesia/src/scene/<name>/{mod,data,view}.rs`. `data.rs` holds pure state with unit tests. `view.rs` holds the drawing and the snapshot tests.
+
+## Code rules for the UI
+
+- Use tokens only, with no hex colour or raw pixel literals in screens. Use the `TextStyle` API, with nothing smaller than Caption.
+- Hit areas are at least 44 px, and every focusable item has a focus ring.
+- Motion uses the motion tokens. Reduce motion snaps every tween.
+- Kit calls happen only in `render()`. There is no database or file-system call in `render`: query when the scene is built, or on an event.
+- Escape closes an open overlay first, then goes back.
+- A new reusable widget goes in the kit, with a kit test. Never paint it locally in a scene.
+
+## Build and check
+
+- Build with `cargo build --release --bin neothesia`, and run with `cargo run --release --bin neothesia`.
+- Run the tests with `cargo test --workspace`. It must pass.
+- Lint with `cargo clippy -p neothesia`. The neothesia binary must stay at or below **178** warnings, and a change must add no new warnings.
+- Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
+  `SCORE_PNG_DIR=design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
+  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`. Look at every PNG you commit and compare it with the mockup.
+
+## Current state (2026-12-21)
+
+The UI redesign ("Studio Stage") is split into batches:
+
+| Batch | Scope | State |
+|---|---|---|
+| 0a | Tokens, fonts, text, layout, theme, screenshot harness | Merged |
+| 0b | Component kit | Merged |
+| 0c | Shell, Home, first-run | Merged |
+| 1 | Library and Song details | Merged |
+| 2 | Score and Profile | Merged (master `0bc88a8`) |
+| 3 | Learn: Today, Courses, course page, lesson cards | Mockups approved and committed; plan committed; **build not started** |
+| 4 | Create and Community | Not started |
+| 5 | Settings and mic calibration | Not started |
+| 6 | Play view and Free Play on the kit | Not started |
+
+A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
+
+## Next steps
+
+1. **Build batch 3** from `docs/superpowers/plans/2026-12-21-ui-redesign-3-learn.md`. It has six tasks, run in order, each followed by a review. Then do the final review, re-render the screenshots, and ask the user before merging.
+   - Task 1 (light): the seven approved mockups are already in `design/studio-stage/3/`. Skip the copy step and do the spec notes.
+   - Tasks 2–5 (standard): data, the Learn page, the course page, then the lesson cards.
+   - Task 6 (light): docs, screenshots and cleanup.
+2. **Then batches 4, 5 and 6**, each starting with mockups for the user to approve (spec section "Screens and batches").
+3. **Open questions waiting on the user** (also in the carry-forward note):
+   - On Profile, the empty-challenges copy "No challenges yet. Play a song to get started." is not in the mockups.
+   - Watch mode (autoplay) and favourites are still not built.
+4. **Known gaps carried forward:**
+   - Add a hermetic test constructor for the app context, so app-level event handling can be tested. The `ShowSongWithLoop` handling in `neothesia/src/app.rs` is untested.
+   - On Windows, `settings.ron` is read from the working directory.
+   - The kit index in `design/STUDIO_STAGE.md` does not list the kit items added in batch 2.

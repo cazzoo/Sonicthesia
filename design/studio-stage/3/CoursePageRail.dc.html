@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3 · Course page — 1440 wide (rail), light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#e9e6e0}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#F6F4F0;color:#1B1A17;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.side{width:300px;flex-shrink:0;background:#FFFFFF;border-right:1px solid #DDD8CF;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#5F5B54;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#FBE9CC;color:#1B1A17;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#F0EDE7}
+.dot{width:10px;height:10px;border-radius:50%;background:#17703E;box-shadow:0 0 0 5px rgba(23,112,62,.14);flex-shrink:0;margin:0 6px}
+.muted{color:#5F5B54}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:32px}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;gap:10px;border:1px solid #DDD8CF;background:#FFFFFF;color:#1B1A17}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.card{background:#FFFFFF;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.ch{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+.row{display:flex;align-items:center;gap:14px;height:56px;padding:0 16px;border-radius:12px;background:#F0EDE7}
+.media{width:264px;flex-shrink:0;border-radius:18px;overflow:hidden;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.06);border:1px solid #DDD8CF}
+.chip{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:8px;font-size:16px;font-weight:600}
+.h1{margin:0;font:800 44px/52px Sora,sans-serif;letter-spacing:-.02em}
+.lbl{font-size:16px;line-height:20px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#5F5B54}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:8px;font-size:16px;font-weight:600;background:#F0EDE7;color:#3A3833}
+.chip.a{background:#FBE9CC;color:#8F5300}
+.chip.i{background:rgba(110,168,255,.16);color:#1F5FBF}
+.chip.g{background:rgba(95,208,138,.16);color:#1E7A44}
+.seg{display:flex;padding:4px;border-radius:12px;background:#E7E3DC;gap:2px}
+.seg>span{height:44px;padding:0 22px;border-radius:9px;display:flex;align-items:center;font-size:18px;font-weight:500;color:#5F5B54}
+.seg>span.on{background:#FFFFFF;color:#1B1A17;font-weight:600;box-shadow:inset 0 0 0 1px rgba(242,169,59,.5)}
+.bar{height:8px;border-radius:4px;background:#E7E3DC;overflow:hidden}
+.bar>span{display:block;height:100%;border-radius:4px;background:#F2A93B}
+.stars{color:#8F5300;letter-spacing:2px}
+.sub{background:#F0EDE7;border-radius:14px}
+.btn.xl{height:64px;padding:0 36px;font-size:22px;border-radius:14px}
+.kbd{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:6px;background:#F0EDE7;font-size:14px;font-weight:600;color:#3A3833}
+.rail{width:104px;flex-shrink:0;background:#FFFFFF;border-right:1px solid #DDD8CF;display:flex;flex-direction:column;align-items:center;padding:36px 0 28px;box-sizing:border-box;gap:8px}
+.ri{width:72px;height:56px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#5F5B54;position:relative}
+.ri svg{width:24px;height:24px}
+.ri.on{background:#FBE9CC;color:#8F5300}
+
+</style>
+</helmet>
+<div class="app" style="width:1440px">
+<nav class="rail" aria-label="Main">
+<svg width="36" height="36" viewBox="0 0 26 26" aria-label="Sonicthesia" style="margin-bottom:32px"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#1B1A17"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#1B1A17" opacity=".7"/></svg>
+<a class="ri" href="#" aria-label="Home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></a>
+<a class="ri" href="#" aria-label="Library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></a>
+<a class="ri on" href="#" aria-label="Learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg></a>
+<a class="ri" href="#" aria-label="Create"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg></a>
+<a class="ri" href="#" aria-label="Community"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg></a>
+<div style="flex:1"></div>
+<a class="ri" href="#" aria-label="Digital Piano, ready" style="background:#F0EDE7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg><span style="position:absolute;right:10px;top:10px;width:10px;height:10px;border-radius:50%;background:#66FF99"></span></a>
+<a class="ri" href="#" aria-label="Profile"><span style="width:32px;height:32px;border-radius:50%;background:#FBE9CC;color:#8F5300;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center">ME</span></a>
+<a class="ri" href="#" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+</nav>
+<main class="main" style="gap:22px;padding:40px 48px">
+
+<header style="display:flex;align-items:center;gap:20px;flex-shrink:0">
+<button class="btn" aria-label="Back" style="width:48px;padding:0;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px"><span class="cap muted">Learn · Courses</span><h1 class="h1" style="font-size:38px;line-height:46px">Piano from zero</h1></div>
+<div style="display:flex;flex-direction:column;gap:8px;width:300px"><div style="display:flex;justify-content:space-between" class="sm"><span class="muted">13 of 40 lessons</span><span><span class="stars">★</span> 32 of 120</span></div><div class="bar" style="height:10px"><span style="width:33%"></span></div></div>
+</header>
+
+<div class="row" style="height:56px;background:#FFFFFF;box-shadow:0 1px 3px rgba(0,0,0,.06);padding:0 20px"><span style="width:28px;height:28px;border-radius:50%;background:#DDF1E3;color:#1E7A44;display:flex;align-items:center;justify-content:center;font-weight:700">✓</span><span style="flex:1;font-weight:600">Units 1–2 · Middle C, Five-finger C position</span><span class="sm muted">10 of 10 · ★ 25</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5F5B54" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></div>
+
+<section class="card" style="padding:24px 28px;gap:4px;flex:1;min-height:0">
+<div style="display:flex;align-items:baseline;gap:14px;margin-bottom:8px"><span class="lbl">Unit 3</span><h2>Rhythm basics</h2><span style="flex:1"></span><span class="sm muted">3 of 5 · 1 skipped</span></div>
+<sc-for list="{{path}}" as="l" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:18px;height:58px">
+<div style="width:48px;align-self:stretch;display:flex;flex-direction:column;align-items:center"><span style="width:3px;flex:1;background:{{l.lt}}"></span><span style="width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:{{l.nb}};color:{{l.nc}}">{{l.g}}</span><span style="width:3px;flex:1;background:#1E7A44"></span></div>
+<span style="flex:1;font-weight:600">{{l.t}}</span><span class="cap muted">{{l.m}}</span><span class="stars" style="width:70px;text-align:right">{{l.s}}</span>
+</div>
+</sc-for>
+<div style="display:flex;gap:18px">
+<div style="width:48px;display:flex;flex-direction:column;align-items:center"><span style="width:3px;height:10px;background:#8F5300"></span><span style="width:52px;height:52px;border-radius:50%;background:#F2A93B;color:#1A1200;display:flex;align-items:center;justify-content:center;font:800 20px Sora,sans-serif;box-shadow:0 0 0 6px #FBE9CC">5</span></div>
+<div style="flex:1;margin-top:8px;padding:22px 24px;border-radius:16px;background:#FBE9CC;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:baseline;gap:12px"><span style="font:700 26px/32px Sora,sans-serif">Rests and silence</span><span class="chip" style="background:#FFFFFF">Up next</span></div>
+<div class="sm" style="color:#3A3833">A rest is a beat where you play nothing. Count it in your head, then come in exactly on the next note.</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><span class="chip" style="background:#FFFFFF">Right hand</span><span class="chip" style="background:#FFFFFF">72 BPM</span><span class="chip" style="background:#FFFFFF">Pass at 80%</span><span class="chip" style="background:#FFFFFF">about 5 min</span></div>
+<div style="display:flex;gap:12px;align-items:center"><button class="btn p">Start lesson</button><button class="btn">Skip</button></div>
+</div>
+</div>
+</section>
+
+<div class="row" style="height:56px;background:#E7E3DC;padding:0 20px;color:#5F5B54"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span style="flex:1;font-weight:600">Unit 4 · Left hand and hands together</span><span class="sm">Opens after Unit 3</span></div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const D = { nb: '#DDF1E3', nc: '#1E7A44', g: '✓', lt: '#1E7A44' };
+    const path = [
+      Object.assign({}, D, { t: 'Steady beat', m: 'best 94%', s: '★★☆', lt: 'transparent' }),
+      Object.assign({}, D, { t: 'Half notes', m: 'best 98%', s: '★★★' }),
+      Object.assign({}, D, { t: 'Quarter notes', m: 'best 91%', s: '★★☆' }),
+      Object.assign({}, D, { t: 'Eighth notes', m: 'Skipped', s: '', g: '»', nb: '#F0EDE7', nc: '#5F5B54' })
+    ];
+    return { path };
+  }
+}
+</script>
+</body>
+</html>
