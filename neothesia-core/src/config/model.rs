@@ -36,6 +36,10 @@ pub struct Model {
     /// UI theme id (`"dark"`, `"light"`, `"high_contrast"`).
     #[serde(default = "default_ui_theme")]
     pub ui_theme: String,
+    /// First-run setup: `Some(false)` while it is unfinished, `Some(true)` once done or
+    /// skipped. `None` (a file from an earlier build) means the player is already set up.
+    #[serde(default)]
+    pub setup_completed: Option<bool>,
 }
 
 fn default_share_scores() -> bool {
@@ -61,6 +65,7 @@ impl Default for Model {
             sound: Default::default(),
             community_server: Default::default(),
             share_scores: true,
+            setup_completed: None,
             ui_theme: default_ui_theme(),
         }
     }

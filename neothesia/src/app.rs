@@ -49,7 +49,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
         | E::ShowScore { .. } => None,
-        E::Back | E::ResumeFromSettings | E::MidiInput { .. } => return None,
+        E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::MidiInput { .. } => return None,
     })
 }
 
@@ -114,6 +114,8 @@ fn virtual_width_for_layout(
 
 impl Sonicthesia {
     fn new() -> Self {
+        // Before the context exists: it may write the settings file.
+        let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let mut context = Context::new();
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
@@ -142,6 +144,12 @@ impl Sonicthesia {
             Some(song) => {
                 app.history.leave(Some(Route::Home), None);
                 app.open(Route::Song(Box::new(song)));
+            }
+            None if app.context.config.needs_first_run(settings_file_existed) => {
+                // Written now, so a quit half way through shows setup again next time.
+                app.context.config.set_setup_completed(false);
+                app.context.config.save();
+                app.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
             None => app.open(Route::Home),
         }
@@ -356,8 +364,6 @@ impl Sonicthesia {
     }
 
     /// Forget the history and open Home (finishing or skipping first-run).
-    // Called by the first-run flow (a later 0c task).
-    #[allow(dead_code)]
     fn reset_to_home(&mut self) {
         self.history = History::default();
         self.open(Route::Home);
@@ -431,6 +437,11 @@ impl Sonicthesia {
                 }
             }
             NeothesiaEvent::ShowHome => self.open(Route::Home),
+            NeothesiaEvent::FinishFirstRun => {
+                self.context.config.set_setup_completed(true);
+                self.context.config.save();
+                self.reset_to_home();
+            }
             NeothesiaEvent::ShowSettings => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),

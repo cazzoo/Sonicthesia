@@ -57,6 +57,7 @@ impl Model {
             community_server,
             share_scores,
             ui_theme,
+            setup_completed,
         } = config;
 
         Self {
@@ -73,6 +74,7 @@ impl Model {
             community_server,
             share_scores,
             ui_theme,
+            setup_completed,
         }
     }
 
@@ -85,6 +87,7 @@ impl Model {
             community_server: self.community_server,
             share_scores: self.share_scores,
             ui_theme: self.ui_theme,
+            setup_completed: self.setup_completed,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -125,6 +128,7 @@ pub struct Config {
     community_server: Option<String>,
     share_scores: bool,
     ui_theme: String,
+    setup_completed: Option<bool>,
 }
 
 impl Default for Config {
@@ -148,6 +152,21 @@ impl Config {
     }
 
     /// Saved UI theme id; resolve it with the app's theme resolver (unknown ids mean Dark).
+    /// Whether the first-run setup should show: there was no settings file, or setup was
+    /// started and not finished. A file from an earlier build (no flag) counts as set up.
+    pub fn needs_first_run(&self, file_existed: bool) -> bool {
+        !file_existed || self.setup_completed == Some(false)
+    }
+
+    pub fn set_setup_completed(&mut self, done: bool) {
+        self.setup_completed = Some(done);
+    }
+
+    /// Whether a settings file exists on disk (call before anything saves the config).
+    pub fn settings_file_exists() -> bool {
+        crate::utils::resources::settings_ron().is_some_and(|p| p.exists())
+    }
+
     pub fn ui_theme(&self) -> &str {
         &self.ui_theme
     }
@@ -817,6 +836,20 @@ mod tests {
         assert_eq!(missing, None);
         let (load, missing) = resolve_selection(None, |_| true, bundled.clone());
         assert_eq!((load, missing), (bundled, None));
+    }
+
+    #[test]
+    fn setup_flag_decides_first_run() {
+        // No settings file: a first run, whatever the (default) model says.
+        assert!(Config::from_model_default().needs_first_run(false));
+        // An old file without the field: the player is already set up.
+        assert!(!parse("(share_scores: true)").needs_first_run(true));
+        // First-run started but not finished.
+        assert!(parse("(setup_completed: Some(false))").needs_first_run(true));
+        assert!(!parse("(setup_completed: Some(true))").needs_first_run(true));
+        let mut cfg = parse("(setup_completed: Some(false))");
+        cfg.set_setup_completed(true);
+        assert!(!cfg.needs_first_run(true));
     }
 
     #[test]

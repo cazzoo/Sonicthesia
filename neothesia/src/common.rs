@@ -137,6 +137,8 @@ pub enum NeothesiaEvent {
     Back,
     /// Open the Home start page.
     ShowHome,
+    /// First-run finished or skipped: mark setup done, clear the history, open Home.
+    FinishFirstRun,
     ShowSettings,
     ShowCourses,
     StartLesson {
