@@ -135,6 +135,18 @@ impl SqliteSongRepository {
         )?;
         Ok(())
     }
+
+    /// Mark a lesson skipped, keeping whatever was recorded for it. A skipped lesson opens
+    /// the next one.
+    pub fn skip_lesson(&self, course_id: &str, lesson_id: &str) -> Result<()> {
+        let mut p = self
+            .lesson_progress(course_id)?
+            .into_iter()
+            .find(|p| p.lesson_id == lesson_id)
+            .unwrap_or_else(|| LessonProgress::new(course_id, lesson_id));
+        p.skipped = true;
+        self.save_lesson_progress(&p)
+    }
 }
 
 #[cfg(test)]
@@ -213,6 +225,23 @@ mod tests {
         assert_eq!((p.review_step, p.due_day, p.best_stars), (0, 17, 3));
         assert!(p.is_due(17));
         assert!(!p.is_due(16));
+    }
+
+    #[test]
+    fn skipping_marks_the_lesson_and_keeps_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = SqliteSongRepository::new(dir.path().join("lib.db")).unwrap();
+        repo.skip_lesson("c", "a").unwrap();
+        let rows = repo.lesson_progress("c").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].skipped && rows[0].best_stars == 0);
+
+        let mut p = LessonProgress::new("c", "b");
+        p.record_run(2, 0.9, 20_000, false);
+        repo.save_lesson_progress(&p).unwrap();
+        repo.skip_lesson("c", "b").unwrap();
+        let b = repo.lesson_progress("c").unwrap().into_iter().find(|r| r.lesson_id == "b").unwrap();
+        assert!(b.skipped && b.best_stars == 2 && b.attempts == 1);
     }
 
     #[test]

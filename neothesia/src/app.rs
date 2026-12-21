@@ -374,11 +374,7 @@ impl Sonicthesia {
             // Reads Home's pending search once.
             Route::Library => Box::new(PlySongLibraryScene::new(ctx)),
             Route::Song(song) => Box::new(PlySongSelectedScene::new(*song, ctx)),
-            Route::Courses { course: Some(id) } => {
-                let mut scene = crate::scene::courses::CoursesScene::new(ctx);
-                scene.open_course(&id);
-                Box::new(scene)
-            }
+            Route::Courses { course: Some(id) } => Box::new(crate::scene::course::CourseScene::new(ctx, id)),
             Route::Courses { course: None } => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_COURSES)),
             Route::Practice => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_TODAY)),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),

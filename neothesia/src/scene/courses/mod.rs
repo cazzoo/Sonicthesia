@@ -1,12 +1,10 @@
-//! A course's page and the lesson player.
+//! The lesson player and what it shares with the course page.
 
-pub mod course_page;
 pub mod lesson_scene;
 
 use crate::course::{Course, Hands, Ladder, Lesson};
 use midi_file::MidiNote;
 
-pub use course_page::CoursesScene;
 pub use lesson_scene::LessonScene;
 
 /// Render a lesson's notes; community songs resolve to the files that were downloaded.

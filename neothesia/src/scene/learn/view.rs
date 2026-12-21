@@ -516,7 +516,7 @@ pub fn empty_layout(content: Rect) -> (Rect, Vec<Rect>) {
 
 // ---------------------------------------------------------------- painting
 
-fn card_chrome(rect: Rect) {
+pub(crate) fn card_chrome(rect: Rect) {
     if let Some(s) = card_shadow(theme_kind()) {
         draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CARD, s);
     }

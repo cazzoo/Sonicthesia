@@ -363,18 +363,10 @@ impl LessonScene {
 
     fn skip(ctx: &mut Context) -> NeothesiaEvent {
         Self::finish_practice_if_last(ctx);
-        if let Some(s) = ctx.lesson.as_ref().filter(|s| s.drill.is_none()) {
-            let repo = &ctx.song_library_db;
-            let mut p = repo
-                .lesson_progress(&s.course.id)
-                .unwrap_or_default()
-                .into_iter()
-                .find(|p| p.lesson_id == s.lesson_id)
-                .unwrap_or_else(|| LessonProgress::new(&s.course.id, &s.lesson_id));
-            p.skipped = true;
-            if let Err(e) = repo.save_lesson_progress(&p) {
-                log::warn!("Could not save skipped lesson: {e}");
-            }
+        if let Some(s) = ctx.lesson.as_ref().filter(|s| s.drill.is_none())
+            && let Err(e) = ctx.song_library_db.skip_lesson(&s.course.id, &s.lesson_id)
+        {
+            log::warn!("Could not save skipped lesson: {e}");
         }
         Self::go_next(ctx)
     }
