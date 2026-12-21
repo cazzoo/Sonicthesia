@@ -1,10 +1,12 @@
 pub mod community;
+pub mod course;
 pub mod courses;
 pub mod create;
 pub mod first_run;
 pub mod home;
 pub mod kit_gallery;
 pub mod leaderboard_panel;
+pub mod learn;
 pub mod library;
 pub mod mic_calibration_scene;
 pub mod play_hud;

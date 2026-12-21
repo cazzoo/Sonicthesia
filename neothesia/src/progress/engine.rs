@@ -497,6 +497,10 @@ impl Engine {
         rw
     }
 
+    pub fn practice_done_today(&self, day: i64) -> bool {
+        self.days.get(&day).is_some_and(|r| r.practice_done)
+    }
+
     /// Swap a daily challenge. Also returns what the day rollover earned (streak notes), which
     /// the caller must show; rollover and swap are persisted.
     pub fn swap_challenge(&mut self, index: usize, now_unix: i64) -> (bool, Vec<Reward>) {
@@ -865,6 +869,17 @@ mod tests {
         assert!(ids.contains(&"first_lesson") && ids.contains(&"chord_star"));
         assert!(has_line(&e.handle(ProgressEvent::TodayPracticeFinished, T0), "Today's practice"));
         assert!(!has_line(&e.handle(ProgressEvent::TodayPracticeFinished, T0), "Today's practice"));
+    }
+
+    #[test]
+    fn practice_done_today_follows_the_finished_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut e = open(&dir, T0);
+        let day = local_day(T0, 0);
+        assert!(!e.practice_done_today(day));
+        e.handle(ProgressEvent::TodayPracticeFinished, T0);
+        assert!(e.practice_done_today(day));
+        assert!(!e.practice_done_today(day + 1));
     }
 
     #[test]
