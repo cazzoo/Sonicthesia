@@ -252,6 +252,31 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
+const PILL_DOT_LEAD: f32 = DOT + DOT_GAP;
+
+/// The width of [`pill`] for `label`: the text and padding, capped at `max_w`.
+pub fn pill_width(label: &str, dot: bool, max_w: f32) -> f32 {
+    let lead = if dot { PILL_DOT_LEAD } else { 0.0 };
+    (text_width(label, TextStyle::Caption) + 2.0 * CHIP_PAD + lead).min(max_w.max(0.0))
+}
+
+/// A chip with room for a whole sentence (a chip stops at `CHIP_MAX_W`); `max_w` caps it
+/// and the label is ellipsized to fit. Returns the width it took.
+pub fn pill(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool, max_w: f32) -> f32 {
+    let lead = if dot { PILL_DOT_LEAD } else { 0.0 };
+    let text = ellipsize(label, TextStyle::Caption, (max_w - 2.0 * CHIP_PAD - lead).max(0.0));
+    let w = pill_width(&text, dot, max_w);
+    draw_rounded_rectangle(origin.0, origin.1, w, CHIP_H, radius::FULL, tone_fill(tone));
+    let fg = tone_color(tone);
+    let mut x = origin.0 + CHIP_PAD;
+    if dot {
+        draw_circle(x + DOT / 2.0, origin.1 + CHIP_H / 2.0, DOT / 2.0, fg);
+        x += lead;
+    }
+    draw_styled(&text, x, origin.1 + (CHIP_H - 20.0) / 2.0, TextStyle::Caption, fg);
+    w
+}
+
 pub(super) const BADGE_H: f32 = 28.0;
 
 /// The count as shown: "99+" above 99.
@@ -476,6 +501,14 @@ mod tests {
     use crate::ui::layout::Rect;
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
+
+    #[test]
+    fn pill_is_uncapped_until_max_w() {
+        let text = "New personal best \u{b7} +4 pts and a good deal more besides";
+        assert!(pill_width(text, true, 1000.0) > CHIP_MAX_W);
+        assert_eq!(pill_width(text, true, 300.0), 300.0);
+        assert!(pill_width("OK", false, 300.0) < pill_width("OK", true, 300.0));
+    }
 
     #[test]
     fn chip_long_label_ellipsized_and_width_capped() {

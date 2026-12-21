@@ -10,7 +10,7 @@ use crate::gfx::{
 };
 use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
-use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, star_rating};
+use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::progress::{bar_series, progress_ring_with};
@@ -108,29 +108,6 @@ fn card_chrome(rect: Rect) {
 
 // ---------------------------------------------------------------- header
 
-/// A pill with room for a whole sentence (the kit chip stops at 240 px); `max_w` still caps it.
-/// Returns the width it took.
-fn pill(origin: (f32, f32), text: &str, tone: ChipTone, dot: bool, max_w: f32) -> f32 {
-    let style = TextStyle::Caption;
-    let pad = 14.0;
-    let lead = if dot { 16.0 } else { 0.0 };
-    let label = ellipsize(text, style, (max_w - 2.0 * pad - lead).max(0.0));
-    let w = text_width(&label, style) + 2.0 * pad + lead;
-    let fg = crate::ui::kit::display::tone_color(tone);
-    let fill = match tone {
-        ChipTone::Neutral => c(theme().surface_raised),
-        _ => with_alpha(fg, 0.14),
-    };
-    draw_rounded_rectangle(origin.0, origin.1, w, CHIP_H, radius::FULL, fill);
-    let mut x = origin.0 + pad;
-    if dot {
-        crate::gfx::draw_circle(x + 4.0, origin.1 + CHIP_H / 2.0, 4.0, fg);
-        x += lead;
-    }
-    draw_styled(&label, x, origin.1 + (CHIP_H - 20.0) / 2.0, style, fg);
-    w
-}
-
 fn header(view: &ScoreView, title: &str, composer: Option<&str>, l: &Layout, out: &mut Outcome) {
     let p = theme();
     let h = l.header;
@@ -149,8 +126,8 @@ fn header(view: &ScoreView, title: &str, composer: Option<&str>, l: &Layout, out
 
     // The session chip on the right.
     let chip_max = (h.w * 0.34).max(0.0);
-    let chip_w = if view.settings.is_empty() { 0.0 } else { text_width(&view.settings, TextStyle::Caption) + 28.0 };
-    let chip_x = h.right() - chip_w.min(chip_max);
+    let chip_w = if view.settings.is_empty() { 0.0 } else { pill_width(&view.settings, false, chip_max) };
+    let chip_x = h.right() - chip_w;
     if !view.settings.is_empty() {
         pill((chip_x, h.y + (h.h - CHIP_H) / 2.0), &view.settings, ChipTone::Neutral, false, chip_max);
     }
@@ -180,7 +157,7 @@ fn hero(view: &ScoreView, l: &Layout, out: &mut Outcome) {
     let ring_x = l.hero.x + 12.0 + l.ring_d / 2.0;
     progress_ring_with(
         ring_x,
-        l.hero.y + l.ring_d / 2.0,
+        l.hero.y + l.hero.h / 2.0,
         l.ring_d,
         view.accuracy_fraction(),
         ChipTone::Accent,
@@ -203,7 +180,7 @@ fn actions(area: Rect, out: &mut Outcome) {
         label: "Retry",
         kind: ButtonKind::Primary,
         size: ButtonSize::Large,
-        icon: Some(Icon::Play),
+        icon: Some(Icon::Retry),
         ..ButtonProps::default()
     };
     out.retry |= button(id("retry"), Rect::new(area.x, y, area.w, retry_h), &retry).clicked;
@@ -224,7 +201,7 @@ fn actions(area: Rect, out: &mut Outcome) {
 fn summary(view: &ScoreView, area: Rect) {
     let p = theme();
     let pill_h = 36.0;
-    let grade_style = TextStyle::H1;
+    let grade_style = TextStyle::Display;
     let grade_h = grade_style.spec().line_height.max(40.0);
     let stat_h = TextStyle::H2.spec().line_height + TextStyle::Small.spec().line_height;
     let badge = view.badge.text();
@@ -243,7 +220,7 @@ fn summary(view: &ScoreView, area: Rect) {
     let star_size = 40.0;
     let sx = area.x + gw + 22.0;
     if sx + 5.0 * star_size + 4.0 * space::S4 <= area.right() {
-        star_rating(sx, y, star_size, view.stars, 5);
+        star_rating(sx, y + (grade_h - star_size) / 2.0, star_size, view.stars, 5);
     }
     y += grade_h + gap;
 
@@ -332,7 +309,7 @@ fn timing_card(view: &ScoreView, card: Rect) {
     bar_series(bars, &values, 4.0, 3.0, |i, _| match bin_tone(i) {
         BinTone::Strong => c(p.accent),
         BinTone::Soft => with_alpha(c(p.accent), 0.55),
-        BinTone::Muted => c(p.track),
+        BinTone::Muted => c(p.border),
     });
     draw_rectangle(hist.x, hist.bottom(), hist.w, 1.0, c(p.border));
     draw_rectangle(hist.x + hist.w / 2.0 - 1.0, hist.y, 2.0, hist.h + 6.0, with_alpha(c(p.text), 0.5));

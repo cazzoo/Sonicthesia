@@ -40,6 +40,7 @@ pub enum Icon {
     More,
     Eye,
     EyeOff,
+    Retry,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -146,6 +147,14 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             // where the arrow head points right.
             draw_arc(px, py, 7.0 * s, 0.0, PI * 1.5, pen.stroke, color);
             pen.tri((11.0, 1.5), (11.0, 8.5), (16.0, 5.0));
+        }
+        Icon::Retry => {
+            let (px, py) = pen.p(12.0, 12.0);
+            // Counter-clockwise circle from 9 o'clock round to the upper left, with an
+            // arrowhead corner at the top left.
+            let start = 228.0_f32.to_radians();
+            draw_arc(px, py, 9.0 * s, start, 312.0_f32.to_radians(), pen.stroke, color);
+            pen.path(&[(3.0, 4.0), (3.0, 9.0), (8.0, 9.0)]);
         }
         Icon::Trash => {
             pen.path(&[(4.0, 7.0), (20.0, 7.0)]);

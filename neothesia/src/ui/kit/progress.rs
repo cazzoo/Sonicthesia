@@ -94,7 +94,8 @@ pub fn progress_ring_with(
     draw_arc(cx, cy, r, 0.0, TAU, thickness, c(p.track));
     draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), thickness, tone_color(tone));
     let inner = (d - 2.0 * thickness - 4.0).max(0.0);
-    let candidates: &[TextStyle] = if thickness > RING_STROKE {
+    let hero = thickness > RING_STROKE;
+    let candidates: &[TextStyle] = if hero {
         &[TextStyle::Display, TextStyle::H1, TextStyle::H3]
     } else {
         &[TextStyle::H3]
@@ -106,13 +107,35 @@ pub fn progress_ring_with(
         .unwrap_or(TextStyle::H3);
     let text = ellipsize(center_text, style, inner);
     let w = text_width(&text, style);
-    draw_styled(&text, cx - w / 2.0, cy - style.spec().line_height / 2.0, style, c(p.text));
+    let layout = ring_text_layout(cy, d, style, caption.is_some() && hero);
+    draw_styled(&text, cx - w / 2.0, layout.text_top, style, c(p.text));
     if let Some(caption) = caption {
-        let cap = TextStyle::Caption;
-        let max_w = d + 2.0 * space::S12;
+        let cap = if hero { TextStyle::Overline } else { TextStyle::Caption };
+        let max_w = if hero { inner } else { d + 2.0 * space::S12 };
         let text = ellipsize(caption, cap, max_w);
         let w = text_width(&text, cap);
-        draw_styled(&text, cx - w / 2.0, cy + d / 2.0 + space::S8, cap, c(p.text_muted));
+        draw_styled(&text, cx - w / 2.0, layout.caption_top, cap, c(p.text_muted));
+    }
+}
+
+/// Where a ring's text goes: the top of the number, and the top of the caption. A hero ring
+/// holds the caption inside the opening, under the number, with the pair centred on `cy`; a
+/// thin ring centres the number and puts the caption below the ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingText {
+    pub text_top: f32,
+    pub caption_top: f32,
+}
+
+pub fn ring_text_layout(cy: f32, d: f32, style: TextStyle, caption_inside: bool) -> RingText {
+    let line = style.spec().line_height;
+    if caption_inside {
+        let cap = TextStyle::Overline.spec().line_height;
+        let total = line + space::S8 + cap;
+        let top = cy - total / 2.0;
+        RingText { text_top: top, caption_top: top + line + space::S8 }
+    } else {
+        RingText { text_top: cy - line / 2.0, caption_top: cy + d / 2.0 + space::S8 }
     }
 }
 
@@ -214,6 +237,19 @@ mod tests {
         assert_eq!(h[0], 100.0);
         assert_eq!(h[1], 50.0);
         assert_eq!(h[2..], [STUB_H; 5]);
+    }
+
+    #[test]
+    fn a_hero_ring_holds_its_caption_inside_under_the_number() {
+        let cy = 200.0;
+        let hero = ring_text_layout(cy, 260.0, TextStyle::Display, true);
+        assert!(hero.caption_top > hero.text_top + TextStyle::Display.spec().line_height - 0.01);
+        assert!(hero.caption_top < cy + 130.0, "inside the ring");
+        let total = TextStyle::Display.spec().line_height + space::S8 + TextStyle::Overline.spec().line_height;
+        assert!(((hero.text_top + total / 2.0) - cy).abs() < 0.01, "the pair is centred");
+        let thin = ring_text_layout(cy, 80.0, TextStyle::H3, false);
+        assert_eq!(thin.caption_top, cy + 40.0 + space::S8);
+        assert_eq!(thin.text_top, cy - TextStyle::H3.spec().line_height / 2.0);
     }
 
     #[test]
