@@ -10,9 +10,8 @@ use crate::gfx::{
 };
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
 use crate::ui::kit::containers::scroll_area_on;
-use crate::ui::kit::display::{ChipTone, avatar, card_shadow, chip, paint_card, tone_color, tone_fill};
+use crate::ui::kit::display::{ChipTone, ICON_PILL_H, avatar, card_shadow, chip, icon_pill, icon_pill_width, paint_card, tone_color, tone_fill};
 use crate::ui::kit::icon::{Icon, draw_icon};
-use crate::ui::kit::interact::{interact, paint_focus_ring};
 use crate::ui::kit::progress::progress_bar;
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
@@ -34,7 +33,6 @@ const TILE_H: f32 = 92.0;
 const TILE_GAP: f32 = 12.0;
 const ROW_TILE_H: f32 = 72.0;
 const PAGE_GAP: f32 = 24.0;
-const PILL_H: f32 = 44.0;
 const EMPTY_CHALLENGES_H: f32 = 56.0;
 const ROW_LABELS: [(u8, &str); 4] = [(0, "M"), (2, "W"), (4, "F"), (6, "S")];
 
@@ -171,12 +169,6 @@ fn card_title(inner: Rect, title: &str) {
 
 // ---------------------------------------------------------------- header
 
-/// A pill 44 px tall with a leading icon and text.
-fn pill_width(label: &str, icon: bool) -> f32 {
-    let lead = if icon { 20.0 + 8.0 } else { 0.0 };
-    text_width(label, TextStyle::Small) + 2.0 * 18.0 + lead
-}
-
 fn header(view: &ProfileView, l: &Layout, out: &mut Outcome) {
     let p = theme();
     let h = l.header;
@@ -185,28 +177,16 @@ fn header(view: &ProfileView, l: &Layout, out: &mut Outcome) {
 
     // The pills, right-aligned and centred on the avatar.
     let mut right = h.right();
-    let pill_y = h.y + (h.h - PILL_H) / 2.0;
+    let pill_y = h.y + (h.h - ICON_PILL_H) / 2.0;
     if let Some(label) = &view.following_pill {
-        let w = pill_width(label, false);
-        let rect = Rect::new(right - w, pill_y, w, PILL_H);
-        let res = interact(id("following"), rect, true, true);
-        let fill = if res.hovered { c(p.surface_hover) } else { c(p.surface_raised) };
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::FULL, fill);
-        draw_styled(label, rect.x + 18.0, rect.y + (PILL_H - 24.0) / 2.0, TextStyle::Small, c(p.text_muted));
-        if res.focused {
-            paint_focus_ring(rect, radius::FULL, c(p.bg));
-        }
-        if res.clicked {
-            out.community = true;
-        }
+        let x = right - icon_pill_width(label, false);
+        let (rect, res) = icon_pill(Some(id("following")), (x, pill_y), label, None, c(p.surface_raised), c(p.text_muted));
+        out.community |= res.clicked;
         right = rect.x - 12.0;
     }
     if let Some(label) = &view.streak_pill {
-        let w = pill_width(label, true);
-        let rect = Rect::new(right - w, pill_y, w, PILL_H);
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::FULL, tone_fill(ChipTone::Neutral));
-        draw_icon(Icon::Flame, rect.x + 18.0 + 10.0, rect.y + PILL_H / 2.0, 20.0, c(p.warning));
-        draw_styled(label, rect.x + 18.0 + 28.0, rect.y + (PILL_H - 24.0) / 2.0, TextStyle::Small, c(p.text));
+        let x = right - icon_pill_width(label, true);
+        let (rect, _) = icon_pill(None, (x, pill_y), label, Some((Icon::Flame, c(p.warning))), tone_fill(ChipTone::Neutral), c(p.text));
         right = rect.x - 12.0;
     }
 
@@ -431,7 +411,7 @@ mod tests {
     #[test]
     fn the_following_pill_opens_community() {
         let l = layout(content(1920.0), 2);
-        let w = pill_width("Following 6 \u{2192}", false);
+        let w = icon_pill_width("Following 6 \u{2192}", false);
         let (x, y) = (l.header.right() - w / 2.0, l.header.y + l.header.h / 2.0);
         crate::ui::kit::reset();
         run(&full(), press(x, y), 1920.0);
@@ -499,6 +479,8 @@ mod tests {
     fn render_png(view: &ProfileView, kind: ThemeKind, window: f32) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
+        let shell = crate::ui::shell::shell_layout(window);
+        let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(window, gfx::VIRTUAL_H))
@@ -512,9 +494,8 @@ mod tests {
                     crate::ui::kit::begin_frame_with(FrameInput::default());
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
-                    // The sidebar's width is left empty; the page draws in the content area.
-                    let side = if window >= 1600.0 { size::SIDEBAR } else { size::SIDEBAR_RAIL };
-                    draw(view, Rect::new(side, 0.0, window - side, gfx::VIRTUAL_H));
+                    crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Profile, &device);
+                    draw(view, shell.content);
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 });

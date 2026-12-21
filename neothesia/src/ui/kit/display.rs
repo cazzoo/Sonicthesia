@@ -277,6 +277,46 @@ pub fn pill(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool, max_w: f
     w
 }
 
+/// The height of an [`icon_pill`]: a 44 px hit area.
+pub const ICON_PILL_H: f32 = 44.0;
+const ICON_PILL_PAD: f32 = 18.0;
+const ICON_PILL_ICON: f32 = 20.0;
+const ICON_PILL_GAP: f32 = 8.0;
+
+/// The width of [`icon_pill`] for `label`, with or without its leading icon.
+pub fn icon_pill_width(label: &str, icon: bool) -> f32 {
+    let lead = if icon { ICON_PILL_ICON + ICON_PILL_GAP } else { 0.0 };
+    text_width(label, TextStyle::Small) + 2.0 * ICON_PILL_PAD + lead
+}
+
+/// A 44 px pill with an optional leading icon (with its colour), drawn with its top-left at
+/// `origin`. With an `id` it is a button: it brightens on hover, takes focus and shows a ring.
+/// Returns its rect and the response (default for a static pill).
+pub fn icon_pill(
+    id: Option<WidgetId>,
+    origin: (f32, f32),
+    label: &str,
+    icon: Option<(Icon, Color)>,
+    fill: Color,
+    text: Color,
+) -> (Rect, Response) {
+    let p = theme();
+    let rect = Rect::new(origin.0, origin.1, icon_pill_width(label, icon.is_some()), ICON_PILL_H);
+    let res = id.map(|id| interact(id, rect, true, true)).unwrap_or_default();
+    let fill = if res.hovered { c(p.surface_hover) } else { fill };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::FULL, fill);
+    let mut x = rect.x + ICON_PILL_PAD;
+    if let Some((icon, color)) = icon {
+        draw_icon(icon, x + ICON_PILL_ICON / 2.0, rect.y + rect.h / 2.0, ICON_PILL_ICON, color);
+        x += ICON_PILL_ICON + ICON_PILL_GAP;
+    }
+    draw_styled(label, x, rect.y + (rect.h - 24.0) / 2.0, TextStyle::Small, text);
+    if res.focused {
+        paint_focus_ring(rect, radius::FULL, c(p.bg));
+    }
+    (rect, res)
+}
+
 pub(super) const BADGE_H: f32 = 28.0;
 
 /// The count as shown: "99+" above 99.
@@ -501,6 +541,29 @@ mod tests {
     use crate::ui::layout::Rect;
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
+
+    #[test]
+    fn icon_pill_is_44px_and_the_icon_widens_it() {
+        assert!(ICON_PILL_H >= 44.0);
+        let w = icon_pill_width("12-day streak", false);
+        assert_eq!(icon_pill_width("12-day streak", true), w + 28.0);
+        let p = crate::ui::theme::theme();
+        let mut rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        let mut clicked = false;
+        let run = |input, rect: &mut Rect, clicked: &mut bool| {
+            frame(input, || {
+                let (r, res) = icon_pill(Some(WidgetId::new("t").with("pill")), (10.0, 10.0), "Following 6", None, c(p.surface_raised), c(p.text));
+                *rect = r;
+                *clicked |= res.clicked;
+            });
+        };
+        crate::ui::kit::reset();
+        run(press(20.0, 30.0), &mut rect, &mut clicked);
+        run(release(20.0, 30.0), &mut rect, &mut clicked);
+        assert!(clicked);
+        assert_eq!((rect.h, rect.w), (ICON_PILL_H, icon_pill_width("Following 6", false)));
+        crate::ui::kit::reset();
+    }
 
     #[test]
     fn pill_is_uncapped_until_max_w() {

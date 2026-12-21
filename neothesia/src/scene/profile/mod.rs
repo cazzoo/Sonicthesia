@@ -31,7 +31,8 @@ fn today_weekday() -> u8 {
 pub struct ProfileScene {
     snap: Option<ProfileSnapshot>,
     nickname: Option<String>,
-    /// How many players are followed; `None` when community is off.
+    community_on: bool,
+    /// How many players are followed; `None` until the server answers, and when community is off.
     following: Option<u32>,
     view: Option<ProfileView>,
     swap: Option<usize>,
@@ -47,8 +48,9 @@ impl ProfileScene {
         }
         let mut scene = Self {
             snap: ctx.progress.as_ref().map(|e| e.snapshot()),
+            community_on: enabled,
             nickname: ctx.community.account.as_ref().map(|a| a.nickname.clone()),
-            following: enabled.then_some(0),
+            following: None,
             view: None,
             swap: None,
             community: false,
@@ -77,7 +79,7 @@ impl PlyScene for ProfileScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         for response in ctx.community.poll_where(Response::is_profile) {
             if let Response::FollowingList(list) = response
-                && self.following.is_some()
+                && self.community_on
             {
                 self.following = Some(list.len() as u32);
                 self.rebuild();
