@@ -238,3 +238,48 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.
+
+## Library and Song details
+
+Both scenes sit in the shell (`SceneLayout::Shell(SidebarItem::Library)`). Their code is in `neothesia/src/scene/library/` and `neothesia/src/scene/song_details/`, split into `mod.rs`, `data.rs` (pure state) and `view.rs` (render only).
+
+Library grid
+
+- Columns: `clamp(floor((W + 24) / (260 + 24)), 2, 8)`, where `W` is the content width (`grid_columns` in `library/data.rs`).
+- Gaps: 24 across, 28 down. Covers are 16:10.
+- List rows are 72 high, and the list header is 52.
+- Page padding is 56 / 44. Filter bar 48 high, 24 gap below the header.
+
+States, checked in this order (`library_state` in `library/data.rs`):
+
+1. `Scanning`: a scan is running.
+2. `NoFolders`: the library holds no songs (`total == 0`).
+3. `NoResults`: songs exist, but the query shows none.
+4. `Results`: the songs found by the query.
+
+`LibraryQuery` (`library/query.rs`) is pure state: search, source, difficulty bands, length bucket, played, sort, and view. `to_db` turns it into the repository's sort and filter. Search is trimmed, and `%`, `_` and `\` match literally through `LIKE ... ESCAPE '\'` (`song_library/database.rs`). View and sort are saved in config. Search and filters are not.
+
+Queries run only when the query changes, never in `render`. Only visible cards request covers.
+
+`PlanState` (`song_details/data.rs`) holds the mode (Learn, Practice or Play), hands, speed (50–150 %, step 5), and loop bars.
+
+- Play locks the speed at 100 % and turns the loop off.
+- Hands is hidden when there are fewer than two note tracks. Left and Right use `hand_tracks`, then `courses::HandFocus`.
+- One-hand runs are not ranked and do not save high scores (`community/ranked.rs`).
+
+Loop hand-off
+
+1. The selection snaps to whole columns (`snap_to_columns`).
+2. It becomes `PlanState::loop_secs` (from `BarMap`, time-signature aware).
+3. It goes into `StartSession.loop_secs`.
+4. `app.rs` calls `PlyPlayingScene::set_loop`, which seeks to the start.
+
+Cover pipeline
+
+- At scan time, `find_cover` fills the `cover_path` column. A cover added later is picked up on the next scan.
+- `ImageCache` (`ui/kit/images.rs`) decodes each path once, downscales to `MAX_SIDE` 512. A path already `Loading` is not queued again.
+- A failed decode stays `Missing`, and the card shows the generated cover. It is not retried.
+
+Track rows
+
+- Tracks rows use a neutral numbered badge, not a colour swatch. The waterfall colours notes by pitch class from the piano theme.
