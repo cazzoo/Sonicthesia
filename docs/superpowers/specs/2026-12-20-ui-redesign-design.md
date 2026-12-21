@@ -118,7 +118,7 @@ Sora (headings and display; OFL) and Inter (everything else; OFL) are bundled as
 - Controls: primary 56 high, standard 48, compact/pill 44. Hit area at least 44 even if drawn smaller.
 - Sidebar 300 wide (expanded) or 104 (rail). It collapses to the rail when the virtual width is under 1600.
 - Radius: 8 for chips and checkboxes, 12 for buttons, inputs and rows, 18 for cards, 24 for hero panels, fully round for pills and avatars.
-- Elevation: on dark, cards are separated by surface tone alone, with no shadows. Popovers, menus and dialogs get a shadow (0, 16, 48 blur, black 50%) and a `border` hairline. Light theme cards get a faint shadow (0, 1, 3, black 6%).
+- Elevation: on dark, cards are separated by surface tone alone, with no shadows. Popovers, menus and dialogs get a shadow (0, 16, 48 blur; black 50% in Dark and High contrast, black 16% in Light so it does not smudge) and a `border` hairline. Light theme cards get a faint shadow (0, 1, 3, black 6%).
 - Icons: one stroke icon set at 2 px stroke, 24 px grid (bootstrap-icons as now, or hand-drawn SVG paths; builder's call), drawn in `text_muted` or `accent_text`, never emoji.
 
 ### Motion

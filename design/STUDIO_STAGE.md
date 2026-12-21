@@ -92,6 +92,8 @@ heights from `TextStyle::X.spec().line_height`.
   white.
 - Tab, Shift+Tab and arrows move focus. The move is resolved in `kit::end_frame`, so the ring shows
   one frame after the key press. A press on blank space clears focus.
+- Every interactive widget takes `enabled`: a disabled one draws at 40% opacity, ignores input and is
+  skipped by focus. A loading button stays focusable but ignores clicks.
 - Enter and Space activate the focused widget inside `interact`. A focused widget that handles other
   keys itself must call `focus::claim_keys`.
 - An open overlay owns input: pointer, Tab and arrows never reach the page beneath. Escape closes only
@@ -139,16 +141,16 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Component | Call | Use for |
 |---|---|---|
 | Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
-| Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind)` | Toolbar actions; the label is the tooltip and accessibility text |
+| Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
-| Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
-| Search field | `search_field(id, rect, &mut TextInput)` | Filtering lists |
-| Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx)` | Switching a view or mode |
-| Slider | `slider(id, rect, &mut f32, range, step, label, format)` | Continuous values |
-| Stepper | `stepper(id, rect, &mut i32, range, step, format)` | Small integer values |
+| Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
+| Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
+| Slider | `slider(id, rect, &mut f32, range, step, label, format, enabled)` | Continuous values |
+| Stepper | `stepper(id, rect, &mut i32, range, step, format, enabled)` | Small integer values |
 
 Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 
@@ -175,7 +177,7 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | `Overlays` host | `overlays.open_dialog(DialogSpec{title, body, primary, secondary, danger, icon})`, `open_confirm(spec)`, `open_menu(MenuSpec{anchor, items})`, `handle_escape()`, `draw() -> Option<OverlayResult>` | Hold one per scene; call `draw()` last each frame. Results: `DialogPrimary`, `DialogSecondary`, `DialogDismissed`, `MenuChose(i)`, `MenuDismissed` |
 | Confirm | `open_confirm(spec)` | Before anything destructive: danger forced, Cancel is the default |
 | Menu | `MenuItem::new("Rename").shortcut("F2")`, `.danger()`, `.separator()`, `.disabled()` | Context menus |
-| Select | `select(id, rect, &options, selected, &mut overlays) -> Option<usize>` | A dropdown of choices |
+| Select | `select(id, rect, &options, selected, &mut overlays, enabled) -> Option<usize>` | A dropdown of choices |
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
 
@@ -184,7 +186,7 @@ Containers and navigation (`containers.rs`)
 | Component | Call | Use for |
 |---|---|---|
 | Scroll area | `scroll_area(id, rect, content_h, \|content_rect\| ...) -> ScrollState` | Long content; wheel, drag and focus-follow |
-| Tabs | `tabs(id, rect, &["Songs", "Courses"], &mut idx)` | Switching sections of one page |
+| Tabs | `tabs(id, rect, &["Songs", "Courses"], &mut idx, enabled)` | Switching sections of one page |
 | Nav item | `nav_item(id, rect, Icon, label, active, badge)` | Sidebar entries; in the rail the label becomes a tooltip |
 | Sidebar panel | `paint_sidebar_panel(rect)` | The sidebar background |
 | Page header | `page_header(id, rect, title, subtitle, back, &[("Add", ButtonKind::Primary)]) -> PageHeaderResponse` | Title row with back and action buttons |

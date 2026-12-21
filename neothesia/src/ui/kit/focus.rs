@@ -152,6 +152,12 @@ pub(super) fn focus_by_click(id: WidgetId) {
     });
 }
 
+/// A press landed on a widget that cannot take focus (a toast button): it is not a press on
+/// blank space, so it must not blur the page.
+pub(super) fn press_handled() {
+    FOCUS.with_borrow_mut(|f| f.press_hit = true);
+}
+
 pub(super) fn begin_frame() {
     let pressed = input::pointer().pressed;
     FOCUS.with_borrow_mut(|f| {

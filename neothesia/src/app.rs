@@ -445,6 +445,8 @@ impl Sonicthesia {
         // Inside the gfx frame: texture uploads need its egui context.
         self.context.images.poll();
         self.current_scene.render(&mut self.context);
+        // A scene that returned between set_clip and clear_clip must not clip the toasts.
+        crate::gfx::clear_clip();
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {

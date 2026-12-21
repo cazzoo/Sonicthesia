@@ -107,6 +107,9 @@ struct Frame {
     clip: Rect,
     /// Clips saved by [`push_clip`], restored by [`pop_clip`].
     clip_stack: Vec<Rect>,
+    /// The clip in force right after each [`push_clip`]: what `set_clip` and `clear_clip`
+    /// fall back to, so legacy clipping inside a pushed clip stays inside it.
+    clip_base: Vec<Rect>,
     /// Shapes drawn since the clip last changed.
     shapes: Vec<Shape>,
 }
@@ -147,6 +150,7 @@ pub fn begin_frame(ctx: &egui::Context) {
             shake: (0.0, 0.0),
             clip: screen,
             clip_stack: Vec::new(),
+            clip_base: Vec::new(),
             shapes: Vec::with_capacity(f.as_ref().map_or(1024, |f| f.shapes.capacity())),
         })
     });
@@ -171,7 +175,8 @@ pub fn set_clip(x: f32, y: f32, w: f32, h: f32) {
         } else {
             Transform::IDENTITY
         };
-        f.clip = rect(&t, x, y, w.max(0.0), h.max(0.0)).intersect(f.screen);
+        let base = f.clip_base.last().copied().unwrap_or(f.screen);
+        f.clip = rect(&t, x, y, w.max(0.0), h.max(0.0)).intersect(base);
     });
 }
 
@@ -188,6 +193,7 @@ pub fn push_clip(x: f32, y: f32, w: f32, h: f32) {
         };
         f.clip_stack.push(f.clip);
         f.clip = rect(&t, x, y, w.max(0.0), h.max(0.0)).intersect(f.clip);
+        f.clip_base.push(f.clip);
     });
 }
 
@@ -197,6 +203,7 @@ pub fn pop_clip() {
         f.flush();
         if let Some(prev) = f.clip_stack.pop() {
             f.clip = prev;
+            f.clip_base.pop();
         }
     });
 }
@@ -205,7 +212,7 @@ pub fn pop_clip() {
 pub fn clear_clip() {
     with_frame(|f| {
         f.flush();
-        f.clip = f.screen;
+        f.clip = f.clip_base.last().copied().unwrap_or(f.screen);
     });
 }
 
@@ -642,6 +649,33 @@ mod tests {
         // Half-size window: virtual px are halved.
         assert_eq!(clips[0], Rect::from_min_max(pos2(50.0, 50.0), pos2(200.0, 100.0)));
         assert_eq!(clips[1], Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)));
+    }
+
+    #[test]
+    fn legacy_clip_calls_stay_inside_a_pushed_clip() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera();
+            push_clip(100.0, 100.0, 200.0, 200.0);
+            set_clip(0.0, 0.0, 2000.0, 2000.0);
+            draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            clear_clip();
+            draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            pop_clip();
+            draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
+            end_frame();
+        });
+        out.textures_delta.clear();
+        let clips: Vec<Rect> = out.shapes.iter().map(|s| s.clip_rect).collect();
+        let pushed = Rect::from_min_max(pos2(50.0, 50.0), pos2(150.0, 150.0));
+        assert_eq!(clips[0], pushed, "set_clip intersects with the pushed clip");
+        assert_eq!(clips[1], pushed, "clear_clip restores the pushed clip");
+        assert_eq!(clips[2], Rect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0)));
     }
 
     #[test]
