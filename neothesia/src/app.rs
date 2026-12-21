@@ -500,6 +500,21 @@ impl Sonicthesia {
         crate::ui::kit::begin_frame();
         // Inside the gfx frame: texture uploads need its egui context.
         self.context.images.poll();
+        let layout = self.current_scene.layout();
+        if let crate::scene::ply_scene::SceneLayout::Shell(active) = layout {
+            let shell = crate::ui::shell::shell_layout(self.frame_virtual_w());
+            crate::ui::shell::set_content_rect(Some(shell.content));
+            let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
+            if let Some(item) = crate::ui::shell::sidebar(&shell, active, &device) {
+                if item == active {
+                    self.current_scene.on_reselect();
+                } else {
+                    self.event_queue.push(item.event());
+                }
+            }
+        } else {
+            crate::ui::shell::set_content_rect(None);
+        }
         self.current_scene.render(&mut self.context);
         if escape_goes_back(self.current_scene.layout()) {
             self.event_queue.push(NeothesiaEvent::Back);

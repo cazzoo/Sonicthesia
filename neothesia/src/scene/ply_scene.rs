@@ -28,7 +28,6 @@ use piano_layout::KeyboardLayout;
 const SIDEBAR_WIDTH: f32 = 256.0;
 /// How a scene wants the virtual canvas laid out in the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[allow(dead_code)] // Shell/FullFlex are adopted by later 0c tasks
 pub enum SceneLayout {
     /// The fixed 1920×1080 canvas, letterboxed.
     #[default]
@@ -86,7 +85,6 @@ pub trait PlyScene {
     }
 
     /// The player clicked the sidebar item of the page they are already on (scroll to top).
-    #[allow(dead_code)] // called by the shell sidebar (a later 0c task)
     fn on_reselect(&mut self) {}
 
     /// How this scene wants the virtual canvas laid out; legacy scenes keep the letterbox.

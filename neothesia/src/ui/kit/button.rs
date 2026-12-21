@@ -79,7 +79,7 @@ const DISABLED_ALPHA: f32 = 0.4;
 /// Pressed buttons darken a little, like the mockup's `brightness(.92)`.
 const PRESS_BRIGHTNESS: f32 = 0.92;
 
-pub(super) fn lerp(a: Color, b: Color, t: f32) -> Color {
+pub(crate) fn lerp(a: Color, b: Color, t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
     Color::new(
         a.r + (b.r - a.r) * t,
@@ -89,7 +89,7 @@ pub(super) fn lerp(a: Color, b: Color, t: f32) -> Color {
     )
 }
 
-pub(super) fn with_alpha(col: Color, k: f32) -> Color {
+pub(crate) fn with_alpha(col: Color, k: f32) -> Color {
     Color::new(col.r, col.g, col.b, col.a * k)
 }
 
