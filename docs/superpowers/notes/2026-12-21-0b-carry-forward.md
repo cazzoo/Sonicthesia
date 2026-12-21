@@ -136,3 +136,24 @@ Rulings (summaries):
 - T5: the name uses `Display` at wide widths and `H1` in the rail. The 6 px bars are accepted.
 - T5: the 44 px icon pills come from the kit (the kit pill gains an optional icon and a 44 px size), not custom paint.
 - T6: Link buttons use the kit Link kind in the accent-text tone, and the Score lesson link uses InfoLink. Closed in the final-review fix wave.
+
+## Batch 3 (Learn): deferred items and rulings
+
+- Review Focus 4 (a Today run: session pill once, Back mid-run returns to Learn) is covered only by `lesson_data` unit tests. A scene-level test needs the hermetic app context constructor listed in the gaps above.
+- On the Learn rail snapshot, "Next up · Unit 3 · Rhythm basics" truncates next to the Open course button. Check the copy budget when the course card gets more room.
+- The Today and course progress bars use the kit's 6 px track (the mockups show 10 px). The "Enter start" hint is dropped at rail width.
+- Learn Today: the streak pill is hidden on the Courses tab and when there are no courses.
+- Course page: at rail width each done unit is its own collapsed row (the mockup merges "Units 1–2"). The lesson panel is a fixed 600 px.
+- Lesson cards: "Count the rests" in the mockup is replaced by the lesson title (ruling 6). The drill's song title is the file stem.
+- `can_polish` hides "Polish weakest lesson" when every lesson has 3 stars.
+
+Rulings (summaries):
+
+- T1: the copy step was skipped, because the mockups were already committed.
+- T2: `today_state` returns `FirstLesson` for a brand-new player before the plan, so a new player does not see a one-item plan.
+- T2: `course_view` takes a `shareable` flag; `course_card` derives the tag from `yours` ids and the `community.` id prefix.
+- T3: new event `ShowCourse(id)` opens a course page. `kit::key_stripes` draws keys only; `art_fill` draws the tone fill.
+- T4: `skip_lesson` moved into `course/progress.rs` and is shared with `LessonScene::skip`.
+- T5: `Context.practice_size` records the Today run length for the session pill. `ButtonProps` gains `sub_label`. `Ladder` gains `fails()`.
+- T5: after any offer, including Keep trying, the Instruction card for the new step is shown.
+- The Today session pill can read "Session 3 of 3 done · +0 XP": the engine awards the 50 XP only the first time each day, but `finish_practice_if_last` returns the pill data for every earned run. Fix: omit "· +N XP" when the XP is 0 (`lesson_data.rs`, result card pill).

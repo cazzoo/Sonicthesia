@@ -321,3 +321,45 @@ Schema v10 (`song_library/database.rs`)
 
 - `runs` gains `mode`, `hands` and `speed_pct`. The migration ALTERs the columns in. Runs saved before
   v10 keep NULL, so they list with only the time ago and no mode.
+
+## Learn
+
+Learn is in `neothesia/src/scene/learn/` (Today and Courses tabs), `neothesia/src/scene/course/` (the course page)
+and `neothesia/src/scene/courses/lesson_{data,view}.rs` (the full-screen lesson cards). Each scene follows the
+`mod.rs` / `data.rs` / `view.rs` split. Learn and the course page use `SceneLayout::Shell(SidebarItem::Learn)`.
+The lesson scene uses `FullFlex`. Sidebar Learn opens `Route::Practice` (the Today tab). `Route::Courses { course: None }`
+is the Courses tab. `Route::Courses { course: Some(id) }` is the course page (event `ShowCourse(id)`).
+
+Today (`learn/data.rs`)
+
+- `today_state(..) -> Option<TodayState>` picks one of `Done`, `FirstLesson`, or `Plan`. The order is: Done when the
+  engine has finished today's practice, then `FirstLesson` for a brand-new player, then a non-empty plan, then
+  `FirstLesson` as the fallback. It is `None` when no course has a lesson.
+- Each plan item carries a part (Warm-up, Review, New) and a why line. Reviews read "due today, last played today",
+  "last played yesterday" or "{n} days ago". Weak-skill warm-ups read "your shakiest skill: {tag}". New lessons read
+  "next in {course}".
+- Step times are fixed: 2 minutes for a warm-up, 3 for a review, 5 for a new lesson.
+- `week_cells` gives seven Monday-first cells: Played, Missed, TodayOpen or TodayDone.
+- Starting a session sets `practice_queue` (items 2 to n), `practice_run`, and `practice_size`, then fires `StartLesson`
+  for item 1.
+
+Course page (`course/data.rs`)
+
+- `course_view(course, progress, shareable) -> CourseView` has units of nodes. A node is `Done`, `Skipped`,
+  `Current`, `Open` or `Locked`.
+- Unlock rule (`course::is_unlocked`): the first lesson is always open; a later lesson opens when the one before it
+  has at least 1 star or was skipped. A unit is `Locked` when all its nodes are locked, and `Done` when every node
+  is passed or skipped.
+- `step_strip(lesson, review)` walks the same `Ladder` the lesson player uses, so the strip shows every rung (all of
+  them for `Hands::Both`) and "Step k of N" counts them all.
+- `weakest_lesson` picks the lesson with the fewest stars. "Polish weakest lesson" selects it and does not start it.
+
+Lesson cards (`courses/lesson_data.rs`, `lesson_view.rs`)
+
+- Phases: instruction, between (pass or miss), offers, result, drill result.
+- Keys: Enter is the primary action in every phase and Escape is Back. In the offers phase the arrow keys move focus
+  over the 2 × 2 tiles, "Keep trying" first.
+- Miss headline: "Close. Aim for {goal}%." at or above goal minus 10 points, else "Not yet. Aim for {goal}%.".
+- 3-star lesson scale (`course/ladder.rs`, `lesson_stars`): 1 star at the lesson goal, 2 at 90 %, 3 at 97 %, all
+  measured at the target speed. Below the goal is 0 stars, "Not passed yet".
+- A Today run shows the session pill ("Session n of n done · +50 XP") only on the last result.

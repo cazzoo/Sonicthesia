@@ -1,12 +1,12 @@
-//! Courses screens, lesson player and Today's practice.
+//! The lesson player and what it shares with the course page.
 
-pub mod course_page;
+pub mod lesson_data;
+pub mod lesson_view;
 pub mod lesson_scene;
 
 use crate::course::{Course, Hands, Ladder, Lesson};
 use midi_file::MidiNote;
 
-pub use course_page::{CoursesScene, PracticeScene};
 pub use lesson_scene::LessonScene;
 
 /// Render a lesson's notes; community songs resolve to the files that were downloaded.
@@ -196,6 +196,11 @@ pub struct DrillInfo {
     pub song_path: std::path::PathBuf,
     /// Start of the passage in the song, in seconds.
     pub offset_secs: f32,
+    /// The passage's first and last bar, shown on the cards.
+    pub first_bar: u32,
+    pub last_bar: u32,
+    /// The song's name, shown in the top bar.
+    pub song_title: String,
 }
 
 impl LessonSession {
@@ -266,10 +271,6 @@ pub(crate) mod ui {
         draw_rectangle(x, y, w, h, fill);
         ply_fonts::draw_body_centered(label, x + w / 2.0, y + h / 2.0 + 6.0, 18.0, rgb(colors::ON_SURFACE));
         hovered && pressed
-    }
-
-    pub fn stars_text(n: u8) -> String {
-        (0..3).map(|i| if i < n { '\u{2605}' } else { '\u{2606}' }).collect()
     }
 
     pub fn title(text: &str, x: f32, y: f32) {

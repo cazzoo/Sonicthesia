@@ -122,6 +122,16 @@ impl Ladder {
         self.steps.get(self.idx).map(|s| s.rung)
     }
 
+    /// The rung after the current one.
+    pub fn next(&self) -> Option<Rung> {
+        self.steps.get(self.idx + 1).map(|s| s.rung)
+    }
+
+    /// Consecutive failed attempts on the current rung.
+    pub fn fails(&self) -> u32 {
+        self.fails
+    }
+
     /// Number of rungs still ahead including the current one.
     pub fn remaining(&self) -> usize {
         self.steps.len().saturating_sub(self.idx)
@@ -216,6 +226,13 @@ impl Ladder {
     }
 }
 
+/// Accuracy for the second star.
+pub const STAR2: f32 = 0.9;
+/// Accuracy for the third star.
+pub const STAR3: f32 = 0.97;
+/// Consecutive misses on one rung before offers appear.
+pub const TRIES_BEFORE_OFFERS: u32 = FAILS_BEFORE_OFFER;
+
 /// 1 star at the lesson goal, 2 at 90 %, 3 at 97 % (accuracy at target speed).
 pub fn lesson_stars(accuracy_at_target: Option<f32>, goal: f32) -> u8 {
     let Some(acc) = accuracy_at_target else {
@@ -223,9 +240,9 @@ pub fn lesson_stars(accuracy_at_target: Option<f32>, goal: f32) -> u8 {
     };
     if acc < goal {
         0
-    } else if acc >= 0.97 {
+    } else if acc >= STAR3 {
         3
-    } else if acc >= 0.9 {
+    } else if acc >= STAR2 {
         2
     } else {
         1

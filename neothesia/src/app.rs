@@ -38,6 +38,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::ShowSongLibrary(_) => Some(RouteKey::Library),
         E::ShowSongSelected { song, .. } | E::ShowSongWithLoop { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
         E::ShowCourses => Some(RouteKey::Courses(None)),
+        E::ShowCourse(id) => Some(RouteKey::Courses(Some(id.clone()))),
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
@@ -373,14 +374,9 @@ impl Sonicthesia {
             // Reads Home's pending search once.
             Route::Library => Box::new(PlySongLibraryScene::new(ctx)),
             Route::Song(song) => Box::new(PlySongSelectedScene::new(*song, ctx)),
-            Route::Courses { course } => {
-                let mut scene = crate::scene::courses::CoursesScene::new(ctx);
-                if let Some(id) = course {
-                    scene.open_course(&id);
-                }
-                Box::new(scene)
-            }
-            Route::Practice => Box::new(crate::scene::courses::PracticeScene::new(ctx)),
+            Route::Courses { course: Some(id) } => Box::new(crate::scene::course::CourseScene::new(ctx, id)),
+            Route::Courses { course: None } => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_COURSES)),
+            Route::Practice => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_TODAY)),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
@@ -435,6 +431,13 @@ impl Sonicthesia {
         log::debug!("nav: leave {:?} for {:?}", from.as_ref().map(Route::key), to);
         self.history.leave(from, to.as_ref());
         true
+    }
+
+    /// A lesson's Back goes to the page it was started from: the newest history entry, which
+    /// `record_navigation` has just pushed.
+    fn set_lesson_leave(&mut self) {
+        let origin = self.history.peek_back(None);
+        self.context.lesson_leave = Some(crate::scene::courses::lesson_data::Leave::from_origin(origin));
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
@@ -494,14 +497,17 @@ impl Sonicthesia {
             }
             NeothesiaEvent::ShowSettings => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
+            NeothesiaEvent::ShowCourse(id) => self.open(Route::Courses { course: Some(id) }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
             NeothesiaEvent::StartLesson { course_id, lesson_id } => {
+                self.set_lesson_leave();
                 match crate::scene::courses::LessonScene::begin(&mut self.context, &course_id, &lesson_id) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::StartDrill { song_path, section } => {
+                self.set_lesson_leave();
                 match crate::scene::courses::LessonScene::begin_drill(&mut self.context, &song_path, &section) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
@@ -1017,6 +1023,7 @@ mod tests {
         let key = RouteKey::Song(crate::nav::song_key(&song));
         assert_eq!(destination(&E::ShowSongWithLoop { song, bars: (3, 5) }), Some(Some(key)), "opens Song details, recorded in history");
         assert_eq!(destination(&E::ShowCourses), Some(Some(RouteKey::Courses(None))));
+        assert_eq!(destination(&E::ShowCourse("piano".into())), Some(Some(RouteKey::Courses(Some("piano".into())))));
         assert_eq!(destination(&E::ShowSongLibrary(None)), Some(Some(RouteKey::Library)));
         assert_eq!(destination(&E::StartPractice), Some(Some(RouteKey::Practice)));
         assert_eq!(destination(&E::ShowCreate { open: None }), Some(Some(RouteKey::Create)));
