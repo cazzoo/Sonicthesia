@@ -54,7 +54,7 @@ heights from `TextStyle::X.spec().line_height`.
 | `H3` | Sora 600 | 22 / 28 | Sub-sections, dialog titles |
 | `Body` | Inter 400 | 20 / 28 | Default text |
 | `BodyStrong` | Inter 600 | 20 / 28 | Row titles, buttons |
-| `Small` | Inter 400/500 | 18 / 24 | Metadata |
+| `Small` | Inter 500 | 18 / 24 | Metadata |
 | `Caption` | Inter 500 | 16 / 20 | Chart labels, hints. Minimum size |
 | `Overline` | Inter 600, uppercase | 16 / 20 | Small section labels |
 
@@ -99,13 +99,30 @@ heights from `TextStyle::X.spec().line_height`.
 
 ## Using the kit
 
-Every frame, in this order:
+`app.rs` owns the frame. Each frame it runs, in this order:
 
 ```rust
-kit::begin_frame();   // capture input from gfx (tests: kit::begin_frame_with(FrameInput{..}))
-// ... draw widgets ...
-kit::end_frame();     // prune unseen widget state, resolve focus moves, flush deferred tooltips
+kit::begin_frame();        // capture input from gfx (tests: kit::begin_frame_with(FrameInput{..}))
+scene.render(&mut ctx);    // the screen draws its widgets here
+toasts.render();           // toasts and progress toasts, inside the same kit frame
+kit::end_frame();          // prune unseen widget state, resolve focus moves, flush deferred tooltips
 ```
+
+Rules for screens:
+
+- Never call `begin_frame` / `end_frame` yourself. A nested `begin_frame` trips a `debug_assert`; in
+  release it would resolve focus twice (one Tab moves focus two widgets) and reset the layer blocks
+  mid-frame.
+- Call kit widgets, `Overlays::draw` and `Overlays::handle_escape` only from `render()`. `update()`
+  runs outside the kit frame: kit queries there trip a `debug_assert`, and in release read the
+  previous frame's keys, so Escape would be handled twice. Store a result that leads to navigation in
+  `pending_event` and return it from `update()`.
+- While a screen is only partly migrated, legacy code that reads raw Escape/Enter keys still sees
+  them when a kit text field has focus. Migrate the whole screen at once, or guard those reads with
+  `focused().is_some()`.
+- Toasts and overlays own the pointer over their rects: `app.rs` hides the gfx pointer buttons from
+  legacy scenes there (`kit::suppress_legacy_pointer_if_blocked`), so a click on a toast never
+  reaches the screen beneath.
 
 Call `kit::reset()` when the scene changes. Widgets are keyed by `WidgetId::new("home").with(i)`.
 Kit state is thread-local and pruned when a widget is not drawn for a frame.

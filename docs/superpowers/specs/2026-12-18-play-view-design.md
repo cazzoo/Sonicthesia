@@ -1,7 +1,7 @@
 # Play view — working controls, feedback and polish (design)
 
 ## Intent
-The play screen is where learners spend most of their time (MIDI keyboard, microphone or on-screen keys). Every control on it must work, look like the Sonic Obsidian mock (`design/play-mode/`, `design/DESIGN_SYSTEM.md`) and feel responsive. Requested: "review the controls and components of the play view, make it fully working — design, position, effects, nice UI, best-in-class UX". Approved as proposed; the designer chose **fade the controls when idle** during play.
+The play screen is where learners spend most of their time (MIDI keyboard, microphone or on-screen keys). Every control on it must work, look like the Sonic Obsidian mock (`design/archive/play-mode/`, `design/archive/DESIGN_SYSTEM.md`) and feel responsive. Requested: "review the controls and components of the play view, make it fully working — design, position, effects, nice UI, best-in-class UX". Approved as proposed; the designer chose **fade the controls when idle** during play.
 
 ## What is wrong today
 - The MIDI log on the right is hard-coded sample text and is not drawn. The old top bar and bottom progress bar are dead code.

@@ -1,6 +1,7 @@
 //! The Studio Stage component kit: immediate-mode widgets on the `gfx` shim.
 //!
-//! Each frame runs `begin_frame()`, the screen's widget calls, then `end_frame()`. State
+//! Each frame runs `begin_frame()`, the screen's widget calls, then `end_frame()`; `app.rs`
+//! does the bracketing around a scene's `render()`, screens only call widgets. State
 //! (tweens, focus, pointer layers) is thread-local, keyed by [`WidgetId`], pruned when a
 //! widget is not drawn for a frame, and forgotten by [`reset`] on a scene change.
 
@@ -43,6 +44,10 @@ pub fn begin_frame() {
 
 /// Start a frame with the given input (tests and the gallery).
 pub fn begin_frame_with(frame: FrameInput) {
+    debug_assert!(
+        !input::in_frame(),
+        "kit::begin_frame called inside a kit frame: app.rs owns begin_frame/end_frame"
+    );
     input::set(frame);
     input::set_in_frame(true);
     anim::begin_frame();
@@ -87,6 +92,13 @@ pub fn reset() {
 pub(crate) mod testing {
     use super::*;
     use crate::gfx::KeyCode;
+
+    #[test]
+    #[should_panic(expected = "inside a kit frame")]
+    fn nested_begin_frame_is_a_bug() {
+        begin_frame_with(FrameInput::default());
+        begin_frame_with(FrameInput::default());
+    }
 
     /// One kit frame: input, the widget calls in `f`, then the end of frame.
     pub fn frame(input: FrameInput, f: impl FnOnce()) {
