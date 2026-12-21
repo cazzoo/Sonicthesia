@@ -71,6 +71,8 @@ impl Default for Layers {
 thread_local! {
     static LAYERS: RefCell<Layers> = RefCell::new(Layers::default());
     /// The widget a primary press started on, until the button is released.
+    /// (claimed this frame, claimed last frame): a child widget is dragging.
+    static DRAG_CLAIM: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     static PRESSED_ON: Cell<Option<WidgetId>> = const { Cell::new(None) };
     /// Nested viewports (scroll areas): the pointer only reaches widgets inside the top one.
     static POINTER_CLIPS: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
@@ -102,6 +104,17 @@ fn intersect(a: Rect, b: Rect) -> Rect {
 
 fn outside_pointer_clip(pos: (f32, f32)) -> bool {
     POINTER_CLIPS.with_borrow(|s| s.last().is_some_and(|c| !c.contains(pos.0, pos.1)))
+}
+
+/// A widget that captures drags (a slider) calls this each frame it is being dragged, so an
+/// enclosing scroll area does not start scrolling under it.
+pub fn claim_drag(_id: WidgetId) {
+    DRAG_CLAIM.with(|d| d.set((true, d.get().1)));
+}
+
+/// A child claimed the drag last frame (the area runs before its children).
+pub(super) fn drag_claimed() -> bool {
+    DRAG_CLAIM.with(|d| d.get().1)
 }
 
 /// Forget the press in progress: its release will not click anything (a scroll drag began).
@@ -180,6 +193,7 @@ pub(super) fn end_frame() {
         l.prev_modal = l.modal.take();
         l.current = Layer::Page;
     });
+    DRAG_CLAIM.with(|d| d.set((false, d.get().0)));
     if input::pointer().released {
         PRESSED_ON.with(|p| p.set(None));
     }
@@ -188,6 +202,7 @@ pub(super) fn end_frame() {
 pub(super) fn reset() {
     LAYERS.with_borrow_mut(|l| *l = Layers::default());
     PRESSED_ON.with(|p| p.set(None));
+    DRAG_CLAIM.with(|d| d.set((false, false)));
     POINTER_CLIPS.with_borrow_mut(|s| s.clear());
 }
 

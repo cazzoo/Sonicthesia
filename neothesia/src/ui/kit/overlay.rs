@@ -19,7 +19,7 @@ use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
-use super::interact::{
+use super::interact::{pointer_over, 
     Layer, Visual, current_layer, interact, modal_rect, paint_focus_ring,
     prev_modal_layer, with_layer,
 };
@@ -702,11 +702,13 @@ struct Hover {
 }
 
 thread_local! {
+    static DEFERRED: RefCell<Vec<(Rect, String)>> = const { RefCell::new(Vec::new()) };
     static HOVERS: RefCell<HashMap<WidgetId, Hover>> = RefCell::new(HashMap::new());
 }
 
 pub(super) fn reset() {
     HOVERS.with_borrow_mut(|h| h.clear());
+    DEFERRED.with_borrow_mut(|d| d.clear());
 }
 
 /// Where a tooltip for `anchor` goes: above it, or below when there is no room, clamped to
@@ -743,10 +745,41 @@ pub fn paint_tooltip(rect: Rect, text: &str) {
 /// while `id` has keyboard focus. Call it every frame, after the page content. Returns
 /// whether the tooltip was drawn.
 pub fn tooltip(id: WidgetId, anchor: Rect, text: &str) -> bool {
-    let ptr = input::pointer();
+    let shown = tooltip_due(id, anchor);
+    if shown {
+        paint_tooltip(tooltip_rect(anchor, text), text);
+    }
+    shown
+}
+
+/// Like [`tooltip`], but the bubble is painted at the end of the frame (`draw_deferred`),
+/// above everything drawn after this call. Use it from widgets that draw inside lists.
+pub fn tooltip_deferred(id: WidgetId, anchor: Rect, text: &str) -> bool {
+    let shown = tooltip_due(id, anchor);
+    if shown {
+        DEFERRED.with_borrow_mut(|d| d.push((anchor, text.to_string())));
+    }
+    shown
+}
+
+/// Paint and clear the tooltips queued by [`tooltip_deferred`] this frame.
+pub(super) fn draw_deferred() {
+    for (anchor, text) in DEFERRED.with_borrow_mut(std::mem::take) {
+        paint_tooltip(tooltip_rect(anchor, &text), &text);
+    }
+}
+
+#[cfg(test)]
+pub(super) fn deferred_count() -> usize {
+    DEFERRED.with_borrow(|d| d.len())
+}
+
+/// Whether the tooltip of `id` is due: hovered for 500 ms (inside the pointer clip), or
+/// keyboard focus.
+fn tooltip_due(id: WidgetId, anchor: Rect) -> bool {
     let now = input::now();
     let under_modal = prev_modal_layer().is_some_and(|m| current_layer() < m);
-    let hovered = !under_modal && anchor.contains(ptr.pos.0, ptr.pos.1);
+    let hovered = !under_modal && pointer_over(anchor);
     let waited = HOVERS.with_borrow_mut(|map| {
         if !hovered {
             map.remove(&id);
@@ -760,12 +793,7 @@ pub fn tooltip(id: WidgetId, anchor: Rect, text: &str) -> bool {
         now - e.since >= TOOLTIP_DELAY
     });
     let by_keyboard = !under_modal && focus::is_focused(id) && focus::keyboard_mode();
-    if waited || by_keyboard {
-        paint_tooltip(tooltip_rect(anchor, text), text);
-        true
-    } else {
-        false
-    }
+    waited || by_keyboard
 }
 
 #[cfg(test)]

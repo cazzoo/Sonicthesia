@@ -252,7 +252,7 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
-const BADGE_H: f32 = 28.0;
+pub(super) const BADGE_H: f32 = 28.0;
 
 /// The count as shown: "99+" above 99.
 pub fn badge_text(n: u32) -> String {

@@ -11,16 +11,16 @@ use super::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
     paint_button, paint_icon_button_static, with_alpha,
 };
-use super::display::badge_count;
+use super::display::{BADGE_H, badge_count, badge_width};
 use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
 use super::interact::{
-    Response, Visual, cancel_press, interact, paint_focus_ring, pointer_over, pop_pointer_clip,
+    Response, Visual, cancel_press, drag_claimed, interact, paint_focus_ring, pointer_over, pop_pointer_clip,
     push_pointer_clip, under_modal,
 };
-use super::overlay::tooltip;
+use super::overlay::tooltip_deferred;
 use crate::gfx::{
     self, Color, KeyCode, draw_rectangle, draw_rounded_rectangle, draw_styled,
     draw_styled_ellipsized, ellipsize, text_width,
@@ -109,7 +109,10 @@ pub fn scroll_area_on(
         st.target = st.target.clamp(0.0, max);
 
         if max > 0.0 {
-            if ptr.pressed && hovered {
+            if drag_claimed() {
+                // A child (a slider) is dragging: the press is not ours.
+                st.drag = None;
+            } else if ptr.pressed && hovered {
                 st.drag = Some(Drag { start_y: ptr.pos.1, start_target: st.target, active: false });
             }
             if let Some(d) = &mut st.drag {
@@ -313,6 +316,7 @@ const NAV_ICON: f32 = 22.0;
 const NAV_GAP: f32 = 14.0;
 /// Below this width the item is the icon-only rail.
 const RAIL_MAX_W: f32 = 120.0;
+const RAIL_BADGE_OVERLAP: f32 = 6.0;
 
 pub struct NavLayout {
     /// Icon centre.
@@ -327,16 +331,18 @@ pub fn nav_layout(rect: Rect, label: &str, badge: Option<u32>) -> NavLayout {
     let cy = rect.y + rect.h / 2.0;
     if rect.w < RAIL_MAX_W {
         let cx = rect.x + rect.w / 2.0;
-        return NavLayout {
-            icon: (cx, cy),
-            label: None,
-            badge: badge.map(|_| (cx + NAV_ICON / 2.0 + 2.0, rect.y + 14.0)),
-        };
+        // The badge overlaps the icon's top-right corner by a few px, inside the item.
+        let badge_at = badge.map(|n| {
+            let w = badge_width(n);
+            let left = (cx + NAV_ICON / 2.0 - RAIL_BADGE_OVERLAP).min(rect.right() - 2.0 - w);
+            (left + w / 2.0, rect.y + BADGE_H / 2.0)
+        });
+        return NavLayout { icon: (cx, cy), label: None, badge: badge_at };
     }
     let x = rect.x + NAV_PAD + NAV_ICON + NAV_GAP;
     let mut right = rect.right() - NAV_PAD;
     let badge_at = badge.map(|n| {
-        let w = super::display::badge_width(n);
+        let w = badge_width(n);
         right -= w + NAV_GAP;
         (rect.right() - NAV_PAD - w / 2.0, cy)
     });
@@ -388,7 +394,7 @@ pub fn nav_item(
     res.visual.selected = active;
     paint_nav_item(rect, res.visual, icon, label, active, badge);
     if let Some(text) = nav_tooltip(rect, label) {
-        tooltip(id.with("tip"), rect, &text);
+        tooltip_deferred(id.with("tip"), rect, &text);
     }
     res
 }
@@ -746,5 +752,90 @@ mod tests {
         assert_eq!(clips[1], nested, "nested clip stays inside the area");
         assert_eq!(clips[2], view, "popping restores the area clip");
         assert_eq!(clips[3], ERect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0)));
+    }
+
+    #[test]
+    fn slider_inside_scroll_area_keeps_drag() {
+        with_reduce_motion(true, || {
+            let id = WidgetId::new("sa");
+            let slider_rect = Rect::new(120.0, 150.0, 300.0, 56.0);
+            let t = segmented::slider_track(slider_rect);
+            let (y, kx) = (t.y + t.h / 2.0, t.x + t.w / 2.0);
+            let v = Cell::new(100.0_f32);
+            let run = |input: FrameInput| {
+                let mut st = ScrollState::default();
+                let mut val = v.get();
+                frame(input, || {
+                    st = scroll_area(id, VIEW, 1000.0, |_| {
+                        segmented::slider(
+                            WidgetId::new("sl"),
+                            slider_rect,
+                            &mut val,
+                            0.0..=200.0,
+                            1.0,
+                            "Volume",
+                            |x| format!("{x}"),
+                        );
+                    });
+                });
+                v.set(val);
+                st
+            };
+            run(FrameInput::default());
+            run(press(kx, y));
+            let mut st = ScrollState::default();
+            for i in 1..=4 {
+                st = run(FrameInput {
+                    primary_down: true,
+                    ..at(kx + 5.0 * i as f32, y + 2.5 * i as f32)
+                });
+            }
+            assert!(v.get() > 100.0, "slider followed the drag: {}", v.get());
+            assert_eq!(st.offset, 0.0, "the area did not scroll");
+        });
+    }
+
+    #[test]
+    fn rail_badge_does_not_cover_icon() {
+        let rail = Rect::new(0.0, 0.0, 104.0, 52.0);
+        for n in [3, 12, 150] {
+            let l = nav_layout(rail, "Library", Some(n));
+            let w = badge_width(n);
+            let (bx, by) = l.badge.unwrap();
+            let b = Rect::new(bx - w / 2.0, by - BADGE_H / 2.0, w, BADGE_H);
+            let icon = Rect::new(l.icon.0 - NAV_ICON / 2.0, l.icon.1 - NAV_ICON / 2.0, NAV_ICON, NAV_ICON);
+            let ox = (b.right().min(icon.right()) - b.x.max(icon.x)).max(0.0);
+            let oy = (b.bottom().min(icon.bottom()) - b.y.max(icon.y)).max(0.0);
+            assert!(ox * oy <= 0.25 * icon.w * icon.h, "n={n}: overlap {}", ox * oy);
+            assert!(b.x >= rail.x && b.right() <= rail.right() && b.y >= rail.y, "n={n} inside item");
+        }
+    }
+
+    #[test]
+    fn clipped_out_rail_item_shows_no_tooltip() {
+        let rail = Rect::new(0.0, 100.0, 104.0, 52.0);
+        let id = WidgetId::new("rail");
+        let run = |now: f64, clip: bool| {
+            let mut n = 0;
+            frame(FrameInput { now, ..at(50.0, 120.0) }, || {
+                if clip {
+                    push_pointer_clip(Rect::new(0.0, 0.0, 104.0, 90.0));
+                }
+                nav_item(id, rail, Icon::Folder, "Library", false, None);
+                if clip {
+                    pop_pointer_clip();
+                }
+                n = super::super::overlay::deferred_count();
+            });
+            n
+        };
+        for t in [1.0, 1.3, 1.6] {
+            assert_eq!(run(t, true), 0, "clipped out: no tooltip");
+        }
+        crate::ui::kit::reset();
+        for t in [5.0, 5.2, 5.4] {
+            assert_eq!(run(t, false), 0);
+        }
+        assert_eq!(run(5.6, false), 1, "visible: queued for the end of the frame");
     }
 }

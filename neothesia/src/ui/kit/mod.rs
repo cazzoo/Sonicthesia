@@ -55,6 +55,7 @@ pub fn begin_frame_with(frame: FrameInput) {
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
 /// layers for the next frame.
 pub fn end_frame() {
+    overlay::draw_deferred();
     focus::end_frame(interact::prev_modal_layer());
     anim::end_frame();
     interact::end_frame();

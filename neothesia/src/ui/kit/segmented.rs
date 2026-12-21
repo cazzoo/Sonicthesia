@@ -255,6 +255,9 @@ pub fn slider(
     let ptr = input::input();
     let started = res.hovered && ptr.primary_pressed;
     let dragging = res.visual.pressed || started;
+    if dragging {
+        super::interact::claim_drag(id);
+    }
     GRABS.with_borrow_mut(|g| {
         g.touched.insert(id);
         if !dragging {
