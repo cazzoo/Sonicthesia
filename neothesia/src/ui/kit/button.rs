@@ -253,9 +253,12 @@ pub fn link_lines_text_w(w: f32) -> f32 {
     (w - 2.0 * PAD_X).max(0.0)
 }
 
+/// How far a [`link_lines`] link's text starts from the left edge of its box.
+pub const LINK_LINES_INSET: f32 = PAD_X;
+
 /// The height of a link of `n` lines of Small text: a compact control, or taller for more lines.
 pub fn link_lines_height(n: usize) -> f32 {
-    size::CONTROL_COMPACT.max(n as f32 * TextStyle::Small.spec().line_height + 2.0 * space::S12)
+    size::CONTROL_COMPACT.max(n as f32 * TextStyle::Small.spec().line_height + 2.0 * space::S4)
 }
 
 /// A link of Small text that wraps over several lines, `lines` as the caller has wrapped them to
