@@ -1,5 +1,6 @@
 //! The Community page: browse, download, share and report songs and courses.
 
+pub mod data;
 pub mod list;
 pub mod nickname_form;
 pub mod players;
