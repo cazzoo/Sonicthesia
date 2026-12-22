@@ -177,6 +177,32 @@ fn ach_text_w(card_w: f32, cols: usize) -> f32 {
     (tile_w - 2.0 * ACH_PAD - ACH_GLYPH - 14.0).max(0.0)
 }
 
+/// The lines of a tile's description. A trailing "n / m" progress never splits: when it does not
+/// fit after the text, it moves whole to the next line and the dot takes its place.
+fn tile_desc_lines(desc: &str, w: f32, max_lines: usize) -> Vec<String> {
+    const SEP: &str = " \u{b7} ";
+    let style = TextStyle::Caption;
+    let Some((head, progress)) = desc.rsplit_once(SEP).filter(|(_, p)| p.contains(" / ") && p.split(" / ").all(|n| n.parse::<u32>().is_ok())) else {
+        return wrap_lines(desc, style, w, Some(max_lines));
+    };
+    let mut lines = wrap_lines(head, style, w, None);
+    match lines.last_mut() {
+        Some(last) if text_width(&format!("{last}{SEP}{progress}"), style) <= w => {
+            last.push_str(SEP);
+            last.push_str(progress);
+        }
+        _ => lines.push(progress.to_string()),
+    }
+    if lines.len() > max_lines {
+        // Out of lines: the progress stays and the text before it is cut.
+        let tail = lines.pop().unwrap_or_default();
+        let kept = wrap_lines(&lines.join(" "), style, w, Some(max_lines - 1));
+        lines = kept;
+        lines.push(tail);
+    }
+    lines
+}
+
 fn ach_grid(view: &ProfileView, list: &[&AchievementView], expanded: bool, wd: &Widths) -> AchGrid {
     let cols = ach_cols(wd.rail);
     let tw = ach_text_w(wd.ach, cols);
@@ -184,7 +210,7 @@ fn ach_grid(view: &ProfileView, list: &[&AchievementView], expanded: bool, wd: &
     for a in list.iter().take(ach_shown(list.len(), wd.rail, expanded)) {
         let t = AchTile::of(a);
         name_lines = name_lines.max(wrap_lines(&t.name, TextStyle::BodyStrong, tw, Some(2)).len());
-        desc_lines = desc_lines.max(wrap_lines(&t.description, TextStyle::Caption, tw, Some(4)).len());
+        desc_lines = desc_lines.max(tile_desc_lines(&t.description, tw, 4).len());
     }
     let inner_w = wd.ach - 2.0 * space::CARD_PAD;
     let beside = inner_w - segmented_fit_width(&AchFilter::LABELS, false) - text_width("Achievements", TextStyle::H2) - 24.0;
@@ -650,7 +676,7 @@ fn ach_tile(t: &AchTile, r: Rect) {
     let tw = (inner.right() - tx).max(0.0);
     let (name_h, cap_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
     let name = wrap_lines(&t.name, TextStyle::BodyStrong, tw, Some(2));
-    let desc = wrap_lines(&t.description, TextStyle::Caption, tw, Some(4));
+    let desc = tile_desc_lines(&t.description, tw, 4);
     let desc_h = desc.len() as f32 * cap_h;
     let stack = name.len() as f32 * name_h + 4.0 + desc_h + if t.fraction.is_some() { 4.0 + 6.0 } else { 0.0 };
     let mut y = r.y + (r.h - stack) / 2.0;
@@ -778,6 +804,30 @@ pub(crate) mod tests {
 
     fn empty() -> ProfileView {
         ProfileView::build(&empty_snapshot(), None, None, 0, &[], NOW)
+    }
+
+    /// The progress of a locked achievement moves to the next line whole, at any text size.
+    #[test]
+    fn a_tile_progress_never_splits() {
+        use neothesia_core::design::studio::with_text_scale;
+        let desc = "Complete 10 reviews \u{b7} 0 / 10";
+        for pct in [100, 130] {
+            with_text_scale(pct, || {
+                let before = text_width("Complete 10 reviews \u{b7} 0", TextStyle::Caption);
+                // Room for everything up to "0" but not for " / 10".
+                let w = before + 2.0;
+                assert!(text_width(desc, TextStyle::Caption) > w);
+                assert_eq!(tile_desc_lines(desc, w, 4), vec!["Complete 10 reviews".to_string(), "0 / 10".to_string()]);
+                let all = text_width(desc, TextStyle::Caption) + 1.0;
+                assert_eq!(tile_desc_lines(desc, all, 4), vec![desc.to_string()]);
+                // Plain text wraps as before.
+                assert_eq!(tile_desc_lines("Play a song", 1000.0, 4), vec!["Play a song".to_string()]);
+                // A very narrow tile keeps the progress whole on the last line.
+                let narrow = tile_desc_lines("Complete 10 song reviews in a row \u{b7} 3 / 10", 90.0, 4);
+                assert_eq!(narrow.last().map(String::as_str), Some("3 / 10"));
+                assert!(narrow.len() <= 4);
+            });
+        }
     }
 
     fn shape(challenges: usize) -> Shape {
