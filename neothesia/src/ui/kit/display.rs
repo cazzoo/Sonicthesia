@@ -767,6 +767,53 @@ mod tests {
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
 
+    /// The bounds of the shapes `draw` paints in a headless frame (1:1 at the virtual width).
+    fn painted(kind: ThemeKind, draw: impl Fn()) -> Vec<egui::Rect> {
+        use crate::gfx;
+        crate::ui::kit::reset();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H))),
+            ..Default::default()
+        };
+        let mut out = with_theme(kind, || {
+            ctx.run_ui(raw, |ui| {
+                gfx::begin_frame(ui.ctx());
+                gfx::set_virtual_camera(gfx::VIRTUAL_W);
+                crate::ui::kit::begin_frame_with(FrameInput::default());
+                draw();
+                crate::ui::kit::end_frame();
+                gfx::end_frame();
+            })
+        });
+        crate::ui::kit::reset();
+        out.textures_delta.clear();
+        out.shapes.iter().map(|s| s.shape.visual_bounding_rect()).collect()
+    }
+
+    #[test]
+    fn the_logo_mark_is_three_bars_inside_its_square_and_scales_with_the_size() {
+        let (x, y) = (100.0, 60.0);
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            let heights: Vec<f32> = [26.0, 52.0]
+                .into_iter()
+                .map(|size| {
+                    let bars = painted(kind, || logo_mark(x, y, size));
+                    assert_eq!(bars.len(), 3, "{kind:?} {size}");
+                    for b in &bars {
+                        assert!(
+                            b.min.x >= x - 0.5 && b.max.x <= x + size + 0.5 && b.min.y >= y - 0.5 && b.max.y <= y + size + 0.5,
+                            "{kind:?} {size}: {b:?} leaves the square"
+                        );
+                    }
+                    bars.iter().map(|b| b.height()).fold(0.0, f32::max)
+                })
+                .collect();
+            assert!((heights[1] / heights[0] - 2.0).abs() < 0.05, "{kind:?}: {heights:?}");
+        }
+    }
+
     #[test]
     fn a_key_cap_is_as_wide_as_its_label_and_as_tall_as_a_line() {
         let r = kbd((10.0, 20.0), "Space");
