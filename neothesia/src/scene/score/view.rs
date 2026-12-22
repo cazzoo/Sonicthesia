@@ -474,7 +474,7 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     }
     if let (Some(tip), Some(tip_lines)) = (&view.tip, &tip_lines) {
         // The tip sits at the bottom of the card, above the padding.
-        let (link_h, h) = (size::CONTROL_COMPACT, tip_h);
+        let h = tip_h;
         let top = (inner.bottom() - h).max(y);
         let r = Rect::new(inner.x, top, inner.w, h);
         draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Info));
