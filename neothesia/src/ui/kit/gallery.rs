@@ -12,11 +12,11 @@ use super::button::{
 };
 use super::display::{
     ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
-    empty_state, level_meter, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
+    empty_state, level_meter, logo_mark, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::{Icon, draw_icon};
-use super::settings::{SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_height, settings_card, step_strip};
+use super::settings::{SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, settings_card, step_strip};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
     paint_select, paint_tooltip, tooltip_rect,
@@ -143,6 +143,26 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
         let (top, rest) = body.split_top(MEDIA_CARDS_H);
         return vec![top, rest.split_top(space::CARD_GAP).1];
     }
+    if page == GalleryPage::Controls {
+        // Buttons (five kinds and the sizes row) and toggles in the left column, text fields
+        // and selection in the right one.
+        const BUTTONS_H: f32 = 520.0;
+        let cols = body.columns(&[1.0, 1.0], space::CARD_GAP);
+        let (buttons, toggles) = cols[0].split_top(BUTTONS_H);
+        let (text, selection) = cols[1].split_top(SECTION_H);
+        return vec![
+            buttons,
+            toggles.split_top(space::CARD_GAP).1,
+            text,
+            selection.split_top(space::CARD_GAP).1,
+        ];
+    }
+    if page == GalleryPage::Settings {
+        // The rows (with the extra-content row) fill the left column; tiles and icons share the right one.
+        let cols = body.columns(&[1.0, 1.0], space::CARD_GAP);
+        let (tiles, icons) = cols[1].split_top(SECTION_H);
+        return vec![cols[0], tiles, icons.split_top(space::CARD_GAP).1];
+    }
     if page == GalleryPage::Display {
         // Column-major: two cards per column, the top one fixed.
         const TOPS: [f32; 3] = [440.0, 440.0, 440.0];
@@ -260,6 +280,7 @@ fn setting_rows_section(card: Rect) {
         SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
         SettingRow { title: "Metronome click", help: None, leading: None, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
         SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
+        SettingRow { title: "Text size", help: Some("Content under the help is painted by the caller."), leading: Some(Icon::TextSize), control_w: 240.0, first: false, enabled: true, extra_h: 48.0 },
     ];
     let mut y = body.y;
     for (i, props) in rows.iter().enumerate() {
@@ -268,6 +289,10 @@ fn setting_rows_section(card: Rect) {
         let ctl = setting_row(WidgetId::new("gallery-setting-row").with(i), r, props);
         let ctl = ctl.centered(ctl.w, 44.0);
         draw_rounded_rectangle(ctl.x, ctl.y, ctl.w, ctl.h, radius::CONTROL, with_alpha(c(p.surface_raised), if props.enabled { 1.0 } else { 0.4 }));
+        if props.extra_h > 0.0 {
+            let e = setting_row_extra(r, props);
+            draw_rounded_rectangle(e.x, e.y, e.w, e.h, radius::CONTROL, c(p.surface_raised));
+        }
         y += h;
     }
 }
@@ -315,6 +340,11 @@ fn settings_icons_section(body: Rect) {
         draw_icon(icon, x + 48.0 + 24.0, y + 24.0, 22.0, c(p.text));
         draw_styled(name, x, y + 56.0, TextStyle::Caption, c(p.text_muted));
     }
+    // The logo mark at the two sizes the app uses.
+    let y = body.y + 3.0 * 104.0;
+    logo_mark(body.x, y, 32.0);
+    logo_mark(body.x + 56.0, y - 10.0, 52.0);
+    draw_styled("Logo mark", body.x + 132.0, y + 4.0, TextStyle::Caption, c(p.text_muted));
 }
 
 /// A destructive-action dialog over a faux page and the scrim, as in the mockup. `card` is
@@ -584,11 +614,12 @@ fn buttons_section(body: Rect) {
     const STATES: [&str; 6] = [
         "Default", "Hover", "Pressed", "Focused", "Disabled", "Loading",
     ];
-    const KINDS: [(&str, &str, ButtonKind); 4] = [
+    const KINDS: [(&str, &str, ButtonKind); 5] = [
         ("Primary", "Play", ButtonKind::Primary),
         ("Secondary", "Save", ButtonKind::Secondary),
         ("Ghost", "Open", ButtonKind::Ghost),
         ("Danger", "Delete", ButtonKind::Danger),
+        ("Danger outline", "Reset", ButtonKind::DangerOutline),
     ];
     let p = theme();
     let label_w = 120.0;
