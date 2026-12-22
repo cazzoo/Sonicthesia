@@ -31,7 +31,7 @@ Never skip the user's approval of the mockups, or their approval before merging 
 
 - Fixtures, mockups and screenshots use only public-domain song titles and invented nicknames. Never use real people's data.
 - Never put model or product names of AI assistants in code, docs or design files. Commit trailers are the only exception.
-- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases.
+- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases. Build test configs with `Config::for_tests()` (it never saves) or a temp path; `Config::new()` reads and writes the real settings.
 
 ### Git
 
