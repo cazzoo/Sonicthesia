@@ -6,7 +6,7 @@ use crate::scene::play_hud::panels::{draw_centered, speaker_icon};
 use crate::ui::kit::button::{ButtonKind, icon_button, paint_icon_button};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::overlay::tooltip_below;
-use crate::ui::kit::segmented::slider;
+use crate::ui::kit::segmented::slider_bare;
 use crate::ui::kit::stage::{paint_floating_panel, paint_popover_panel};
 use crate::ui::kit::{self, Visual, WidgetId, interact};
 use crate::ui::layout::Rect;
@@ -170,7 +170,7 @@ fn draw_popover(view: &FreePlayView, l: &FreePlayLayout, actions: &mut Vec<Actio
 
     let track = Rect::new(x, top + row, w, ITEM);
     let mut gain = view.gain.clamp(0.0, 1.0);
-    if slider(id("volume").with("slider"), track, &mut gain, 0.0..=1.0, 0.05, "Main volume", percent, true).clicked {
+    if slider_bare(id("volume").with("slider"), track, &mut gain, 0.0..=1.0, 0.05, true).clicked {
         actions.push(Action::SetGain(gain));
     }
 
