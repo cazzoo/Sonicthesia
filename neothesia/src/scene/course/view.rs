@@ -24,7 +24,7 @@ use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
-const HEADER_H: f32 = 68.0;
+const HEADER_H_MIN: f32 = 68.0;
 const BACK: f32 = 48.0;
 const BACK_GAP: f32 = 20.0;
 const PROGRESS_W: f32 = 360.0;
@@ -40,7 +40,6 @@ const PANEL_PAD_L: f32 = 36.0;
 const PANEL_PAD_R: f32 = 56.0;
 const PANEL_PAD_Y: f32 = 34.0;
 const PANEL_GAP: f32 = 18.0;
-const OVERLINE_H: f32 = 20.0;
 const PATH_GAP: f32 = 14.0;
 const UNIT_ROW_H: f32 = 64.0;
 const UNIT_ROW_PAD: f32 = 22.0;
@@ -48,7 +47,7 @@ const UNIT_CIRCLE: f32 = 32.0;
 const UNIT_LABEL_W: f32 = 64.0;
 const CARD_PAD_X: f32 = 30.0;
 const CARD_PAD_Y: f32 = 26.0;
-const CARD_HEAD_H: f32 = 56.0;
+const CARD_HEAD_H_MIN: f32 = 56.0;
 const HEAD_GAP: f32 = 14.0;
 const ROW_PAD_X: f32 = 16.0;
 const ROW_PAD_X_CURRENT: f32 = 20.0;
@@ -168,6 +167,26 @@ fn minutes_text(m: &PanelModel) -> String {
 
 // ---------------------------------------------------------------- layout
 
+/// The page header: the caption over the title, at the active text size.
+fn header_h() -> f32 {
+    HEADER_H_MIN.max(TextStyle::Caption.spec().line_height + 4.0 + TextStyle::H1.spec().line_height)
+}
+
+fn overline_h() -> f32 {
+    TextStyle::Overline.spec().line_height
+}
+
+/// A unit card's head: the overline over the unit's title.
+fn card_head_h() -> f32 {
+    CARD_HEAD_H_MIN.max(2.0 + overline_h() + TextStyle::H2.spec().line_height)
+}
+
+/// A node row holds its title over its meta line.
+fn row_h(m: Metrics, current: bool) -> f32 {
+    let text = TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height + 10.0;
+    (if current { m.current_row } else { m.row }).max(text)
+}
+
 fn is_rail(content: Rect) -> bool {
     content.w < size::RAIL_BELOW_WIDTH
 }
@@ -209,19 +228,19 @@ fn share_props() -> ButtonProps<'static> {
 pub fn header_parts(content: Rect, shareable: bool) -> HeaderParts {
     let rail = is_rail(content);
     let top = if rail { RAIL_PAD_TOP } else { space::PAGE_TOP };
-    let inner = Rect::new(content.x + pad_x(content), content.y + top, (content.w - 2.0 * pad_x(content)).max(0.0), HEADER_H);
+    let inner = Rect::new(content.x + pad_x(content), content.y + top, (content.w - 2.0 * pad_x(content)).max(0.0), header_h());
     let pw = if rail { PROGRESS_W_RAIL } else { PROGRESS_W };
-    let progress = Rect::new(inner.right() - pw, inner.y + (HEADER_H - PROGRESS_H) / 2.0, pw, PROGRESS_H);
+    let progress = Rect::new(inner.right() - pw, inner.y + (header_h() - PROGRESS_H) / 2.0, pw, PROGRESS_H);
     let share = shareable.then(|| {
         let w = button_width(&share_props());
         let h = ButtonSize::Medium.height();
-        Rect::new(progress.x - SHARE_GAP - w, inner.y + (HEADER_H - h) / 2.0, w, h)
+        Rect::new(progress.x - SHARE_GAP - w, inner.y + (header_h() - h) / 2.0, w, h)
     });
     let text_x = inner.x + BACK + BACK_GAP;
     let text_right = share.map_or(progress.x, |s| s.x) - SHARE_GAP;
     let caption_h = TextStyle::Caption.spec().line_height;
     HeaderParts {
-        back: Rect::new(inner.x, inner.y + (HEADER_H - BACK) / 2.0, BACK, BACK),
+        back: Rect::new(inner.x, inner.y + (header_h() - BACK) / 2.0, BACK, BACK),
         caption: (text_x, inner.y),
         title: Rect::new(text_x, inner.y + caption_h + 4.0, (text_right - text_x).max(0.0), TextStyle::H1.spec().line_height),
         progress,
@@ -304,7 +323,7 @@ pub fn block(m: &PanelModel, x: f32, y: f32, w: f32, inline: bool) -> Block {
     let mut cy = y;
     let label_y = (!inline).then(|| {
         let at = cy;
-        cy += OVERLINE_H + 8.0;
+        cy += overline_h() + 8.0;
         at
     });
 
@@ -510,11 +529,11 @@ pub fn path_layout(page: &CoursePage, ui: &UiState, rail: bool, origin: Rect) ->
             _ => {
                 let inner_x = x + CARD_PAD_X;
                 let inner_w = (w - 2.0 * CARD_PAD_X).max(0.0);
-                let head = Rect::new(inner_x, y + CARD_PAD_Y, inner_w, CARD_HEAD_H);
+                let head = Rect::new(inner_x, y + CARD_PAD_Y, inner_w, card_head_h());
                 let mut ry = head.bottom() + HEAD_GAP;
                 let mut rows = Vec::new();
                 for (i, node) in unit.nodes.iter().enumerate() {
-                    let h = if node.state == NodeState::Current { m.current_row } else { m.row };
+                    let h = row_h(m, node.state == NodeState::Current);
                     let rect = Rect::new(inner_x, ry, inner_w, h);
                     ry += h;
                     let mut inline = None;
@@ -597,7 +616,7 @@ fn header(page: &CoursePage, h: &HeaderParts, out: &mut Outcome) {
     draw_styled_ellipsized(&lessons_text(page), r.x, r.y, (r.w - sw - 16.0).max(0.0), TextStyle::Small, c(p.text_muted));
     draw_styled(&stars, r.right() - sw, r.y, TextStyle::Small, tone_color(ChipTone::Accent));
     let frac = page.view.done as f32 / page.view.total.max(1) as f32;
-    progress_bar(Rect::new(r.x, r.y + 24.0 + 10.0, r.w, 6.0), frac, ChipTone::Accent, None, None);
+    progress_bar(Rect::new(r.x, r.y + TextStyle::Small.spec().line_height + 10.0, r.w, 6.0), frac, ChipTone::Accent, None, None);
 
     if let Some(share) = h.share {
         out.share |= press("share", share, &share_props());
@@ -837,7 +856,7 @@ fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Re
     if collapsible {
         draw_icon(Icon::ChevronDown, head.right() - 12.0, cy, 24.0, c(p.text_muted));
     }
-    draw_styled_ellipsized(&unit.title, head.x, head.y + OVERLINE_H + 2.0, (cx - 16.0 - head.x).max(0.0), TextStyle::H2, c(p.text));
+    draw_styled_ellipsized(&unit.title, head.x, head.y + overline_h() + 2.0, (cx - 16.0 - head.x).max(0.0), TextStyle::H2, c(p.text));
 
     let selected = ui.selected.as_deref();
     // Row backgrounds and hits first, then the connectors, then the nodes and text over them.
@@ -962,7 +981,7 @@ fn paint_node(cx: f32, cy: f32, m: Metrics, node: &NodeView, number: usize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::course::model::{NoteSource, Unit};
     use crate::course::{Course, Hands, Lesson, LessonProgress};
@@ -1043,6 +1062,44 @@ mod tests {
     fn content(window: f32) -> Rect {
         let side = if window >= 1600.0 { size::SIDEBAR } else { size::SIDEBAR_RAIL };
         Rect::new(0.0, 0.0, window - side, crate::gfx::VIRTUAL_H)
+    }
+
+    /// At every text size the unit cards' and the rows' text stays inside them, and the page
+    /// header stays above the path.
+    #[test]
+    fn course_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for window in [1920.0, 1440.0] {
+                for (name, page) in [("mid", page()), ("finished", finished())] {
+                    let ui = UiState::new(&page);
+                    let c = content(window);
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        let f = frame(c, &page);
+                        let probe = Rect::new(f.path.x, f.path.y, f.path.w, 0.0);
+                        let height = path_layout(&page, &ui, f.rail, probe).height;
+                        // The path scrolls when taller than its view, losing a gutter's width.
+                        let w = if height > f.path.h { f.path.w - crate::ui::kit::containers::BAR_GUTTER } else { f.path.w };
+                        let layout = path_layout(&page, &ui, f.rail, Rect::new(f.path.x, f.path.y, w, f.path.h));
+                        boxes = vec![("header", Rect::new(c.x, c.y, c.w, f.header.bottom - c.y))];
+                        for item in &layout.items {
+                            if let Item::Unit { rect, head, rows, .. } = item {
+                                boxes.push(("unit", *rect));
+                                boxes.push(("unit head", *head));
+                                boxes.extend(rows.iter().map(|r| ("node row", r.rect)));
+                            }
+                        }
+                        draw(&page, &ui, c);
+                    });
+                    for p in texts_crossing(&texts, &boxes) {
+                        problems.push(format!("{name} at {pct}% and {window}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Course", problems);
     }
 
     fn run(page: &CoursePage, ui: &UiState, input: FrameInput, window: f32) -> Outcome {
@@ -1476,5 +1533,14 @@ mod tests {
         render_png(&mid, &UiState::new(&mid), ThemeKind::Light, 1440.0).save(out.join("course-page-rail-light.png")).unwrap();
         let fin = finished();
         render_png(&fin, &UiState::new(&fin), ThemeKind::Dark, 1920.0).save(out.join("course-page-finished-dark.png")).unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let mid = page();
+        vec![
+            ("course-page-130-dark.png", render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1920.0)),
+            ("course-page-130-rail-dark.png", render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1440.0)),
+        ]
     }
 }

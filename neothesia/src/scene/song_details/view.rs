@@ -37,10 +37,10 @@ use neothesia_core::design::studio::ThemeKind;
 
 const BACK_H: f32 = 44.0;
 const BACK_GAP: f32 = 12.0;
-const MODE_H: f32 = 112.0;
+const MODE_H_MIN: f32 = 112.0;
 const MODE_GAP: f32 = 12.0;
 const MODE_GAP_RAIL: f32 = 10.0;
-const LABEL_H: f32 = 20.0;
+const LABEL_H_MIN: f32 = 20.0;
 const LABEL_GAP: f32 = 10.0;
 const SECTION_GAP: f32 = 24.0;
 const HEADING_GAP: f32 = 22.0;
@@ -109,6 +109,17 @@ fn id(name: &str) -> WidgetId {
     WidgetId::new("details").with(name)
 }
 
+/// An overline label's height at the active text size.
+fn label_h() -> f32 {
+    LABEL_H_MIN.max(TextStyle::Overline.spec().line_height)
+}
+
+/// A mode card is tall enough for its name and two lines of copy at the active text size.
+fn mode_h() -> f32 {
+    let inside = 16.0 + TextStyle::BodyStrong.spec().line_height + 4.0 + 2.0 * TextStyle::Small.spec().line_height + 14.0;
+    MODE_H_MIN.max(inside)
+}
+
 /// The mode cards: mode, icon and the copy under the name.
 pub const MODES: [(PlayMode, Icon, &str); 3] = [
     (PlayMode::Learn, Icon::Clock, "Waits for you at every note."),
@@ -167,12 +178,12 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     let mut y = inner.y;
     let heading = Rect::new(inner.x, y, inner.w, TextStyle::H2.spec().line_height);
     y = heading.bottom() + HEADING_GAP;
-    let mode_label = Rect::new(inner.x, y, inner.w, LABEL_H);
+    let mode_label = Rect::new(inner.x, y, inner.w, label_h());
     y = mode_label.bottom() + LABEL_GAP;
     let gap = if rail { MODE_GAP_RAIL } else { MODE_GAP };
     let mode_w = ((inner.w - 2.0 * gap) / 3.0).max(0.0);
-    let modes = std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, MODE_H));
-    y += MODE_H + SECTION_GAP;
+    let modes = std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, mode_h()));
+    y += mode_h() + SECTION_GAP;
     let col_gap = if rail { 24.0 } else { 28.0 };
     let (hands, speed) = if show_hands {
         let half = ((inner.w - col_gap) / 2.0).max(0.0);
@@ -346,11 +357,11 @@ fn info(data: &SongDetailsData, area: Rect, rail: bool) {
     let title_h = style.spec().line_height;
     let score_h = TextStyle::H2.spec().line_height;
     let has_over = data.overline.is_some();
-    let total = if has_over { LABEL_H + gap } else { 0.0 } + title_h + gap + CHIP_H + gap + score_h;
+    let total = if has_over { label_h() + gap } else { 0.0 } + title_h + gap + CHIP_H + gap + score_h;
     let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
     if let Some(over) = &data.overline {
         draw_styled_ellipsized(over, area.x, y, area.w, TextStyle::Overline, c(p.accent_text));
-        y += LABEL_H + gap;
+        y += label_h() + gap;
     }
     draw_styled_ellipsized(&data.title, area.x, y, area.w, style, c(p.text));
     y += title_h + gap;
@@ -1015,6 +1026,46 @@ mod tests {
         outs
     }
 
+    /// At every text size the mode cards' and the cards' text stays inside them.
+    #[test]
+    fn details_text_stays_inside_its_boxes_at_every_text_size() {
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for (name, d, mode, board) in [
+                    ("learn", data(true, true), PlayMode::Learn, BoardMode::Ranked),
+                    ("play", data(false, true), PlayMode::Play, BoardMode::SignedOut),
+                ] {
+                    let mut plan = PlanState::new(PlayMode::Learn);
+                    plan.set_mode(mode);
+                    let shell = shell_layout(w);
+                    let mut side = side_of(true, board);
+                    let mut ui = DetailsUi::default();
+                    let mut images = ImageCache::new(4);
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        let l = layout(shell.content, shell.rail, plan.speed_locked(), side.tracks.show_hands());
+                        let sl = side_layout(l.right_col, shell.rail, side.tracks.rows.len());
+                        boxes = vec![
+                            ("learn card", l.modes[0]),
+                            ("practice card", l.modes[1]),
+                            ("play card", l.modes[2]),
+                            ("how you'll play", l.left_card),
+                            ("tracks", sl.tracks_card),
+                            ("leaderboard", sl.board_card),
+                        ];
+                        let summary = plan.summary();
+                        draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &[], &mut images, shell.content, shell.rail, &mut side);
+                    });
+                    for p in texts_crossing(&texts, &boxes) {
+                        problems.push(format!("{name} at {pct}% and {w}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Song details", problems);
+    }
+
     fn held(x: f32, y: f32) -> FrameInput {
         FrameInput { primary_down: true, ..at(x, y) }
     }
@@ -1582,7 +1633,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod snapshot {
+pub(crate) mod snapshot {
     /// 48 bars of a made-up density, so the strip looks like a real song.
     fn mockup_section() -> super::SectionData {
         let s = crate::scene::song_details::data::tests::song();
@@ -1658,5 +1709,18 @@ mod snapshot {
         render_png(&data(false, true), &mut play, ThemeKind::Light, 1440.0, BoardMode::SignedOut)
             .save(out.join("song-details-rail-light.png"))
             .unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let mut learn = PlanState::new(PlayMode::Learn);
+        learn.loop_bars = Some((9, 16));
+        let mut play = PlanState::new(PlayMode::Learn);
+        play.set_mode(PlayMode::Play);
+        play.hands = crate::common::HandSelection::Right;
+        vec![
+            ("song-details-130-dark.png", render_png(&data(true, true), &mut learn, ThemeKind::Dark, 1920.0, BoardMode::Ranked)),
+            ("song-details-130-rail-dark.png", render_png(&data(false, true), &mut play, ThemeKind::Dark, 1440.0, BoardMode::SignedOut)),
+        ]
     }
 }

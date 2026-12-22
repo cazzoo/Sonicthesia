@@ -53,10 +53,47 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
     let font = font_for(spec.family, spec.weight);
     let spacing = spec.tracking_em * spec.size;
     let shown = prepare(text, &spec);
+    #[cfg(test)]
+    record::push(&shown, x, top, width_of(&shown, &spec), spec.line_height);
     let (row_height, ascent) = line_metrics(style);
     // Centre the font's row box (not the em size) in the line.
     let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
     draw_spaced(&shown, x, baseline, spec.size, font, color, spacing).width
+}
+
+/// Records every styled text drawn, so layout tests can check where text lands without a GPU.
+#[cfg(test)]
+pub(crate) mod record {
+    use std::cell::RefCell;
+
+    /// A text drawn in a type style: its line box in virtual px.
+    #[derive(Clone, Debug)]
+    pub struct Drawn {
+        pub text: String,
+        pub x: f32,
+        pub y: f32,
+        pub w: f32,
+        pub h: f32,
+    }
+
+    thread_local! {
+        static LOG: RefCell<Option<Vec<Drawn>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn push(text: &str, x: f32, y: f32, w: f32, h: f32) {
+        LOG.with_borrow_mut(|log| {
+            if let Some(log) = log {
+                log.push(Drawn { text: text.to_owned(), x, y, w, h });
+            }
+        });
+    }
+
+    /// Run `f` and return what it drew.
+    pub fn capture(f: impl FnOnce()) -> Vec<Drawn> {
+        LOG.with_borrow_mut(|log| *log = Some(Vec::new()));
+        f();
+        LOG.with_borrow_mut(|log| log.take()).unwrap_or_default()
+    }
 }
 
 /// `text`, trimmed with a trailing `…` so it fits in `max_w`. Returns an empty

@@ -177,7 +177,9 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
             .trailing
             .map_or(0.0, |t| text_width(t, TextStyle::Small).min(inner_w / 2.0));
         let gap = if trailing_w > 0.0 { CHIP_GAP } else { 0.0 };
-        let n = visible_meta(props, (inner_w - trailing_w - gap).max(0.0));
+        // The star sits left of the trailing text: its room is not the chips'.
+        let star_w = if props.trailing_star && trailing_w > 0.0 { space::S4 + 16.0 } else { 0.0 };
+        let n = visible_meta(props, (inner_w - trailing_w - star_w - gap).max(0.0));
         let mut x = inner_x;
         for (label, tone) in &props.meta[..n] {
             x += chip((x, y), label, *tone, false).w + CHIP_GAP;
@@ -267,6 +269,30 @@ mod tests {
         assert_eq!(visible_meta(&props, two + 1.0), 2);
         assert_eq!(visible_meta(&props, chip_width("Easy", false)), 1);
         assert_eq!(visible_meta(&props, 10.0), 0);
+    }
+
+    /// At 130 % text the chips drop before they reach the best-score star.
+    #[test]
+    fn chips_stop_short_of_the_trailing_star_at_large_text() {
+        let meta = [("Medium", ChipTone::Warning), ("3:10", ChipTone::Neutral)];
+        let props = MediaCardProps {
+            title: "Gymnop\u{e9}die No. 1",
+            subtitle: Some("Erik Satie"),
+            meta: &meta,
+            trailing: Some("91%"),
+            trailing_star: true,
+            ..Default::default()
+        };
+        let rect = Rect::new(0.0, 0.0, 280.0, 340.0);
+        let texts = drawn_at_scale(130, || paint_media_card(rect, Visual::default(), &props));
+        let trailing = texts.iter().find(|t| t.text == "91%").expect("the score is drawn");
+        let star_left = trailing.x - space::S4 - 16.0;
+        for (label, _) in &meta {
+            if let Some(t) = texts.iter().find(|t| t.text == *label) {
+                let chip_right = t.x + t.w + (chip_width(label, false) - t.w) / 2.0;
+                assert!(chip_right <= star_left + 0.5, "{label} chip ends at {chip_right}, the star starts at {star_left}");
+            }
+        }
     }
 
     #[test]

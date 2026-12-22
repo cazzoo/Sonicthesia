@@ -22,3 +22,6 @@ pub use library::PlySongLibraryScene;
 pub use song_details::PlySongSelectedScene;
 pub use mic_calibration::MicCalibrationScene;
 pub use profile::ProfileScene;
+
+#[cfg(test)]
+mod text_scale;

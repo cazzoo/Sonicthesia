@@ -15,6 +15,8 @@ mod general;
 mod midi;
 mod piano_sound;
 pub mod view;
+#[cfg(test)]
+pub(crate) use view::tests::text_scale_shots;
 
 use std::path::PathBuf;
 use std::time::Duration;

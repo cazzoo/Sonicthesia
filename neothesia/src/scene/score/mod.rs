@@ -5,6 +5,8 @@
 
 pub mod data;
 pub mod view;
+#[cfg(test)]
+pub(crate) use view::tests::text_scale_shots;
 
 use std::time::Duration;
 

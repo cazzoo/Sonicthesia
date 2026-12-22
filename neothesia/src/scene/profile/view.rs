@@ -31,13 +31,13 @@ const LABEL_W: f32 = 20.0;
 const LABEL_GAP: f32 = 10.0;
 const CAL_W: f32 = CAL_COLS as f32 * CELL + (CAL_COLS as f32 - 1.0) * CELL_GAP;
 const CAL_H: f32 = CAL_ROWS as f32 * CELL + (CAL_ROWS as f32 - 1.0) * CELL_GAP;
-const TITLE_H: f32 = 32.0;
+const TITLE_H_MIN: f32 = 32.0;
 const TITLE_GAP: f32 = 14.0;
 const BLOCK_PAD: f32 = 14.0;
-const BLOCK_H: f32 = 136.0;
+const BLOCK_H_MIN: f32 = 136.0;
 const BLOCK_GAP: f32 = 12.0;
 const OVERLINE_H: f32 = 28.0;
-const TILE_H: f32 = 92.0;
+const TILE_H_MIN: f32 = 92.0;
 const TILE_GAP: f32 = 12.0;
 const ROW_TILE_H: f32 = 72.0;
 const PAGE_GAP: f32 = 24.0;
@@ -46,7 +46,7 @@ const HEAD_H: f32 = size::HIT_MIN;
 const ACH_GAP: f32 = 12.0;
 const ACH_PAD: f32 = 14.0;
 const ACH_GLYPH: f32 = 52.0;
-const RUN_H: f32 = 58.0;
+const RUN_H_MIN: f32 = 58.0;
 const RUN_STARS: f32 = 15.0;
 const RUN_ACC_W: f32 = 58.0;
 const EMPTY_BODY_H: f32 = 56.0;
@@ -110,17 +110,51 @@ pub struct Layout {
     pub height: f32,
 }
 
+/// A card title row at the active text size.
+fn title_h() -> f32 {
+    TITLE_H_MIN.max(TextStyle::H2.spec().line_height)
+}
+
+/// A challenge block: the overline row, the title, the bar and the progress line.
+fn block_h() -> f32 {
+    let inside = OVERLINE_H + 8.0 + TextStyle::BodyStrong.spec().line_height + 8.0 + 6.0 + 8.0 + TextStyle::Caption.spec().line_height;
+    BLOCK_H_MIN.max(2.0 * BLOCK_PAD + inside)
+}
+
+/// A totals tile: its value over its label.
+fn tile_h() -> f32 {
+    TILE_H_MIN.max(32.0 + TextStyle::H2.spec().line_height + TextStyle::Small.spec().line_height)
+}
+
+/// A Recent runs row: the title over the meta line.
+fn run_h() -> f32 {
+    RUN_H_MIN.max(TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height + 10.0)
+}
+
+/// The header block: the name, then the XP line.
+fn header_text_h(rail: bool) -> f32 {
+    let name = if rail { TextStyle::H1 } else { TextStyle::Display };
+    name.spec().line_height + 10.0 + TextStyle::Small.spec().line_height
+}
+
+/// The header is the avatar's height, and grows when the text is taller than it did at 100 %.
+fn header_h(avatar_d: f32, rail: bool) -> f32 {
+    let name = if rail { TextStyle::H1 } else { TextStyle::Display };
+    let base = name.base_spec().line_height + 10.0 + TextStyle::Small.base_spec().line_height;
+    avatar_d + (header_text_h(rail) - base).max(0.0)
+}
+
 fn challenges_h(n: usize) -> f32 {
-    let body = if n == 0 { EMPTY_CHALLENGES_H } else { n as f32 * BLOCK_H + (n as f32 - 1.0) * BLOCK_GAP };
-    2.0 * space::CARD_PAD + TITLE_H + BLOCK_GAP + body
+    let body = if n == 0 { EMPTY_CHALLENGES_H } else { n as f32 * block_h() + (n as f32 - 1.0) * BLOCK_GAP };
+    2.0 * space::CARD_PAD + title_h() + BLOCK_GAP + body
 }
 
 fn streak_h() -> f32 {
-    2.0 * space::CARD_PAD + TITLE_H + TITLE_GAP + CAL_H + TITLE_GAP + TextStyle::Small.spec().line_height
+    2.0 * space::CARD_PAD + title_h() + TITLE_GAP + CAL_H + TITLE_GAP + TextStyle::Small.spec().line_height
 }
 
 fn totals_card_h() -> f32 {
-    2.0 * space::CARD_PAD + TITLE_H + BLOCK_GAP + 2.0 * TILE_H + TILE_GAP
+    2.0 * space::CARD_PAD + title_h() + BLOCK_GAP + 2.0 * tile_h() + TILE_GAP
 }
 
 fn ach_tile_h() -> f32 {
@@ -144,7 +178,7 @@ fn achievements_h(shape: Shape, rail: bool) -> f32 {
 
 fn runs_h(shape: Shape, rail: bool) -> f32 {
     let n = shape.runs.min(run_cap(rail));
-    let body = if n == 0 { EMPTY_BODY_H } else { n as f32 * RUN_H };
+    let body = if n == 0 { EMPTY_BODY_H } else { n as f32 * run_h() };
     2.0 * space::CARD_PAD + HEAD_H + 4.0 + body
 }
 
@@ -155,7 +189,7 @@ pub fn layout(content: Rect, shape: Shape) -> Layout {
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let avatar_d = if rail { 84.0 } else { 104.0 };
-    let header = Rect::new(x, content.y + space::PAGE_TOP, w, avatar_d);
+    let header = Rect::new(x, content.y + space::PAGE_TOP, w, header_h(avatar_d, rail));
     let mut y = header.bottom() + PAGE_GAP;
     let streak_w = (CAL_W + LABEL_W + LABEL_GAP + 2.0 * space::CARD_PAD).min(w);
     let (streak, challenges, totals);
@@ -187,8 +221,8 @@ pub fn layout(content: Rect, shape: Shape) -> Layout {
 /// The block of challenge `i` inside the Challenges card.
 pub fn block_rect(card: Rect, i: usize) -> Rect {
     let inner = card.inset(space::CARD_PAD);
-    let y = inner.y + TITLE_H + BLOCK_GAP + i as f32 * (BLOCK_H + BLOCK_GAP);
-    Rect::new(inner.x, y, inner.w, BLOCK_H)
+    let y = inner.y + title_h() + BLOCK_GAP + i as f32 * (block_h() + BLOCK_GAP);
+    Rect::new(inner.x, y, inner.w, block_h())
 }
 
 /// The "Swap" link's rect in a block: 44 px tall, centred on the overline row.
@@ -268,8 +302,8 @@ fn header(view: &ProfileView, l: &Layout, out: &mut Outcome) {
     // Name and level, then the XP bar.
     let name_style = if l.rail { TextStyle::H1 } else { TextStyle::Display };
     let name_h = name_style.spec().line_height;
-    let xp_h = 24.0;
-    let total = name_h + 10.0 + xp_h;
+    let xp_h = TextStyle::Small.spec().line_height;
+    let total = header_text_h(l.rail);
     let mut y = h.y + ((h.h - total) / 2.0).max(0.0);
     let avail = (right - 28.0 - left).max(0.0);
     let chip_w = text_width(&format!("Level {}", view.level), TextStyle::Caption) + 28.0;
@@ -307,7 +341,7 @@ fn streak_card(view: &ProfileView, card: Rect) {
     let nw = text_width(note, TextStyle::Small);
     draw_styled(note, inner.right() - nw, inner.y + 4.0, TextStyle::Small, c(p.text_muted));
 
-    let top = inner.y + TITLE_H + TITLE_GAP;
+    let top = inner.y + title_h() + TITLE_GAP;
     let grid_x = inner.x + LABEL_W + LABEL_GAP;
     for (row, label) in ROW_LABELS {
         draw_styled(label, inner.x, top + row as f32 * (CELL + CELL_GAP) + 1.0, TextStyle::Caption, c(p.text_muted));
@@ -331,7 +365,7 @@ fn challenges_card(view: &ProfileView, card: Rect, out: &mut Outcome) {
     let inner = card.inset(space::CARD_PAD);
     card_title(inner, "Challenges");
     if view.challenges.is_empty() {
-        let y = inner.y + TITLE_H + BLOCK_GAP;
+        let y = inner.y + title_h() + BLOCK_GAP;
         draw_styled_ellipsized("No challenges yet. Play a song to get started.", inner.x, y, inner.w, TextStyle::Body, c(p.text_muted));
         return;
     }
@@ -360,7 +394,7 @@ fn challenge_block(ch: &ChallengeView, block: Rect, i: usize, out: &mut Outcome)
     }
     y += OVERLINE_H + 8.0;
     draw_styled_ellipsized(&ch.title, inner.x, y, inner.w, TextStyle::BodyStrong, c(p.text));
-    y += 28.0 + 8.0;
+    y += TextStyle::BodyStrong.spec().line_height + 8.0;
     let tone = if ch.done { ChipTone::Success } else { ChipTone::Accent };
     progress_bar(Rect::new(inner.x, y, inner.w, 6.0), ch.fraction, tone, None, None);
     y += 6.0 + 8.0;
@@ -388,8 +422,8 @@ fn totals(view: &ProfileView, l: &Layout) {
     card_chrome(l.totals);
     let inner = l.totals.inset(space::CARD_PAD);
     card_title(inner, "Totals");
-    let grid = Rect::new(inner.x, inner.y + TITLE_H + BLOCK_GAP, inner.w, 2.0 * TILE_H + TILE_GAP);
-    let rows = [Rect::new(grid.x, grid.y, grid.w, TILE_H), Rect::new(grid.x, grid.y + TILE_H + TILE_GAP, grid.w, TILE_H)];
+    let grid = Rect::new(inner.x, inner.y + title_h() + BLOCK_GAP, inner.w, 2.0 * tile_h() + TILE_GAP);
+    let rows = [Rect::new(grid.x, grid.y, grid.w, tile_h()), Rect::new(grid.x, grid.y + tile_h() + TILE_GAP, grid.w, tile_h())];
     for (r, row) in rows.iter().enumerate() {
         for (k, tile) in row.columns(&[1.0, 1.0], TILE_GAP).into_iter().enumerate() {
             let (value, label) = &view.totals[r * 2 + k];
@@ -488,7 +522,7 @@ fn ach_tile(t: &AchTile, r: Rect) {
 /// Row `i` of Recent runs.
 pub fn run_rect(card: Rect, i: usize) -> Rect {
     let inner = card.inset(space::CARD_PAD);
-    Rect::new(inner.x, inner.y + HEAD_H + 4.0 + i as f32 * RUN_H, inner.w, RUN_H)
+    Rect::new(inner.x, inner.y + HEAD_H + 4.0 + i as f32 * run_h(), inner.w, run_h())
 }
 
 /// The "Library" link's rect, right-aligned on the header row.
@@ -545,7 +579,7 @@ fn runs_card(view: &ProfileView, l: &Layout, out: &mut Outcome) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::scene::profile::data::tests::{empty_snapshot, snapshot};
     use crate::song_library::models::RecentRun;
@@ -594,6 +628,43 @@ mod tests {
 
     fn shape(challenges: usize) -> Shape {
         Shape { challenges, ach_len: 31, expanded: false, runs: 6 }
+    }
+
+    /// At every text size each card's, block's, tile's and row's text stays inside it.
+    #[test]
+    fn profile_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for (name, view) in [("full", full()), ("empty", empty())] {
+                    let c = content(w);
+                    let mut state = PageState::default();
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        // The page scrolls when taller than the window, losing a gutter's width.
+                        let height = layout(c, Shape::of(&view, &state)).height;
+                        let page = if height > c.h { Rect::new(c.x, c.y, c.w - crate::ui::kit::containers::BAR_GUTTER, c.h) } else { c };
+                        let l = layout(page, Shape::of(&view, &state));
+                        boxes = vec![("streak", l.streak), ("challenges", l.challenges), ("totals", l.totals), ("achievements", l.achievements), ("runs", l.runs)];
+                        for i in 0..view.challenges.len() {
+                            boxes.push(("challenge", block_rect(l.challenges, i)));
+                        }
+                        for i in 0..ach_shown(view.achievements.len(), l.rail, state.expanded) {
+                            boxes.push(("achievement", tile_rect(l.achievements, i, ach_cols(l.rail))));
+                        }
+                        for i in 0..view.runs.len().min(run_cap(l.rail)) {
+                            boxes.push(("run", run_rect(l.runs, i)));
+                        }
+                        draw(&view, c, &mut state);
+                    });
+                    for p in texts_crossing(&texts, &boxes) {
+                        problems.push(format!("{name} at {pct}% and {w}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Profile", problems);
     }
 
     /// Run frames against one persistent page state.
@@ -887,5 +958,14 @@ mod tests {
         }
         render_png(&full(), ThemeKind::Light, 1440.0, state).save(out.join("profile-rail-light.png")).unwrap();
         render_png(&empty(), ThemeKind::Dark, 1920.0, state).save(out.join("profile-new-user-dark.png")).unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let state = PageState::default();
+        vec![
+            ("profile-130-dark.png", render_png(&full(), ThemeKind::Dark, 1920.0, state)),
+            ("profile-130-rail-dark.png", render_png(&full(), ThemeKind::Dark, 1440.0, state)),
+        ]
     }
 }

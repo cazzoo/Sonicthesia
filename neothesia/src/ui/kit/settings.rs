@@ -10,7 +10,7 @@ use super::id::WidgetId;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
     draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
-    draw_wrapped, ellipsize, wrap_lines,
+    draw_wrapped, ellipsize, text_width, wrap_lines,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -261,11 +261,14 @@ pub fn paint_choice_tile(
     }
     let inner_w = lay.preview.w;
     let mut label_w = inner_w;
+    // The label comes first: a tag that would cut it short is left out.
     if let Some(tag) = tag {
         let w = chip_width(tag, false);
-        let cy = lay.label_y + label_h() / 2.0;
-        chip((lay.preview.right() - w, cy - CHIP_H / 2.0), tag, ChipTone::Neutral, false);
-        label_w = (inner_w - w - TAG_GAP).max(0.0);
+        if text_width(label, TextStyle::BodyStrong) + TAG_GAP + w <= inner_w {
+            let cy = lay.label_y + label_h() / 2.0;
+            chip((lay.preview.right() - w, cy - CHIP_H / 2.0), tag, ChipTone::Neutral, false);
+            label_w = (inner_w - w - TAG_GAP).max(0.0);
+        }
     }
     let text = ellipsize(label, TextStyle::BodyStrong, label_w);
     draw_styled(&text, lay.preview.x, lay.label_y, TextStyle::BodyStrong, c(p.text));
@@ -338,6 +341,22 @@ mod tests {
 
     const LONG: &str = "Raise this if quiet notes are missed and lower it if the room noise starts notes by itself. \
         Calibrating the microphone sets a good value for your piano and your room, and you can always adjust it here.";
+
+    /// A tile too narrow for its label and its tag keeps the label whole at 130 % text.
+    #[test]
+    fn a_tag_that_would_cut_the_label_is_left_out() {
+        let tile = Rect::new(0.0, 0.0, 190.0, choice_tile_height(80.0));
+        let texts = drawn_at_scale(130, || {
+            paint_choice_tile(tile, Visual::default(), "Modern", Some("Default"), false, |_| {});
+        });
+        assert!(texts.iter().any(|t| t.text == "Modern"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.text == "Default"), "the tag is dropped, not the label");
+        let wide = Rect::new(0.0, 0.0, 300.0, tile.h);
+        let texts = drawn_at_scale(130, || {
+            paint_choice_tile(wide, Visual::default(), "Modern", Some("Default"), false, |_| {});
+        });
+        assert!(texts.iter().any(|t| t.text == "Default"), "a wide tile keeps its tag");
+    }
 
     #[test]
     fn row_height_is_at_least_72_and_grows_with_long_help() {

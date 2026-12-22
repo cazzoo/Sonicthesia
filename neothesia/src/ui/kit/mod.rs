@@ -109,6 +109,54 @@ pub(crate) mod testing {
         end_frame();
     }
 
+    /// Every styled text drawn by `f` in one kit frame at `pct` % text size.
+    pub fn drawn_at_scale(pct: u16, f: impl FnOnce()) -> Vec<crate::gfx::record::Drawn> {
+        neothesia_core::design::studio::with_text_scale(pct, || {
+            reset();
+            let drawn = crate::gfx::record::capture(|| frame(FrameInput::default(), f));
+            reset();
+            drawn
+        })
+    }
+
+    /// Texts that straddle the edge of one of `containers`: a text that touches a container
+    /// must lie fully inside it. (Text outside every container is not checked.)
+    pub fn texts_crossing(texts: &[crate::gfx::record::Drawn], containers: &[(&str, crate::ui::layout::Rect)]) -> Vec<String> {
+        const EPS: f32 = 0.6;
+        let mut found = Vec::new();
+        for t in texts {
+            for (name, c) in containers {
+                let overlaps = t.x < c.right() && t.x + t.w > c.x && t.y < c.bottom() && t.y + t.h > c.y;
+                let inside = t.x >= c.x - EPS && t.x + t.w <= c.right() + EPS && t.y >= c.y - EPS && t.y + t.h <= c.bottom() + EPS;
+                if overlaps && !inside {
+                    found.push(format!("{:?} ({:.0},{:.0} {:.0}x{:.0}) leaves {name} ({:.0},{:.0} {:.0}x{:.0})", t.text, t.x, t.y, t.w, t.h, c.x, c.y, c.w, c.h));
+                }
+            }
+        }
+        found
+    }
+
+    /// Pairs of texts that overlap (their glyph boxes: the line box less a margin top and bottom).
+    pub fn texts_overlapping(texts: &[crate::gfx::record::Drawn]) -> Vec<String> {
+        let glyphs = |t: &crate::gfx::record::Drawn| (t.x, t.x + t.w, t.y + t.h * 0.15, t.y + t.h * 0.85);
+        let mut found = Vec::new();
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i + 1..] {
+                let (a0, a1, at, ab) = glyphs(a);
+                let (b0, b1, bt, bb) = glyphs(b);
+                if a0.max(b0) < a1.min(b1) - 1.0 && at.max(bt) < ab.min(bb) - 1.0 {
+                    found.push(format!("{:?} ({:.0},{:.0}) overlaps {:?} ({:.0},{:.0})", a.text, a.x, a.y, b.text, b.x, b.y));
+                }
+            }
+        }
+        found
+    }
+
+    /// Fail with every problem found, naming the state they were found in.
+    pub fn assert_no_problems(state: &str, problems: Vec<String>) {
+        assert!(problems.is_empty(), "{state}:\n  {}", problems.join("\n  "));
+    }
+
     pub fn keys(keys: &[KeyCode]) -> FrameInput {
         FrameInput {
             keys: keys.to_vec(),

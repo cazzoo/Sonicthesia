@@ -9,6 +9,8 @@ mod save_form;
 mod transcribe;
 mod transcribe_view;
 mod view;
+#[cfg(test)]
+pub(crate) use view::tests::text_scale_shots;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};

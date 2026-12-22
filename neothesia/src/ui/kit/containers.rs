@@ -39,7 +39,7 @@ const FADE_STEP: f32 = 2.0;
 const BAR_W: f32 = 6.0;
 const BAR_INSET: f32 = 4.0;
 /// Width taken from the content when the scrollbar is needed.
-const BAR_GUTTER: f32 = 14.0;
+pub(crate) const BAR_GUTTER: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollState {
@@ -386,6 +386,11 @@ pub struct NavLayout {
     pub label: Option<(f32, Cow<'static, str>)>,
     /// Badge centre, when there is a count.
     pub badge: Option<(f32, f32)>,
+}
+
+/// The narrowest a full (not rail) nav item can be and still show `label` whole.
+pub fn nav_item_min_width(label: &str) -> f32 {
+    2.0 * NAV_PAD + NAV_ICON + NAV_GAP + crate::gfx::text_width(label, TextStyle::BodyStrong)
 }
 
 pub fn nav_layout(rect: Rect, label: &str, badge: Option<u32>) -> NavLayout {

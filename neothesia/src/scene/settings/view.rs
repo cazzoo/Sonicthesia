@@ -10,7 +10,7 @@ use super::data::{SettingsSection, Values, section_description};
 use super::{about, appearance, audio, community, devices, folders, general, midi, piano_sound};
 use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
 use crate::settings::SettingsInteraction;
-use crate::ui::kit::containers::{nav_item, page_header, scroll_area_on};
+use crate::ui::kit::containers::{nav_item, nav_item_min_width, page_header, scroll_area_on};
 use crate::ui::kit::display::paint_card;
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
@@ -43,11 +43,18 @@ struct Metrics {
     list_w: f32,
 }
 
+/// The list is `base` wide, or wider when a section name would not fit whole at the active
+/// text size.
+fn list_width(base: f32) -> f32 {
+    let widest = SettingsSection::ALL.iter().map(|s| nav_item_min_width(s.label())).fold(0.0, f32::max);
+    base.max(widest + 2.0 * LIST_PAD)
+}
+
 fn metrics(rail: bool) -> Metrics {
     if rail {
-        Metrics { pad_x: 48.0, pad_top: 40.0, header_gap: 22.0, col_gap: 28.0, list_w: LIST_W_RAIL }
+        Metrics { pad_x: 48.0, pad_top: 40.0, header_gap: 22.0, col_gap: 28.0, list_w: list_width(LIST_W_RAIL) }
     } else {
-        Metrics { pad_x: space::PAGE_X, pad_top: space::PAGE_TOP, header_gap: 28.0, col_gap: 40.0, list_w: LIST_W }
+        Metrics { pad_x: space::PAGE_X, pad_top: space::PAGE_TOP, header_gap: 28.0, col_gap: 40.0, list_w: list_width(LIST_W) }
     }
 }
 
@@ -527,6 +534,35 @@ pub(crate) mod tests {
         }
         crate::ui::kit::reset();
         shapes
+    }
+
+    /// At every text size the section names show whole, each inside its row of the list.
+    #[test]
+    fn section_names_stay_whole_in_the_list_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for window in [1920.0, 1440.0] {
+                let p = props(SettingsSection::General, window);
+                let mut ui = SettingsUi::default();
+                let mut boxes = Vec::new();
+                let texts = drawn_at_scale(pct, || {
+                    let lay = layout(content(window), p.rail);
+                    boxes = SettingsSection::ALL.iter().map(|s| ("list row", item_rect(lay.list, *s))).collect();
+                    boxes.push(("list", lay.list));
+                    draw(&mut ui, &p, content(window));
+                });
+                for s in SettingsSection::ALL {
+                    if !texts.iter().any(|t| t.text == s.label()) {
+                        problems.push(format!("{} at {pct}% and {window}: the name is cut", s.label()));
+                    }
+                }
+                for p in texts_crossing(&texts, &boxes) {
+                    problems.push(format!("at {pct}% and {window}: {p}"));
+                }
+            }
+        }
+        assert_no_problems("Settings list", problems);
     }
 
     #[test]
@@ -1787,5 +1823,29 @@ pub(crate) mod tests {
         for shot in settings_shots() {
             render_png(&shot).save(out.join(shot.name)).unwrap();
         }
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let dark = sample_values();
+        let contrast = Values { theme: ThemeKind::HighContrast, reduce_motion: true, text_scale: 130, ..sample_values() };
+        let rail = |section| Shot {
+            props: Props { rail: true, values: dark.clone(), ..props(section, 1440.0) },
+            window: 1440.0,
+            ..shot("", section, ThemeKind::Dark, dark.clone())
+        };
+        let mut shots = vec![
+            ("settings-general-130-dark.png", render_png(&shot("", SettingsSection::General, ThemeKind::Dark, dark.clone()))),
+            ("settings-general-130-rail-dark.png", render_png(&rail(SettingsSection::General))),
+            ("settings-devices-130-dark.png", render_png(&shot("", SettingsSection::Devices, ThemeKind::Dark, dark.clone()))),
+            ("settings-devices-130-rail-dark.png", render_png(&rail(SettingsSection::Devices))),
+            ("settings-accessibility-130-high_contrast.png", render_png(&shot("", SettingsSection::Accessibility, ThemeKind::HighContrast, contrast))),
+        ];
+        // The other pages, to look at: the committed mockup shots at 130 %.
+        for shot in settings_shots() {
+            let name: &'static str = Box::leak(shot.name.replace("settings-", "settings-all-130-").into_boxed_str());
+            shots.push((name, render_png(&shot)));
+        }
+        shots
     }
 }
