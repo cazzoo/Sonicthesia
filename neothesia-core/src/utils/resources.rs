@@ -31,15 +31,24 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn xdg_config() -> Option<PathBuf> {
+pub fn user_config_dir() -> Option<PathBuf> {
     if let Some(root) = test_root() {
         return Some(root.to_path_buf());
     }
-    env::var_os("XDG_CONFIG_HOME")
+    profile_config_dir().or_else(|| env::var_os("XDG_CONFIG_HOME")
         .and_then(|h| if h.is_empty() { None } else { Some(h) })
         .map(PathBuf::from)
         .map(|p| p.join("neothesia"))
-        .or_else(|| home().map(|h| h.join(".config").join("neothesia")))
+        .or_else(|| home().map(|h| h.join(".config").join("neothesia"))))
+}
+
+fn profile_config_dir() -> Option<PathBuf> {
+    env::var_os("SONICTHESIA_PROFILE_DIR")
+        .and_then(|p| if p.is_empty() { None } else { Some(PathBuf::from(p)) })
+}
+
+fn xdg_config() -> Option<PathBuf> {
+    user_config_dir()
 }
 
 pub fn default_sf2() -> Option<PathBuf> {
@@ -97,6 +106,10 @@ fn dev_default_sf2(
 
 pub fn settings_ron() -> Option<PathBuf> {
     if let Some(root) = test_root() {
+        return Some(root.join("settings.ron"));
+    }
+
+    if let Some(root) = profile_config_dir() {
         return Some(root.join("settings.ron"));
     }
 
