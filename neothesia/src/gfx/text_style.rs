@@ -221,6 +221,26 @@ pub fn wrap_lines(
     lines
 }
 
+/// The lines of `text` in at most `max_lines` lines of `max_w`, or `None` when it would be cut.
+pub fn wrap_whole(text: &str, style: TextStyle, max_w: f32, max_lines: usize) -> Option<Vec<String>> {
+    let lines = wrap_lines(text, style, max_w, None);
+    let fits = lines.len() <= max_lines && lines.iter().all(|l| text_width(l, style) <= max_w + 0.01);
+    fits.then_some(lines)
+}
+
+/// `text` split at " · " into its parts, shortened from the end until `fits` accepts it.
+/// The first part is kept even when nothing fits.
+pub fn drop_parts(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let parts: Vec<&str> = text.split(" \u{b7} ").collect();
+    for n in (1..=parts.len()).rev() {
+        let s = parts[..n].join(" \u{b7} ");
+        if n == 1 || fits(&s) {
+            return s;
+        }
+    }
+    String::new()
+}
+
 /// Draw wrapped text; returns the height used (`lines * line_height`).
 pub fn draw_wrapped(
     text: &str,

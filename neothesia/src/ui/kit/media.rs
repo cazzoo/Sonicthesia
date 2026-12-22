@@ -12,7 +12,7 @@ use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
     WHITE, draw_circle, draw_image_cover_corners, draw_styled, draw_rounded_rectangle, draw_rounded_rectangle_corners,
-    draw_shadow, draw_styled_ellipsized, pop_clip, push_clip, text_width,
+    draw_shadow, draw_styled_ellipsized, ellipsize, pop_clip, push_clip, text_width, wrap_whole,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
@@ -70,9 +70,22 @@ fn has_meta_row(props: &MediaCardProps) -> bool {
     !props.meta.is_empty() || props.trailing.is_some()
 }
 
+/// The title on one line, or on two when it does not fit one but fits both whole; a title that
+/// fits neither is ellipsized on one.
+fn title_lines(w: f32, props: &MediaCardProps) -> Vec<String> {
+    let inner_w = (w - 2.0 * PAD).max(0.0);
+    if text_width(props.title, TextStyle::BodyStrong) <= inner_w {
+        return vec![props.title.to_string()];
+    }
+    wrap_whole(props.title, TextStyle::BodyStrong, inner_w, 2)
+        .unwrap_or_else(|| vec![ellipsize(props.title, TextStyle::BodyStrong, inner_w).into_owned()])
+}
+
 /// The card height for a card `w` wide: the image, then the text rows `props` has.
 pub fn media_card_height(w: f32, props: &MediaCardProps) -> f32 {
-    let mut h = image_height(w, props) + PAD + TextStyle::BodyStrong.spec().line_height;
+    let mut h = image_height(w, props)
+        + PAD
+        + title_lines(w, props).len() as f32 * TextStyle::BodyStrong.spec().line_height;
     if props.subtitle.is_some() {
         h += space::S4 + TextStyle::Small.spec().line_height;
     }
@@ -164,8 +177,10 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
     let inner_x = rect.x + PAD;
     let inner_w = (rect.w - 2.0 * PAD).max(0.0);
     let mut y = img.bottom() + PAD;
-    draw_styled_ellipsized(props.title, inner_x, y, inner_w, TextStyle::BodyStrong, c(p.text));
-    y += TextStyle::BodyStrong.spec().line_height;
+    for line in title_lines(rect.w, props) {
+        draw_styled(&line, inner_x, y, TextStyle::BodyStrong, c(p.text));
+        y += TextStyle::BodyStrong.spec().line_height;
+    }
     if let Some(sub) = props.subtitle {
         y += space::S4;
         draw_styled_ellipsized(sub, inner_x, y, inner_w, TextStyle::Small, c(p.text_muted));

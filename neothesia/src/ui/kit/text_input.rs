@@ -321,6 +321,11 @@ pub fn paint_search_field(rect: Rect, visual: Visual, props: &TextFieldProps) {
     }
 }
 
+/// The narrowest search field that shows `placeholder` whole at the current text size.
+pub fn search_field_width(placeholder: &str) -> f32 {
+    PAD_X + 18.0 + space::S12 + CARET_W + 1.0 + text_width(placeholder, TEXT_STYLE) + PAD_X
+}
+
 fn clear_rect(rect: Rect) -> Rect {
     Rect::new(
         rect.right() - 6.0 - CLEAR_SIZE,

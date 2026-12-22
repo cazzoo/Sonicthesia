@@ -8,7 +8,7 @@ use super::data::{CourseCardView, CourseTag, LearnView, PlanItemView, TodayState
 use crate::course::PracticePart;
 use crate::gfx::{
     KeyCode, draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
-    draw_styled_ellipsized, text_width, wrap_lines,
+    draw_styled_ellipsized, drop_parts, text_width, wrap_lines, wrap_whole,
 };
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
 use crate::ui::kit::containers::scroll_area_on;
@@ -240,6 +240,12 @@ fn first_lines(inner_w: f32) -> (Vec<String>, Vec<String>) {
     )
 }
 
+/// The plan card's headline: one line, or two when "3 short steps, about 10 min" needs them.
+fn plan_head_lines(items: &[PlanItemView], inner_w: f32) -> Vec<String> {
+    let minutes: Vec<u8> = items.iter().map(|i| i.minutes).collect();
+    wrap_lines(&session_headline(&minutes), TextStyle::H1, inner_w, Some(2))
+}
+
 fn lines_h(lines: usize, style: TextStyle) -> f32 {
     lines as f32 * style.spec().line_height
 }
@@ -255,7 +261,7 @@ fn left_natural_h(today: &TodayState, left_w: f32) -> f32 {
     match today {
         TodayState::Plan(items) => {
             let n = items.len() as f32;
-            head_h() + h1 + PLAN_GAP + n * ROW_H + (n - 1.0).max(0.0) * ROW_GAP + PLAN_GAP + START_H
+            head_h() + lines_h(plan_head_lines(items, inner_w).len(), TextStyle::H1) + PLAN_GAP + n * ROW_H + (n - 1.0).max(0.0) * ROW_GAP + PLAN_GAP + START_H
         }
         TodayState::FirstLesson { .. } => {
             let (title, body) = first_lines(inner_w);
@@ -297,7 +303,43 @@ fn week_h() -> f32 {
         + lines_h(NOTE_LINES, TextStyle::Small)
 }
 
-fn course_card_natural_h() -> f32 {
+/// What the Your course card says under its bar: the unit line (when there is one) and the lesson.
+pub struct NextText {
+    pub unit: Option<String>,
+    pub lesson: String,
+}
+
+fn next_text(view: &LearnView) -> Option<NextText> {
+    let (course, your) = view.your_card()?;
+    Some(match &your.next_up {
+        Some((unit, lesson)) => NextText { unit: Some(unit.clone()), lesson: lesson.clone() },
+        None => NextText { unit: None, lesson: course.next.clone() },
+    })
+}
+
+fn open_props() -> ButtonProps<'static> {
+    ButtonProps { label: "Open course", kind: ButtonKind::Secondary, size: ButtonSize::Medium, ..ButtonProps::default() }
+}
+
+/// The "next up" row's lines beside the Open button, and the row's height.
+struct NextRow {
+    unit: Vec<String>,
+    lesson: Vec<String>,
+    h: f32,
+}
+
+fn next_row(text: &NextText, card_w: f32) -> NextRow {
+    let tw = (card_w - 2.0 * SIDE_PAD - 18.0 - 18.0 - button_width(&open_props()) - 16.0).max(0.0);
+    let unit = text.unit.as_deref().map_or_else(Vec::new, |u| {
+        wrap_whole(u, TextStyle::Caption, tw, 2)
+            .unwrap_or_else(|| vec![drop_parts(u, |t| text_width(t, TextStyle::Caption) <= tw)])
+    });
+    let lesson = wrap_lines(&text.lesson, TextStyle::BodyStrong, tw, Some(2));
+    let text_h = lines_h(unit.len(), TextStyle::Caption) + lines_h(lesson.len(), TextStyle::BodyStrong);
+    NextRow { unit, lesson, h: NEXT_ROW_H.max(text_h + 2.0 * space::S16) }
+}
+
+fn course_card_natural_h(next_h: f32) -> f32 {
     2.0 * SIDE_PAD
         + SIDE_HEAD_H
         + SIDE_GAP
@@ -307,7 +349,7 @@ fn course_card_natural_h() -> f32 {
         + CARD_GAP
         + BAR_ROW_H
         + SIDE_GAP
-        + NEXT_ROW_H
+        + next_h
 }
 
 /// Today's two columns.
@@ -321,14 +363,25 @@ pub struct TodayLayout {
     pub course: Rect,
     /// The page's height, for the scroll area.
     pub height: f32,
+    /// The plan card's headline lines (1 or 2).
+    head_lines: usize,
+}
+
+impl TodayLayout {
+    /// The step rows and the Start button of the plan card (`items` steps).
+    pub fn plan(&self, items: usize) -> PlanParts {
+        plan_parts(self.left, self.head_lines, items)
+    }
 }
 
 /// The Today layout for `content`: a 1.6fr and a 1fr column filling the window's height.
-pub fn today_layout(content: Rect, today: &TodayState) -> TodayLayout {
+pub fn today_layout(content: Rect, today: &TodayState, next: Option<&NextText>) -> TodayLayout {
     let rail = content.w < size::RAIL_BELOW_WIDTH;
     let left_w = left_width(content);
     let top = grid_top(content);
-    let right_natural = week_h() + GRID_GAP + course_card_natural_h();
+    let right_w = (page_w(content) - left_w - GRID_GAP).max(0.0);
+    let next_h = next.map_or(NEXT_ROW_H, |n| next_row(n, right_w).h);
+    let right_natural = week_h() + GRID_GAP + course_card_natural_h(next_h);
     let grid_h = grid_min_h(content).max(left_natural_h(today, left_w)).max(right_natural);
     let x = page_x(content);
     let left = Rect::new(x, top, left_w, grid_h);
@@ -336,7 +389,11 @@ pub fn today_layout(content: Rect, today: &TodayState) -> TodayLayout {
     let week = Rect::new(right.x, top, right.w, week_h());
     let course = Rect::new(right.x, week.bottom() + GRID_GAP, right.w, (grid_h - week_h() - GRID_GAP).max(0.0));
     let height = left.bottom() + PAGE_BOTTOM - content.y;
-    TodayLayout { rail, left, right, week, course, height }
+    let head_lines = match today {
+        TodayState::Plan(items) => plan_head_lines(items, left_w - 2.0 * PLAN_PAD).len(),
+        _ => 1,
+    };
+    TodayLayout { rail, left, right, week, course, height, head_lines }
 }
 
 /// Where the plan card's pieces sit.
@@ -346,10 +403,9 @@ pub struct PlanParts {
     pub start: Rect,
 }
 
-/// The step rows and the Start button of a plan card (`items` steps).
-pub fn plan_parts(card: Rect, items: usize) -> PlanParts {
+fn plan_parts(card: Rect, head_lines: usize, items: usize) -> PlanParts {
     let inner = card.inset(PLAN_PAD);
-    let y = card.y + head_h() + TextStyle::H1.spec().line_height + PLAN_GAP;
+    let y = card.y + head_h() + lines_h(head_lines, TextStyle::H1) + PLAN_GAP;
     let rows = (0..items).map(|i| Rect::new(inner.x, y + i as f32 * (ROW_H + ROW_GAP), inner.w, ROW_H)).collect();
     let props = start_props();
     let start = Rect::new(inner.x, card.bottom() - PLAN_PAD - START_H, button_width(&props), START_H);
@@ -413,29 +469,64 @@ pub struct CoursesLayout {
     pub cards: Vec<Rect>,
     pub banner: Rect,
     pub height: f32,
-    /// Cards narrower than [`CARD_STACK_BELOW`] stack the "next" line above the buttons.
+    /// Cards narrower than [`CARD_STACK_BELOW`], or with a "next" line too long to sit beside
+    /// the buttons, stack it above them.
     pub stacked: bool,
+    pub metrics: CardMetrics,
 }
 
-fn card_h(stacked: bool) -> f32 {
+/// What the course cards share so they stay the same height: whether the "next" line moves
+/// above the buttons, and how many lines the description and that line need.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardMetrics {
+    pub stacked: bool,
+    desc_lines: usize,
+    next_lines: usize,
+}
+
+fn card_metrics(card_w: f32, cards: &[CourseCardView]) -> CardMetrics {
+    let w = card_w - 2.0 * CARD_PAD_X;
+    let desc_lines = cards
+        .iter()
+        .map(|c| wrap_lines(&c.description, TextStyle::Small, w, None).len())
+        .max()
+        .unwrap_or(0)
+        .clamp(2, 4);
+    // The "next" line sits beside the buttons while it fits whole there.
+    let beside = |c: &CourseCardView| {
+        let share = if c.shareable { button_width(&share_props()) + 12.0 } else { 0.0 };
+        w - button_width(&cta_props(c.cta, false)) - 14.0 - share
+    };
+    let stacked = card_w < CARD_STACK_BELOW || cards.iter().any(|c| text_width(&c.next, TextStyle::Caption) > beside(c));
+    let next_lines = if stacked {
+        cards.iter().map(|c| wrap_lines(&c.next, TextStyle::Caption, w, Some(2)).len()).max().unwrap_or(1).max(1)
+    } else {
+        1
+    };
+    CardMetrics { stacked, desc_lines, next_lines }
+}
+
+fn card_h(m: &CardMetrics) -> f32 {
     CARD_BAND_H
         + CARD_PAD_Y
         + TextStyle::H2.spec().line_height
         + CARD_GAP
-        + lines_h(2, TextStyle::Small)
+        + lines_h(m.desc_lines, TextStyle::Small)
         + CARD_GAP
         + BAR_ROW_H
         + CARD_GAP
-        + if stacked { TextStyle::Caption.spec().line_height + 8.0 } else { 0.0 }
+        + if m.stacked { lines_h(m.next_lines, TextStyle::Caption) + 8.0 } else { 0.0 }
         + ButtonSize::Medium.height()
         + CARD_PAD_Y
 }
 
-pub fn courses_layout(content: Rect, n: usize) -> CoursesLayout {
+pub fn courses_layout(content: Rect, cards: &[CourseCardView]) -> CoursesLayout {
+    let n = cards.len();
     let w = page_w(content);
     let card_w = (w - (CARD_COLS as f32 - 1.0) * GRID_GAP) / CARD_COLS as f32;
-    let stacked = card_w < CARD_STACK_BELOW;
-    let h = card_h(stacked);
+    let metrics = card_metrics(card_w, cards);
+    let stacked = metrics.stacked;
+    let h = card_h(&metrics);
     let top = grid_top(content);
     let cards: Vec<Rect> = (0..n)
         .map(|i| {
@@ -446,7 +537,7 @@ pub fn courses_layout(content: Rect, n: usize) -> CoursesLayout {
     let rows = n.div_ceil(CARD_COLS);
     let grid_bottom = if rows == 0 { top } else { top + rows as f32 * h + (rows as f32 - 1.0) * GRID_GAP };
     let banner = Rect::new(page_x(content), grid_bottom + GRID_GAP, w, BANNER_H);
-    CoursesLayout { cards, banner, height: banner.bottom() + PAGE_BOTTOM - content.y, stacked }
+    CoursesLayout { cards, banner, height: banner.bottom() + PAGE_BOTTOM - content.y, stacked, metrics }
 }
 
 /// Where a course card's pieces sit.
@@ -476,12 +567,12 @@ fn share_props() -> ButtonProps<'static> {
     ButtonProps { label: "Share", kind: ButtonKind::Link, size: ButtonSize::Small, ..ButtonProps::default() }
 }
 
-pub fn card_parts(card: Rect, c: &CourseCardView, stacked: bool) -> CardParts {
+pub fn card_parts(card: Rect, c: &CourseCardView, m: &CardMetrics) -> CardParts {
     let x = card.x + CARD_PAD_X;
     let w = card.w - 2.0 * CARD_PAD_X;
     let band = Rect::new(card.x, card.y, card.w, CARD_BAND_H);
     let title = Rect::new(x, band.bottom() + CARD_PAD_Y, w, TextStyle::H2.spec().line_height);
-    let desc = Rect::new(x, title.bottom() + CARD_GAP, w, lines_h(2, TextStyle::Small));
+    let desc = Rect::new(x, title.bottom() + CARD_GAP, w, lines_h(m.desc_lines, TextStyle::Small));
     let bar = Rect::new(x, desc.bottom() + CARD_GAP, w, BAR_ROW_H);
     let row_y = card.bottom() - CARD_PAD_Y - ButtonSize::Medium.height();
     let row_h = ButtonSize::Medium.height();
@@ -493,8 +584,9 @@ pub fn card_parts(card: Rect, c: &CourseCardView, stacked: bool) -> CardParts {
         Rect::new(x + w - sw, row_y + (row_h - sh) / 2.0, sw, sh)
     });
     let cap_h = TextStyle::Caption.spec().line_height;
-    let next = if stacked {
-        Rect::new(x, row_y - 8.0 - cap_h, w, cap_h)
+    let next = if m.stacked {
+        let h = lines_h(m.next_lines, TextStyle::Caption);
+        Rect::new(x, row_y - 8.0 - h, w, h)
     } else {
         let right = share.map_or(x + w, |s| s.x - 12.0);
         let nx = cta.right() + 14.0;
@@ -539,10 +631,11 @@ fn press(name: &str, rect: Rect, props: &ButtonProps) -> bool {
 pub fn draw(view: &LearnView, tab: usize, content: Rect) -> Outcome {
     let mut out = Outcome::default();
     let today = view.today.as_ref().filter(|_| !view.cards.is_empty());
+    let next = next_text(view);
     let height = match (tab, today) {
         (_, None) => content.h,
-        (TAB_COURSES, _) => courses_layout(content, view.cards.len()).height,
-        (_, Some(t)) => today_layout(content, t).height,
+        (TAB_COURSES, _) => courses_layout(content, &view.cards).height,
+        (_, Some(t)) => today_layout(content, t, next.as_ref()).height,
     };
     scroll_area_on(id("scroll"), content, height.max(content.h), theme().bg, |origin| {
         let page = Rect::new(origin.x, origin.y, origin.w, content.h);
@@ -585,12 +678,12 @@ fn header(view: &LearnView, tab: usize, page: Rect, has_courses: bool, out: &mut
 // ---------------------------------------------------------------- Today
 
 fn today_tab(view: &LearnView, today: &TodayState, page: Rect, out: &mut Outcome) {
-    let l = today_layout(page, today);
+    let l = today_layout(page, today, next_text(view).as_ref());
     card_chrome(l.left);
     let inner = l.left.inset(PLAN_PAD);
     draw_styled(&session_overline(view.weekday), inner.x, l.left.y + PLAN_PAD, TextStyle::Overline, c(theme().text_muted));
     match today {
-        TodayState::Plan(items) => plan_card(l.left, items, out),
+        TodayState::Plan(items) => plan_card(&l, items, out),
         TodayState::FirstLesson { title, .. } => first_lesson_card(l.left, title, out),
         TodayState::Done { xp, streak } => done_card(l.left, *xp, *streak, out),
     }
@@ -602,12 +695,14 @@ fn headline_y(card: Rect) -> f32 {
     card.y + PLAN_PAD + OVERLINE_H + OVERLINE_GAP
 }
 
-fn plan_card(card: Rect, items: &[PlanItemView], out: &mut Outcome) {
+fn plan_card(l: &TodayLayout, items: &[PlanItemView], out: &mut Outcome) {
     let p = theme();
+    let card = l.left;
     let inner = card.inset(PLAN_PAD);
-    let minutes: Vec<u8> = items.iter().map(|i| i.minutes).collect();
-    draw_styled_ellipsized(&session_headline(&minutes), inner.x, headline_y(card), inner.w, TextStyle::H1, c(p.text));
-    let parts = plan_parts(card, items.len());
+    for (i, line) in plan_head_lines(items, inner.w).iter().enumerate() {
+        draw_styled(line, inner.x, headline_y(card) + lines_h(i, TextStyle::H1), TextStyle::H1, c(p.text));
+    }
+    let parts = l.plan(items.len());
     for (item, row) in items.iter().zip(&parts.rows) {
         plan_row(item, *row);
     }
@@ -786,7 +881,7 @@ fn week_card(view: &LearnView, card: Rect) {
 }
 
 fn your_course_card(view: &LearnView, card: Rect, out: &mut Outcome) {
-    let Some((course, your)) = view.your_card() else { return };
+    let Some((course, _)) = view.your_card() else { return };
     let p = theme();
     card_chrome(card);
     let inner = card.inset(SIDE_PAD);
@@ -812,44 +907,44 @@ fn your_course_card(view: &LearnView, card: Rect, out: &mut Outcome) {
     let bar = Rect::new(bar_row.x, bar_row.y + (bar_row.h - 6.0) / 2.0, (bar_row.w - count_w - 16.0).max(0.0), 6.0);
     progress_bar(bar, course.done as f32 / course.lessons.max(1) as f32, ChipTone::Accent, None, None);
 
-    let row = Rect::new(inner.x, bar_row.bottom() + SIDE_GAP, inner.w, NEXT_ROW_H);
+    let next = next_text(view).expect("a course card has next text");
+    let lines = next_row(&next, card.w);
+    let row = Rect::new(inner.x, bar_row.bottom() + SIDE_GAP, inner.w, lines.h);
     draw_rounded_rectangle(row.x, row.y, row.w, row.h, NEXT_ROW_RADIUS, c(p.surface_raised));
-    let open = ButtonProps { label: "Open course", kind: ButtonKind::Secondary, size: ButtonSize::Medium, ..ButtonProps::default() };
+    let open = open_props();
     let open_w = button_width(&open);
     let open_rect = Rect::new(row.right() - 18.0 - open_w, row.y + (row.h - ButtonSize::Medium.height()) / 2.0, open_w, ButtonSize::Medium.height());
     if press("open-course", open_rect, &open) {
         out.open_course = Some(course.id.clone());
     }
     let tx = row.x + 18.0;
-    let tw = (open_rect.x - 16.0 - tx).max(0.0);
     let cap = TextStyle::Caption.spec().line_height;
     let strong = TextStyle::BodyStrong.spec().line_height;
-    match &your.next_up {
-        Some((unit, lesson)) => {
-            let top = row.y + (row.h - cap - strong) / 2.0;
-            draw_styled_ellipsized(unit, tx, top, tw, TextStyle::Caption, c(p.text_muted));
-            draw_styled_ellipsized(lesson, tx, top + cap, tw, TextStyle::BodyStrong, c(p.text));
-        }
-        None => {
-            draw_styled_ellipsized(&course.next, tx, row.y + (row.h - strong) / 2.0, tw, TextStyle::BodyStrong, c(p.text));
-        }
+    let mut y = row.y + (row.h - lines_h(lines.unit.len(), TextStyle::Caption) - lines_h(lines.lesson.len(), TextStyle::BodyStrong)) / 2.0;
+    for line in &lines.unit {
+        draw_styled(line, tx, y, TextStyle::Caption, c(p.text_muted));
+        y += cap;
+    }
+    for line in &lines.lesson {
+        draw_styled(line, tx, y, TextStyle::BodyStrong, c(p.text));
+        y += strong;
     }
 }
 
 // ---------------------------------------------------------------- Courses
 
 fn courses_tab(view: &LearnView, page: Rect, out: &mut Outcome) {
-    let l = courses_layout(page, view.cards.len());
+    let l = courses_layout(page, &view.cards);
     let primary = primary_card(&view.cards);
     for (i, (card, rect)) in view.cards.iter().zip(&l.cards).enumerate() {
-        course_card(card, *rect, l.stacked, primary == Some(i), i, out);
+        course_card(card, *rect, &l.metrics, primary == Some(i), i, out);
     }
     banner(l.banner, out);
 }
 
-fn course_card(card: &CourseCardView, rect: Rect, stacked: bool, primary: bool, i: usize, out: &mut Outcome) {
+fn course_card(card: &CourseCardView, rect: Rect, m: &CardMetrics, primary: bool, i: usize, out: &mut Outcome) {
     let p = theme();
-    let parts = card_parts(rect, card, stacked);
+    let parts = card_parts(rect, card, m);
     let hit = interact(id("card").with(i), parts.hit, true, false);
     card_chrome(rect);
     let tone = tag_tone(card.tag);
@@ -864,7 +959,7 @@ fn course_card(card: &CourseCardView, rect: Rect, stacked: bool, primary: bool, 
     }
 
     draw_styled_ellipsized(&card.title, parts.title.x, parts.title.y, parts.title.w, TextStyle::H2, c(p.text));
-    for (n, line) in wrap_lines(&card.description, TextStyle::Small, parts.desc.w, Some(2)).iter().enumerate() {
+    for (n, line) in wrap_lines(&card.description, TextStyle::Small, parts.desc.w, Some(m.desc_lines)).iter().enumerate() {
         draw_styled(line, parts.desc.x, parts.desc.y + n as f32 * TextStyle::Small.spec().line_height, TextStyle::Small, c(p.text_muted));
     }
     let text = progress_text(card, false);
@@ -873,7 +968,9 @@ fn course_card(card: &CourseCardView, rect: Rect, stacked: bool, primary: bool, 
     let bar = Rect::new(parts.bar.x, parts.bar.y + (parts.bar.h - 6.0) / 2.0, (parts.bar.w - tw - 16.0).max(0.0), 6.0);
     progress_bar(bar, card.done as f32 / card.lessons.max(1) as f32, tone, None, None);
 
-    draw_styled_ellipsized(&card.next, parts.next.x, parts.next.y, parts.next.w, TextStyle::Caption, c(p.text_muted));
+    for (n, line) in wrap_lines(&card.next, TextStyle::Caption, parts.next.w, Some(m.next_lines)).iter().enumerate() {
+        draw_styled(line, parts.next.x, parts.next.y + n as f32 * TextStyle::Caption.spec().line_height, TextStyle::Caption, c(p.text_muted));
+    }
     let opened = press(&format!("cta-{i}"), parts.cta, &cta_props(card.cta, primary));
     if opened || hit.clicked {
         out.open_course = Some(card.id.clone());
@@ -971,6 +1068,12 @@ pub(crate) mod tests {
         }
     }
 
+    fn four() -> Vec<CourseCardView> {
+        let mut all = cards();
+        all.push(card("extra", "Chords", CourseTag::Community, 0, false));
+        all
+    }
+
     fn cards() -> Vec<CourseCardView> {
         vec![
             card("piano", "Piano from zero", CourseTag::BuiltIn, 5, false),
@@ -1031,8 +1134,8 @@ pub(crate) mod tests {
             let c = content(w);
             for n in 1..=3 {
                 let today = TodayState::Plan((1..=n).map(|i| plan_item(i as u8, "x")).collect());
-                let l = today_layout(c, &today);
-                let parts = plan_parts(l.left, n);
+                let l = today_layout(c, &today, None);
+                let parts = l.plan(n);
                 assert_eq!(parts.rows.len(), n);
                 for r in parts.rows.iter().chain([&parts.start, &l.left, &l.right, &l.week, &l.course]) {
                     assert!(r.x >= c.x && r.right() <= c.right() + 0.01, "{n} {w}: {r:?}");
@@ -1049,30 +1152,46 @@ pub(crate) mod tests {
     /// At every text size the cards' text stays inside them and clear of its neighbours.
     #[test]
     fn learn_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut};
         let mut problems = Vec::new();
-        let view = view_with(Some(plan()));
-        for pct in [100, 115, 130] {
-            for w in [1920.0, 1440.0] {
-                let c = content(w);
-                for tab in [TAB_TODAY, TAB_COURSES] {
-                    let mut boxes = Vec::new();
-                    let texts = drawn_at_scale(pct, || {
-                        // The page scrolls when taller than the window, losing a gutter's width.
-                        let today = view.today.as_ref().unwrap();
-                        let height = if tab == TAB_TODAY { today_layout(c, today).height } else { courses_layout(c, view.cards.len()).height };
-                        let page = if height > c.h { Rect::new(c.x, c.y, c.w - crate::ui::kit::containers::BAR_GUTTER, c.h) } else { c };
-                        if tab == TAB_TODAY {
-                            let l = today_layout(page, today);
-                            boxes = vec![("plan", l.left), ("week", l.week), ("course", l.course)];
-                            boxes.extend(plan_parts(l.left, 3).rows.into_iter().map(|r| ("step", r)));
-                        } else {
-                            boxes = courses_layout(page, view.cards.len()).cards.into_iter().map(|r| ("course card", r)).collect();
+        let mut done = view_with(Some(TodayState::Done { xp: 50, streak: 3 }));
+        done.week[2] = WeekCell::TodayDone;
+        let first = view_with(Some(TodayState::FirstLesson { key: ("piano".into(), "find-c".into()), title: "Find middle C".into() }));
+        let states = [("plan", view_with(Some(plan()))), ("first lesson", first), ("done", done), ("no courses", empty_view())];
+        for (state, view) in &states {
+            for pct in [100, 115, 130] {
+                for w in [1920.0, 1440.0] {
+                    let c = content(w);
+                    for tab in [TAB_TODAY, TAB_COURSES] {
+                        let mut boxes = Vec::new();
+                        let texts = drawn_at_scale(pct, || {
+                            // The page scrolls when taller than the window, losing a gutter's width.
+                            let next = next_text(view);
+                            let today = view.today.as_ref().filter(|_| !view.cards.is_empty());
+                            let height = match (tab, today) {
+                                (_, None) => c.h,
+                                (TAB_COURSES, _) => courses_layout(c, &view.cards).height,
+                                (_, Some(t)) => today_layout(c, t, next.as_ref()).height,
+                            };
+                            let page = if height > c.h { Rect::new(c.x, c.y, c.w - crate::ui::kit::containers::BAR_GUTTER, c.h) } else { c };
+                            match (tab, today) {
+                                (_, None) => {}
+                                (TAB_COURSES, _) => {
+                                    boxes = courses_layout(page, &view.cards).cards.into_iter().map(|r| ("course card", r)).collect();
+                                }
+                                (_, Some(t)) => {
+                                    let l = today_layout(page, t, next.as_ref());
+                                    boxes = vec![("plan", l.left), ("week", l.week), ("course", l.course)];
+                                    if matches!(t, TodayState::Plan(_)) {
+                                        boxes.extend(l.plan(3).rows.into_iter().map(|r| ("step", r)));
+                                    }
+                                }
+                            }
+                            draw(view, tab, c);
+                        });
+                        for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &[])) {
+                            problems.push(format!("{state}, tab {tab} at {pct}% and {w}: {p}"));
                         }
-                        draw(&view, tab, c);
-                    });
-                    for p in texts_crossing(&texts, &boxes) {
-                        problems.push(format!("tab {tab} at {pct}% and {w}: {p}"));
                     }
                 }
             }
@@ -1082,22 +1201,22 @@ pub(crate) mod tests {
 
     #[test]
     fn the_columns_are_1_6_to_1_and_fill_the_window() {
-        let l = today_layout(content(1920.0), &plan());
+        let l = today_layout(content(1920.0), &plan(), None);
         assert!((l.left.w / l.right.w - 1.6).abs() < 0.01, "{} {}", l.left.w, l.right.w);
         assert!((l.right.x - l.left.right() - GRID_GAP).abs() < 0.01);
         assert!(l.height >= crate::gfx::VIRTUAL_H - 0.01);
-        let rail = today_layout(content(1440.0), &plan());
+        let rail = today_layout(content(1440.0), &plan(), None);
         assert!((rail.left.w - 736.0).abs() < 1.0, "{}", rail.left.w);
     }
 
     #[test]
     fn the_start_row_wraps_the_reward_at_the_rail_and_keeps_the_hint_when_wide() {
-        let wide = today_layout(content(1920.0), &plan());
-        let b = bottom_row(plan_parts(wide.left, 3).start, wide.left.right() - PLAN_PAD, &reward_text(3));
+        let wide = today_layout(content(1920.0), &plan(), None);
+        let b = bottom_row(wide.plan(3).start, wide.left.right() - PLAN_PAD, &reward_text(3));
         assert_eq!(b.reward.len(), 1);
         assert!(b.hint_x.is_some());
-        let rail = today_layout(content(1440.0), &plan());
-        let parts = plan_parts(rail.left, 3);
+        let rail = today_layout(content(1440.0), &plan(), None);
+        let parts = rail.plan(3);
         let b = bottom_row(parts.start, rail.left.right() - PLAN_PAD, &reward_text(3));
         assert!(b.reward.len() <= 2);
         for line in &b.reward {
@@ -1126,8 +1245,8 @@ pub(crate) mod tests {
     #[test]
     fn start_session_reports_start() {
         let v = view_with(Some(plan()));
-        let l = today_layout(content(1920.0), v.today.as_ref().unwrap());
-        let out = click(&v, TAB_TODAY, plan_parts(l.left, 3).start, 1920.0);
+        let l = today_layout(content(1920.0), v.today.as_ref().unwrap(), next_text(&v).as_ref());
+        let out = click(&v, TAB_TODAY, l.plan(3).start, 1920.0);
         assert_eq!(out, Outcome { start: true, ..Outcome::default() });
     }
 
@@ -1147,7 +1266,7 @@ pub(crate) mod tests {
     #[test]
     fn the_first_lesson_button_starts_and_browse_opens_the_courses_tab() {
         let v = view_with(Some(TodayState::FirstLesson { key: ("piano".into(), "find-c".into()), title: "Find middle C".into() }));
-        let l = today_layout(content(1920.0), v.today.as_ref().unwrap());
+        let l = today_layout(content(1920.0), v.today.as_ref().unwrap(), next_text(&v).as_ref());
         assert!(first_button(l.left).h >= size::HIT_MIN && browse_rect(l.left).h >= size::HIT_MIN);
         assert!(browse_rect(l.left).y >= first_button(l.left).bottom());
         assert!(click(&v, TAB_TODAY, first_button(l.left), 1920.0).start);
@@ -1157,7 +1276,7 @@ pub(crate) mod tests {
     #[test]
     fn the_done_card_offers_more_practice_and_the_library() {
         let v = view_with(Some(TodayState::Done { xp: 50, streak: 3 }));
-        let l = today_layout(content(1920.0), v.today.as_ref().unwrap());
+        let l = today_layout(content(1920.0), v.today.as_ref().unwrap(), next_text(&v).as_ref());
         let [more, library] = [button_row(l.left, 2)[0], button_row(l.left, 2)[1]];
         assert!(more.h >= size::HIT_MIN && (more.w - library.w).abs() < 0.01);
         assert_eq!(click(&v, TAB_TODAY, more, 1920.0).tab, Some(TAB_COURSES));
@@ -1167,7 +1286,7 @@ pub(crate) mod tests {
     #[test]
     fn your_course_opens_the_course_and_all_courses_the_tab() {
         let v = view_with(Some(plan()));
-        let l = today_layout(content(1920.0), v.today.as_ref().unwrap());
+        let l = today_layout(content(1920.0), v.today.as_ref().unwrap(), next_text(&v).as_ref());
         let inner = l.course.inset(SIDE_PAD);
         let row_y = inner.y + SIDE_HEAD_H + SIDE_GAP + COURSE_BAND_H + SIDE_GAP + 32.0 + CARD_GAP + BAR_ROW_H + SIDE_GAP;
         let open = Rect::new(inner.right() - 60.0, row_y + 20.0, 40.0, 40.0);
@@ -1191,7 +1310,7 @@ pub(crate) mod tests {
     fn the_courses_tab_has_a_card_per_course_in_three_columns() {
         for w in [1920.0, 1440.0] {
             let c = content(w);
-            let l = courses_layout(c, 4);
+            let l = courses_layout(c, &four());
             assert_eq!(l.cards.len(), 4);
             assert_eq!(l.cards[0].y, l.cards[2].y);
             assert!(l.cards[3].y > l.cards[0].bottom());
@@ -1200,8 +1319,8 @@ pub(crate) mod tests {
                 assert!(r.x >= c.x && r.right() <= c.right() + 0.01, "{r:?}");
             }
             assert!(l.banner.y >= l.cards[3].bottom());
-            for (card, rect) in cards().iter().zip(courses_layout(c, 3).cards) {
-                let p = card_parts(rect, card, l.stacked);
+            for (card, rect) in cards().iter().zip(courses_layout(c, &cards()).cards) {
+                let p = card_parts(rect, card, &l.metrics);
                 for b in [p.cta, p.share.unwrap_or(p.cta)] {
                     assert!(b.h >= size::HIT_MIN, "{b:?}");
                     assert!(b.x >= rect.x && b.right() <= rect.right() && b.bottom() <= rect.bottom());
@@ -1215,8 +1334,8 @@ pub(crate) mod tests {
     #[test]
     fn a_card_click_and_its_button_open_the_course_and_share_is_only_on_shareable_ones() {
         let v = view_with(Some(plan()));
-        let l = courses_layout(content(1920.0), 3);
-        let parts: Vec<CardParts> = cards().iter().zip(&l.cards).map(|(c, r)| card_parts(*r, c, l.stacked)).collect();
+        let l = courses_layout(content(1920.0), &cards());
+        let parts: Vec<CardParts> = cards().iter().zip(&l.cards).map(|(c, r)| card_parts(*r, c, &l.metrics)).collect();
         assert!(parts[0].share.is_none() && parts[1].share.is_none());
         assert!(parts[2].share.is_some());
         assert_eq!(click(&v, TAB_COURSES, parts[1].hit, 1920.0).open_course.as_deref(), Some("scales"));
@@ -1234,7 +1353,7 @@ pub(crate) mod tests {
     #[test]
     fn the_banner_opens_community() {
         let v = view_with(Some(plan()));
-        let l = courses_layout(content(1920.0), 3);
+        let l = courses_layout(content(1920.0), &cards());
         let r = Rect::new(l.banner.right() - 60.0, l.banner.y + 30.0, 30.0, 44.0);
         assert!(click(&v, TAB_COURSES, r, 1920.0).community);
     }

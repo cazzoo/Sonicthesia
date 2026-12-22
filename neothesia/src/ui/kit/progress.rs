@@ -190,6 +190,27 @@ pub fn week_heights(minutes: [u32; 7], max_h: f32, today: usize) -> [f32; 7] {
     bar_heights(masked, max_h)
 }
 
+/// The seven columns of a week chart: equal, except that a label too wide for its column (the
+/// "Today" of a narrow chart at a large text size) widens it and the others give way.
+pub fn week_columns(rect: Rect, labels: [&str; 7], minutes: Option<[u32; 7]>) -> Vec<Rect> {
+    let style = TextStyle::Caption;
+    let need: Vec<f32> = (0..7)
+        .map(|i| {
+            let value = minutes.map_or(0.0, |m| text_width(&m[i].to_string(), style));
+            (text_width(labels[i], style).max(value) - 2.0 * CHART_GAP + 1.0).max(0.0)
+        })
+        .collect();
+    let avail = (rect.w - 6.0 * CHART_GAP).max(0.0);
+    let equal = avail / 7.0;
+    let wide: f32 = need.iter().filter(|n| **n > equal).map(|n| n - equal).sum();
+    let narrow = need.iter().filter(|n| **n <= equal).count().max(1) as f32;
+    let weights: Vec<f32> = need
+        .iter()
+        .map(|n| if *n > equal { *n } else { equal - wide / narrow })
+        .collect();
+    rect.columns(&weights, CHART_GAP)
+}
+
 /// Seven bars with the minutes above and the day below. Days up to `today` are `accent_soft`,
 /// today is `accent`, later days are a `track` stub (and show no value).
 pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], today: usize) {
@@ -198,7 +219,7 @@ pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], toda
     let line = style.spec().line_height;
     let max_h = (rect.h - 2.0 * (line + CHART_TEXT_GAP)).max(STUB_H);
     let heights = week_heights(minutes, max_h, today);
-    let cols = rect.columns(&[1.0; 7], CHART_GAP);
+    let cols = week_columns(rect, day_labels, Some(minutes));
     let base = rect.bottom() - line - CHART_TEXT_GAP;
     for (i, col) in cols.iter().enumerate() {
         let h = heights[i];
