@@ -57,6 +57,14 @@ pub struct TranscribePanel {
     message: Option<String>,
     dir: Option<PathBuf>,
     resumed: bool,
+    /// What the page last saw of the app, for the state card.
+    mic_ready: bool,
+    mic_level: f32,
+    has_account: bool,
+    /// The audio being prepared comes from an imported file, not from the microphone.
+    importing: bool,
+    /// Name of the imported file; `None` for a microphone recording.
+    file: Option<String>,
 }
 
 /// True when a saved job is waiting for the player to come back to it.
@@ -66,6 +74,10 @@ pub fn has_saved_job(dir: Option<&std::path::Path>) -> bool {
 
 impl TranscribePanel {
     pub fn new(ctx: &Context, dir: Option<PathBuf>) -> Self {
+        Self::with_tap(ctx.midi_input.mic_tap(), dir)
+    }
+
+    pub(super) fn with_tap(tap: Arc<AudioTap>, dir: Option<PathBuf>) -> Self {
         Self {
             state: TranscribeState::Idle,
             credits: None,
@@ -77,7 +89,7 @@ impl TranscribePanel {
             job: None,
             last_poll: Instant::now(),
             polling: false,
-            tap: ctx.midi_input.mic_tap(),
+            tap,
             audio_rx: None,
             recorded: Vec::new(),
             rate: 0,
@@ -85,7 +97,52 @@ impl TranscribePanel {
             message: None,
             dir,
             resumed: false,
+            mic_ready: false,
+            mic_level: 0.0,
+            has_account: false,
+            importing: false,
+            file: None,
         }
+    }
+
+    /// Seconds of microphone audio recorded so far.
+    pub(super) fn recorded_secs(&self) -> f32 {
+        self.recorded.len() as f32 / self.rate.max(1) as f32
+    }
+
+    pub(super) fn mic_ready(&self) -> bool {
+        self.mic_ready
+    }
+
+    /// The microphone meter fill, 0 to 1.
+    pub(super) fn mic_level(&self) -> f32 {
+        self.mic_level
+    }
+
+    pub(super) fn importing(&self) -> bool {
+        self.importing
+    }
+
+    /// What the audio is called: the imported file's name, or "Recording".
+    pub(super) fn audio_name(&self) -> String {
+        self.file.clone().unwrap_or_else(|| "Recording".to_string())
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_for_test(&mut self, credits: Option<Credits>, declined: bool, mic_ready: bool) {
+        self.credits = credits;
+        self.declined = declined;
+        self.mic_ready = mic_ready;
+    }
+
+    /// The nickname dialog was declined and there is still no account.
+    pub(super) fn needs_account(&self) -> bool {
+        self.declined && !self.has_account
+    }
+
+    /// Whole minutes left, once a balance answer has arrived.
+    pub(super) fn balance_minutes(&self) -> Option<u32> {
+        self.credits.as_ref().map(|c| (c.balance_secs.max(0) / 60) as u32)
     }
 
     /// Stop listening to the microphone (leaving the page, or stopping the recording).
@@ -111,6 +168,9 @@ impl TranscribePanel {
     /// notes to open when a job finishes.
     pub fn update(&mut self, ctx: &mut Context) -> Option<EditDoc> {
         server_url()?;
+        self.mic_ready = matches!(ctx.midi_input.microphone_status(), MicStatus::Running);
+        self.mic_level = super::record::mic_meter(ctx.midi_input.microphone_level_db());
+        self.has_account = Self::has_account(ctx);
         self.drain_audio();
         self.drain_prepare();
         let now = Instant::now();
@@ -289,11 +349,13 @@ impl TranscribePanel {
         match rx.try_recv() {
             Ok(result) => {
                 self.prepare = None;
+                self.importing = false;
                 self.state.prepared(result);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.prepare = None;
+                self.importing = false;
                 self.state.prepared(Err("Could not read that file".to_string()));
             }
         }
@@ -302,6 +364,7 @@ impl TranscribePanel {
     fn start_recording(&mut self) {
         let (tx, rx) = sync_channel(TAP_BLOCKS);
         self.recorded.clear();
+        self.file = None;
         self.tap.attach(tx);
         self.audio_rx = Some(rx);
         self.state.start_recording();
@@ -316,6 +379,7 @@ impl TranscribePanel {
         // Exactly 10 minutes at most, so what auto-stopped is always uploadable.
         truncate_recording(&mut samples, rate);
         self.state.start_preparing();
+        self.importing = false;
         let (tx, rx) = std::sync::mpsc::channel();
         self.prepare = Some(rx);
         // Resampling and encoding minutes of audio never run on the frame thread.
@@ -347,6 +411,8 @@ impl TranscribePanel {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.prepare = Some(rx);
+        self.importing = true;
+        self.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.state.start_preparing();
         self.message = None;
         let spawned = std::thread::Builder::new().name("audio-import".into()).spawn(move || {
@@ -361,6 +427,7 @@ impl TranscribePanel {
         });
         if spawned.is_err() {
             self.prepare = None;
+            self.importing = false;
             self.state.prepared(Err("Could not read that file".to_string()));
         }
     }

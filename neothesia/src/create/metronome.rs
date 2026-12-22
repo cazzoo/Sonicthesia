@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::take::Metre;
 
 /// Seconds between clicks. The count-in and the schedule both use this.
-fn interval_secs(bpm: f32, metre: Metre) -> f64 {
+pub fn interval_secs(bpm: f32, metre: Metre) -> f64 {
     60.0 / bpm as f64 * metre.beats_per_bar() as f64 / metre.clicks_per_bar() as f64
 }
 

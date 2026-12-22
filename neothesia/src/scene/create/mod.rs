@@ -1,6 +1,7 @@
 //! The Create page: record a take, fix it in a piano roll, save it as a MIDI file in
 //! "My recordings".
 
+mod data;
 mod piano_roll;
 mod record;
 mod save_form;

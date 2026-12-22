@@ -8,7 +8,7 @@ use midi_file::midly::MidiMessage;
 use neothesia_core::design::colors;
 
 use crate::create::doc::{MAX_BPM, MIN_BPM};
-use crate::create::metronome::{clicks_between, count_in_duration};
+use crate::create::metronome::{clicks_between, count_in_duration, interval_secs};
 use crate::create::doc::EditDoc;
 use crate::create::take::{Metre, Recorder};
 use crate::gfx::prelude::*;
@@ -259,6 +259,44 @@ impl Take {
 
     fn counting_in(&self, now: Instant) -> bool {
         now < self.start
+    }
+
+    pub fn bpm(&self) -> f32 {
+        self.bpm
+    }
+
+    pub fn metre(&self) -> Metre {
+        self.metre
+    }
+
+    /// `(click, clicks in the bar)` while the count-in runs, counting down: 4 of 4 first, 1 of
+    /// 4 last. `None` once the take has started.
+    #[allow(dead_code)] // drawn by the Create landing in the next tasks
+    pub fn count_in_click(&self, now: Instant) -> Option<(u32, u32)> {
+        if !self.counting_in(now) {
+            return None;
+        }
+        let of = self.metre.clicks_per_bar();
+        let left = self.start.saturating_duration_since(now).as_secs_f64();
+        let click = (left / interval_secs(self.bpm, self.metre)).ceil() as u32;
+        Some((click.clamp(1, of), of))
+    }
+
+    /// "bar:beat" of a running take, both from 1; `None` during the count-in.
+    #[allow(dead_code)] // drawn by the Create landing in the next tasks
+    pub fn bar_beat_at(&self, now: Instant) -> Option<(u32, u32)> {
+        if self.counting_in(now) {
+            return None;
+        }
+        let secs = now.saturating_duration_since(self.start).as_secs_f32();
+        let (bar, beat) = bar_beat(secs, self.bpm, self.metre);
+        Some((bar.max(1) as u32, beat))
+    }
+
+    /// The take's clock, "m:ss".
+    #[allow(dead_code)] // drawn by the Create landing in the next tasks
+    pub fn clock_at(&self, now: Instant) -> String {
+        clock(self.elapsed(now))
     }
 
     /// Strip, clock and meter for the running take.

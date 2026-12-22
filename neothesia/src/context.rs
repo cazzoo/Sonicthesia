@@ -69,6 +69,9 @@ pub struct Context {
     /// A search typed on Home; the Library reads it once when it opens.
     pub pending_library_query: Option<String>,
 
+    /// A source tab picked elsewhere (Create's "Open in Library"); the Library reads it once.
+    pub pending_library_source: Option<crate::scene::library::query::Source>,
+
     /// The Library's search, filters and scroll for this run, so Back from a song returns to
     /// the same list. Not saved to settings.
     pub library_session: Option<crate::scene::library::query::LibrarySession>,
@@ -186,6 +189,7 @@ impl Context {
             resume_playback_time: None,
             resume_song: None,
             pending_library_query: None,
+            pending_library_source: None,
             library_session: None,
             toast: ToastManager::new(),
             images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),

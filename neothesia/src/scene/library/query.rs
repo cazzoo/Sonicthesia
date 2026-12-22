@@ -16,6 +16,11 @@ pub enum Source {
     Recordings,
 }
 
+/// Read a pending source once: it is gone after this call.
+pub fn take_pending_source(slot: &mut Option<Source>) -> Option<Source> {
+    slot.take()
+}
+
 impl Source {
     pub const ALL: [Source; 4] = [Self::All, Self::MyFolders, Self::Downloads, Self::Recordings];
 
@@ -255,6 +260,14 @@ mod tests {
 
     fn dirs() -> SourceDirs {
         SourceDirs { community: "/cfg/community/songs".into(), recordings: "/cfg/recordings".into() }
+    }
+
+    #[test]
+    fn a_pending_source_is_read_once() {
+        let mut slot = Some(Source::Recordings);
+        assert_eq!(take_pending_source(&mut slot), Some(Source::Recordings));
+        assert_eq!(slot, None);
+        assert_eq!(take_pending_source(&mut slot), None);
     }
 
     fn entry(path: &str) -> SongEntry {

@@ -15,7 +15,7 @@ use crate::{
     ui::shell::{SidebarItem, content_rect, shell_layout},
 };
 use data::{Catalog, Debounce, filter_source};
-use query::{LibraryQuery, LibrarySession, LibrarySort, LibraryView, SourceDirs};
+use query::{LibraryQuery, LibrarySession, LibrarySort, LibraryView, SourceDirs, take_pending_source};
 use view::{Change, LibraryUi, PageInfo};
 
 /// The song's details event, or `None` when its file cannot be read (it may be gone since
@@ -81,6 +81,7 @@ impl PlySongLibraryScene {
     /// Opens with Home's pending search, if any, and the saved view and sort.
     pub fn new(ctx: &mut Context) -> Self {
         let pending = ctx.pending_library_query.take();
+        let pending_source = take_pending_source(&mut ctx.pending_library_source);
         let base = LibraryQuery {
             sort: LibrarySort::from_id(ctx.config.library_sort()),
             view: LibraryView::from_id(ctx.config.library_view()),
@@ -88,11 +89,16 @@ impl PlySongLibraryScene {
         };
         // Home's search wins; otherwise Back from a song restores this run's search, filters
         // and scroll.
-        let (query, restore_scroll) = match (pending, ctx.library_session.as_ref()) {
+        let (mut query, mut restore_scroll) = match (pending, ctx.library_session.as_ref()) {
             (Some(q), _) => (LibraryQuery { search: q.trim().to_string(), ..base }, None),
             (None, Some(session)) => (session.restore_into(base), Some(session.scroll)),
             (None, None) => (base, None),
         };
+        // A source picked on another page shows that source from the top.
+        if let Some(source) = pending_source {
+            query.source = source;
+            restore_scroll = None;
+        }
         let search = query.search.clone();
         let mut scene = Self {
             query,
