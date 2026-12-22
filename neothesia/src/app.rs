@@ -259,6 +259,12 @@ impl Sonicthesia {
         self.context.ply_input_handler.update();
         self.context.window_state.update();
         self.context.output_manager.update();
+        for notice in self.context.output_manager.take_notices() {
+            match notice.kind {
+                crate::output_manager::NoticeKind::Warning => self.context.toast.warning(notice.text),
+                crate::output_manager::NoticeKind::Error => self.context.toast.error(notice.text),
+            }
+        }
         self.context.pump_community();
 
         let scan_result = self.context.library_scan.as_mut().and_then(|s| s.poll());

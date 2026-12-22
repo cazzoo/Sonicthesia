@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod model;
 
@@ -91,6 +92,7 @@ impl Model {
             use_computer_keyboard,
             computer_keyboard_layout,
             detected_keyboard_layout,
+            save_path: _,
         } = config;
 
         Self {
@@ -158,6 +160,7 @@ impl Model {
             },
             song_library: self.song_library,
             piano_theme: self.piano_theme,
+            save_path: None,
         }
     }
 }
@@ -186,6 +189,8 @@ pub struct Config {
     use_computer_keyboard: bool,
     computer_keyboard_layout: String,
     detected_keyboard_layout: Option<String>,
+    /// Where `save` writes. `None` never writes (tests).
+    save_path: Option<PathBuf>,
 }
 
 /// Decision behind `Config::settings_file_exists`: the writable settings file counts,
@@ -202,12 +207,28 @@ impl Default for Config {
 
 impl Config {
     pub fn new() -> Self {
-        Model::load().build()
+        let mut config = Model::load().build();
+        config.save_path = crate::utils::resources::settings_ron();
+        config
     }
 
-    /// The default settings. Never reads or writes `settings.ron`, so tests can use it.
+    /// The default settings. Never reads or writes `settings.ron` (`save` does nothing),
+    /// so tests can use it.
     pub fn for_tests() -> Self {
         Model::default().build()
+    }
+
+    /// Settings read from, and saved to, `path`.
+    #[cfg(test)]
+    fn at_path(path: &Path) -> Self {
+        let mut config = Model::load_from(path, true).build();
+        config.save_path = Some(path.to_path_buf());
+        config
+    }
+
+    #[cfg(test)]
+    fn save_path(&self) -> Option<&Path> {
+        self.save_path.as_deref()
     }
 
     /// "Reset settings": back to the defaults, keeping the song and soundfont folders, the
@@ -228,6 +249,7 @@ impl Config {
         fresh.community_server = self.community_server.take();
         // What was learned about the hardware is not a preference.
         fresh.detected_keyboard_layout = self.detected_keyboard_layout.take();
+        fresh.save_path = self.save_path.take();
         *self = fresh;
     }
 
@@ -785,11 +807,11 @@ impl Config {
     }
 
     pub fn save(&self) {
-        let Some(path) = crate::utils::resources::settings_ron() else {
-            log::error!("settings: no settings path available, not saved");
+        let Some(path) = &self.save_path else {
+            log::debug!("settings: no save path, not saved");
             return;
         };
-        if let Err(err) = self.save_to(&path) {
+        if let Err(err) = self.save_to(path) {
             log::error!("settings: cannot save {}: {err}", path.display());
         }
     }
@@ -804,10 +826,21 @@ impl Config {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        // Write then rename so a crash mid-write cannot leave a truncated file.
-        let tmp = path.with_extension("ron.tmp");
-        std::fs::write(&tmp, s).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        // Write to a unique temp file then rename, so neither a crash nor a concurrent
+        // save can leave a truncated or interleaved file.
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let tmp = path.with_extension(format!(
+            "ron.{}.{}.tmp",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = std::fs::write(&tmp, s)
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|e| e.to_string());
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
 }
 
@@ -1340,5 +1373,71 @@ mod tests {
         assert!(settings_present(false, true));
         assert!(settings_present(true, true));
         assert!(!settings_present(false, false));
+    }
+
+    #[test]
+    fn parallel_saves_never_leave_a_corrupt_file() {
+        let dir = temp_dir("parallel");
+        let path = dir.join("settings.ron");
+        let threads: Vec<_> = (0..8usize)
+            .map(|t| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut cfg = Config::for_tests();
+                    for d in 0..(t * 7 + 1) {
+                        cfg.song_library
+                            .add_song_directory(PathBuf::from(format!("/songs/thread-{t}/{d}")));
+                    }
+                    for _ in 0..25 {
+                        cfg.save_to(&path).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        ron_options().from_str::<Model>(&text).expect("settings file must parse");
+        let leftovers = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(leftovers, 1, "no temp file may be left behind");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_configs_never_write() {
+        let mut cfg = Config::for_tests();
+        cfg.add_song_directory(PathBuf::from("/songs"));
+        cfg.set_piano_theme_name("Studio".into());
+        cfg.save();
+        assert_eq!(cfg.save_path(), None);
+    }
+
+    #[test]
+    fn a_config_with_a_path_saves_there() {
+        let dir = temp_dir("at-path");
+        let path = dir.join("settings.ron");
+        let mut cfg = Config::at_path(&path);
+        cfg.add_song_directory(PathBuf::from("/songs"));
+        assert_eq!(
+            Config::at_path(&path).song_directories(),
+            vec![PathBuf::from("/songs")]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reset_keeps_saving_to_the_same_file() {
+        let dir = temp_dir("reset-path");
+        let path = dir.join("settings.ron");
+        let mut cfg = Config::at_path(&path);
+        cfg.reset_settings();
+        assert_eq!(cfg.save_path(), Some(path.as_path()));
+        cfg.add_song_directory(PathBuf::from("/after-reset"));
+        assert_eq!(
+            Config::at_path(&path).song_directories(),
+            vec![PathBuf::from("/after-reset")]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

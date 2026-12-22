@@ -9,11 +9,15 @@ pub use synth_backend::SynthBackend;
 
 use std::{
     fmt::{self, Display, Formatter},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Instant,
 };
 
 use midi_file::midly::{num::u4, MidiMessage};
+
+use crate::sound::fallback::Reason;
+#[cfg(feature = "synth")]
+use crate::sound::fallback::{self, Plan, Playing};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum OutputDescriptor {
@@ -138,7 +142,27 @@ pub enum BankStatus {
     Idle,
     Loading(PathBuf),
     Active(PathBuf),
-    Failed(PathBuf, String),
+    /// The wanted bank can't play, so another one does (`playing: None`: the bundled bank).
+    Fallback {
+        wanted: PathBuf,
+        reason: Reason,
+        playing: Option<PathBuf>,
+    },
+    /// No bank could be loaded: silence.
+    NoBank,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Warning,
+    Error,
+}
+
+/// Something about the sound the user must be told (shown as a toast).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub text: String,
 }
 
 #[cfg(feature = "synth")]
@@ -157,6 +181,16 @@ struct SoundState {
     preview_loader: crate::sound::loader::BankLoader,
     /// A preview waiting for its bank to load.
     preview_wait: Option<(PathBuf, (u16, u16))>,
+    /// Banks found in the bundled, imported and configured folders (refreshed on sync).
+    available: Vec<PathBuf>,
+    /// Banks that failed to load since the last sync.
+    failed: Vec<PathBuf>,
+    bundled_failed: bool,
+    /// The wanted bank that could not play, and why: what plays now is a fallback.
+    fallback_of: Option<(PathBuf, Reason)>,
+    notices: Vec<Notice>,
+    /// Text of the last fallback notice, so the same one is not shown again on every sync.
+    last_notice: Option<String>,
 }
 
 #[cfg(feature = "synth")]
@@ -183,6 +217,47 @@ impl SoundState {
             preview: None,
             preview_loader: Default::default(),
             preview_wait: None,
+            available: Vec::new(),
+            failed: Vec::new(),
+            bundled_failed: false,
+            fallback_of: None,
+            notices: Vec::new(),
+            last_notice: None,
+        }
+    }
+
+    /// The bundled bank, unless it failed to load.
+    fn usable_bundled(&self) -> Option<&Path> {
+        self.default_path.as_deref().filter(|_| !self.bundled_failed)
+    }
+
+    /// Resets the per-sync state. A bundled-bank failure stays until the bundled bank is
+    /// requested again (`reload_sound`): a sync does not reload it.
+    fn begin_sync(&mut self, available: Vec<PathBuf>) {
+        self.available = available;
+        self.failed.clear();
+        if let Some(bundled) = self.default_path.clone().filter(|_| self.bundled_failed) {
+            self.failed.push(bundled);
+        }
+        self.fallback_of = None;
+    }
+
+    /// Status while the bundled bank is the one that should play.
+    fn bundled_status(&self) -> BankStatus {
+        if self.usable_bundled().is_none() {
+            BankStatus::NoBank
+        } else if let Some((wanted, reason)) = &self.fallback_of {
+            BankStatus::Fallback { wanted: wanted.clone(), reason: *reason, playing: None }
+        } else {
+            BankStatus::Idle
+        }
+    }
+
+    /// Queues a notice unless it repeats the last fallback notice.
+    fn notify(&mut self, kind: NoticeKind, text: String) {
+        if self.last_notice.as_ref() != Some(&text) {
+            self.last_notice = Some(text.clone());
+            self.notices.push(Notice { kind, text });
         }
     }
 }
@@ -423,7 +498,11 @@ impl OutputManager {
         self.sound.loaded = None;
         self.cancel_preview();
         match self.sound.default_path.clone() {
-            Some(path) => self.sound.default_loader.request(path),
+            Some(path) => {
+                self.sound.bundled_failed = false;
+                self.sound.failed.retain(|p| *p != path);
+                self.sound.default_loader.request(path);
+            }
             None => log::warn!("No bundled sound bank found"),
         }
         let tone = self.sound.tone;
@@ -448,18 +527,78 @@ impl OutputManager {
         self.want_bank(path, preset);
     }
 
-    /// Applies the saved bank selection and its tone (a missing file means the bundled bank).
+    /// Applies the saved bank selection and its tone. A missing or unreadable bank falls
+    /// back to the bundled bank, else to any available bank, and says so (the saved
+    /// selection is never changed, so the next start tries it again).
     #[cfg(feature = "synth")]
     pub fn sync_from_config(&mut self, config: &neothesia_core::config::Config) {
         let sel = config.bank_selection();
-        let (path, _missing) =
-            neothesia_core::config::resolve_selection(sel, |p| p.exists(), None);
-        let (preset, tone) = match (&path, sel) {
-            (Some(p), Some(sel)) => ((sel.bank, sel.program), config.tone_for(p)),
-            (None, Some(sel)) => ((0, 0), config.tone_for(&sel.path)),
-            _ => ((0, 0), Default::default()),
+        let available = crate::sound::bank::list_banks(
+            self.sound.default_path.as_deref(),
+            &crate::sound::bank::imported_dir(),
+            config.synth_config.soundfont_folders(),
+        )
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+        self.sound.begin_sync(available);
+
+        let missing = sel.filter(|s| !s.path.exists()).map(|s| s.path.clone());
+        let plan = fallback::plan(
+            sel.map(|s| s.path.as_path()),
+            |p| p.exists(),
+            self.sound.usable_bundled(),
+            &self.sound.available,
+            &[],
+        );
+        if let Some(wanted) = &missing {
+            self.sound.fallback_of = Some((wanted.clone(), Reason::Missing));
+        }
+        // The chosen bank plays (it may be the bundled one): its preset applies.
+        let chosen = sel.filter(|s| match &plan {
+            Plan::Load(p) => *p == s.path,
+            Plan::Bundled => missing.is_none(),
+            Plan::Nothing => false,
+        });
+        let (path, preset, tone) = match (&plan, chosen, sel) {
+            (_, Some(sel), _) => (Some(sel.path.clone()), (sel.bank, sel.program), config.tone_for(&sel.path)),
+            (Plan::Load(p), _, _) => (Some(p.clone()), (0, 0), config.tone_for(p)),
+            (_, _, Some(sel)) => (None, (0, 0), config.tone_for(&sel.path)),
+            _ => (None, (0, 0), Default::default()),
         };
         self.set_sound(path, preset, &tone);
+        match plan {
+            Plan::Bundled => {
+                if let Some(wanted) = missing {
+                    let text = fallback::notice_text(&wanted, Reason::Missing, Some(Playing::Bundled));
+                    self.sound.notify(NoticeKind::Warning, text);
+                }
+            }
+            Plan::Nothing => self.report_no_bank(),
+            Plan::Load(_) => {}
+        }
+        if self.sound.fallback_of.is_none() && self.sound.status != BankStatus::NoBank {
+            self.sound.last_notice = None;
+        }
+    }
+
+    /// Nothing can play: say so in the status and with an error toast.
+    #[cfg(feature = "synth")]
+    fn report_no_bank(&mut self) {
+        self.sound.status = BankStatus::NoBank;
+        let text = fallback::notice_text(Path::new(""), Reason::Missing, None);
+        self.sound.notify(NoticeKind::Error, text);
+    }
+
+    /// Hands over the notices queued since the last call.
+    #[cfg(feature = "synth")]
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.sound.notices)
+    }
+
+    #[cfg(not(feature = "synth"))]
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        Vec::new()
     }
 
     #[cfg(feature = "synth")]
@@ -478,7 +617,7 @@ impl OutputManager {
                     c.swap_bank(None, preset);
                 }
                 self.sound.loaded = None;
-                self.sound.status = BankStatus::Idle;
+                self.sound.status = self.sound.bundled_status();
             }
             Some(path) if self.sound.loaded.as_ref() == Some(&path) => {
                 self.stop_synth_notes();
@@ -488,7 +627,7 @@ impl OutputManager {
                 if let Some(c) = self.keyboard_connection.as_ref().and_then(|c| c.synth()) {
                     c.select_preset(preset);
                 }
-                self.sound.status = BankStatus::Active(path);
+                self.settle(path);
             }
             Some(path) => {
                 self.sound.status = BankStatus::Loading(path.clone());
@@ -518,7 +657,53 @@ impl OutputManager {
             c.swap_bank(Some(keyboard), preset);
         }
         self.sound.loaded = Some(path.clone());
-        self.sound.status = BankStatus::Active(path);
+        self.settle(path);
+    }
+
+    /// `path` plays as the chosen bank, or as the fallback for a wanted one that could not.
+    #[cfg(feature = "synth")]
+    fn settle(&mut self, path: PathBuf) {
+        let Some((wanted, reason)) = self.sound.fallback_of.clone() else {
+            self.sound.status = BankStatus::Active(path);
+            return;
+        };
+        let text = fallback::notice_text(&wanted, reason, Some(Playing::Bank(&path)));
+        self.sound.notify(NoticeKind::Warning, text);
+        self.sound.status = BankStatus::Fallback { wanted, reason, playing: Some(path) };
+    }
+
+    /// The bank that should play now could not be loaded: move on to the next candidate.
+    #[cfg(feature = "synth")]
+    fn fall_back(&mut self, failed: Option<PathBuf>, e: &str) {
+        let wanted_path = failed.clone().or_else(|| self.sound.default_path.clone());
+        let preset = (0, 0);
+        if let Some(p) = failed {
+            self.sound.failed.push(p);
+        }
+        let (wanted, reason) = self.sound.fallback_of.clone().unwrap_or_else(|| {
+            (wanted_path.unwrap_or_default(), Reason::Unreadable)
+        });
+        log::warn!("Sound bank {wanted:?} unavailable ({e}), looking for another");
+        self.sound.fallback_of = Some((wanted.clone(), reason));
+        let plan = fallback::plan(
+            None,
+            |p| p.exists(),
+            self.sound.usable_bundled(),
+            &self.sound.available,
+            &self.sound.failed,
+        );
+        match plan {
+            Plan::Bundled => {
+                self.want_bank(None, preset);
+                let text = fallback::notice_text(&wanted, reason, Some(Playing::Bundled));
+                self.sound.notify(NoticeKind::Warning, text);
+            }
+            Plan::Load(c) => self.want_bank(Some(c), preset),
+            Plan::Nothing => {
+                self.want_bank(None, preset);
+                self.report_no_bank();
+            }
+        }
     }
 
     /// Room, tuning and volume go to every channel of both connections.
@@ -649,7 +834,14 @@ impl OutputManager {
                         c.set_default_bank(bank.keyboard);
                     }
                 }
-                Err(e) => log::error!("Could not load {path:?}: {e}"),
+                Err(e) => {
+                    log::error!("Could not load {path:?}: {e}");
+                    self.sound.bundled_failed = true;
+                    self.sound.failed.push(path);
+                    if matches!(self.sound.wanted, Some((None, _))) {
+                        self.fall_back(None, &e);
+                    }
+                }
             }
         }
         if let Some((path, result)) = self.sound.preview_loader.poll() {
@@ -673,9 +865,11 @@ impl OutputManager {
             };
             match (result, preset) {
                 (Ok(bank), Some(preset)) => self.apply_bank(bank, preset),
-                (Err(e), _) => {
+                (Err(e), wanted) => {
                     log::error!("Could not load {path:?}: {e}");
-                    self.sound.status = BankStatus::Failed(path, e);
+                    if wanted.is_some() {
+                        self.fall_back(Some(path), &e);
+                    }
                 }
                 _ => {}
             }
@@ -721,5 +915,53 @@ impl OutputManager {
 
     pub fn runtime_gain(&self) -> f32 {
         self.runtime_gain
+    }
+}
+
+#[cfg(all(test, feature = "synth"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_usable_bundled_bank_the_status_is_no_bank() {
+        let mut s = SoundState::new();
+        s.default_path = Some(PathBuf::from("/app/default.sf2"));
+        assert_eq!(s.bundled_status(), BankStatus::Idle);
+        s.fallback_of = Some((PathBuf::from("/x/Gone.sf2"), Reason::Missing));
+        assert_eq!(
+            s.bundled_status(),
+            BankStatus::Fallback {
+                wanted: PathBuf::from("/x/Gone.sf2"),
+                reason: Reason::Missing,
+                playing: None
+            }
+        );
+        s.bundled_failed = true;
+        assert_eq!(s.bundled_status(), BankStatus::NoBank);
+        s.bundled_failed = false;
+        s.default_path = None;
+        assert_eq!(s.bundled_status(), BankStatus::NoBank);
+    }
+
+    #[test]
+    fn a_sync_keeps_the_bundled_bank_failure() {
+        let mut s = SoundState::new();
+        s.default_path = Some(PathBuf::from("/app/default.sf2"));
+        s.bundled_failed = true;
+        s.begin_sync(vec![PathBuf::from("/x/Other.sf2")]);
+        assert_eq!(s.usable_bundled(), None);
+        assert_eq!(s.bundled_status(), BankStatus::NoBank);
+        assert_eq!(s.available, vec![PathBuf::from("/x/Other.sf2")]);
+        assert!(s.fallback_of.is_none());
+    }
+
+    #[test]
+    fn the_same_notice_is_not_queued_twice() {
+        let mut s = SoundState::new();
+        s.notify(NoticeKind::Warning, "a".into());
+        s.notify(NoticeKind::Warning, "a".into());
+        s.notify(NoticeKind::Error, "b".into());
+        assert_eq!(s.notices.len(), 2);
+        assert_eq!(s.notices[1], Notice { kind: NoticeKind::Error, text: "b".into() });
     }
 }

@@ -1,4 +1,7 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 fn home() -> Option<PathBuf> {
     env::var_os("HOME")
@@ -46,7 +49,25 @@ pub fn default_sf2() -> Option<PathBuf> {
     return Some(PathBuf::from("./default.sf2"));
 
     #[cfg(target_os = "macos")]
-    return bundled_resource_path("default", "sf2").map(PathBuf::from);
+    return bundled_resource_path("default", "sf2")
+        .map(PathBuf::from)
+        .or_else(|| dev_default_sf2(env::current_dir().ok(), env::current_exe().ok(), |p| p.exists()));
+}
+
+/// Outside an app bundle (`cargo run`): `default.sf2` in the working folder, else next to
+/// the executable or in one of its parent folders (the workspace root for `target/debug/neothesia`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn dev_default_sf2(
+    cwd: Option<PathBuf>,
+    exe: Option<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let from_cwd = cwd.map(|dir| dir.join("default.sf2"));
+    let from_exe = exe
+        .iter()
+        .flat_map(|exe| exe.ancestors().skip(1).take(4))
+        .map(|dir| dir.join("default.sf2"));
+    from_cwd.into_iter().chain(from_exe).find(|p| exists(p))
 }
 
 pub fn settings_ron() -> Option<PathBuf> {
@@ -138,5 +159,36 @@ mod tests {
             ))
         );
         assert_eq!(macos_settings_ron(None), None);
+    }
+
+    #[test]
+    fn dev_bank_prefers_the_working_folder() {
+        let found = dev_default_sf2(
+            Some(PathBuf::from("/cwd")),
+            Some(PathBuf::from("/w/target/debug/neothesia")),
+            |_| true,
+        );
+        assert_eq!(found, Some(PathBuf::from("/cwd/default.sf2")));
+    }
+
+    #[test]
+    fn dev_bank_is_found_above_the_executable() {
+        let found = dev_default_sf2(
+            Some(PathBuf::from("/elsewhere")),
+            Some(PathBuf::from("/w/target/debug/neothesia")),
+            |p| p == Path::new("/w/default.sf2"),
+        );
+        assert_eq!(found, Some(PathBuf::from("/w/default.sf2")));
+    }
+
+    #[test]
+    fn dev_bank_is_none_when_nothing_exists() {
+        let found = dev_default_sf2(
+            Some(PathBuf::from("/cwd")),
+            Some(PathBuf::from("/w/target/debug/neothesia")),
+            |_| false,
+        );
+        assert_eq!(found, None);
+        assert_eq!(dev_default_sf2(None, None, |_| true), None);
     }
 }
