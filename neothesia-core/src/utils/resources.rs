@@ -35,11 +35,21 @@ pub fn user_config_dir() -> Option<PathBuf> {
     if let Some(root) = test_root() {
         return Some(root.to_path_buf());
     }
-    profile_config_dir().or_else(|| env::var_os("XDG_CONFIG_HOME")
-        .and_then(|h| if h.is_empty() { None } else { Some(h) })
-        .map(PathBuf::from)
+    if let Some(root) = profile_config_dir() {
+        return Some(root);
+    }
+
+    #[cfg(target_os = "windows")]
+    return Some(PathBuf::from("."));
+
+    #[cfg(target_os = "macos")]
+    return macos_settings_ron(home()).and_then(|p| p.parent().map(Path::to_path_buf));
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return env::var_os("XDG_CONFIG_HOME")
+        .and_then(|h| if h.is_empty() { None } else { Some(PathBuf::from(h)) })
         .map(|p| p.join("neothesia"))
-        .or_else(|| home().map(|h| h.join(".config").join("neothesia"))))
+        .or_else(|| home().map(|h| h.join(".config").join("neothesia")));
 }
 
 fn profile_config_dir() -> Option<PathBuf> {
