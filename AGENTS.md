@@ -69,7 +69,7 @@ Never skip the user's approval of the mockups, or their approval before merging 
 - Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
   `SCORE_PNG_DIR=$PWD/design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
   The directory must be absolute, because tests run inside `neothesia/` and a relative path would write there.
-  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Look at every PNG you commit and compare it with the mockup.
+  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`; batch 5 adds `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (`TEXT_SCALE_ALL` and `TEXT_SCALE_PCT` are extra knobs, see `scene/text_scale.rs`). The Home and first-run writers (batch 0c) take no variable and write to `design/studio-stage/0c`. Look at every PNG you commit and compare it with the mockup.
 
 ## Current state (2026-12-22)
 
@@ -83,18 +83,16 @@ The UI redesign ("Studio Stage") is split into batches:
 | 1 | Library and Song details | Merged |
 | 2 | Score and Profile | Merged (master `0bc88a8`) |
 | 3 | Learn: Today, Courses, course page, lesson cards | Merged (`3bc147f`) |
-| 4 | Create and Community | Built on branch, awaiting review and merge |
-| 5 | Settings and mic calibration | Not started |
+| 4 | Create and Community | Merged (master `9c79f4e`) |
+| 5 | Settings and mic calibration | Built on branch, awaiting review and merge |
 | 6 | Play view and Free Play on the kit | Not started |
 
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
 
 ## Next steps
 
-1. **Review and merge batch 4** (Create and Community, plan `docs/superpowers/plans/2026-12-22-ui-redesign-4-create-community.md`, branch `casimir-bonnet-bltech-batch-4-mockups`). Ask the user before merging to `master`. The parked and deferred items are in the carry-forward note, "Batch 4".
-2. **Then batches 5 and 6**, each starting with mockups for the user to approve (spec section "Screens and batches").
-   - Batch 5 is Settings and mic calibration. It includes Settings → Community, which still uses the legacy `TextField`.
-   - Batch 6 is the Play view and Free Play on the kit.
+1. **Review and merge batch 5** (Settings and mic calibration, plan `docs/superpowers/plans/2026-12-22-ui-redesign-5-settings.md`, branch `casimir-bonnet-bltech-batch-5-mockups`). Ask the user before merging to `master`. The parked and deferred items are in the carry-forward note, "Batch 5".
+2. **Then batch 6**, starting with mockups for the user to approve (spec section "Screens and batches"). Batch 6 is the Play view and Free Play on the kit, and it brings text scale to those scenes.
 3. **Open questions waiting on the user** (also in the carry-forward note):
    - On Profile, the empty-challenges copy "No challenges yet. Play a song to get started." is not in the mockups.
    - Watch mode (autoplay) and favourites are still not built.

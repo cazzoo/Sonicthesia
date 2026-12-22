@@ -254,8 +254,8 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
   scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings). PageUp and PageDown change page, T
   changes theme, Esc goes back.
-- `SONICTHESIA_THEME` overrides the configured theme for the session, without saving it (`dark`, `light`, `high_contrast`).
-- `SONICTHESIA_REDUCE_MOTION=1` forces reduce motion on, whatever the setting says.
+- `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
+- Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
   `design/studio-stage/0b/gallery-<page>-<theme>.png` (5 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
@@ -423,3 +423,38 @@ Nickname avatars
 
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
+
+## Settings and mic calibration
+
+Settings is `neothesia/src/scene/settings/` and sits in the shell (`SidebarItem::Settings`). It follows the `mod.rs` / `data.rs` / `view.rs` split, with one file per section for the cards. The page state and the interactions are pure (`data.rs`, `settings/interaction.rs`); `render` only draws and queues `SettingsInteraction`s, and `update` applies them to the config and the devices. Mic calibration is `neothesia/src/scene/mic_calibration/`, a full-screen flow with the same split.
+
+Sections and deep links
+
+- The inner list has ten sections: General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility and About. General is a glance at the setup, and each row opens its section.
+- `NeothesiaEvent::ShowSettingsSection(section)` is the deep link. `app.rs` stores the section in `Context::settings_section` before the scene is built, and the scene opens on the section last shown this session. Create and the mic calibration page use it to open Devices and MIDI.
+- Devices and MIDI list the audio and MIDI hardware when the scene is built and when the section is shown, never in `render`. Bank import runs on a worker thread.
+- Escape closes an open dialog or select first, then the LUMI options, then goes Back. Back shows only when a song was paused into Settings, and it resumes the song.
+- Reset all settings asks first, in a confirm dialog. Destructive actions (remove a folder, delete the account) use `open_confirm` too.
+
+`setting_row`
+
+- Every row of every card is a kit `setting_row` inside a `settings_card` (see the kit index). The caller draws the control in the returned rect. A row that needs more room under its help uses `extra_h` and `setting_row_extra` (the Text size preview does). Pure sections compute card heights with `settings_card_height` before drawing.
+- Choice tiles (`choice_tile`) hold the app theme and piano theme pickers. The piano tile shows the real `KeyboardTheme` colours, so a row reflects the setting.
+- Two cards sit side by side when the card area is 1100 px wide or more (about an 1850 px window); below that they stack in one column.
+
+Theme and text scale
+
+- The theme, reduce motion and text scale are read from the config and the start overrides into `UiPrefs`, and resolved every frame by `frame_prefs` (`ui/theme.rs`). Changing them in Settings shows at once, with no restart.
+- Follow system picks Dark or Light from the system theme, but High contrast is never replaced. Turning High contrast off brings back the theme it replaced.
+- Text scale is 100, 115 or 130 %. Shell and full-flex scenes use it through `with_text_scale`; letterbox scenes (the play view and Free Play) stay at 100 % until batch 6. Layouts must hold at 130 %: the text-scale snapshots in `design/studio-stage/5/` are the check, and the shell scenes have containment tests.
+
+Computer keyboard
+
+- "Use the computer keyboard as a piano" is a Devices row and a first-run card. It plays through the MIDI routing like any device: A to K are the white keys from middle C, W E T Y U the sharps, and Z and X shift the octave (up to three either way).
+- The keys play notes only while no text field has focus. The sidebar device card does not show the computer keyboard (out of scope).
+
+Mic calibration
+
+- Four steps on the kit `step_strip`: Get ready, Quiet, Timing and Result. Get ready shows Find C4 and Microphone cards, and warns when the sound output plays nothing ("No Output"), because the clicks must be heard.
+- Starting opens the microphone. If it cannot open, the Unavailable page shows the reason, Retry and "Open MIDI settings". Quiet measures about two seconds of silence for the noise floor, and Timing plays clicks that the player plays along with, to measure the latency.
+- Result shows the latency and noise floor. Accept saves them to the config. Cancel, Escape and "Back to Devices" go back and save nothing; an Accept queued when Escape arrives is dropped.

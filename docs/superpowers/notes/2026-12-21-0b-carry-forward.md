@@ -185,3 +185,41 @@ Open, parked or deferred:
 - `gfx::set_clip` is `#[cfg(test)]` (ruling). A legacy caller would need the gate removed.
 - Kit index: batch 2 items are still missing from `design/STUDIO_STAGE.md` (`progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons). The gap stays open.
 
+## Batch 5 (Settings and mic calibration): deferred items and rulings
+
+Changed by batch 5 (earlier screenshots were regenerated, see `design/studio-stage/5/`):
+
+- Settings and mic calibration are on the kit (`scene/settings/`, `scene/mic_calibration/`). The theme, reduce motion and text size apply every frame through `frame_prefs`, with no restart. `SONICTHESIA_DEV_THEMES` is gone; `SONICTHESIA_THEME` and `SONICTHESIA_REDUCE_MOTION` stay as start overrides.
+- The computer keyboard plays notes (`computer_keyboard.rs`), with a Devices row and a first-run card.
+- Kit additions: `setting_row` (with `setting_row_extra`, `setting_row_lead`), `settings_card`, `choice_tile`, `step_strip`, `notice`, `logo_mark` and the settings icons.
+- Removed: the legacy settings pages, `settings/page.rs`, `ui::components::TextField`, `ui::components::settings_ui` and the legacy `Sidebar`, `GlassPanel`, `ColorPicker`, `ThemeCard`, `StatusChip` and `StorageIndicator`. `ui::components` keeps only `Header` and `NavItem` (the play view still draws it). Only `settings/interaction.rs` remains in `settings/`.
+
+Rulings (summaries):
+
+- P1: legacy settings pages that emitted removed variants were not compiled into the new scene; they were deleted as each section was ported.
+- P2: `range_caption` takes `&RangeInclusive<u8>`.
+- T5-1: the Settings header shows Back only when a song is paused into Settings, as in the other shell scenes.
+- T6-1: the Modern piano tile shows the real `KeyboardTheme` colours (green), not the board's approximation, so a row reflects the setting.
+- T7-1: `PlaybackGainChanged` stays config-only. The song gain is applied when the song resumes or starts, and no song plays in Settings.
+- T7-2: the keyboard kind reads "MIDI", because `DeviceInfo` has no transport.
+- T8-1: the Piano sound cards sit in two columns at 1100 px of card area or more (about an 1850 px window) instead of 1600, because the 280 px sliders do not fit two columns at 1600.
+- T10-1: Get ready shows Find C4 and Microphone cards (Q9, "where C4 is"). The state boards are drawn as full pages, not 4x2 cards, because the boards were state samplers.
+
+Open, parked or deferred:
+
+- No whole-screen containment test for the Library, Create and Settings pages. The containment check ignores text that lies fully outside its containers.
+- Home `pick_hero` now trims lines at 100 % for very long copy (this fixes an old overflow). Media-card star reserve. The choice tile drops its tag when space is tight.
+- Tight spacing on Home at 130 % (the Recently played link gap and the date line).
+- The first frame after a text field gains focus can still play a computer-keyboard note (one-frame lag of `text_focused`).
+- Kit: the choice tile test name says "once"; the disabled-row behaviour is undocumented.
+- The Modern piano tile ellipsizes at 1440 px and 130 %.
+- Devices: the keyboard kind always reads "MIDI". Slider knob and segment colours differ slightly from the boards, and chip rows are 106 px high against 94 px.
+- Piano sound: the two-column threshold is 1100 px of card area, and the one-column order differs from the board.
+- Community: account messages are shown as toasts, the chip has no clock icon, and Restore is enabled on an empty field.
+- Untested context paths in Settings, because no hermetic `Context` exists yet (see the Carry-forward gap in batch 2).
+- Mic calibration: the Escape data test is thin. Back from "Open MIDI settings" is untested.
+- Windows: `settings.ron` is still read from the working directory.
+- Out of scope, still open: glow, note labels, guidelines and separate channels do nothing (Q7); a latency compensation setting, an audio device picker, sample rate and buffer settings, and a metronome volume; text scale in the play view and Free Play (batch 6); a Studio Stage piano theme and the Theme Creator; a bundled sound bank credit until the user supplies one (Q5), update checks, and opening folders in the file manager; showing the computer keyboard in the sidebar device card.
+- Kit index: batch 2 items are still missing from `design/STUDIO_STAGE.md` (`progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons). The gap stays open.
+
+Review findings (Minor) from the whole-branch review go below this line.
