@@ -10,7 +10,26 @@ The user asked (verbatim): "For the 'computer keyboard', allow one to change the
 2. The key hints on that card show the letters printed on the keys the user actually presses for the chosen layout. This covers the 13 piano keys, the "C to C" caption, and the two octave keys.
 3. First-run step 2 ("Use computer keyboard") shows the same letters for the chosen layout.
 4. The keys that play notes do not change. They are the same physical positions whatever the layout (the row from the key right of Caps Lock to the key nine to its right, its upper row, and the two keys right of left Shift for the octave). Only the labels follow the choice.
-5. The choice is saved in `settings.ron`. A file without it loads as QWERTY.
+5. The choice is saved in `settings.ron`. A file without it loads as QWERTY. (Superseded by criterion 9: a file without it now loads as Match my layout.)
+
+### Revision 2 (2026-12-22, after the first build)
+
+The user said (verbatim): "When selecting the layout, it doesn't change the key position. Also, there's no 'match my user layout' option". The user was away, so the coordinator made the decisions below.
+
+6. Notes follow key positions, and the letters shown are the ones on those keys. Tests drive egui-style key events (a logical key plus a physical key) for AZERTY, QWERTZ and QWERTY to prove it.
+7. "Match my layout" is the first choice and the default. It detects the layout from any key press, typing in a text field included, by comparing the key's position with the character it produced:
+   - AZERTY: position Q gives 'a', position A gives 'q', position W gives 'z', or position Z gives 'w'.
+   - QWERTZ: position Y gives 'z', or position Z gives 'y'.
+   - QWERTY: position Z gives 'z', or both a non-AZERTY sign and a non-QWERTZ sign have been seen.
+8. The detected layout is saved, so the labels are right at startup. Before anything is detected, QWERTY letters are shown. The help line says what was detected, or asks for a key press.
+9. QWERTY, AZERTY and QWERTZ stay as manual overrides. Their help line says that only the letters change and the keys that play stay in place. A file without the setting loads as Match my layout.
+
+**Diagnosis of "it doesn't change the key position".** On this Mac the layout is Swiss French (QWERTZ).
+- winit takes `physical_key` from the hardware key code (`NSEvent.keyCode`), which does not depend on the layout. egui-winit passes it in `Event::Key { physical_key: Some(..) }`, and `gfx/input.rs` plays by that position.
+- So the key labelled Z on a QWERTZ keyboard plays G#4, and the card shows "Z" there.
+- Selecting a layout changes only the letters, by design (criterion 4). The UI did not say so, and that is what revision 2 fixes. The keys do not move, because the positional rows keep the shape of a piano on every layout.
+
+**Limits of detection.** A layout without Latin letters (Cyrillic or Greek, for example) reports no comparable character, so detection keeps its last result, or QWERTY when nothing has been detected yet. Key presses with Command, Ctrl or Option held are ignored, because they change the character.
 
 ## Intent
 
