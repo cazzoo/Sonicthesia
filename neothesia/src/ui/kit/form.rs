@@ -81,9 +81,11 @@ pub fn form_modal(_id: WidgetId, spec: &FormModal, body_h: f32, f: impl FnOnce(R
         modal_rect(canvas);
         paint_form_modal(panel, &spec.title);
         f(body);
+        // After the body, so a widget inside that wants Escape (an open menu) gets it first.
+        // Always consumed, so a non-dismissable form does not let Escape fall through to Back.
+        let escape = focus::consume(KeyCode::Escape);
         if spec.dismissable {
-            // After the body, so a widget inside that wants Escape (an open menu) gets it first.
-            dismissed |= focus::consume(KeyCode::Escape);
+            dismissed |= escape;
             let ptr = input::pointer();
             dismissed |= ptr.pressed && !panel.contains(ptr.pos.0, ptr.pos.1);
         }
@@ -130,6 +132,21 @@ mod tests {
             assert!(run(keys(&[KeyCode::Escape]), true).1);
             assert!(!run(keys(&[KeyCode::Escape]), false).1, "a recovery-code style form stays");
             assert!(!run(FrameInput::default(), true).1);
+        });
+    }
+
+    #[test]
+    fn a_non_dismissable_modal_still_claims_escape() {
+        with_reduce_motion(true, || {
+            reset();
+            run(FrameInput::default(), false);
+            let (mut dismissed, mut leaked) = (true, true);
+            frame(keys(&[KeyCode::Escape]), || {
+                dismissed = form_modal(WidgetId::new("form"), &spec(false), 200.0, |_| {}).dismissed;
+                leaked = focus::consume_unclaimed(KeyCode::Escape);
+            });
+            assert!(!dismissed);
+            assert!(!leaked, "Escape must not fall through to the shell's Back");
         });
     }
 
