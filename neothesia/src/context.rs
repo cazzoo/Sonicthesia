@@ -297,6 +297,13 @@ impl Context {
         }
     }
 
+    /// Forget the resume record when it is for `song_path` (the song was left at its end).
+    pub fn progress_clear_resume_for(&self, song_path: &std::path::Path) {
+        if let Some(engine) = self.progress.as_ref() {
+            engine.clear_resume_for(song_path);
+        }
+    }
+
     /// Feed a game event to the progression engine; toasts and the celebration are queued,
     /// and the rewards are kept for the score screen. Never affects play.
     pub fn progress_event(&mut self, ev: crate::progress::events::ProgressEvent) {

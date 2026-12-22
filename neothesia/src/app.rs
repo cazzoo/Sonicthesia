@@ -425,6 +425,7 @@ impl Sonicthesia {
 
     /// Leave API mode before the app exits.
     fn shutdown(&mut self) {
+        self.current_scene.on_window_close(&mut self.context);
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
         self.pump_lumi();

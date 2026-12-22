@@ -923,7 +923,8 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
                 let now = bar_at_x(inp.pointer.0, r.bars, total);
                 plan.loop_bars = Some(drag_select(from, now, total));
             }
-            if !inp.primary_down {
+            // A window that lost focus never sends the release.
+            if !inp.primary_down || inp.focus_lost {
                 ui.drag_from = None;
             }
         }
@@ -1178,6 +1179,19 @@ mod tests {
             frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
             assert_eq!(plan.loop_bars, Some(want), "drag {from} to {to}");
         }
+    }
+
+    #[test]
+    fn a_drag_ends_when_the_window_loses_focus() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let r = strip_plot(1440.0, &plan);
+        let y = r.bars.y + 20.0;
+        let (x1, x2, x3) = (bar_x(&r, 1, 4), bar_x(&r, 2, 4), bar_x(&r, 4, 4));
+        let lost = FrameInput { focus_lost: true, ..held(x2, y) };
+        // The button is still reported down, as when the release happened in another window.
+        frames(&[at(x1, y), press(x1, y), lost, held(x3, y)], &d, &mut plan, 1440.0);
+        assert_eq!(plan.loop_bars, Some((1, 2)), "the pointer moving on does not extend it");
     }
 
     #[test]

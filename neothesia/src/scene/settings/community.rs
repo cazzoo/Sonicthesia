@@ -427,7 +427,7 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
     let (field, restore) = restore_parts(l.restore.control);
     let entered = text_field(id("restore_field"), field, &mut ui.community.restore, None, true).clicked;
     let typed = !ui.community.restore.text.trim().is_empty();
-    let pressed = button(id("restore_button"), restore, &restore_button(true)).clicked;
+    let pressed = button(id("restore_button"), restore, &restore_button(typed)).clicked;
     if (entered || pressed) && typed {
         out.interactions.push(SettingsInteraction::RestoreAccount(ui.community.restore.text.trim().to_string()));
         ui.community.restore.text.clear();

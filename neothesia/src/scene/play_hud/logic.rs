@@ -86,7 +86,8 @@ pub enum ResumeAction {
 }
 
 /// Lesson rungs never touch the record (Home's Continue is for free songs only). A finished
-/// free song clears it; leaving one mid-way saves it.
+/// free song clears it, and so does leaving it in its last 5 s; leaving it mid-way saves it.
+/// Leaving in the first 5 s keeps the record as it is.
 pub fn resume_action(is_lesson: bool, pos: f32, len: f32, finished: bool) -> ResumeAction {
     if is_lesson {
         ResumeAction::Keep
@@ -94,8 +95,10 @@ pub fn resume_action(is_lesson: bool, pos: f32, len: f32, finished: bool) -> Res
         ResumeAction::Clear
     } else if should_save_resume(pos, len) {
         ResumeAction::Save
-    } else {
+    } else if pos <= RESUME_EDGE_SECS {
         ResumeAction::Keep
+    } else {
+        ResumeAction::Clear
     }
 }
 
@@ -720,6 +723,9 @@ mod resume_tests {
         assert_eq!(resume_action(false, 100.0, 100.0, true), Clear);
         assert_eq!(resume_action(false, 50.0, 100.0, false), Save);
         assert_eq!(resume_action(false, 2.0, 100.0, false), Keep);
-        assert_eq!(resume_action(false, 98.0, 100.0, false), Keep);
+        assert_eq!(resume_action(false, 98.0, 100.0, false), Clear, "the last 5 s");
+        assert_eq!(resume_action(false, 3.0, 8.0, false), Keep, "the first 5 s of a short song");
+        assert_eq!(resume_action(false, 6.0, 8.0, false), Clear, "the last 5 s of a short song");
+        assert_eq!(resume_action(true, 98.0, 100.0, false), Keep);
     }
 }

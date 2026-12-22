@@ -135,6 +135,7 @@ impl ComputerKeyboard {
             self.release_all(&mut out);
             return out;
         }
+        let mut restarted = Vec::new();
         for &key in pressed {
             match key {
                 Key::Z | Key::X => {
@@ -143,8 +144,15 @@ impl ComputerKeyboard {
                     self.octave = (self.octave + step).clamp(-OCTAVE_RANGE, OCTAVE_RANGE);
                 }
                 _ => {
-                    if self.held.iter().any(|(k, _)| *k == key) {
-                        continue;
+                    if let Some(i) = self.held.iter().position(|(k, _)| *k == key) {
+                        // Held, and released inside this frame as well: let go and press again.
+                        if released.contains(&key) {
+                            let (_, old) = self.held.remove(i);
+                            out.push(note_off(old));
+                            restarted.push(key);
+                        } else {
+                            continue;
+                        }
                     }
                     if let Some(note) = key_note(key, self.octave) {
                         self.held.push((key, note));
@@ -156,7 +164,7 @@ impl ComputerKeyboard {
                 }
             }
         }
-        for key in released {
+        for key in released.iter().filter(|k| !restarted.contains(k)) {
             if let Some(i) = self.held.iter().position(|(k, _)| k == key) {
                 let (_, note) = self.held.remove(i);
                 out.push(note_off(note));
@@ -337,6 +345,18 @@ mod tests {
             assert!(kb.frame(&[Key::K], &[], blocked, enabled).is_empty());
             assert!(kb.held.is_empty());
         }
+    }
+
+    #[test]
+    fn a_key_released_and_pressed_again_inside_one_frame_restarts_its_note() {
+        let mut kb = ComputerKeyboard::default();
+        kb.frame(&[Key::A], &[], false, true);
+        assert_eq!(
+            kb.frame(&[Key::A], &[Key::A], false, true),
+            [note_off(60), on(60)]
+        );
+        // The key is still held: the next release stops the new note.
+        assert_eq!(kb.frame(&[], &[Key::A], false, true), [note_off(60)]);
     }
 
     #[test]

@@ -1707,6 +1707,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn restore_is_disabled_until_a_code_is_typed() {
+        use crate::ui::kit::focus;
+        let p = props(SettingsSection::Community, 1920.0);
+        let l = community_layout(&p.values, 1920.0);
+        let (_, button) = community::restore_parts(l.restore.control);
+        let reachable_by_tab = |ui: &mut SettingsUi| {
+            let mut found = false;
+            for _ in 0..60 {
+                run(ui, &p, keys(&[KeyCode::Tab]), 1920.0);
+                found |= focus::focused_rect().is_some_and(|r| r.x == button.x && r.y == button.y);
+            }
+            found
+        };
+        crate::ui::kit::reset();
+        let mut ui = SettingsUi::default();
+        assert!(!reachable_by_tab(&mut ui), "an empty field: Restore is not in the Tab order");
+        crate::ui::kit::reset();
+        let mut ui = SettingsUi::default();
+        ui.community.restore.text = "KJH".into();
+        assert!(reachable_by_tab(&mut ui), "a typed code: Restore can be focused");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
     fn share_and_show_code_send_their_choice() {
         let p = props(SettingsSection::Community, 1920.0);
         let l = community_layout(&p.values, 1920.0);

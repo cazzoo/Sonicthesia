@@ -88,6 +88,8 @@ struct Input {
     released_pos: Vec<Key>,
     /// Keys currently held.
     keys_down: Vec<Key>,
+    /// The window lost focus this frame.
+    focus_lost: bool,
     /// Key positions currently held; cleared when the window loses focus.
     pos_down: Vec<Key>,
     /// The piano key positions held when `piano_keys` last ran, for the release diff.
@@ -124,6 +126,7 @@ pub(super) fn capture(ctx: &egui::Context) {
             s.released.clear();
             s.released_pos.clear();
             s.pointer_suppressed = false;
+            s.focus_lost = false;
             s.buttons_pressed.clear();
             s.wheel = egui::Vec2::ZERO;
             s.typed.clear();
@@ -171,7 +174,10 @@ pub(super) fn capture(ctx: &egui::Context) {
                         s.released_pos.push(pos);
                         s.pos_down.retain(|k| *k != pos);
                     }
-                    Event::WindowFocused(false) => s.pos_down.clear(),
+                    Event::WindowFocused(false) => {
+                        s.pos_down.clear();
+                        s.focus_lost = true;
+                    }
                     Event::Text(t) | Event::Paste(t) => {
                         s.typed.extend(t.chars().filter(|c| !c.is_control()));
                     }
@@ -289,6 +295,11 @@ pub fn is_mouse_button_down(button: MouseButton) -> bool {
 /// Like [`is_mouse_button_pressed`], ignoring [`suppress_pointer`].
 pub fn raw_mouse_button_pressed(button: MouseButton) -> bool {
     INPUT.with_borrow(|s| s.buttons_pressed.contains(&button.to_egui()))
+}
+
+/// The window lost focus this frame: a drag in progress will not see its release.
+pub fn window_focus_lost() -> bool {
+    INPUT.with_borrow(|s| s.focus_lost)
 }
 
 /// Like [`is_mouse_button_down`], ignoring [`suppress_pointer`].

@@ -5,16 +5,20 @@ use super::*;
 impl PlyPlayingScene {
     /// Record this run (every expected note with its outcome) at song end.
     /// Remember where a free song was left (more than 5 s in, more than 5 s to go) so Home can
-    /// offer to continue. Lesson rungs and songs without a file are not remembered.
+    /// offer to continue; leaving it in its last 5 s forgets its record. Lesson rungs and songs
+    /// without a file are left alone.
     pub(super) fn save_resume_on_leave(&self, ctx: &Context) {
         use crate::scene::play_hud::logic;
         let Some(path) = self.song.path.as_ref().filter(|_| self.lesson.is_none()) else {
             return;
         };
-        if logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, false)
-            != logic::ResumeAction::Save
-        {
-            return;
+        match logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, false) {
+            logic::ResumeAction::Save => {}
+            logic::ResumeAction::Clear => {
+                ctx.progress_clear_resume_for(path);
+                return;
+            }
+            logic::ResumeAction::Keep => return,
         }
         ctx.progress_save_resume(&crate::progress::store::ResumeRecord {
             song_path: path.clone(),
