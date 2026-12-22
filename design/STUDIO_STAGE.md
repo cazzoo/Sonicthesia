@@ -221,7 +221,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
-| Hero ring | `progress_ring_with(cx, cy, d, value, ChipTone, thickness, center_text, caption)` | A ring with a chosen stroke; thicker than the default, its text takes the largest of Display, H1, H3 that fits |
+| Hero ring | `progress_ring_with(cx, cy, d, value, ChipTone, thickness, center_text, caption)` | A ring with a chosen stroke; thicker than the default, its text takes the largest of Display, H1, H3 that fits; `progress_ring_sized` also takes a `HeroNumber` (`Grow` enlarges the ring for its number, `Shrink` keeps the size and styles the number smaller) |
 | Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
 | Bar series | `bar_series(rect, &values, gap, radius, \|i, v\| Color)` | Bottom-aligned bars of 0..=1 values (at least 3 px high), coloured per bar: charts and histograms |
