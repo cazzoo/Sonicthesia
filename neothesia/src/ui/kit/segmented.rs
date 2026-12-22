@@ -86,7 +86,7 @@ pub fn segmented_fit_width(options: &[&str], compact: bool) -> f32 {
 /// A segmented control with the selection pill at `pos` (a segment index, fractional while
 /// it slides).
 pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
-    paint_segments(rect, visual, &vec![1.0; options.len()], pos, |i, seg, fg, a| {
+    paint_segments(rect, visual, &vec![1.0; options.len()], Some(pos), |i, seg, fg, a| {
         let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
         let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
         draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
@@ -95,18 +95,19 @@ pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
 
 /// A segmented control whose segments hold icons.
 pub fn paint_icon_segmented(rect: Rect, visual: Visual, icons: &[Icon], pos: f32) {
-    paint_segments(rect, visual, &vec![1.0; icons.len()], pos, |i, seg, fg, a| {
+    paint_segments(rect, visual, &vec![1.0; icons.len()], Some(pos), |i, seg, fg, a| {
         draw_icon(icons[i], seg.x + seg.w / 2.0, seg.y + seg.h / 2.0, 20.0, with_alpha(fg, a));
     });
 }
 
-/// The frame of a segmented control: the track, the pill at `pos` and the focus ring;
-/// `content` draws segment `i` in `seg` with the colour `fg` and the disabled alpha.
+/// The frame of a segmented control: the track, the pill at `pos` (none without a selection)
+/// and the focus ring; `content` draws segment `i` in `seg` with the colour `fg` and the
+/// disabled alpha.
 fn paint_segments(
     rect: Rect,
     visual: Visual,
     weights: &[f32],
-    pos: f32,
+    pos: Option<f32>,
     content: impl Fn(usize, Rect, Color, f32),
 ) {
     let n = weights.len();
@@ -122,26 +123,28 @@ fn paint_segments(
     );
     let segs = segment_rects_by(rect, weights);
     let Some(first) = segs.first() else { return };
-    let pos = pos.clamp(0.0, (n - 1) as f32);
-    // The pill slides between neighbouring segments, changing width as it goes.
-    let (lo, t) = (pos.floor() as usize, pos.fract());
-    let (a_seg, b_seg) = (segs[lo], segs[(lo + 1).min(n - 1)]);
-    let pill = Rect::new(
-        a_seg.x + (b_seg.x - a_seg.x) * t,
-        first.y,
-        a_seg.w + (b_seg.w - a_seg.w) * t,
-        first.h,
-    );
-    draw_rounded_rectangle(
-        pill.x,
-        pill.y,
-        pill.w,
-        pill.h,
-        radius::CHIP,
-        with_alpha(c(p.accent), a),
-    );
+    let pos = pos.map(|v| v.clamp(0.0, (n - 1) as f32));
+    if let Some(pos) = pos {
+        // The pill slides between neighbouring segments, changing width as it goes.
+        let (lo, t) = (pos.floor() as usize, pos.fract());
+        let (a_seg, b_seg) = (segs[lo], segs[(lo + 1).min(n - 1)]);
+        let pill = Rect::new(
+            a_seg.x + (b_seg.x - a_seg.x) * t,
+            first.y,
+            a_seg.w + (b_seg.w - a_seg.w) * t,
+            first.h,
+        );
+        draw_rounded_rectangle(
+            pill.x,
+            pill.y,
+            pill.w,
+            pill.h,
+            radius::CHIP,
+            with_alpha(c(p.accent), a),
+        );
+    }
     for (i, seg) in segs.iter().enumerate() {
-        let near = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
+        let near = pos.map_or(0.0, |pos| (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0));
         let fg = lerp(c(p.text_muted), c(p.on_accent), near);
         content(i, *seg, fg, a);
     }
@@ -175,12 +178,56 @@ pub fn segmented_fit(
 ) -> Response {
     let weights = fit_weights(options, fit_pad(compact));
     segmented_with(id, rect, &weights, selected, enabled, |visual, pos| {
-        paint_segments(rect, visual, &weights, pos, |i, seg, fg, a| {
+        paint_segments(rect, visual, &weights, Some(pos), |i, seg, fg, a| {
             let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
             let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
             draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
         });
     })
+}
+
+/// [`segmented_fit`] for a choice that may be unset (`selected` is `None`: no pill). Returns
+/// the segment the player picked this frame, even when it is the one already shown; Left and
+/// Right pick the neighbour (the first one from no selection).
+pub fn segmented_fit_pick(
+    id: WidgetId,
+    rect: Rect,
+    options: &[&str],
+    selected: Option<usize>,
+    compact: bool,
+    enabled: bool,
+) -> Option<usize> {
+    let weights = fit_weights(options, fit_pad(compact));
+    let n = options.len();
+    let mut group = interact(id, hit_rect(rect), enabled, true);
+    group.clicked = false;
+    let mut picked = None;
+    if n > 0 {
+        if group.focused {
+            focus::claim_keys(id, &[KeyCode::Left, KeyCode::Right]);
+            let at = selected.unwrap_or(0).min(n - 1);
+            if focus::consume(KeyCode::Left) {
+                picked = Some(if selected.is_some() { at.saturating_sub(1) } else { 0 });
+            }
+            if focus::consume(KeyCode::Right) {
+                picked = Some(if selected.is_some() { (at + 1).min(n - 1) } else { 0 });
+            }
+        }
+        for (i, seg) in segment_rects_by(rect, &weights).into_iter().enumerate() {
+            if interact(id.with(i), seg, enabled, false).clicked {
+                picked = Some(i);
+                focus::focus(id);
+            }
+        }
+    }
+    let pos = tween(id.with("sel"), selected.unwrap_or(0) as f32, motion::PANEL_MS);
+    let pos = selected.map(|_| pos);
+    paint_segments(rect, group.visual, &weights, pos, |i, seg, fg, a| {
+        let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
+        let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
+        draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
+    });
+    picked
 }
 
 /// [`segmented`] with an icon in each segment.
@@ -574,6 +621,34 @@ mod tests {
                 icon_segmented(id, rect, &[Icon::Grid, Icon::List], &mut view, true);
             });
             assert_eq!(view, 1);
+        });
+    }
+
+    #[test]
+    fn a_choice_that_may_be_unset_reports_every_pick() {
+        with_reduce_motion(true, || {
+            let opts = ["Left hand", "Right hand"];
+            let rect = Rect::new(0.0, 0.0, segmented_fit_width(&opts, false), 48.0);
+            let id = WidgetId::new("pick");
+            let segs = segmented_fit_rects(rect, &opts, false);
+            let click = |sel: Option<usize>, seg: Rect| {
+                let (x, y) = (seg.x + 10.0, 24.0);
+                let mut got = None;
+                for input in [FrameInput::default(), press(x, y), release(x, y)] {
+                    frame(input, || got = got.or(segmented_fit_pick(id, rect, &opts, sel, false, true)));
+                }
+                got
+            };
+            assert_eq!(click(None, segs[1]), Some(1), "a pick from no selection");
+            assert_eq!(click(Some(1), segs[1]), Some(1), "the shown one is reported too");
+            assert_eq!(click(Some(1), segs[0]), Some(0));
+            // Disabled: nothing is picked.
+            let (x, y) = (segs[0].x + 10.0, 24.0);
+            let mut got = None;
+            for input in [FrameInput::default(), press(x, y), release(x, y)] {
+                frame(input, || got = got.or(segmented_fit_pick(id, rect, &opts, None, false, false)));
+            }
+            assert_eq!(got, None);
         });
     }
 

@@ -154,7 +154,10 @@ Rules for screens:
   `pending_event` and return it from `update()`.
 - While a screen is only partly migrated, legacy code that reads raw Escape/Enter keys still sees
   them when a kit text field has focus. Migrate the whole screen at once, or guard those reads with
-  `focused().is_some()`.
+  `focused().is_some()`. From `update()` (outside the kit frame) `focus::text_focused()` says whether a
+  text field had the keyboard in the last frame: skip Delete and shortcut reads then. Space belongs in
+  `render()`: read it with `focus::consume(KeyCode::Space)` after the widgets drew, so a focused text
+  field or button keeps it.
 - Toasts and overlays own the pointer over their rects: `app.rs` hides the gfx pointer buttons from
   legacy scenes there (`kit::suppress_legacy_pointer_if_blocked`), so a click on a toast never
   reaches the screen beneath.
@@ -182,6 +185,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
+| Segmented, maybe unset | `segmented_fit_pick(id, rect, &["Left hand", "Right hand"], Option<usize>, compact, enabled) -> Option<usize>` | A choice that can be empty or mixed (no pill); returns the segment picked this frame, even the one already shown |
 | Slider | `slider(id, rect, &mut f32, range, step, label, format, enabled)` | Continuous values |
 | Stepper | `stepper(id, rect, &mut i32, range, step, format, enabled)` | Small integer values |
 
@@ -192,6 +196,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
 | List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
+| Key cap | `kbd((x, y), "⌘ Z") -> Rect`; `kbd_width(label)` | A shortcut legend (Space, Delete, key combinations) |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
 | Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit) | Learners |
 | Nickname avatar | `nickname_avatar(cx, cy, d, nickname, ring)`; `initials(nickname)`, `nickname_palette_index(nickname)` | A player on any screen: the same initials and colour everywhere (the own row on a board uses `avatar(.., 0, ..)`) |

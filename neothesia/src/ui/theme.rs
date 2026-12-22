@@ -44,13 +44,12 @@ fn to_u8(k: ThemeKind) -> u8 {
     }
 }
 
-#[cfg(test)]
 thread_local! {
     static OVERRIDE: std::cell::Cell<Option<ThemeKind>> = const { std::cell::Cell::new(None) };
 }
 
-/// Run `f` with `k` as this thread's theme, leaving the process-wide theme untouched.
-#[cfg(test)]
+/// Run `f` with `k` as this thread's theme, leaving the process-wide theme untouched (a
+/// stage drawn in its own theme inside a page, and the tests).
 pub fn with_theme<R>(k: ThemeKind, f: impl FnOnce() -> R) -> R {
     let prev = OVERRIDE.with(|o| o.replace(Some(k)));
     let r = f();
@@ -59,7 +58,6 @@ pub fn with_theme<R>(k: ThemeKind, f: impl FnOnce() -> R) -> R {
 }
 
 pub fn theme_kind() -> ThemeKind {
-    #[cfg(test)]
     if let Some(k) = OVERRIDE.with(|o| o.get()) {
         return k;
     }

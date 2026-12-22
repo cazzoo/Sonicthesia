@@ -223,6 +223,7 @@ fn field_response(
     let active = enabled && !under_modal && focus::is_focused(id);
     let mut enter = false;
     if active {
+        focus::note_text_active();
         focus::claim_keys(
             id,
             &[
@@ -410,6 +411,20 @@ mod tests {
             &mut t,
         );
         assert_eq!(t.text, "ab");
+    }
+
+    #[test]
+    fn a_screen_can_tell_that_a_text_field_has_the_keyboard() {
+        reset();
+        let id = WidgetId::new("f");
+        let mut t = TextInput::new(20, "");
+        field_frame(id, FrameInput::default(), &mut t);
+        assert!(!focus::text_focused(), "a field nobody focused");
+        focus_field(id, &mut t);
+        assert!(focus::text_focused());
+        // The page stopped drawing the field: the next frame no longer reports it.
+        frame(FrameInput::default(), || {});
+        assert!(!focus::text_focused());
     }
 
     #[test]

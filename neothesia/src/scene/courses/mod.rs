@@ -232,8 +232,6 @@ pub(crate) mod ui {
     use crate::gfx::prelude::*;
     use neothesia_core::design::colors;
 
-    /// Height of the shared header; page content starts below it.
-    pub const HEADER_H: f32 = 64.0;
     /// Added to the content's y positions so it sits below the header.
     pub const BELOW_HEADER: f32 = 48.0;
 

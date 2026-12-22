@@ -7,23 +7,44 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use course_model::smf::{Hand, LessonNote};
-use neothesia_core::design::colors;
+use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius};
 
 use crate::create::doc::{Command, EditDoc, Editor, Grid};
 use crate::gfx::prelude::*;
-use crate::scene::courses::ui::{hit, rgb};
-use crate::scene::ply_fonts;
+use crate::gfx::{
+    draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled, pop_clip, push_clip,
+    text_width,
+};
+use crate::scene::courses::ui::hit;
+use crate::ui::kit::button::with_alpha;
+use crate::ui::kit::display::{ChipTone, tone_color, tone_fill};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, theme, theme_kind, with_theme};
 
 /// Width of the keyboard strip left of the grid.
 pub const KEY_W: f32 = 64.0;
 /// Height of the ruler above the grid.
-pub const RULER_H: f32 = 22.0;
+pub const RULER_H: f32 = 36.0;
 /// The grab zone at a note's right end, in pixels.
 pub const EDGE_PX: f32 = 8.0;
 const MIN_PX_PER_BEAT: f32 = 16.0;
 const MAX_PX_PER_BEAT: f32 = 480.0;
 const LOW_PITCH: i32 = 21;
 const HIGH_PITCH: i32 = 108;
+/// The theme the roll is drawn in: a dark stage in every theme, and High contrast when the app
+/// is in High contrast. The page around it follows the app theme.
+pub fn roll_theme(app: ThemeKind) -> ThemeKind {
+    if app == ThemeKind::HighContrast { ThemeKind::HighContrast } else { ThemeKind::Dark }
+}
+
+/// The note palette entry of a hand: amber for the right hand, blue for the left.
+pub fn hand_color(hand: Hand) -> neothesia_core::design::studio::Rgba {
+    match hand {
+        Hand::Right => NOTE_PALETTE[0],
+        Hand::Left => NOTE_PALETTE[1],
+    }
+}
+
 /// The channel notes sound on: right hand 0, left hand 1 (the normal piano channels).
 pub fn channel_of(hand: Hand) -> u8 {
     match hand {
@@ -275,6 +296,13 @@ pub struct PianoRoll {
     drag: Drag,
     was_down: bool,
     last_empty_press: Option<(f64, f32, f32)>,
+    /// The pointer as of the last `interact`, for the selection box.
+    mouse: (f32, f32),
+    /// The pitch to centre on once the roll knows its real height.
+    centre: Option<f32>,
+    /// A pointer position that replaces the real one (snapshots of a box in progress).
+    #[cfg(test)]
+    pinned_mouse: Option<(f32, f32)>,
 }
 
 /// Mouse and modifiers for one frame.
@@ -294,21 +322,54 @@ pub struct RollInput {
 impl PianoRoll {
     pub fn new(default_grid: Grid) -> Self {
         Self {
-            view: View::new(80.0 + KEY_W, 64.0 + 48.0 + 130.0 + RULER_H, 1920.0 - 160.0 - KEY_W, 700.0),
+            view: View::new(KEY_W, RULER_H, 800.0, 600.0),
             snap: true,
             grid: default_grid,
             cursor: 0.0,
             drag: Drag::None,
             was_down: false,
             last_empty_press: None,
+            mouse: (0.0, 0.0),
+            centre: None,
+            #[cfg(test)]
+            pinned_mouse: None,
         }
+    }
+
+    /// Place the roll in its card: the keyboard and ruler take their strips, the grid the rest.
+    /// Zoom and scroll stay; the pitch scroll is kept in range for the new height.
+    pub fn set_rect(&mut self, card: Rect) {
+        let v = &mut self.view;
+        v.x = card.x + KEY_W;
+        v.y = card.y + RULER_H;
+        v.w = (card.w - KEY_W).max(0.0);
+        v.h = (card.h - RULER_H).max(0.0);
+        if let Some(mid) = self.centre.take() {
+            v.top_pitch = mid + v.visible_rows() / 2.0;
+        }
+        v.scroll_pitch(0.0);
+    }
+
+    /// A selection box in progress from `from` to the pointer at `to` (snapshots).
+    #[cfg(test)]
+    pub fn show_box(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.drag = Drag::Box { from, add: false };
+        self.mouse = to;
+        self.pinned_mouse = Some(to);
+    }
+
+    /// The card the roll fills: the keyboard and ruler included.
+    pub fn card(&self) -> Rect {
+        let v = &self.view;
+        Rect::new(v.x - KEY_W, v.y - RULER_H, v.w + KEY_W, v.h + RULER_H)
     }
 
     /// Show the notes: scroll to the start and centre on their pitches.
     pub fn frame_notes(&mut self, doc: &EditDoc) {
         self.view.scroll_beats = 0.0;
         self.cursor = doc.start_marker;
-        if let Some(mid) = pitch_centre(&doc.notes) {
+        self.centre = pitch_centre(&doc.notes);
+        if let Some(mid) = self.centre {
             self.view.top_pitch = mid + self.view.visible_rows() / 2.0;
             self.view.scroll_pitch(0.0);
         }
@@ -341,8 +402,11 @@ impl PianoRoll {
 
     /// Read the mouse and edit. Returns true when the document changed.
     pub fn interact(&mut self, editor: &mut Editor, input: RollInput) -> bool {
+        #[cfg(test)]
+        let input = self.pinned_mouse.map_or(input, |(mx, my)| RollInput { mx, my, ..input });
         let released = self.was_down && !input.down;
         self.was_down = input.down;
+        self.mouse = (input.mx, input.my);
         let mut changed = false;
         let v = self.view;
         let in_grid = input.active && v.contains(input.mx, input.my);
@@ -522,44 +586,80 @@ impl PianoRoll {
         }
     }
 
-    /// Draw the grid, notes, markers and cursor.
+    /// Draw the roll on its dark stage: keyboard, ruler, grid, notes, markers and playhead.
     pub fn draw(&self, doc: &EditDoc, now_beat: Option<f32>) {
-        let v = self.view;
-        draw_rectangle(v.x - KEY_W, v.y - RULER_H, v.w + KEY_W, v.h + RULER_H, rgb(colors::SURFACE_CONTAINER_LOW));
+        with_theme(roll_theme(theme_kind()), || self.draw_stage(doc, now_beat));
+    }
 
-        // Rows.
+    fn draw_stage(&self, doc: &EditDoc, now_beat: Option<f32>) {
+        let v = self.view;
+        let pal = theme();
+        let card = self.card();
+        let r = radius::CARD;
+        draw_rounded_rectangle(card.x, card.y, card.w, card.h, r, c(pal.surface));
+        draw_rounded_rectangle_corners(card.x, card.y, card.w, RULER_H, [r, r, 0.0, 0.0], c(pal.sidebar));
+        draw_rounded_rectangle_corners(v.x, v.y, v.w, v.h, [0.0, 0.0, r, 0.0], c(pal.bg));
+        draw_rounded_rectangle_corners(card.x, v.y, KEY_W - 2.0, v.h, [0.0, 0.0, 0.0, r], c(pal.text));
+
+        push_clip(card.x, v.y, KEY_W + v.w, v.h);
+        self.draw_rows();
+        self.draw_beat_lines(doc);
+        push_clip(v.x, v.y, v.w, v.h);
+        self.draw_dim(doc);
+        self.draw_notes(doc);
+        self.draw_box();
+        self.draw_marker_lines(doc);
+        pop_clip();
+        pop_clip();
+
+        push_clip(v.x, card.y, v.w, RULER_H);
+        self.draw_ruler(doc);
+        pop_clip();
+
+        // The playhead, over ruler and grid.
+        let cx = v.beat_to_x(now_beat.unwrap_or(self.cursor));
+        if cx >= v.x && cx <= v.x + v.w {
+            let text = c(pal.text);
+            draw_line(cx, card.y + 10.0, cx, v.y + v.h, 2.0, text);
+            draw_rounded_rectangle(cx - 7.0, card.y + 3.0, 14.0, 10.0, 4.0, text);
+        }
+    }
+
+    /// The keyboard strip and the row shading.
+    fn draw_rows(&self) {
+        let v = self.view;
+        let pal = theme();
         let rows = v.visible_rows().ceil() as i32 + 1;
         let top = v.top_pitch.floor() as i32;
+        let key_x = v.x - KEY_W;
         for k in 0..rows {
             let pitch = top - k;
             if !(LOW_PITCH..=HIGH_PITCH).contains(&pitch) {
                 continue;
             }
             let y = v.pitch_to_y(pitch);
-            if y + v.row_h < v.y || y > v.y + v.h {
-                continue;
+            let degree = pitch.rem_euclid(12);
+            if matches!(degree, 1 | 3 | 6 | 8 | 10) {
+                draw_rectangle(v.x, y, v.w, v.row_h, c(pal.surface));
+                draw_rounded_rectangle(key_x, y + 1.0, (KEY_W - 2.0) * 0.62, v.row_h - 2.0, 3.0, c(pal.bg));
             }
-            let black = matches!(pitch.rem_euclid(12), 1 | 3 | 6 | 8 | 10);
-            let (cy, ch) = clip_y(y, v.row_h, v.y, v.y + v.h);
-            if black {
-                draw_rectangle(v.x, cy, v.w, ch, rgb(colors::SURFACE_CONTAINER));
+            // The gap between two white keys.
+            if matches!(degree, 0 | 5) {
+                draw_line(key_x, y + v.row_h, v.x - 2.0, y + v.row_h, 1.0, with_alpha(c(pal.bg), 0.3));
             }
-            // Keyboard.
-            let key_col = if black { rgb(colors::SURFACE_CONTAINER_LOWEST) } else { rgb(colors::ON_SURFACE) };
-            draw_rectangle(v.x - KEY_W, cy, KEY_W - 2.0, ch, key_col);
-            if pitch.rem_euclid(12) == 0 {
-                ply_fonts::draw_body(
-                    &format!("C{}", pitch / 12 - 1),
-                    v.x - KEY_W + 6.0,
-                    y + v.row_h - 3.0,
-                    12.0,
-                    rgb(colors::SURFACE_CONTAINER_LOWEST),
-                );
-                draw_line(v.x, cy + ch, v.x + v.w, cy + ch, 1.0, rgb(colors::OUTLINE_VARIANT));
+            if degree == 0 {
+                draw_line(v.x, y + v.row_h, v.x + v.w, y + v.row_h, 1.0, c(pal.track));
+                let label = format!("C{}", pitch / 12 - 1);
+                let x = v.x - 2.0 - 8.0 - text_width(&label, TextStyle::Caption);
+                draw_styled(&label, x, y + (v.row_h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, c(pal.bg));
             }
         }
+    }
 
-        // Beat lines.
+    /// Beat, bar and sub-beat lines in the grid.
+    fn draw_beat_lines(&self, doc: &EditDoc) {
+        let v = self.view;
+        let pal = theme();
         let per_bar = doc.metre.beats_per_bar();
         let first = v.scroll_beats.floor() as i32;
         let last = (v.scroll_beats + v.w / v.px_per_beat).ceil() as i32;
@@ -568,30 +668,29 @@ impl PianoRoll {
         for b in first..=last {
             let beat = b as f32;
             let x = v.beat_to_x(beat);
-            let is_bar = (beat / per_bar).fract().abs() < 1e-4 || (beat / per_bar).fract() > 0.9999;
+            let is_bar = is_bar_line(beat, per_bar);
             if x >= v.x && x <= v.x + v.w {
-                let c = if is_bar { rgb(colors::OUTLINE) } else { rgb(colors::OUTLINE_VARIANT) };
-                draw_line(x, v.y, x, v.y + v.h, if is_bar { 2.0 } else { 1.0 }, c);
-                if is_bar {
-                    let bar = (beat / per_bar).round() as i32 + 1;
-                    ply_fonts::draw_body(&bar.to_string(), x + 4.0, v.y - 6.0, 13.0, rgb(colors::ON_SURFACE_VARIANT));
-                }
+                let color = if is_bar { c(pal.border) } else { c(pal.track) };
+                draw_line(x, v.y, x, v.y + v.h, if is_bar { 2.0 } else { 1.0 }, color);
             }
             if show_sub {
                 let mut s = sub;
                 while s < 1.0 - 1e-3 {
                     let sx = v.beat_to_x(beat + s);
                     if sx >= v.x && sx <= v.x + v.w {
-                        draw_line(sx, v.y, sx, v.y + v.h, 1.0, Color::new(1.0, 1.0, 1.0, 0.05));
+                        draw_line(sx, v.y, sx, v.y + v.h, 1.0, with_alpha(c(pal.track), 0.5));
                     }
                     s += sub;
                 }
             }
         }
+    }
 
-        // Outside the markers is dimmed.
+    /// Outside the markers is dimmed.
+    fn draw_dim(&self, doc: &EditDoc) {
+        let v = self.view;
+        let dim = with_alpha(c(theme().scrim), 0.55);
         let start_x = v.beat_to_x(doc.start_marker);
-        let dim = Color::new(0.0, 0.0, 0.0, 0.35);
         if start_x > v.x {
             draw_rectangle(v.x, v.y, (start_x - v.x).min(v.w), v.h, dim);
         }
@@ -601,75 +700,144 @@ impl PianoRoll {
                 draw_rectangle(ex, v.y, v.x + v.w - ex, v.h, dim);
             }
         }
+    }
 
-        // Notes (selected ones follow a drag).
+    /// Notes (selected ones follow a drag): amber for the right hand, blue for the left, the
+    /// velocity as opacity, a `text` outline when selected.
+    fn draw_notes(&self, doc: &EditDoc) {
+        let v = self.view;
+        let pal = theme();
         for (i, n) in doc.notes.iter().enumerate() {
             let shown = self.preview(i, n);
             let (x, y, w, h) = v.note_rect(&shown);
             if x + w < v.x || x > v.x + v.w || y + h < v.y || y > v.y + v.h {
                 continue;
             }
-            let (x0, x1) = (x.max(v.x), (x + w).min(v.x + v.w));
-            let (cy, ch) = clip_y(y, h, v.y, v.y + v.h);
-            let base = if shown.hand == Hand::Right { colors::PRIMARY } else { colors::SECONDARY };
+            let (nw, nh) = (w.max(1.0), (h - 2.0).max(1.0));
+            let rad = 3.0_f32.min(nw / 2.0);
             let alpha = 0.55 + 0.45 * (shown.velocity as f32 / 127.0);
-            let mut c = rgb(base);
-            c.a = alpha;
-            draw_rectangle(x0, cy + 1.0, (x1 - x0).max(1.0), (ch - 2.0).max(1.0), c);
+            draw_rounded_rectangle(x, y + 1.0, nw, nh, rad, with_alpha(c(hand_color(shown.hand)), alpha));
             if doc.selection.contains(&i) {
-                draw_rectangle_lines(x0, cy + 1.0, (x1 - x0).max(1.0), (ch - 2.0).max(1.0), 2.0, WHITE);
+                draw_rounded_rectangle_lines(x, y + 1.0, nw, nh, rad, 2.0, c(pal.text));
             }
-            if x + w <= v.x + v.w && x + w >= v.x {
-                draw_rectangle(x + w - 3.0, cy + 1.0, 3.0, (ch - 2.0).max(1.0), Color::new(1.0, 1.0, 1.0, 0.45));
+            // The grip at the right end, where the note stretches.
+            if nw > 8.0 {
+                draw_rectangle(x + nw - 3.0, y + 2.0, 2.0, (nh - 2.0).max(1.0), with_alpha(c(pal.bg), 0.45));
             }
         }
+    }
 
-        // Box select.
-        if let Drag::Box { from, .. } = &self.drag {
-            let (mx, my) = crate::virtual_resolution::vmouse();
-            let (x, y) = (from.0.min(mx), from.1.min(my));
-            draw_rectangle(x, y, (from.0 - mx).abs(), (from.1 - my).abs(), Color::new(1.0, 1.0, 1.0, 0.12));
-            draw_rectangle_lines(x, y, (from.0 - mx).abs(), (from.1 - my).abs(), 1.0, WHITE);
+    /// The selection rectangle: a faint fill and a dashed `text` stroke.
+    fn draw_box(&self) {
+        let Drag::Box { from, .. } = &self.drag else { return };
+        let (mx, my) = self.mouse;
+        let (x, y, w, h) = (from.0.min(mx), from.1.min(my), (from.0 - mx).abs(), (from.1 - my).abs());
+        let text = c(theme().text);
+        draw_rectangle(x, y, w, h, with_alpha(text, 0.08));
+        dashed_rect(x, y, w, h, text);
+    }
+
+    /// The marker lines through the grid.
+    fn draw_marker_lines(&self, doc: &EditDoc) {
+        let v = self.view;
+        let pal = theme();
+        let (start, end) = self.marker_beats(doc);
+        for (beat, color) in [(start, c(pal.success)), (end, c(pal.danger))] {
+            let x = v.beat_to_x(beat);
+            if x >= v.x - 1.0 && x <= v.x + v.w + 1.0 {
+                draw_line(x, v.y, x, v.y + v.h, 2.0, color);
+            }
         }
+    }
 
-        // Markers (handles in the ruler).
+    /// The start and end beats as drawn, following a marker drag.
+    fn marker_beats(&self, doc: &EditDoc) -> (f32, f32) {
         let (start, end) = match &self.drag {
             Drag::Marker { end: false, beats } => (*beats, doc.end_marker),
             Drag::Marker { end: true, beats } => (doc.start_marker, Some(*beats)),
             _ => (doc.start_marker, doc.end_marker),
         };
-        self.draw_marker(start, colors::PRIMARY);
-        self.draw_marker(end.unwrap_or_else(|| doc_end(doc)), colors::TERTIARY);
-
-        // Cursor.
-        let cur = now_beat.unwrap_or(self.cursor);
-        let cx = v.beat_to_x(cur);
-        if cx >= v.x && cx <= v.x + v.w {
-            draw_line(cx, v.y - RULER_H, cx, v.y + v.h, 2.0, WHITE);
-        }
+        (start, end.unwrap_or_else(|| doc_end(doc)))
     }
 
-    fn draw_marker(&self, beat: f32, color: (u8, u8, u8)) {
+    /// Bar numbers, and the start and end flags with their chips.
+    fn draw_ruler(&self, doc: &EditDoc) {
+        let v = self.view;
+        let pal = theme();
+        let top = v.y - RULER_H;
+        let line = TextStyle::Caption.spec().line_height;
+        let per_bar = doc.metre.beats_per_bar();
+        let first = v.scroll_beats.floor() as i32;
+        let last = (v.scroll_beats + v.w / v.px_per_beat).ceil() as i32;
+        for b in first..=last {
+            let beat = b as f32;
+            if !is_bar_line(beat, per_bar) {
+                continue;
+            }
+            let x = v.beat_to_x(beat);
+            if x >= v.x && x <= v.x + v.w {
+                let bar = (beat / per_bar).round() as i32 + 1;
+                draw_styled(&bar.to_string(), x + 6.0, top + (RULER_H - line) / 2.0, TextStyle::Caption, c(pal.text_muted));
+            }
+        }
+        let (start, end) = self.marker_beats(doc);
+        self.draw_flag(start, "Start", ChipTone::Success, true);
+        self.draw_flag(end, "End", ChipTone::Danger, false);
+    }
+
+    /// A marker's flag in the ruler, with its chip after it (start) or before it (end).
+    fn draw_flag(&self, beat: f32, label: &str, tone: ChipTone, start: bool) {
         let v = self.view;
         let x = v.beat_to_x(beat);
         if x < v.x - 1.0 || x > v.x + v.w + 1.0 {
             return;
         }
-        let c = rgb(color);
-        draw_line(x, v.y, x, v.y + v.h, 1.0, c);
+        let color = tone_color(tone);
+        let mid = v.y - RULER_H / 2.0;
+        let dir = if start { 1.0 } else { -1.0 };
         draw_triangle(
-            Vec2::new(x - 7.0, v.y - RULER_H),
-            Vec2::new(x + 7.0, v.y - RULER_H),
-            Vec2::new(x, v.y - 4.0),
-            c,
+            Vec2::new(x, mid - 7.0),
+            Vec2::new(x, mid + 7.0),
+            Vec2::new(x + dir * 10.0, mid),
+            color,
         );
+        let chip_h = 24.0;
+        let w = text_width(label, TextStyle::Caption) + 16.0;
+        let cx = if start { x + 14.0 } else { x - 14.0 - w };
+        draw_rounded_rectangle(cx, mid - chip_h / 2.0, w, chip_h, radius::CHIP, tone_fill(tone));
+        draw_styled(label, cx + 8.0, mid - TextStyle::Caption.spec().line_height / 2.0, TextStyle::Caption, color);
     }
 }
 
-fn clip_y(y: f32, h: f32, lo: f32, hi: f32) -> (f32, f32) {
-    let top = y.max(lo);
-    let bottom = (y + h).min(hi);
-    (top, (bottom - top).max(0.0))
+/// Whether `beat` starts a bar.
+fn is_bar_line(beat: f32, per_bar: f32) -> bool {
+    let f = (beat / per_bar).fract().abs();
+    f < 1e-4 || f > 0.9999
+}
+
+/// A rectangle outline in short dashes.
+fn dashed_rect(x: f32, y: f32, w: f32, h: f32, color: Color) {
+    dashed_line((x, y), (x + w, y), color);
+    dashed_line((x, y + h), (x + w, y + h), color);
+    dashed_line((x, y), (x, y + h), color);
+    dashed_line((x + w, y), (x + w, y + h), color);
+}
+
+fn dashed_line(a: (f32, f32), b: (f32, f32), color: Color) {
+    const DASH: f32 = 6.0;
+    const GAP: f32 = 4.0;
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    if len <= 0.0 {
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let mut at = 0.0;
+    while at < len {
+        let end = (at + DASH).min(len);
+        draw_line(a.0 + ux * at, a.1 + uy * at, a.0 + ux * end, a.1 + uy * end, 1.5, color);
+        at += DASH + GAP;
+    }
 }
 
 /// Beat where the last note ends (the end handle when no end marker is set).

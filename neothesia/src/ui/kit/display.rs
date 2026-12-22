@@ -253,6 +253,26 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
+/// The height of a [`kbd`] key cap.
+pub const KBD_H: f32 = 28.0;
+const KBD_PAD: f32 = 8.0;
+
+/// The width of a [`kbd`] cap for `label`.
+pub fn kbd_width(label: &str) -> f32 {
+    text_width(label, TextStyle::Caption) + 2.0 * KBD_PAD
+}
+
+/// A key cap ("Space", "\u{2318} Z") with its top-left at `origin`, for a shortcut legend;
+/// returns the rect it covers.
+pub fn kbd(origin: (f32, f32), label: &str) -> Rect {
+    let rect = Rect::new(origin.0, origin.1, kbd_width(label), KBD_H);
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.surface_raised));
+    let top = rect.y + (KBD_H - TextStyle::Caption.spec().line_height) / 2.0;
+    draw_styled(label, rect.x + KBD_PAD, top, TextStyle::Caption, c(p.text));
+    rect
+}
+
 const PILL_DOT_LEAD: f32 = DOT + DOT_GAP;
 
 /// The width of [`pill`] for `label`: the text and padding, capped at `max_w`.
@@ -734,6 +754,15 @@ mod tests {
     use crate::ui::layout::Rect;
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
+
+    #[test]
+    fn a_key_cap_is_as_wide_as_its_label_and_as_tall_as_a_line() {
+        let r = kbd((10.0, 20.0), "Space");
+        assert_eq!((r.x, r.y, r.h), (10.0, 20.0, KBD_H));
+        assert_eq!(r.w, kbd_width("Space"));
+        assert!(kbd_width("\u{2318} \u{21e7} Z") > kbd_width("Z"));
+        assert!(KBD_H >= TextStyle::Caption.spec().line_height);
+    }
 
     #[test]
     fn icon_pill_is_44px_and_the_icon_widens_it() {

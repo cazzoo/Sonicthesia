@@ -2,6 +2,7 @@
 //! "My recordings".
 
 mod data;
+mod editor;
 mod piano_roll;
 mod record;
 mod save_form;
@@ -12,20 +13,18 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use midi_file::midly::MidiMessage;
-use neothesia_core::design::colors;
 
 use crate::NeothesiaEvent;
 use crate::community::server_url::server_url;
 use crate::community::share::ShareTarget;
 use crate::context::Context;
-use crate::create::doc::{Command, EditDoc, Editor, Grid, MAX_BPM, MIN_BPM};
+use crate::create::doc::{Command, EditDoc, Editor, MAX_BPM, MIN_BPM};
 use crate::create::store::{self, SaveError, SaveTarget};
 use crate::create::take::Metre;
 use crate::gfx::prelude::*;
 use crate::output_manager::OutputConnection;
-use crate::scene::courses::ui::{self, rgb};
+use crate::scene::courses::ui;
 use crate::scene::library::query::Source;
-use crate::scene::ply_fonts;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::layout::Rect;
 use crate::ui::shell::{SidebarItem, content_rect, set_nav_locked};
@@ -41,8 +40,10 @@ const DRAFT_EVERY: Duration = Duration::from_secs(10);
 /// Metronome notes as `(channel, note, velocity, on)`.
 type Clicks = Vec<(u8, u8, u8, bool)>;
 
-/// What a confirmed discard goes on to do.
+/// What a confirmed discard goes on to do. Nothing asks since Back from the editor keeps the
+/// edits as the draft; the question stays for the next page that has to ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum After {
     New,
 }
@@ -147,6 +148,13 @@ pub fn leave_prompt(unsaved: bool, after: After) -> DraftPrompt {
     if unsaved { DraftPrompt::ConfirmDiscard(after) } else { DraftPrompt::None }
 }
 
+/// What the editor asked for that needs the output or a change of page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct EditAct {
+    back: bool,
+    play: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Record,
@@ -166,7 +174,6 @@ pub struct CreateScene {
     /// The draft found on entering; blocks recording and editing until resumed or discarded.
     guard: DraftGuard,
     transcribe: transcribe::TranscribePanel,
-    quantize_menu: bool,
     /// Edits since the last save or open.
     dirty: bool,
     /// The file being edited, when the recording came from one.
@@ -175,6 +182,13 @@ pub struct CreateScene {
     artist: String,
     dir: Option<PathBuf>,
     last_draft: Instant,
+    /// When the draft was last written, for "draft saved n s ago".
+    draft_written: Option<Instant>,
+    /// Back left the editor with edits: the editor stays as it is behind the "Unsaved recording
+    /// waiting" banner, and Resume returns to it.
+    parked: bool,
+    /// What the editor asked for in `render` and `update` carries out (it needs the output).
+    edit_act: EditAct,
     ui: view::CreateUi,
     /// The files in My recordings, newest first; read when the page is built and after a save.
     recordings: Vec<RecordingRowView>,
@@ -219,13 +233,15 @@ impl CreateScene {
             prompt: DraftPrompt::None,
             guard: DraftGuard::new(found_draft, open),
             transcribe,
-            quantize_menu: false,
             dirty: false,
             current: None,
             title: String::new(),
             artist: String::new(),
             dir,
             last_draft: Instant::now(),
+            draft_written: None,
+            parked: false,
+            edit_act: EditAct::default(),
             ui: view::CreateUi::default(),
             recordings: Vec::new(),
             outcome: view::Outcome::default(),
@@ -265,6 +281,8 @@ impl CreateScene {
         self.current = None;
         self.form = None;
         self.playback = None;
+        self.draft_written = None;
+        self.parked = false;
     }
 
     fn new_recording(&mut self) {
@@ -276,7 +294,25 @@ impl CreateScene {
         self.dirty = false;
         self.form = None;
         self.playback = None;
+        self.draft_written = None;
+        self.parked = false;
         self.refresh_recordings();
+    }
+
+    /// Back from the editor to the landing. Edits stay as the draft (written now, while the
+    /// page is still in Edit), and the landing offers them back; with nothing to keep the
+    /// editor simply closes. The caller has stopped playback.
+    fn leave_editor(&mut self) {
+        self.roll.cancel_drag();
+        self.form = None;
+        if self.dirty && !self.guard.blocked() {
+            self.write_draft_if_dirty();
+            self.guard = DraftGuard::new(Some(self.editor.doc.clone()), None);
+            self.parked = true;
+            self.mode = Mode::Record;
+        } else {
+            self.new_recording();
+        }
     }
 
     fn discard_draft(&mut self) {
@@ -384,6 +420,7 @@ impl CreateScene {
             && let Some(dir) = &self.dir
         {
             store::write_draft(dir, &self.editor.doc);
+            self.draft_written = Some(Instant::now());
         }
         self.last_draft = Instant::now();
     }
@@ -416,6 +453,7 @@ impl CreateScene {
                 self.title = title;
                 self.artist = artist.unwrap_or_default();
                 self.dirty = false;
+                self.draft_written = None;
                 self.form = None;
                 self.refresh_recordings();
                 ctx.toast.show("Saved to My recordings");
@@ -432,6 +470,7 @@ impl CreateScene {
     }
 
     /// Ask before leaving unsaved work; with none, `update` carries on right away.
+    #[allow(dead_code)]
     fn ask(&mut self, after: After) {
         match leave_prompt(self.dirty, after.clone()) {
             DraftPrompt::None => self.after_now = Some(after),
@@ -538,11 +577,8 @@ impl PlyScene for CreateScene {
             }
         }
 
-        if self.roll_shortcuts_on() {
+        if self.roll_keys_live(crate::ui::kit::focus::text_focused()) {
             let command = crate::gfx::command_down();
-            if is_key_pressed(KeyCode::Space) {
-                self.toggle_playback(ctx);
-            }
             if (is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace)) && !self.editor.doc.selection.is_empty() {
                 let ids = self.editor.doc.selection.iter().copied().collect();
                 self.apply(Command::Delete(ids));
@@ -554,17 +590,28 @@ impl PlyScene for CreateScene {
             }
         }
 
-        // Escape: the dialogs close on it in `render`, a running take ignores it, and the
-        // landing goes Back through the shell. The editor and Transcribe still leave the page
-        // themselves until they move onto the shell.
+        // Escape: the dialogs and menus close on it in `render`, a running take ignores it, the
+        // editor goes back to the landing (also in `render`), and the landing goes Back through
+        // the shell. Transcribe still leaves the page itself until it moves onto the shell.
         if is_key_pressed(KeyCode::Escape)
             && self.take.is_none()
             && self.form.is_none()
             && self.prompt == DraftPrompt::None
-            && self.mode != Mode::Record
+            && self.mode == Mode::Transcribe
         {
             self.before_leave(ctx);
             return Some(NeothesiaEvent::Back);
+        }
+
+        let act = std::mem::take(&mut self.edit_act);
+        if self.mode == Mode::Edit && self.take.is_none() {
+            if act.play {
+                self.toggle_playback(ctx);
+            }
+            if act.back {
+                self.stop_playback(ctx);
+                self.leave_editor();
+            }
         }
 
         self.apply_answers(ctx);
@@ -595,13 +642,17 @@ impl PlyScene for CreateScene {
     fn render(&mut self, ctx: &mut Context) {
         self.swallow_escape();
         // An open menu or dialog takes Escape before the page does.
-        self.ui.overlays.handle_escape();
+        let closed = self.ui.overlays.handle_escape();
         let content = content_rect();
         let mut out = view::Outcome::default();
         match self.mode {
             Mode::Record => out = self.render_record(ctx, content),
-            Mode::Edit | Mode::Transcribe => self.render_legacy(ctx, content),
+            Mode::Edit => self.render_edit(content),
+            Mode::Transcribe => self.render_legacy(ctx, content),
         }
+        // Then the editor takes it: back to the landing, unless something else asked for it.
+        self.editor_escape(closed);
+        self.editor_space();
         if let Some(form) = &mut self.form {
             let action = view::save_dialog(form);
             if action != FormAction::None {
@@ -637,6 +688,11 @@ impl CreateScene {
         self.mode == Mode::Edit && self.prompt == DraftPrompt::None && self.form.is_none()
     }
 
+    /// Delete and undo, read outside the kit frame: also off while a kit text field has focus.
+    fn roll_keys_live(&self, text_focused: bool) -> bool {
+        self.roll_shortcuts_on() && !text_focused
+    }
+
     /// What the dialogs answered in `render`, now that the disk may be touched.
     fn apply_answers(&mut self, ctx: &mut Context) {
         match self.discard.take() {
@@ -665,26 +721,75 @@ impl CreateScene {
         }
     }
 
+    /// Resume: the draft opens in the editor. After Back the editor is as it was, with its
+    /// undo history; a draft found on disk is loaded.
+    fn resume_draft(&mut self) {
+        let Some(doc) = self.guard.resume() else { return };
+        if self.parked {
+            self.parked = false;
+            self.mode = Mode::Edit;
+        } else {
+            self.load_doc(doc);
+            self.dirty = true;
+        }
+    }
+
+    /// Discard: the draft goes, and so do the edits parked behind it. Returns the recording
+    /// that was asked for when the page was entered, to open now.
+    fn discard_waiting_draft(&mut self) -> Option<PathBuf> {
+        let open = self.guard.discard();
+        if let Some(dir) = &self.dir {
+            store::clear_draft(dir);
+        }
+        if self.parked {
+            self.new_recording();
+        }
+        open
+    }
+
+    /// "Create · draft saved 8 s ago", "Create · not saved yet", or "Create" for a recording
+    /// opened from a file and not edited since.
+    fn overline(&self, now: Instant) -> String {
+        data::editor_overline(
+            self.draft_written.map(|t| now.saturating_duration_since(t).as_secs()),
+            self.current.is_some() && !self.dirty,
+        )
+    }
+
+    /// Space plays or pauses, unless a focused widget took it: a text field types it, a focused
+    /// button presses itself. Read after the page drew, inside the kit frame.
+    fn editor_space(&mut self) {
+        if self.roll_shortcuts_on() && crate::ui::kit::focus::consume(KeyCode::Space) {
+            self.edit_act.play = true;
+        }
+    }
+
+    /// Escape in the editor goes back to the landing, unless a menu or dialog took it.
+    fn editor_escape(&mut self, closed_an_overlay: bool) {
+        if self.mode == Mode::Edit
+            && !closed_an_overlay
+            && self.form.is_none()
+            && self.prompt == DraftPrompt::None
+            && !self.ui.overlays.is_open()
+            && crate::ui::kit::focus::consume_unclaimed(KeyCode::Escape)
+        {
+            self.edit_act.back = true;
+        }
+    }
+
     /// What the landing asked for. A waiting draft keeps Record, Empty roll, Edit and
     /// Transcribe off until it is resumed or discarded.
     fn act(&mut self, ctx: &mut Context, out: view::Outcome) -> Option<NeothesiaEvent> {
         if out.stop {
             self.stop_take(ctx);
         }
-        if out.resume
-            && let Some(doc) = self.guard.resume()
-        {
-            self.load_doc(doc);
-            self.dirty = true;
+        if out.resume {
+            self.resume_draft();
         }
-        if out.discard_draft {
-            let open = self.guard.discard();
-            if let Some(dir) = &self.dir {
-                store::clear_draft(dir);
-            }
-            if let Some(path) = open {
-                self.open_file(ctx, path);
-            }
+        if out.discard_draft
+            && let Some(path) = self.discard_waiting_draft()
+        {
+            self.open_file(ctx, path);
         }
         if !self.guard.blocked() && self.take.is_none() {
             if out.record {
@@ -723,8 +828,8 @@ impl CreateScene {
         view::draw(&mut self.ui, &mut self.settings, &props, content)
     }
 
-    /// The editor and Transcribe: their old drawing, moved into the content area until their
-    /// own tasks put them on the kit.
+    /// Transcribe: its old drawing, moved into the content area until its own task puts it
+    /// on the kit.
     fn render_legacy(&mut self, ctx: &mut Context, content: Rect) {
         let (mx, my) = vmouse();
         let pressed = is_mouse_button_pressed(MouseButton::Left);
@@ -732,10 +837,7 @@ impl CreateScene {
         crate::gfx::set_paint_offset(content.x);
         let click = (mx - content.x, my, pressed && !modal);
         ui::title("Create", 80.0, 64.0 + ui::BELOW_HEADER - 12.0);
-        match self.mode {
-            Mode::Edit => self.render_edit(ctx, click, modal),
-            _ => self.render_transcribe(ctx, click),
-        }
+        self.render_transcribe(ctx, click);
         crate::gfx::clear_paint_offset();
     }
 
@@ -748,151 +850,99 @@ impl CreateScene {
         }
     }
 
-    fn render_edit(&mut self, ctx: &mut Context, click: (f32, f32, bool), modal: bool) {
-        let (mx, my, pressed) = click;
-        let row1 = 64.0 + ui::BELOW_HEADER + 4.0;
-        let row2 = row1 + 56.0;
-        let mut x = 80.0;
-        let sel: Vec<usize> = self.editor.doc.selection.iter().copied().collect();
-        let btn = |label: &str, w: f32, primary: bool, x: &mut f32, y: f32| {
-            let hit = ui::button(label, *x, y, w, 44.0, primary, click);
-            *x += w + 8.0;
-            hit
+    /// The editor: the top bar and toolbar on the kit, the roll on its dark stage, the legend.
+    fn render_edit(&mut self, content: Rect) {
+        let status = editor::status_of(&self.editor.doc);
+        let lay = editor::editor_layout(content, &status);
+        let now = Instant::now();
+        let overline = self.overline(now);
+        let doc = &self.editor.doc;
+        let props = editor::EditProps {
+            overline: &overline,
+            title: &self.title,
+            can_undo: self.editor.can_undo(),
+            can_redo: self.editor.can_redo(),
+            playing: self.playback.is_some(),
+            can_play: !doc.notes.is_empty(),
+            hand: editor::selection_hand(doc),
+            has_selection: !doc.selection.is_empty(),
+            grid: self.roll.grid,
+            snap: self.roll.snap,
+            bpm: doc.bpm,
+            metre: doc.metre,
+            status: &status,
         };
+        let out = editor::draw(&mut self.ui.overlays, &props, &lay);
 
-        if btn("New", 80.0, false, &mut x, row1) {
-            self.ask(After::New);
-        }
-        x += 12.0;
-        let (can_undo, can_redo) = (self.editor.can_undo(), self.editor.can_redo());
-        if btn("Undo", 90.0, false, &mut x, row1) && self.editor.undo() {
-            self.dirty = true;
-            self.roll.cancel_drag();
-        }
-        if !can_undo {
-            draw_rectangle(x - 98.0, row1, 90.0, 44.0, Color::new(0.0, 0.0, 0.0, 0.5));
-        }
-        if btn("Redo", 90.0, false, &mut x, row1) && self.editor.redo() {
-            self.dirty = true;
-            self.roll.cancel_drag();
-        }
-        if !can_redo {
-            draw_rectangle(x - 98.0, row1, 90.0, 44.0, Color::new(0.0, 0.0, 0.0, 0.5));
-        }
-        x += 12.0;
-        if btn("Left hand", 130.0, false, &mut x, row1) && !sel.is_empty() {
-            self.apply(Command::SetHand(sel.clone(), course_model::smf::Hand::Left));
-        }
-        if btn("Right hand", 140.0, false, &mut x, row1) && !sel.is_empty() {
-            self.apply(Command::SetHand(sel.clone(), course_model::smf::Hand::Right));
-        }
-        if btn("Delete", 100.0, false, &mut x, row1) && !sel.is_empty() {
-            self.apply(Command::Delete(sel.clone()));
-        }
-        x += 12.0;
-        let quantize_x = x;
-        if btn("Quantize", 130.0, self.quantize_menu, &mut x, row1) {
-            self.quantize_menu = !self.quantize_menu;
-        }
-        let snap_label = format!("Snap {}", if self.roll.snap { "on" } else { "off" });
-        if btn(&snap_label, 120.0, self.roll.snap, &mut x, row1) {
-            self.roll.snap = !self.roll.snap;
-        }
-        x += 12.0;
-        let play_label = if self.playback.is_some() { "Pause" } else { "Play" };
-        if btn(play_label, 100.0, true, &mut x, row1) {
-            self.toggle_playback(ctx);
-        }
-
-        // Second row: tempo, metre, grid.
-        let mut x = 80.0;
-        ui::body("Tempo", x, row2 + 28.0, 16.0);
-        x += 70.0;
-        let bpm = self.editor.doc.bpm;
-        if btn("-", 44.0, false, &mut x, row2) {
-            self.apply(Command::SetTempo((bpm - 1.0).clamp(MIN_BPM, MAX_BPM)));
-        }
-        ply_fonts::draw_body_centered(&format!("{}", bpm.round() as i32), x + 24.0, row2 + 30.0, 22.0, rgb(colors::ON_SURFACE));
-        x += 56.0;
-        if btn("+", 44.0, false, &mut x, row2) {
-            self.apply(Command::SetTempo((bpm + 1.0).clamp(MIN_BPM, MAX_BPM)));
-        }
-        x += 16.0;
-        for m in Metre::ALL {
-            let label = format!("{}/{}", m.numerator(), m.denominator());
-            if btn(&label, 60.0, self.editor.doc.metre == m, &mut x, row2) && self.editor.doc.metre != m {
-                self.apply(Command::SetMetre(m));
-                self.roll.grid = m.default_grid();
-            }
-        }
-        x += 16.0;
-        let bar = self.editor.doc.metre.beats_per_bar();
-        ui::body(
-            &format!(
-                "Notes {}   Start bar {:.1}   {}",
-                self.editor.doc.notes.len(),
-                self.editor.doc.start_marker / bar + 1.0,
-                match self.editor.doc.end_marker {
-                    Some(e) => format!("End bar {:.1}", e / bar + 1.0),
-                    None => "End: last note".to_string(),
-                }
-            ),
-            x,
-            row2 + 28.0,
-            16.0,
-        );
-        let mut sx = 1920.0 - 80.0 - 140.0;
-        if btn("Save", 140.0, true, &mut sx, row2) {
-            self.form = Some(SaveForm::new(&self.title, &self.artist));
-        }
-
-        // The roll.
+        // The roll reads the mouse itself, and stays quiet under a dialog or an open menu.
+        self.roll.set_rect(lay.roll);
+        let (mx, my) = vmouse();
+        let modal = self.prompt != DraftPrompt::None || self.form.is_some() || self.ui.overlays.is_open();
         let input = RollInput {
             mx,
             my,
-            pressed,
+            pressed: is_mouse_button_pressed(MouseButton::Left) && !modal,
             down: is_mouse_button_down(MouseButton::Left) && !modal,
             wheel: mouse_wheel().1,
             shift: crate::gfx::shift_down(),
             command: crate::gfx::command_down(),
-            active: !modal && !self.quantize_menu && my > ui::HEADER_H,
+            active: !modal,
         };
         if self.roll.interact(&mut self.editor, input) {
             self.dirty = true;
         }
-        let beat = self.playback.as_ref().map(|p| p.beat_at(Instant::now()));
+        let beat = self.playback.as_ref().map(|p| p.beat_at(now));
         self.roll.draw(&self.editor.doc, beat);
 
-        // The quantize menu, over the roll's toolbar.
-        if self.quantize_menu {
-            let mut my_y = row1 + 48.0;
-            let mut chosen = None;
-            for g in Grid::ALL {
-                let label = match g {
-                    Grid::Quarter => "1/4",
-                    Grid::Eighth => "1/8",
-                    Grid::Sixteenth => "1/16",
-                    Grid::TripletEighth => "1/8 triplet",
-                };
-                if ui::button(label, quantize_x, my_y, 160.0, 40.0, self.roll.grid == g, click) {
-                    chosen = Some(g);
-                }
-                my_y += 42.0;
-            }
-            if let Some(g) = chosen {
-                self.roll.grid = g;
-                self.apply(Command::Quantize { ids: sel, grid: g });
-                self.quantize_menu = false;
-            } else if pressed {
-                self.quantize_menu = false;
-            }
+        self.apply_edit(out);
+    }
+
+    /// What the toolbar and top bar chose. Edits apply now; playing and leaving wait for `update`.
+    fn apply_edit(&mut self, out: editor::EditOutcome) {
+        let selection: Vec<usize> = self.editor.doc.selection.iter().copied().collect();
+        if out.undo && self.editor.undo() {
+            self.dirty = true;
+            self.roll.cancel_drag();
         }
+        if out.redo && self.editor.redo() {
+            self.dirty = true;
+            self.roll.cancel_drag();
+        }
+        if let Some(hand) = out.set_hand
+            && !selection.is_empty()
+            && editor::selection_hand(&self.editor.doc) != Some(hand)
+        {
+            self.apply(Command::SetHand(selection.clone(), hand));
+        }
+        if out.delete && !selection.is_empty() {
+            self.apply(Command::Delete(selection.clone()));
+        }
+        if let Some(grid) = out.quantize {
+            self.roll.grid = grid;
+            self.apply(Command::Quantize { ids: selection, grid });
+        }
+        if let Some(on) = out.snap {
+            self.roll.snap = on;
+        }
+        if let Some(bpm) = out.tempo {
+            self.apply(Command::SetTempo(bpm.clamp(MIN_BPM, MAX_BPM)));
+        }
+        if let Some(metre) = out.metre {
+            self.apply(Command::SetMetre(metre));
+            self.roll.grid = metre.default_grid();
+        }
+        if out.save {
+            self.form = Some(SaveForm::new(&self.title, &self.artist));
+        }
+        self.edit_act.play |= out.play;
+        self.edit_act.back |= out.back;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::kit::input::FrameInput;
 
     #[test]
     fn leave_prompt_states() {
@@ -1098,6 +1148,271 @@ mod tests {
         let row = scene.recordings.iter().find(|r| r.title == "Ode to Joy").unwrap();
         assert_eq!((row.subtitle.as_str(), row.length.as_str()), ("Beethoven", "0:01"));
         assert_eq!(row.edited, "Edited today");
+    }
+
+    fn editing(dir: &std::path::Path) -> CreateScene {
+        let mut scene = scene_in(dir, None, None);
+        scene.load_doc(note_doc());
+        scene
+    }
+
+    #[test]
+    fn space_toggles_play_only_when_no_text_field_has_focus() {
+        use crate::ui::kit::text_input::{TextInput, text_field};
+        use crate::ui::kit::testing::{frame, keys, press, release};
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        let space = || keys(&[KeyCode::Space]);
+        crate::ui::kit::reset();
+        assert!(scene.roll_keys_live(crate::ui::kit::focus::text_focused()), "nothing has focus");
+        frame(space(), || scene.editor_space());
+        assert!(scene.edit_act.play, "Space plays with nothing focused");
+        scene.edit_act = EditAct::default();
+
+        // A kit text field takes the keyboard: Space and Delete are its text.
+        let field = Rect::new(10.0, 10.0, 300.0, 48.0);
+        let (id, mut text) = (crate::ui::kit::WidgetId::new("field"), TextInput::new(20, ""));
+        let draw = |text: &mut TextInput| {
+            text_field(id, field, text, None, true);
+        };
+        for input in [FrameInput::default(), press(20.0, 30.0), release(20.0, 30.0)] {
+            frame(input, || draw(&mut text));
+        }
+        assert!(crate::ui::kit::focus::text_focused());
+        assert!(!scene.roll_keys_live(crate::ui::kit::focus::text_focused()), "a focused text field owns Delete and undo");
+        frame(space(), || {
+            draw(&mut text);
+            scene.editor_space();
+        });
+        assert!(!scene.edit_act.play, "a focused text field owns Space");
+
+        // Only the editor reads the keys, and not under a dialog.
+        crate::ui::kit::reset();
+        let mut landing = scene_in(dir.path(), None, None);
+        frame(space(), || landing.editor_space());
+        assert!(!landing.edit_act.play && !landing.roll_keys_live(false));
+        landing.mode = Mode::Edit;
+        landing.form = Some(SaveForm::new("", ""));
+        frame(space(), || landing.editor_space());
+        assert!(!landing.edit_act.play && !landing.roll_keys_live(false));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn back_returns_to_the_landing_and_keeps_edits_as_the_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        scene.apply(Command::SetTempo(90.0));
+        assert!(scene.dirty);
+        scene.leave_editor();
+        assert_eq!(scene.mode, Mode::Record, "the same scene, the landing");
+        assert!(store::read_draft(dir.path()).is_some_and(|d| d.bpm == 90.0), "written on leave");
+        assert!(scene.guard.blocked(), "the landing shows the draft banner");
+        // Resume: the editor is as it was, edits and undo history included.
+        scene.resume_draft();
+        assert_eq!(scene.mode, Mode::Edit);
+        assert!(scene.dirty && scene.editor.can_undo() && !scene.guard.blocked());
+        assert_eq!(scene.editor.doc.bpm, 90.0);
+    }
+
+    #[test]
+    fn back_without_edits_leaves_no_draft_and_discard_drops_the_parked_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        scene.dirty = false;
+        scene.leave_editor();
+        assert_eq!(scene.mode, Mode::Record);
+        assert!(store::read_draft(dir.path()).is_none() && !scene.guard.blocked());
+
+        let mut scene = editing(dir.path());
+        scene.apply(Command::SetTempo(90.0));
+        scene.leave_editor();
+        assert!(store::read_draft(dir.path()).is_some());
+        assert_eq!(scene.discard_waiting_draft(), None);
+        assert!(store::read_draft(dir.path()).is_none(), "the draft file is gone");
+        assert!(!scene.guard.blocked() && !scene.dirty && scene.editor.doc.notes.is_empty());
+    }
+
+    #[test]
+    fn a_waiting_draft_after_back_still_blocks_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        scene.apply(Command::SetTempo(90.0));
+        scene.leave_editor();
+        assert!(!scene.begin_take(Instant::now()), "Resume or Discard first");
+    }
+
+    #[test]
+    fn escape_in_the_editor_goes_back_unless_an_overlay_or_dialog_took_it() {
+        use crate::ui::kit::testing::{frame, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        let esc = || keys(&[KeyCode::Escape]);
+        crate::ui::kit::reset();
+        frame(esc(), || scene.editor_escape(true));
+        assert!(!scene.edit_act.back, "a closed menu or dialog took this Escape");
+        scene.form = Some(SaveForm::new("", ""));
+        frame(esc(), || scene.editor_escape(false));
+        assert!(!scene.edit_act.back, "the Save dialog is open");
+        scene.form = None;
+        frame(esc(), || scene.editor_escape(false));
+        assert!(scene.edit_act.back);
+        // Not in the landing: the shell's Back handles it there.
+        let mut landing = scene_in(dir.path(), None, None);
+        frame(esc(), || landing.editor_escape(false));
+        assert!(!landing.edit_act.back);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_overline_tells_how_fresh_the_draft_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        let now = Instant::now();
+        scene.dirty = true;
+        assert_eq!(scene.overline(now), "Create \u{b7} not saved yet");
+        scene.write_draft_if_dirty();
+        let written = scene.draft_written.expect("written");
+        assert_eq!(scene.overline(written + Duration::from_secs(8)), "Create \u{b7} draft saved 8 s ago");
+        // A recording opened from a file and not edited.
+        scene.dirty = false;
+        scene.draft_written = None;
+        scene.current = Some(dir.path().join("a.mid"));
+        assert_eq!(scene.overline(now), "Create");
+    }
+
+    #[test]
+    fn the_toolbar_edits_the_selection_as_before() {
+        use course_model::smf::Hand;
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = editing(dir.path());
+        scene.editor.doc.selection = [0].into();
+        scene.apply_edit(editor::EditOutcome { set_hand: Some(Hand::Left), ..Default::default() });
+        assert_eq!(scene.editor.doc.notes[0].hand, Hand::Left);
+        assert!(scene.dirty && scene.editor.can_undo());
+        // The hand it already has is no edit.
+        let undo_depth = scene.editor.can_undo();
+        scene.apply_edit(editor::EditOutcome { set_hand: Some(Hand::Left), ..Default::default() });
+        assert!(scene.editor.undo() && scene.editor.doc.notes[0].hand == Hand::Right);
+        assert!(undo_depth && !scene.editor.can_undo(), "one change, one undo");
+        scene.apply_edit(editor::EditOutcome { redo: true, ..Default::default() });
+        assert_eq!(scene.editor.doc.notes[0].hand, Hand::Left);
+        scene.apply_edit(editor::EditOutcome { tempo: Some(300.0), snap: Some(false), metre: Some(Metre::SixEight), ..Default::default() });
+        assert_eq!((scene.editor.doc.bpm, scene.editor.doc.metre, scene.roll.snap), (MAX_BPM, Metre::SixEight, false));
+        assert_eq!(scene.roll.grid, Metre::SixEight.default_grid());
+        scene.apply_edit(editor::EditOutcome { delete: true, ..Default::default() });
+        assert!(scene.editor.doc.notes.is_empty());
+        scene.apply_edit(editor::EditOutcome { save: true, back: true, play: true, ..Default::default() });
+        assert!(scene.form.is_some());
+        assert_eq!(scene.edit_act, EditAct { back: true, play: true });
+        // New is gone: the page has no way to start over from the editor.
+        assert!(scene.after_now.is_none() && scene.prompt == DraftPrompt::None);
+    }
+
+    #[test]
+    fn the_editor_draws_in_every_theme_at_both_widths_and_follows_the_page() {
+        use neothesia_core::design::studio::ThemeKind;
+        let dir = tempfile::tempdir().unwrap();
+        for window in [1920.0_f32, 1440.0] {
+            for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+                let mut scene = editing(dir.path());
+                scene.editor.doc.selection = [0].into();
+                scene.title = "T".repeat(80);
+                let content = editor::tests::content(window);
+                let shapes = editor::tests::headless(window, kind, || scene.render_edit(content));
+                assert!(shapes.len() > 80, "{window} {kind:?}: {} shapes", shapes.len());
+                let lay = editor::editor_layout(content, &editor::status_of(&scene.editor.doc));
+                assert_eq!(scene.roll.card(), lay.roll, "the roll sits in its card at {window}");
+            }
+        }
+    }
+
+    /// The opening bars of "Ode to Joy" (public domain): the tune in the right hand, root and
+    /// fifth under it in the left, in 4/4 at 100 BPM.
+    fn ode_to_joy() -> EditDoc {
+        use course_model::smf::{Hand, LessonNote};
+        let tune: [(u8, f32); 30] = [
+            (64, 1.0), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0),
+            (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (64, 1.5), (62, 0.5), (62, 2.0),
+            (64, 1.0), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0),
+            (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (62, 1.5), (60, 0.5), (60, 2.0),
+        ];
+        let mut notes = Vec::new();
+        let mut at = 0.0;
+        for (pitch, len) in tune {
+            // A short gap before the next note, as played.
+            notes.push(LessonNote { hand: Hand::Right, pitch, start_beats: at, len_beats: len - 0.1, velocity: 70 + (pitch % 5) * 12 });
+            at += len;
+        }
+        for bar in 0..8 {
+            let (root, fifth) = if bar % 2 == 0 { (48, 55) } else { (43, 50) };
+            for (k, pitch) in [root, fifth].into_iter().enumerate() {
+                notes.push(LessonNote { hand: Hand::Left, pitch, start_beats: bar as f32 * 4.0 + k as f32 * 2.0, len_beats: 1.9, velocity: 80 });
+            }
+        }
+        EditDoc { notes, bpm: 100.0, ..EditDoc::default() }
+    }
+
+    fn render_editor_png(scene: &mut CreateScene, kind: neothesia_core::design::studio::ThemeKind, window: f32) -> image::RgbaImage {
+        use crate::gfx;
+        crate::ui::kit::reset();
+        let shell = crate::ui::shell::shell_layout(window);
+        let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let image = crate::ui::theme::with_theme(kind, || {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(window, gfx::VIRTUAL_H))
+                .with_pixels_per_point(1.0)
+                .wgpu()
+                .build_ui(|egui_ui| {
+                    let ctx = egui_ui.ctx().clone();
+                    ctx.set_fonts(gfx::font_definitions());
+                    gfx::begin_frame(&ctx);
+                    gfx::set_virtual_camera(window);
+                    crate::ui::kit::begin_frame_with(FrameInput::default());
+                    let bg: gfx::Color = crate::ui::theme::theme().bg.into();
+                    gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
+                    crate::ui::shell::set_content_rect(Some(shell.content));
+                    crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Create, &device);
+                    scene.render_edit(shell.content);
+                    crate::ui::kit::end_frame();
+                    gfx::end_frame();
+                });
+            harness.run();
+            harness.render().expect("offscreen render")
+        });
+        crate::ui::shell::set_content_rect(None);
+        crate::ui::kit::reset();
+        image
+    }
+
+    /// `CREATE_PNG_DIR=design/studio-stage/4 cargo test -p neothesia write_create_editor_pngs -- --ignored`
+    #[test]
+    #[ignore = "writes PNGs; needs a GPU adapter"]
+    fn write_create_editor_pngs() {
+        use neothesia_core::design::studio::ThemeKind;
+        let out = std::env::var_os("CREATE_PNG_DIR").map(PathBuf::from).expect("set CREATE_PNG_DIR to the directory to write into");
+        std::fs::create_dir_all(&out).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (kind, name) in [(ThemeKind::Dark, "create-editor-dark.png"), (ThemeKind::Light, "create-editor-light.png")] {
+            let mut scene = scene_in(dir.path(), None, None);
+            scene.load_doc(ode_to_joy());
+            scene.dirty = true;
+            scene.draft_written = Some(Instant::now() - Duration::from_secs(8));
+            // The first notes of bar 3 are picked, with a box drawn round them.
+            let doc = &mut scene.editor.doc;
+            doc.selection = doc.notes.iter().enumerate().filter(|(_, n)| n.hand == course_model::smf::Hand::Right && (8.0..11.0).contains(&n.start_beats)).map(|(i, _)| i).collect();
+            scene.roll.cursor = 17.0;
+            scene.roll.view.px_per_beat = 44.0;
+            let lay = editor::editor_layout(crate::ui::shell::shell_layout(1920.0).content, &editor::status_of(&scene.editor.doc));
+            scene.roll.set_rect(lay.roll);
+            let v = scene.roll.view;
+            scene.roll.show_box((v.beat_to_x(7.8), v.pitch_to_y(63)), (v.beat_to_x(10.9), v.pitch_to_y(59)));
+            render_editor_png(&mut scene, kind, 1920.0).save(out.join(name)).unwrap();
+        }
+        let mut scene = scene_in(dir.path(), None, None);
+        scene.load_doc(ode_to_joy());
+        scene.title = "Ode to Joy".into();
+        render_editor_png(&mut scene, ThemeKind::Light, 1440.0).save(out.join("create-editor-rail-light.png")).unwrap();
     }
 
     #[test]
