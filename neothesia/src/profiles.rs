@@ -3,7 +3,7 @@
 //! The original single-player data stays at the legacy config root and becomes the
 //! built-in "Default" profile. Additional profiles use isolated subdirectories.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const REGISTRY_FILE: &str = "profiles.tsv";
 const ACTIVE_FILE: &str = "active-profile";
