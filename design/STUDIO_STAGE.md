@@ -206,17 +206,18 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
 | Tone colours | `tone_color(tone)` (text, dot, ring) and `tone_fill(tone)` (raised or soft surface, else the token at 14 %) | Anything that must match a chip's tone: bars, meters, tinted tiles |
 | Icon pill | `icon_pill(Some(id) \| None, (x, y), label, Option<(Icon, Color)>, fill, text) -> (Rect, Response)`; `icon_pill_width(label, icon)` | A 44 px pill with an optional icon: a streak or a follow toggle. With an `id` it is a button |
+| Pill | `pill(origin, label, ChipTone, dot, max_w) -> width`; `pill_width(label, dot, max_w)` | A chip with room for a whole sentence (a chip stops at `CHIP_MAX_W`); the label is ellipsized to `max_w` |
 | Key cap | `kbd((x, y), "⌘ Z") -> Rect`; `kbd_width(label)` | A shortcut legend (Space, Delete, key combinations) |
 | Logo mark | `logo_mark(x, y, size)` | The three-bar Sonicthesia mark in a `size` square (About's hero at 52 px) |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
-| Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit) | Learners |
+| Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit; the sidebar avatar keeps the same rule at 130 % text) | Learners |
 | Nickname avatar | `nickname_avatar(cx, cy, d, nickname, ring)`; `initials(nickname)`, `nickname_palette_index(nickname)` | A player on any screen: the same initials and colour everywhere (the own row on a board uses `avatar(.., 0, ..)`) |
 | Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
 | Star picker | `star_picker(id, rect, &mut u8, of, enabled) -> Response` | Rating input: a click sets it, Left and Right change it when focused; each star is a 44 px hit target; `clicked` means the value changed |
 | Level meter | `level_meter(rect, level)`; `level_segments(level)` | A microphone level: 20 segments, `success` to 55 %, `warning` to 70 %, `danger` above, `track` unlit |
 | Keys highlight | `keys_highlight(rect, white_keys, lit, label)`; `keys_highlight_rects(rect, n)` | A keyboard of `n` white keys starting on a C, white key `lit` (0-based) in the `accent` with `label` on it: "Find C4" in mic calibration (14 keys, key 7) |
 | Notice | `notice(rect, &NoticeProps{tone, lead: NoticeLead::Icon(Icon) \| Spinner, title, body})`; `notice_height(w, &props)` | A tinted message inside a page (the Audio page's "MIDI output chosen", the microphone's "unavailable" and "starting"): title and wrapped body in the tone's colour; Neutral is a raised surface |
-| Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
+| Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions. The block is centred, the body wraps to the width and the card grows with text size, so nothing is cut at 130 % |
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |

@@ -23,7 +23,7 @@ Batch 0b (the component kit, `neothesia/src/ui/kit/`) shipped with these open it
 
 Checked against the code on the 0c branch. Nothing in this list was ticked: each item below is still open, for the reason given.
 
-- [ ] Deferred tooltips paint above toasts; `kit::reset` couples to gallery textures. Open. `app.rs` still calls `toast.render()` before `kit::end_frame()`, as the pre-0c base did, and `kit::reset` still calls `gallery::forget_images()`.
+- [x] Deferred tooltips paint above toasts (fixed in batch 7); the other half is still open: `kit::reset` couples to gallery textures. Open. `app.rs` still calls `toast.render()` before `kit::end_frame()`, as the pre-0c base did, and `kit::reset` still calls `gallery::forget_images()`.
 - [ ] Toast/overlay pointer swallow. Open. `kit::suppress_legacy_pointer_if_blocked` still runs for legacy scenes.
 - [ ] Drop the module-level `allow(dead_code)` on `ui::kit`. Open (`neothesia/src/ui/mod.rs`).
 - [ ] "Sonic Obsidian" comments in `ply_scene.rs`, `ply_fonts.rs` and `header.rs`. Open.
@@ -35,7 +35,7 @@ Minor items recorded during batch 0c, by task. Each is open.
 
 - T2 (flexible width): toast test over-indented; `overlay.rs` trailing space and double blank line; app test `update_and_render_use_the_same_virtual_mapping` is tautological.
 - T3 (navigation, Home route, Escape): `header.rs` "Back hidden on Library" rule is stale; stray `use crate::nav::RouteKey` after the tests in `app.rs`; `HomeScene::new` has no `Default`.
-- T4 (shell sidebar and page header): `fit_device_name` measures `BodyStrong` but draws `Small`; the device card on Settings triggers `on_reselect` when Settings is already open; new icons and the mic detail are untested; `SidebarItem::route` is dead code.
+- T4 (shell sidebar and page header): `fit_device_name` measures `BodyStrong` but draws `Small`; the device card on Settings triggers `on_reselect` when Settings is already open (ruled by design, not a defect); new icons and the mic detail are untested; `SidebarItem::route` is dead code.
 - T5 (page transitions): `TRANSITION_MS` is declared after its use; reduce motion still returns `Some` for 220 ms (zero veil); no tests at Back `t >= 220` or at the midpoint.
 - T6 (progress data for Home): the `save_run` doc comment sits on `save_resume_on_leave` (`ply_scene.rs`); a short or near-end leave keeps a stale record; rustfmt nits in `store.rs` and `database.rs`; the leave-save path is not tested end to end; `play_hud/logic.rs:82` is over the rustfmt width.
 - T7 (Home scene): per-frame allocations in `render` (hero art Vec and hash, `format!`, `wrap_lines`), to be cached at build; the high-contrast hero fade paints over the hero border; `/` focuses Search only when nothing is focused; no tests for `event_for` or Search Enter opening the Library; `apply_saved_session` mutates `ctx.session` (accepted); the `wait_mode` line restored from a session is untested; redundant `let mut song = song;`.
@@ -46,7 +46,7 @@ Minor items recorded during batch 0c, by task. Each is open.
 
 - The CLI-song first launch skips setup, and never re-shows it. The CLI path is unchanged, so a user who first launches through a file association never sees setup. Settings "Run setup again" recovers it.
 - Global Escape applies only to `Shell` scenes. `FullFlex` scenes (first-run) handle Escape themselves. A wrong call costs a one-line change.
-- The Escape claim exists only in Home search. Other kit text fields still let Escape fire global Back, until a kit-level fix.
+- The Escape claim exists only in Home search. Other kit text fields still let Escape fire global Back, until a kit-level fix. Stale: every kit text field claims Escape (see Resolved during batch 1).
 
 ## Resolved during batch 0c
 
@@ -65,7 +65,7 @@ Minor items recorded during batch 0c, by task. Each is open.
 - [x] `find_cover` runs once at scan time and fills the `cover_path` column.
 - [x] Library search field: the real search field replaces the 0c "Filtered" chip. Home's query pre-fills it.
 - [x] The Escape claim in search fields: a focused kit text field claims Escape (`ui/kit/text_input.rs`), so Escape in the search field does not fire global Back.
-- [ ] Decoder spawn failure: `ImageCache` logs a warning, but entries stay `Loading`. Still open.
+- [x] Decoder spawn failure: entries now end as `Missing` (fixed in batch 7).
 
 ## Batch 1 deferred
 
@@ -76,8 +76,8 @@ Minor items recorded during batch 1, by task. Each is open.
 - T4 (library grid): the source count counts plain text, not the muted accent count; the folder-name subtitle is styled the same as the composer; the list toggle draws the grid until T5 (expected); the placeholder fallback branch is untested, with a 96 px margin heuristic; snapshot fixtures use numbered titles and wrong composers, to replace with mockup fixtures.
 - T5 (library list and states): `view.rs` is about 1300 lines and should be split later; the list snapshot shows no hovered row; skeletons appear only in grid view during a scan; the test hard-codes 4.0 instead of `space::S4`, has a long doc line, and the refresh doc omits the non-empty-library condition.
 - T6 (song details shell): unused `section_trend` import in `coach/advice.rs`; `nav.rs` doc comment drift; redundant `let mut scene` in `app.rs` `open()`; `icon_button` has no accessible name; `MORE_SIZE` literal 44; no Tab-position test for the overflow button; "Not played yet" copy; `set_loop` wrap is tested only through a helper; no Start/Resume event-flow test; the 512 cover cap is unjudged.
-- T7 (practice a section): literal tint, dim and padding values; bar count is short when a song ends in rests; weak Escape test; `drag_from` is not reset on focus loss; 18 px label at Small.
-- T8 (tracks, hands, leaderboard): rustfmt width in `view.rs`, `data.rs` and `results.rs`; `bar_at_x` first-bar mapping (now snapped); signed-out poll still requests the All board; the local best row is highlighted like your own row; others are in `.superpowers/sdd/2026-12-21-ui-redesign-1-library/task-8-review.md`.
+- T7 (practice a section): literal tint, dim and padding values; bar count is short when a song ends in rests; weak Escape test; `drag_from` is not reset on focus loss (fixed in batch 7); 18 px label at Small.
+- T8 (tracks, hands, leaderboard): rustfmt width in `view.rs`, `data.rs` and `results.rs`; `bar_at_x` first-bar mapping (now snapped); signed-out poll still requests the All board (stale: `request()` already returns `None` for Following when signed out); the local best row is highlighted like your own row; others are in `.superpowers/sdd/2026-12-21-ui-redesign-1-library/task-8-review.md`.
 
 ## Product question (open)
 
@@ -255,11 +255,11 @@ Open, parked or deferred:
 - Product question: a wrong key does not break the streak.
 - Hit labels lost `label_pose`'s scale pop, because token text has fixed sizes. A scaled-text kit path would bring it back.
 - The Resume button content is centred, not left-aligned as on the board.
-- The Free Play gain is saved when the popover closes or the scene is left only. Quitting the window with the popover open loses it.
+- The Free Play gain is saved when the popover closes, the scene is left or the window closes (window close fixed in batch 7).
 - A Free Play press must start on the keys.
 - The microphone disconnect toast shows the device id.
 - The kit `button` against `paint_button` equality test compares the text only.
-- The locked toggle chip has no focus ring.
+- The locked toggle chip has no focus ring. By design: a locked chip is not focusable (batch 7).
 - There are no tabular numerals in egui.
 - The tooltip opacity follows the fade.
 - The `SpaceGrotesk` "headline" font family is still registered in `gfx/text.rs` and its glyph test, though nothing draws with it.
@@ -274,4 +274,62 @@ Final-review findings:
 - Minor: the committed kit gallery display and settings PNGs differ slightly from a fresh render; this predates batch 6 and they were not regenerated.
 - Minor: no 130 % snapshot exists at 1440, where the pill drops below the score card; it is covered by `hud_layout` tests only.
 
--
+## Batch 7 (cleanup and 130 % text)
+
+Plan: `docs/superpowers/plans/2026-12-22-ui-redesign-7-cleanup.md`. Before and after PNGs: `design/studio-stage/7/` (`*-before.png` and `*-after.png`, at 130 % text, widths 1920 and 1440). The committed 130 % shots in `design/studio-stage/5/` and `library-empty-dark.png` in `design/studio-stage/1/` were regenerated.
+
+Fixed:
+
+- Tests never touch the user's settings or data (`Config::for_tests()`, temp or in-memory databases, a drop guard).
+- Every screen is readable at 130 % text, at widths 1920 and 1440. New `texts_cut` tests render each page state at 100, 115 and 130 %. Only user-supplied text (song, composer and track names, course content) may be cut, and it is listed in `allowed` per test. App copy is never in `allowed`.
+- Sidebar device card, avatars and empty states fit. The kit has `pill` and `pill_width`.
+- Home, Learn, Course page, Library, Song details, first-run, Settings, Profile, Score, Create and Community were reworked where the text did not fit (wrap, stack or give rows their real height).
+- XP pill, recent-run stars, accented search and Community error states.
+- Covers (decoder that did not start ends as missing), tooltips paint before toasts, locked toggle chips are skipped by Tab, and the preferences are re-applied on the first frame of a new scene.
+- Computer keyboard (release and press of one key in one frame restarts the note), mic calibration (the click note and the run stop when the mic is lost), Free Play gain saved on window close, resume record (kept when you leave in the first 5 s, cleared in the last 5 s for that song only), Restore disabled until a code is typed, Song details loop drag ends on focus loss.
+
+Stale (found already fixed or by design):
+
+- Escape in kit text fields.
+- Device card `on_reselect`.
+- Signed-out leaderboard poll (Following is not requested when signed out).
+- Most of the kit index gaps.
+- The five minors of the batch 6 review need no code: the LUMI banner chip grows with text size; the Free Play fixture preset name; Light = Dark stage snapshots (ruling Q1); gallery PNGs not regenerated; no 130 % play snapshot at 1440 (checked by eye, fine).
+
+## Still open (after batch 7)
+
+Decisions for the user (listed, not decided):
+
+- Should a wrong key break the streak?
+- Watch mode (autoplay).
+- Favourites.
+- Colour waterfall notes by track.
+- Profile empty-challenges copy: "No challenges yet. Play a song to get started."
+- Streak copy: "Today counts".
+- The `default.sf2` credit.
+- Restore the scale pop on hit labels (needs a scaled-text kit path).
+- The empty XP card says "No XP" twice. Proposal: body "Runs under 30 s don't count".
+- Avatar initials contrast in the Light theme (`ui/kit/display.rs`).
+- The "Not played yet" copy on Song details.
+
+Defects left:
+
+- `text_focused` lags one frame.
+- Home is built twice at start-up.
+- Leaving a song through the sidebar does not restore the main volume.
+- First-run output that is not saved defaults to the first entry.
+- On Windows, `settings.ron` is read from the working folder.
+- No hermetic test constructor for the app context, so `ShowSongWithLoop` is untested. The first-frame preferences re-apply and the Free Play save on window close are untested for the same reason.
+- The finished-song resume clear is still unconditional.
+- A few user-supplied names (composer, track) can still be cut at 115 and 130 % text.
+
+Code-only cleanup:
+
+- `allow(dead_code)` at `ui/mod.rs`.
+- The "Sonic Obsidian" comment in `scene/ply_fonts.rs`.
+- A stray `use` at the end of `app.rs`.
+- The `save_run` doc comment in `playing/score.rs` is in the wrong place.
+- `card_chrome` is copied four times.
+- `thousands_u64` is duplicated.
+- The `SpaceGrotesk` font family is still registered.
+- Large view files.
