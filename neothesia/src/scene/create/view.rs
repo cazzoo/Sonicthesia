@@ -502,16 +502,23 @@ fn header(lay: &Landing) {
     draw_styled_ellipsized(SUBTITLE, h.x, sub_y, h.w, TextStyle::Small, c(pal.text_muted));
 }
 
+/// The banner's Discard and Resume buttons.
+pub fn banner_buttons(r: Rect) -> (Rect, Rect) {
+    let cy = r.y + r.h / 2.0;
+    let resume_w = button_width(&props("Resume", ButtonKind::Primary, ButtonSize::Medium, true));
+    let discard_w = button_width(&props("Discard", ButtonKind::Ghost, ButtonSize::Medium, true));
+    let resume = Rect::new(r.right() - BANNER_PAD - resume_w, cy - size::CONTROL / 2.0, resume_w, size::CONTROL);
+    let discard = Rect::new(resume.x - space::S12 - discard_w, resume.y, discard_w, size::CONTROL);
+    (discard, resume)
+}
+
 /// "Unsaved recording waiting", with Discard and Resume.
 fn banner(r: Rect, out: &mut Outcome) {
     let pal = theme();
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CARD, c(pal.accent_soft));
     let cy = r.y + r.h / 2.0;
     draw_icon(Icon::Clock, r.x + BANNER_PAD + 12.0, cy, 24.0, c(pal.accent_text));
-    let resume_w = button_width(&props("Resume", ButtonKind::Primary, ButtonSize::Medium, true));
-    let discard_w = button_width(&props("Discard", ButtonKind::Ghost, ButtonSize::Medium, true));
-    let resume = Rect::new(r.right() - BANNER_PAD - resume_w, cy - size::CONTROL / 2.0, resume_w, size::CONTROL);
-    let discard = Rect::new(resume.x - space::S12 - discard_w, resume.y, discard_w, size::CONTROL);
+    let (discard, resume) = banner_buttons(r);
     let tx = r.x + BANNER_PAD + 24.0 + space::S16;
     let w = (discard.x - space::S16 - tx).max(0.0);
     let (title_h, body_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Small.spec().line_height);

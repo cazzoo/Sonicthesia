@@ -40,20 +40,12 @@ const DRAFT_EVERY: Duration = Duration::from_secs(10);
 /// Metronome notes as `(channel, note, velocity, on)`.
 type Clicks = Vec<(u8, u8, u8, bool)>;
 
-/// What a confirmed discard goes on to do. Nothing asks since Back from the editor keeps the
-/// edits as the draft; the question stays for the next page that has to ask.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum After {
-    New,
-}
-
 /// The question the page is asking about an unsaved recording.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftPrompt {
     None,
-    /// "Discard unsaved recording?"
-    ConfirmDiscard(After),
+    /// "Discard unsaved recording?", asked by the banner's Discard.
+    ConfirmDiscard,
 }
 
 /// A draft found on disk when the page was entered. While it is neither resumed nor discarded
@@ -143,11 +135,6 @@ fn library_event(pending: &mut Option<Source>) -> NeothesiaEvent {
     NeothesiaEvent::ShowSongLibrary(None)
 }
 
-/// What to ask before New or opening another recording, when `unsaved` work would be lost.
-pub fn leave_prompt(unsaved: bool, after: After) -> DraftPrompt {
-    if unsaved { DraftPrompt::ConfirmDiscard(after) } else { DraftPrompt::None }
-}
-
 /// What the editor asked for that needs the output or a change of page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct EditAct {
@@ -197,8 +184,6 @@ pub struct CreateScene {
     outcome: view::Outcome,
     form_action: FormAction,
     discard: Option<view::Discard>,
-    /// A New with nothing unsaved: runs at the next update.
-    after_now: Option<After>,
     /// The output, kept so the page can silence what it sounds when it is dropped.
     conn: Option<OutputConnection>,
 }
@@ -247,7 +232,6 @@ impl CreateScene {
             outcome: view::Outcome::default(),
             form_action: FormAction::None,
             discard: None,
-            after_now: None,
             conn: None,
         };
         scene.refresh_recordings();
@@ -312,13 +296,6 @@ impl CreateScene {
             self.mode = Mode::Record;
         } else {
             self.new_recording();
-        }
-    }
-
-    fn discard_draft(&mut self) {
-        self.guard.discard();
-        if let Some(dir) = &self.dir {
-            store::clear_draft(dir);
         }
     }
 
@@ -467,26 +444,6 @@ impl CreateScene {
     fn apply(&mut self, command: Command) {
         self.editor.apply(command);
         self.dirty = true;
-    }
-
-    /// Ask before leaving unsaved work; with none, `update` carries on right away.
-    #[allow(dead_code)]
-    fn ask(&mut self, after: After) {
-        match leave_prompt(self.dirty, after.clone()) {
-            DraftPrompt::None => self.after_now = Some(after),
-            prompt => {
-                self.prompt = prompt;
-                self.ui.ask_discard();
-            }
-        }
-    }
-
-    fn run_after(&mut self, ctx: &mut Context, after: After) {
-        self.stop_playback(ctx);
-        self.discard_draft();
-        match after {
-            After::New => self.new_recording(),
-        }
     }
 }
 
@@ -650,6 +607,7 @@ impl PlyScene for CreateScene {
             Mode::Edit => self.render_edit(content),
             Mode::Transcribe => self.render_legacy(ctx, content),
         }
+        self.ask_discard(&mut out);
         // Then the editor takes it: back to the landing, unless something else asked for it.
         self.editor_escape(closed);
         self.editor_space();
@@ -662,10 +620,7 @@ impl PlyScene for CreateScene {
         if self.mode == Mode::Transcribe {
             self.transcribe.render_dialogs(ctx);
         }
-        if let Some(answer) = view::overlays(&mut self.ui, &mut out) {
-            self.discard = Some(answer);
-        }
-        self.outcome.absorb(out);
+        self.finish_overlays(out);
     }
 }
 
@@ -693,20 +648,38 @@ impl CreateScene {
         self.roll_shortcuts_on() && !text_focused
     }
 
-    /// What the dialogs answered in `render`, now that the disk may be touched.
-    fn apply_answers(&mut self, ctx: &mut Context) {
+    /// The banner's Discard asks first: nothing is discarded until the confirm says so.
+    fn ask_discard(&mut self, out: &mut view::Outcome) {
+        if std::mem::take(&mut out.discard_draft) && self.prompt == DraftPrompt::None {
+            self.prompt = DraftPrompt::ConfirmDiscard;
+            self.ui.ask_discard();
+        }
+    }
+
+    /// The confirm's answer: "Discard" goes on to discard the draft (in `act`), "Keep editing"
+    /// and Escape leave the banner as it is.
+    fn answer_discard(&mut self) {
         match self.discard.take() {
             Some(view::Discard::Confirmed) => {
-                if let DraftPrompt::ConfirmDiscard(after) = std::mem::replace(&mut self.prompt, DraftPrompt::None) {
-                    self.run_after(ctx, after);
-                }
+                self.prompt = DraftPrompt::None;
+                self.outcome.discard_draft = true;
             }
             Some(view::Discard::Kept) => self.prompt = DraftPrompt::None,
             None => {}
         }
-        if let Some(after) = self.after_now.take() {
-            self.run_after(ctx, after);
+    }
+
+    /// The overlays drawn last (row menu, discard confirm); what they chose is kept for `update`.
+    fn finish_overlays(&mut self, mut out: view::Outcome) {
+        if let Some(answer) = view::overlays(&mut self.ui, &mut out) {
+            self.discard = Some(answer);
         }
+        self.outcome.absorb(out);
+    }
+
+    /// What the dialogs answered in `render`, now that the disk may be touched.
+    fn apply_answers(&mut self, ctx: &mut Context) {
+        self.answer_discard();
         match std::mem::replace(&mut self.form_action, FormAction::None) {
             FormAction::None => {}
             FormAction::Cancel => self.form = None,
@@ -945,12 +918,6 @@ mod tests {
     use crate::ui::kit::input::FrameInput;
 
     #[test]
-    fn leave_prompt_states() {
-        assert_eq!(leave_prompt(false, After::New), DraftPrompt::None);
-        assert_eq!(leave_prompt(true, After::New), DraftPrompt::ConfirmDiscard(After::New));
-    }
-
-    #[test]
     fn a_waiting_draft_blocks_everything_until_chosen() {
         let path = PathBuf::from("a.mid");
         // Entered with a draft: blocked, and the requested recording is not opened.
@@ -1082,7 +1049,7 @@ mod tests {
         scene.form = Some(SaveForm::new("", ""));
         assert!(!scene.roll_shortcuts_on(), "Space and Delete belong to the Save dialog's text");
         scene.form = None;
-        scene.prompt = DraftPrompt::ConfirmDiscard(After::New);
+        scene.prompt = DraftPrompt::ConfirmDiscard;
         assert!(!scene.roll_shortcuts_on());
     }
 
@@ -1306,7 +1273,7 @@ mod tests {
         assert!(scene.form.is_some());
         assert_eq!(scene.edit_act, EditAct { back: true, play: true });
         // New is gone: the page has no way to start over from the editor.
-        assert!(scene.after_now.is_none() && scene.prompt == DraftPrompt::None);
+        assert_eq!(scene.prompt, DraftPrompt::None);
     }
 
     #[test]
@@ -1413,6 +1380,71 @@ mod tests {
         scene.load_doc(ode_to_joy());
         scene.title = "Ode to Joy".into();
         render_editor_png(&mut scene, ThemeKind::Light, 1440.0).save(out.join("create-editor-rail-light.png")).unwrap();
+    }
+
+    #[test]
+    fn the_banners_discard_asks_first_and_only_the_confirm_discards() {
+        use crate::ui::kit::overlay::{dialog_buttons, dialog_rect};
+        use crate::ui::kit::testing::{at, frame, press, release};
+        let dir = tempfile::tempdir().unwrap();
+        store::write_draft(dir.path(), &note_doc());
+        let content = editor::tests::content(1920.0);
+        let mid = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let inputs = Inputs { keyboard: true, microphone: true };
+        let canvas = Rect::new(0.0, 0.0, 1920.0, crate::gfx::VIRTUAL_H);
+        let (confirm, keep) = dialog_buttons(dialog_rect(canvas, &view::discard_spec()), &view::discard_spec());
+
+        crate::ui::theme::with_reduce_motion(true, || {
+            for choice in ["discard", "keep", "escape"] {
+                crate::ui::kit::reset();
+                let mut scene = scene_in(dir.path(), store::read_draft(dir.path()), None);
+                assert!(scene.guard.blocked());
+                let step = |scene: &mut CreateScene, input: FrameInput| {
+                    frame(input, || {
+                        scene.ui.overlays.handle_escape();
+                        let mut out = scene.draw_record(inputs, 0.0, true, Instant::now(), content);
+                        scene.ask_discard(&mut out);
+                        scene.finish_overlays(out);
+                    });
+                    scene.answer_discard();
+                };
+                // Click the banner's Discard.
+                let (discard, _) = view::banner_buttons(view::landing_layout(content, true, 0).banner.unwrap());
+                let (x, y) = mid(discard);
+                step(&mut scene, FrameInput::default());
+                step(&mut scene, press(x, y));
+                step(&mut scene, release(x, y));
+                step(&mut scene, at(0.0, 0.0));
+                assert!(scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::ConfirmDiscard, "the confirm is open");
+                assert!(scene.guard.blocked() && store::read_draft(dir.path()).is_some(), "nothing is discarded yet");
+                assert_eq!(scene.outcome, view::Outcome::default());
+
+                match choice {
+                    "discard" => {
+                        let (x, y) = mid(confirm);
+                        step(&mut scene, press(x, y));
+                        step(&mut scene, release(x, y));
+                        assert!(!scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::None);
+                        assert!(scene.outcome.discard_draft, "the confirmed Discard goes on to discard");
+                        assert_eq!(scene.discard_waiting_draft(), None);
+                        assert!(!scene.guard.blocked() && store::read_draft(dir.path()).is_none());
+                        store::write_draft(dir.path(), &note_doc());
+                    }
+                    "keep" => {
+                        let (x, y) = mid(keep.unwrap());
+                        step(&mut scene, press(x, y));
+                        step(&mut scene, release(x, y));
+                    }
+                    _ => step(&mut scene, crate::ui::kit::testing::keys(&[KeyCode::Escape])),
+                }
+                if choice != "discard" {
+                    assert!(!scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::None, "{choice}: the confirm closed");
+                    assert!(scene.guard.blocked() && store::read_draft(dir.path()).is_some(), "{choice}: the draft is kept");
+                    assert_eq!(scene.outcome, view::Outcome::default(), "{choice}");
+                }
+            }
+            crate::ui::kit::reset();
+        });
     }
 
     #[test]
