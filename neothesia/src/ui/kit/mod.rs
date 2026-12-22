@@ -21,6 +21,7 @@ pub mod overlay;
 pub mod interact;
 pub mod progress;
 pub mod segmented;
+pub mod settings;
 pub mod text_input;
 pub mod toast;
 pub mod toggle;

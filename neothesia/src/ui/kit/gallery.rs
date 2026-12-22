@@ -15,7 +15,8 @@ use super::display::{
     empty_state, level_meter, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
-use super::icon::Icon;
+use super::icon::{Icon, draw_icon};
+use super::settings::{SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_height, settings_card, step_strip};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
     paint_select, paint_tooltip, tooltip_rect,
@@ -38,14 +39,16 @@ pub enum GalleryPage {
     Display,
     Media,
     Overlays,
+    Settings,
 }
 
 impl GalleryPage {
-    pub const ALL: [GalleryPage; 4] = [
+    pub const ALL: [GalleryPage; 5] = [
         GalleryPage::Controls,
         GalleryPage::Display,
         GalleryPage::Media,
         GalleryPage::Overlays,
+        GalleryPage::Settings,
     ];
 
     pub fn id(self) -> &'static str {
@@ -54,6 +57,7 @@ impl GalleryPage {
             GalleryPage::Display => "display",
             GalleryPage::Media => "media",
             GalleryPage::Overlays => "overlays",
+            GalleryPage::Settings => "settings",
         }
     }
 
@@ -63,6 +67,7 @@ impl GalleryPage {
             GalleryPage::Display => "Kit: display",
             GalleryPage::Media => "Kit: media",
             GalleryPage::Overlays => "Kit: overlays and navigation",
+            GalleryPage::Settings => "Kit: settings",
         }
     }
 
@@ -91,6 +96,7 @@ impl GalleryPage {
                 "Page header and tabs",
                 "Sidebar items and scroll",
             ],
+            GalleryPage::Settings => &["Setting rows", "Choice tiles and step strip", "Settings icons"],
         }
     }
 }
@@ -217,6 +223,14 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+        if page == GalleryPage::Settings {
+            match *title {
+                "Setting rows" => setting_rows_section(rect),
+                "Choice tiles and step strip" => tiles_section(body),
+                "Settings icons" => settings_icons_section(body),
+                _ => {}
+            }
+        }
         if page == GalleryPage::Media {
             match *title {
                 "Cover cards" => cover_cards_section(body),
@@ -233,6 +247,73 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+    }
+}
+
+/// A settings card (it repaints the whole section card, as the scrim of the dialogs does)
+/// with rows with and without icon, help and control, a disabled row and a long help that wraps.
+fn setting_rows_section(card: Rect) {
+    let p = theme();
+    let body = settings_card(card, "Settings card \u{b7} rows");
+    let rows = [
+        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), control_w: 240.0, first: true, enabled: true },
+        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true },
+        SettingRow { title: "Metronome click", help: None, leading: None, control_w: 120.0, first: false, enabled: true },
+        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), control_w: 240.0, first: false, enabled: false },
+    ];
+    let mut y = body.y;
+    for (i, props) in rows.iter().enumerate() {
+        let h = setting_row_height(props, body.w);
+        let r = Rect::new(body.x, y, body.w, h);
+        let ctl = setting_row(WidgetId::new("gallery-setting-row").with(i), r, props);
+        let ctl = ctl.centered(ctl.w, 44.0);
+        draw_rounded_rectangle(ctl.x, ctl.y, ctl.w, ctl.h, radius::CONTROL, with_alpha(c(p.surface_raised), if props.enabled { 1.0 } else { 0.4 }));
+        y += h;
+    }
+}
+
+/// App theme tiles (one selected, one hovered, one focused, with a tag) and a step strip.
+fn tiles_section(body: Rect) {
+    let p = theme();
+    let h = choice_tile_height(110.0);
+    let tiles = [
+        ("Dark", None, true, Visual::default()),
+        ("Light", Some("Default"), false, Visual { hover: 1.0, ..Visual::default() }),
+        ("High contrast", None, false, Visual { focused: true, ..Visual::default() }),
+    ];
+    let cols = Rect::new(body.x, body.y, body.w, h).columns(&[1.0, 1.0, 1.0], space::S16);
+    for ((label, tag, selected, visual), r) in tiles.into_iter().zip(cols) {
+        paint_choice_tile(r, visual, label, tag, selected, |pv| {
+            draw_rounded_rectangle(pv.x, pv.y, pv.w, pv.h, radius::CONTROL, c(p.bg));
+            draw_rounded_rectangle(pv.x + 10.0, pv.y + 10.0, pv.w * 0.5, 10.0, 3.0, c(p.text));
+            draw_rounded_rectangle(pv.x + 10.0, pv.y + 30.0, 36.0, 14.0, 4.0, c(p.accent));
+        });
+    }
+    let mut y = body.y + h + 48.0;
+    for current in 0..4 {
+        heading(&format!("Step {} of 4", current + 1), body.x, y);
+        step_strip(Rect::new(body.x + 200.0, y + 4.0, 380.0, 8.0), current, 4);
+        y += 36.0;
+    }
+}
+
+/// The settings icons at 24 px in their accent tile and at 48 px.
+fn settings_icons_section(body: Rect) {
+    let p = theme();
+    const ICONS: [(Icon, &str); 14] = [
+        (Icon::Mic, "Mic"), (Icon::Palette, "Palette"), (Icon::Plug, "Plug"), (Icon::Speaker, "Speaker"),
+        (Icon::SpeakerOff, "SpeakerOff"), (Icon::Accessibility, "Accessibility"), (Icon::TextSize, "TextSize"),
+        (Icon::Motion, "Motion"), (Icon::Headphones, "Headphones"), (Icon::Monitor, "Monitor"),
+        (Icon::Logout, "Logout"), (Icon::External, "External"), (Icon::Upload, "Upload"), (Icon::Contrast, "Contrast"),
+    ];
+    let cell_w = body.w / 5.0;
+    for (i, (icon, name)) in ICONS.into_iter().enumerate() {
+        let x = body.x + (i % 5) as f32 * cell_w;
+        let y = body.y + (i / 5) as f32 * 104.0;
+        draw_rounded_rectangle(x, y, 48.0, 48.0, radius::CONTROL, c(p.accent_soft));
+        draw_icon(icon, x + 24.0, y + 24.0, 24.0, c(p.accent_text));
+        draw_icon(icon, x + 48.0 + 24.0, y + 24.0, 22.0, c(p.text));
+        draw_styled(name, x, y + 56.0, TextStyle::Caption, c(p.text_muted));
     }
 }
 
@@ -893,7 +974,7 @@ mod tests {
     #[test]
     fn page_ids_and_sections_fit_the_canvas() {
         let ids: Vec<_> = GalleryPage::ALL.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["controls", "display", "media", "overlays"]);
+        assert_eq!(ids, ["controls", "display", "media", "overlays", "settings"]);
         let area = Rect::new(0.0, 0.0, crate::gfx::VIRTUAL_W, crate::gfx::VIRTUAL_H);
         for page in GalleryPage::ALL {
             for r in section_rects(page, area) {

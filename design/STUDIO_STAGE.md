@@ -196,6 +196,8 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
 | List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
+| Tone colours | `tone_color(tone)` (text, dot, ring) and `tone_fill(tone)` (raised or soft surface, else the token at 14 %) | Anything that must match a chip's tone: bars, meters, tinted tiles |
+| Icon pill | `icon_pill(Some(id) \| None, (x, y), label, Option<(Icon, Color)>, fill, text) -> (Rect, Response)`; `icon_pill_width(label, icon)` | A 44 px pill with an optional icon: a streak or a follow toggle. With an `id` it is a button |
 | Key cap | `kbd((x, y), "⌘ Z") -> Rect`; `kbd_width(label)` | A shortcut legend (Space, Delete, key combinations) |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
 | Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit) | Learners |
@@ -207,8 +209,15 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
+| Hero ring | `progress_ring_with(cx, cy, d, value, ChipTone, thickness, center_text, caption)` | A ring with a chosen stroke; thicker than the default, its text takes the largest of Display, H1, H3 that fits |
 | Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
+| Bar series | `bar_series(rect, &values, gap, radius, \|i, v\| Color)` | Bottom-aligned bars of 0..=1 values (at least 3 px high), coloured per bar: charts and histograms |
+| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
+| Setting row | `setting_row(id, rect, &SettingRow{title, help, leading, control_w, first, enabled}) -> control Rect`; `setting_row_height(&props, w)` | A row of a settings card: 48 px accent icon box, `BodyStrong` title, wrapped `Small` help, a hairline above unless `first`. Min height 72 with 16 px padding; the returned rect is the right-aligned, 44 px high, centred slot for the toggle, select or segmented. Not interactive itself; disabled draws at 40 % |
+| Settings card | `settings_card(rect, "OVERLINE") -> content Rect` | The card of a settings page: padding 20 / 28 / 12, the overline in a 44 px header. Put `setting_row`s or `choice_tile`s in the returned rect |
+| Choice tile | `choice_tile(id, rect, label, tag, selected, \|preview_rect\| ...) -> Response`; `choice_tile_height(preview_h)`, `paint_choice_tile(..)` | A radio tile with a drawn preview (app and piano themes): 2 px `accent` border and a 28 px check badge when selected, 1 px `border` otherwise, a focus ring, an optional neutral tag chip. `clicked` means chosen; the caller sets the selection |
+| Step strip | `step_strip(rect, current, total)` | The segments of a multi-step flow (mic calibration): 8 px high, gap 6, `accent` up to and including `current` (0-based), `track` after |
 | Media card | `media_card(id, rect, &MediaCardProps{cover, seed, title, subtitle, meta, trailing, progress, aspect})` | Songs and courses with a cover |
 | Cover images | `ImageCache::new(max).request(path) -> &CoverState` and `poll()`; `find_cover(midi_path)` | Loading covers off-thread. A missing, unreadable or huge file shows the generated cover; images are downscaled to 1024 px on the long side |
 
@@ -240,12 +249,12 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings). PageUp and PageDown change page, T
   changes theme, Esc goes back.
 - `SONICTHESIA_THEME` overrides the configured theme for the session, without saving it (`dark`, `light`, `high_contrast`).
 - `SONICTHESIA_REDUCE_MOTION=1` forces reduce motion on, whatever the setting says.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
-  `design/studio-stage/0b/gallery-<page>-<theme>.png` (4 pages x 3 themes). See
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (5 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.
