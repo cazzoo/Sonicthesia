@@ -704,6 +704,21 @@ mod tests {
     }
 
     #[test]
+    fn choose_other_audio_after_a_lost_upload_drops_the_retry_and_keeps_the_saved_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = TranscribePanel::with_tap(AudioTap::new(), Some(dir.path().to_path_buf()));
+        p.set_state_for_test(TranscribeState::Failed("Could not reach the server".to_string()), Some(job("")));
+        assert!(p.can_retry());
+        assert!(p.act(&TxOutcome { choose_other: true, ..Default::default() }).is_empty());
+        assert_eq!(p.state(), &TranscribeState::Idle, "back to Record and Import");
+        // Without a lost upload "Try again" itself returns to the audio choice.
+        p.set_state_for_test(TranscribeState::Failed("No notes were found".to_string()), None);
+        assert!(!p.can_retry());
+        p.act(&TxOutcome { try_again: true, ..Default::default() });
+        assert_eq!(p.state(), &TranscribeState::Idle);
+    }
+
+    #[test]
     fn record_needs_a_microphone_and_choose_other_audio_starts_over() {
         let mut p = panel();
         p.act(&TxOutcome { record: true, ..Default::default() });

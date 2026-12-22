@@ -820,6 +820,7 @@ impl CreateScene {
             file: &file,
             imported: self.transcribe.imported_file(),
             can_cancel: self.transcribe.cancellable(),
+            can_retry: self.transcribe.can_retry(),
         };
         self.tx_out = transcribe_view::draw(&props, content);
     }

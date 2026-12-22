@@ -98,6 +98,8 @@ pub struct TxProps<'a> {
     pub imported: bool,
     /// The job is known to the server, so Cancel can name it.
     pub can_cancel: bool,
+    /// The failed upload can be sent again under its upload id.
+    pub can_retry: bool,
 }
 
 // ---------------------------------------------------------------- layout
@@ -309,7 +311,7 @@ fn left_column(p: &TxProps, lay: &TxLayout, out: &mut TxOutcome) {
         TxCard::Running { pct } => running(inner, p.file, *pct, p.can_cancel, out),
         TxCard::NotEnough { cost, have } => not_enough(inner, *cost, *have, out),
         TxCard::NeedAccount => need_account(inner, out),
-        TxCard::Failed { message, refunded } => failed(inner, message, *refunded, out),
+        TxCard::Failed { message, refunded } => failed(inner, message, *refunded, p.can_retry, out),
         TxCard::Ready { .. } => {}
     }
 }
@@ -439,7 +441,7 @@ fn need_account(inner: Rect, out: &mut TxOutcome) {
     out.choose_nickname |= button(id("nickname"), go, &props("Choose a nickname", ButtonKind::Primary, ButtonSize::Medium, true)).clicked;
 }
 
-fn failed(inner: Rect, message: &str, refunded: bool, out: &mut TxOutcome) {
+fn failed(inner: Rect, message: &str, refunded: bool, can_retry: bool, out: &mut TxOutcome) {
     icon_tile(inner.x, inner.y, Icon::Warning, ChipTone::Danger);
     let mut y = inner.y + TILE + space::S16;
     for l in wrap_lines(message, TextStyle::H2, inner.w, Some(2)) {
@@ -459,6 +461,18 @@ fn failed(inner: Rect, message: &str, refunded: bool, out: &mut TxOutcome) {
     out.back |= button(id("back-to-recording"), link, &props(BACK_TO_RECORDING, ButtonKind::Link, ButtonSize::Medium, true)).clicked;
     let retry_props = ButtonProps { icon: Some(Icon::Retry), ..props("Try again", ButtonKind::Primary, ButtonSize::Medium, true) };
     out.try_again |= button(id("try-again"), retry, &retry_props).clicked;
+    // A lost upload is retried under the same id; the player can still drop it for other audio.
+    if can_retry {
+        let other = failed_other_rect(inner);
+        out.choose_other |= button(id("choose-other"), other, &props("Choose other audio", ButtonKind::Secondary, ButtonSize::Medium, true)).clicked;
+    }
+}
+
+/// "Choose other audio" beside "Try again" on a failed card whose upload can be retried.
+fn failed_other_rect(inner: Rect) -> Rect {
+    let retry = right_rect(inner, "Try again", ButtonKind::Primary, ButtonSize::Medium, true);
+    let w = button_w("Choose other audio", ButtonKind::Secondary, ButtonSize::Medium);
+    Rect::new(retry.x - space::S12 - w, retry.y, w, retry.h)
 }
 
 /// The overline and the title of a step card.
@@ -600,7 +614,7 @@ mod tests {
     }
 
     fn props_for<'a>(card: &'a TxCard, packs: &'a [Pack]) -> TxProps<'a> {
-        TxProps { card, unavailable: false, balance: Some(42), packs, packs_open: false, file: "nocturne-practice.flac", imported: true, can_cancel: true }
+        TxProps { card, unavailable: false, balance: Some(42), packs, packs_open: false, file: "nocturne-practice.flac", imported: true, can_cancel: true, can_retry: false }
     }
 
     pub(crate) fn cards() -> Vec<(&'static str, TxCard)> {
@@ -739,6 +753,27 @@ mod tests {
         let p = props_for(&unknown, &none);
         assert!(!click(&p, ready_actions(second).go, window).transcribe, "off until the balance is known");
         assert!(click(&p, ready_actions(second).back, window).back);
+    }
+
+    #[test]
+    fn a_failed_upload_that_can_be_retried_can_still_pick_other_audio() {
+        let failed = TxCard::Failed { message: "Could not reach the server".to_string(), refunded: false };
+        let none: Vec<Pack> = Vec::new();
+        for window in [1920.0, 1440.0] {
+            let retryable = TxProps { can_retry: true, ..props_for(&failed, &none) };
+            let inner = inner(tx_layout(content(window), Some(42), true, false).left);
+            let other = failed_other_rect(inner);
+            let retry = right_rect(inner, "Try again", ButtonKind::Primary, ButtonSize::Medium, true);
+            let link = link_rect(inner, BACK_TO_RECORDING);
+            assert!(link.right() <= other.x && other.right() <= retry.x, "{window}: the three buttons sit apart");
+            assert!(has(&drawn(&retryable, ThemeKind::Light, window), "Choose other audio"));
+            assert!(click(&retryable, other, window).choose_other, "{window}");
+            assert!(click(&retryable, retry, window).try_again, "{window}");
+            // Otherwise "Try again" already returns to the audio choice: no second button.
+            let plain = props_for(&failed, &none);
+            assert!(!has(&drawn(&plain, ThemeKind::Light, window), "Choose other audio"));
+            assert!(!click(&plain, other, window).choose_other, "{window}");
+        }
     }
 
     #[test]
