@@ -40,7 +40,7 @@ jobs:
     runs-on: macos-latest
 
     env:
-      MACOSX_DEPLOYMENT_TARGET: 10.12
+      MACOSX_DEPLOYMENT_TARGET: 11.0
 
     steps:
       - uses: actions/checkout@v4
