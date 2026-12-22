@@ -63,21 +63,6 @@ impl ProfileStore {
             std::fs::write(&registry, "default\\tDefault\\n")
                 .map_err(|e| format!("cannot restore profile registry: {e}"))?;
         }
-        // Default is the compatibility anchor for pre-profile installations. Never
-        // silently promote another profile when a registry is incomplete.
-        if !profiles.iter().any(|p| p.id == "default") {
-            profiles.insert(0, Profile {
-                id: "default".to_string(),
-                name: "Default".to_string(),
-                data_dir: root.clone(),
-            });
-            let mut text = String::new();
-            for profile in &profiles {
-                text.push_str(&format!("{}\t{}\n", profile.id, profile.name));
-            }
-            std::fs::write(&registry, text)
-                .map_err(|e| format!("cannot restore Default profile entry: {e}"))?;
-        }
 
         let active_path = root.join(ACTIVE_FILE);
         let active_id = std::fs::read_to_string(active_path)
