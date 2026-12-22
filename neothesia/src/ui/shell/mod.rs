@@ -97,6 +97,17 @@ pub fn shell_layout(virtual_w: f32) -> ShellLayout {
 
 thread_local! {
     static CONTENT: Cell<Option<Rect>> = const { Cell::new(None) };
+    static NAV_LOCKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lock the sidebar navigation (a take is running): its items draw disabled and ignore clicks.
+/// `app.rs` clears it whenever the scene changes.
+pub fn set_nav_locked(locked: bool) {
+    NAV_LOCKED.with(|l| l.set(locked));
+}
+
+pub fn nav_locked() -> bool {
+    NAV_LOCKED.with(|l| l.get())
 }
 
 /// Set by `app.rs` before the scene renders: the shell's content rect, or `None` for scenes
@@ -235,6 +246,35 @@ mod tests {
             click = sidebar(&layout, SidebarItem::Home, &device)
         });
         assert_eq!(click, Some(SidebarItem::Library));
+    }
+
+    #[test]
+    fn a_locked_nav_ignores_clicks_and_unlocks() {
+        let layout = shell_layout(1920.0);
+        let device = DeviceStatus::none();
+        let r = sidebar::item_rect(&layout, SidebarItem::Library);
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let click = |locked: bool| {
+            crate::ui::kit::reset();
+            set_nav_locked(locked);
+            let mut click = None;
+            frame(FrameInput::default(), || {
+                sidebar(&layout, SidebarItem::Home, &device);
+            });
+            frame(press(x, y), || {
+                sidebar(&layout, SidebarItem::Home, &device);
+            });
+            frame(release(x, y), || {
+                click = sidebar(&layout, SidebarItem::Home, &device)
+            });
+            click
+        };
+        assert!(!nav_locked());
+        assert_eq!(click(true), None);
+        assert!(nav_locked());
+        // The keyboard card is part of the nav: Settings stays shut too.
+        assert_eq!(click(false), Some(SidebarItem::Library));
+        set_nav_locked(false);
     }
 
     #[test]

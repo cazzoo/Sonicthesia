@@ -405,6 +405,7 @@ impl Sonicthesia {
     /// Switch scenes; the kit forgets focus, tweens and overlays of the old one.
     fn set_scene(&mut self, scene: Box<dyn PlyScene>) {
         crate::ui::kit::reset();
+        crate::ui::shell::set_nav_locked(false);
         self.transition = crate::ui::shell::transition::should_transition(
             &self.current_scene.layout(),
             &scene.layout(),

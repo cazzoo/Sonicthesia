@@ -118,6 +118,8 @@ Code: `neothesia/src/ui/shell/` (`mod.rs`, `sidebar.rs`, `transition.rs`), `app.
   `SidebarItem`. `app.rs` turns that into `SidebarItem::event()`. A click on the active item calls
   `on_reselect()` instead (scroll to top). The keyboard card shows the first enabled, connected
   device, otherwise "No keyboard".
+- `shell::set_nav_locked(true)` greys out the sidebar and ignores its clicks (a take is running);
+  `app.rs` clears it on every scene change.
 - Page change: `Transition` (220 ms, ease-out cubic). The content slides 16 px in the direction of
   travel and fades in from `bg`. The sidebar never moves. Only changes between two non-`Letterbox`
   layouts animate. Under reduce motion the offset and veil are zero from the first frame.
@@ -192,7 +194,10 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
 | Avatar | `avatar(cx, cy, d, initials, palette_index, ring)` | Learners |
+| Nickname avatar | `nickname_avatar(cx, cy, d, nickname, ring)`; `initials(nickname)`, `nickname_palette_index(nickname)` | A player on any screen: the same initials and colour everywhere (the own row on a board uses `avatar(.., 0, ..)`) |
 | Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
+| Star picker | `star_picker(id, rect, &mut u8, of, enabled) -> Response` | Rating input: a click sets it, Left and Right change it when focused; each star is a 44 px hit target; `clicked` means the value changed |
+| Level meter | `level_meter(rect, level)`; `level_segments(level)` | A microphone level: 20 segments, `success` to 55 %, `warning` to 70 %, `danger` above, `track` unlit |
 | Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
@@ -208,6 +213,7 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | `Overlays` host | `overlays.open_dialog(DialogSpec{title, body, primary, secondary, danger, icon})`, `open_confirm(spec)`, `open_menu(MenuSpec{anchor, items})`, `handle_escape()`, `draw() -> Option<OverlayResult>` | Hold one per scene; call `draw()` last each frame. Results: `DialogPrimary`, `DialogSecondary`, `DialogDismissed`, `MenuChose(i)`, `MenuDismissed` |
 | Confirm | `open_confirm(spec)` | Before anything destructive: danger forced, Cancel is the default |
 | Menu | `MenuItem::new("Rename").shortcut("F2")`, `.danger()`, `.separator()`, `.disabled()` | Context menus |
+| Form modal | `form_modal(id, &FormModal{title, width, dismissable}, body_h, \|body\| ...) -> FormModalResponse{body, dismissed}` | A dialog with a form (text fields, steppers, buttons). Call it every frame while the dialog is open, after the page and before toasts. It draws the scrim and a raised panel centred in `shell::content_rect()`, traps focus and blocks the page; `dismissed` is Escape or a scrim click, only when `dismissable` |
 | Select | `select(id, rect, &options, selected, &mut overlays, enabled) -> Option<usize>` | A dropdown of choices |
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
@@ -218,7 +224,7 @@ Containers and navigation (`containers.rs`)
 |---|---|---|
 | Scroll area | `scroll_area(id, rect, content_h, \|content_rect\| ...) -> ScrollState` | Long content; wheel, drag and focus-follow |
 | Tabs | `tabs(id, rect, &["Songs", "Courses"], &mut idx, enabled)` | Switching sections of one page |
-| Nav item | `nav_item(id, rect, Icon, label, active, badge)` | Sidebar entries; in the rail the label becomes a tooltip |
+| Nav item | `nav_item(id, rect, Icon, label, active, badge)` / `nav_item_enabled(.., enabled)` | Sidebar entries; in the rail the label becomes a tooltip |
 | Sidebar panel | `paint_sidebar_panel(rect)` | The sidebar background |
 | Page header | `page_header(id, rect, title, subtitle, back, &[("Add", ButtonKind::Primary)]) -> PageHeaderResponse` | Title row with back and action buttons |
 

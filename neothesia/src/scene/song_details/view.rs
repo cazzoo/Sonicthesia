@@ -5,7 +5,7 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::data::{
     BoardMode, LocalRun, Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData,
-    TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing, drag_select, fit_rows, snap_to_columns, initials,
+    TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing, drag_select, fit_rows, snap_to_columns,
     players_line, section_label, selection_columns,
 };
 use crate::scene::leaderboard_panel::{LeaderboardPanel, PanelRow, SIGN_IN_TEXT};
@@ -21,7 +21,7 @@ use crate::ui::kit::button::{
 };
 use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::display::{
-    CHIP_H, ChipTone, avatar, card_shadow, chip, chip_width, paint_card, star_rating,
+    CHIP_H, ChipTone, avatar, card_shadow, initials, nickname_avatar, chip, chip_width, paint_card, star_rating,
 };
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::{CoverState, ImageCache, paint_generated_cover};
@@ -579,8 +579,12 @@ fn board_row(rect: Rect, rank: &str, avatar_for: Option<&str>, name: &str, stars
     x += 40.0;
     if let Some(who) = avatar_for {
         let d = 44.0;
-        let idx = if me { 0 } else { who.bytes().map(|b| b as usize).sum::<usize>() };
-        avatar(x + d / 2.0, rect.y + rect.h / 2.0, d, &initials(who), idx, None);
+        let (cx, cy) = (x + d / 2.0, rect.y + rect.h / 2.0);
+        if me {
+            avatar(cx, cy, d, &initials(who), 0, None);
+        } else {
+            nickname_avatar(cx, cy, d, who, None);
+        }
         x += d + 12.0;
     }
     let value_w = 64.0;
