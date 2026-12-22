@@ -4,9 +4,9 @@
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{
-    BEST_STAR, BEST_STAR_GAP, COL_BEST_W, COL_DIFF_W, COL_LAST_W, COL_LEN_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
-    LIST_ROW_H, LIST_THUMB, Level, LibraryState, PLAY_BTN, RowData, card_data, count_line, filter_bar_level, highlight_ranges,
-    library_state, list_cols, no_results_body, row_data, skeleton_count, source_labels,
+    BEST_STAR, BEST_STAR_GAP, COL_BEST_W, COL_DIFF_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
+    LIST_ROW_H, LIST_THUMB, Level, LibraryState, ListCols, PLAY_BTN, RowData, card_data, count_line, filter_bar_level, format_length,
+    highlight_ranges, library_state, list_cols_fit, no_results_body, row_data, skeleton_count, source_labels,
 };
 use super::query::{LibraryQuery, LibrarySort, LibraryView, Source};
 use crate::gfx::{
@@ -560,6 +560,18 @@ fn card_props<'a>(card: &'a CardData, meta: &'a [(&'a str, ChipTone)]) -> MediaC
     }
 }
 
+/// A card as tall as the tallest one: the cards share one height, and the longest title is the
+/// one most likely to wrap to a second line.
+fn card_template(list: &[SongEntry]) -> MediaCardProps<'_> {
+    let longest = list.iter().map(|e| e.name.as_str()).max_by_key(|t| t.chars().count()).unwrap_or("");
+    MediaCardProps {
+        title: longest,
+        subtitle: Some(""),
+        meta: &[("Medium", ChipTone::Accent)],
+        ..MediaCardProps::default()
+    }
+}
+
 /// The grid inside `view`; returns the index of a card that was opened.
 fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut ImageCache, view: Rect) -> Option<usize> {
     let scroll_id = id("scroll");
@@ -569,11 +581,7 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut I
     if std::mem::take(&mut ui.scroll_top) {
         scroll_to(scroll_id, 0.0);
     }
-    let template = MediaCardProps {
-        subtitle: Some(""),
-        meta: &[("Medium", ChipTone::Accent)],
-        ..MediaCardProps::default()
-    };
+    let template = card_template(list);
     let layout = GridLayout::fit(view.w, view.h, SCROLL_GUTTER, list.len() + skeletons, |cw| media_card_height(cw, &template));
     let mut opened = None;
     let state = scroll_area_on(scroll_id, view, layout.content_h, theme().bg, |content| {
@@ -696,7 +704,7 @@ fn tip_words(w: f32) -> (Vec<(String, bool, f32, usize)>, usize) {
     let (mut x, mut line) = (0.0_f32, 0usize);
     let mut out = Vec::new();
     for (text, bold) in TIP {
-        let style = if bold { TextStyle::BodyStrong } else { TextStyle::Caption };
+        let style = TextStyle::Caption;
         for (i, word) in text.split(' ').enumerate() {
             if i > 0 {
                 x += space_w;
@@ -727,10 +735,10 @@ fn tip_card(rect: Rect) {
     let (words, _) = tip_words((rect.w - 2.0 * space::S16).max(0.0));
     let line_h = TextStyle::Caption.spec().line_height;
     for (word, bold, x, line) in words {
-        let (style, color) = if bold { (TextStyle::BodyStrong, c(p.text)) } else { (TextStyle::Caption, c(p.text_muted)) };
-        // The bold run is bigger than a caption line: centre it on the same line.
-        let top = rect.y + 14.0 + line as f32 * line_h + (line_h - style.spec().line_height) / 2.0;
-        draw_styled(&word, rect.x + space::S16 + x, top, style, color);
+        // The file names are the same size as the sentence, in the brighter colour.
+        let color = if bold { c(p.text) } else { c(p.text_muted) };
+        let top = rect.y + 14.0 + line as f32 * line_h;
+        draw_styled(&word, rect.x + space::S16 + x, top, TextStyle::Caption, color);
     }
 }
 
@@ -829,10 +837,31 @@ fn header_cell(ui_search_sort: LibrarySort, col: Column, rect: Rect) -> bool {
     res.clicked
 }
 
+/// The list's columns for a list `w` wide. Length and Last played are as wide as the widest of
+/// their header (with the sort arrow when it is the sorted column) and their values.
+fn fit_cols(w: f32, list: &[SongEntry], sort: LibrarySort) -> ListCols {
+    let head = |col: Column, style: TextStyle| {
+        let arrow = if Column::of_sort(sort) == Some(col) { 16.0 + space::S4 } else { 0.0 };
+        text_width(col.label(), style) + arrow
+    };
+    let digits = |secs: u32| {
+        let text = format_length(secs);
+        let wide = |d: char| text_width(&text.replace(|c: char| c.is_ascii_digit(), &d.to_string()), TextStyle::Body);
+        wide('0').max(wide('8'))
+    };
+    let longest = list.iter().map(|e| e.duration_secs).max().unwrap_or(0);
+    let len = head(Column::Length, TextStyle::Small).max(digits(longest));
+    let last = ["Yesterday", "6 days ago", "Last week", "4 weeks ago", "Last month", "Sep 28, 2026"]
+        .iter()
+        .map(|t| text_width(t, TextStyle::Small))
+        .fold(head(Column::LastPlayed, TextStyle::Small), f32::max);
+    // A pixel of margin: the cell ellipsizes on an exact comparison.
+    list_cols_fit(w, len + COL_PAD + 1.0, last + COL_PAD + 1.0)
+}
+
 /// One list row: thumbnail, title and composer, then the columns, then the hover play button.
-fn list_row(rect: Rect, row: &RowData, search: &str, cover: Option<&CoverState>, id_: crate::ui::kit::WidgetId) -> bool {
+fn list_row(rect: Rect, cols: &ListCols, row: &RowData, search: &str, cover: Option<&CoverState>, id_: crate::ui::kit::WidgetId) -> bool {
     let p = theme();
-    let cols = list_cols(rect.w);
     let res = interact(id_, rect, true, true);
     let hover = res.visual.hover.clamp(0.0, 1.0);
     if hover > 0.01 {
@@ -863,14 +892,14 @@ fn list_row(rect: Rect, row: &RowData, search: &str, cover: Option<&CoverState>,
         draw_styled_ellipsized(text, rect.x + x, mid - line / 2.0, w, style, color);
     };
     chip((rect.x + cols.diff_x, mid - crate::ui::kit::display::CHIP_H / 2.0), row.difficulty, row.tone, false);
-    cell(cols.len_x, COL_LEN_W - COL_PAD, &row.length, TextStyle::Body, c(p.text_muted));
+    cell(cols.len_x, cols.len_w - COL_PAD, &row.length, TextStyle::Body, c(p.text_muted));
     let best_color = if row.is_new { c(p.accent_text) } else { c(p.text) };
     let best_w = text_width(&row.best, TextStyle::BodyStrong);
     cell(cols.best_x, best_w + 1.0, &row.best, TextStyle::BodyStrong, best_color);
     if row.stars > 0 {
         star_rating(rect.x + cols.best_x + best_w + BEST_STAR_GAP, mid - BEST_STAR / 2.0, BEST_STAR, row.stars, 5);
     }
-    cell(cols.last_x, COL_LAST_W - COL_PAD, &row.last_played, TextStyle::Small, c(p.text_muted));
+    cell(cols.last_x, cols.last_w - COL_PAD, &row.last_played, TextStyle::Small, c(p.text_muted));
     cell(cols.plays_x, COL_PLAYS_W - COL_PAD, &row.plays, TextStyle::Body, c(p.text_muted));
     let show_play = hover.max(f32::from(res.visual.focused));
     if show_play > 0.01 {
@@ -905,15 +934,15 @@ fn list_view(
     let content_h = list.len() as f32 * LIST_ROW_H;
     // Without a scrollbar the rows use the whole width.
     let w = if content_h > rows_view.h { (view.w - SCROLL_GUTTER).max(0.0) } else { view.w };
-    let cols = list_cols(w);
+    let cols = fit_cols(w, list, q.sort);
     // The header first in the Tab order, then the rows.
     let head = |x: f32, cw: f32| Rect::new(view.x + x, view.y, cw, LIST_HEAD_H);
     let heads = [
         (Column::Title, head(cols.title_x, cols.title_w)),
         (Column::Difficulty, head(cols.diff_x, COL_DIFF_W - COL_PAD)),
-        (Column::Length, head(cols.len_x, COL_LEN_W - COL_PAD)),
+        (Column::Length, head(cols.len_x, cols.len_w - COL_PAD)),
         (Column::Best, head(cols.best_x, COL_BEST_W - COL_PAD)),
-        (Column::LastPlayed, head(cols.last_x, COL_LAST_W - COL_PAD)),
+        (Column::LastPlayed, head(cols.last_x, cols.last_w - COL_PAD)),
         (Column::Plays, head(cols.plays_x, COL_PLAYS_W - COL_PAD)),
     ];
     for (col, rect) in heads {
@@ -938,7 +967,7 @@ fn list_view(
                 _ => None,
             };
             let data = row_data(entry, today);
-            if list_row(rect, &data, &q.search, cover, id("row").with(entry.id)) {
+            if list_row(rect, &cols, &data, &q.search, cover, id("row").with(entry.id)) {
                 opened = Some(i);
             }
         }
@@ -953,6 +982,7 @@ fn list_view(
 pub(crate) mod tests {
     use super::*;
     use crate::gfx::KeyCode;
+    use crate::scene::library::data::list_cols;
     use crate::scene::library::data::tests::entry;
     use crate::ui::kit::testing::*;
     use crate::ui::kit::{self, FrameInput};
@@ -1298,6 +1328,73 @@ pub(crate) mod tests {
         list5k.q.view = LibraryView::List;
         out.push(("list 5000", list5k));
         out
+    }
+
+    /// Every state's text is whole (not cut with "\u{2026}") and clear of the rest at every text size.
+    #[test]
+    fn library_text_is_whole_and_apart_at_every_text_size() {
+        let mut scenes = state_scenes();
+        scenes.push(("grid", Scene::of(showcase())));
+        let mut rows = Scene::of(bach());
+        rows.q = LibraryQuery {
+            search: "bach".into(),
+            source: Source::MyFolders,
+            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium],
+            sort: LibrarySort::Title,
+            view: LibraryView::List,
+            ..LibraryQuery::default()
+        };
+        scenes.push(("bach list", rows));
+        let mut problems = Vec::new();
+        for (name, scene) in scenes.iter().filter(|(n, _)| *n != "list 5000") {
+            for pct in [100, 115, 130] {
+                for w in [1920.0, 1440.0] {
+                    let layout = shell_layout(w);
+                    let mut ui = LibraryUi::new(&scene.q.search);
+                    let mut q = scene.q.clone();
+                    let mut images = ImageCache::new(8);
+                    let texts = drawn_at_scale(pct, || {
+                        draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
+                    });
+                    // Titles and composers come from the files; they may end in "\u{2026}".
+                    let allowed: Vec<String> = scene
+                        .list
+                        .iter()
+                        .flat_map(|e| {
+                            let card = card_data(e);
+                            [Some(card.title), card.subtitle]
+                        })
+                        .flatten()
+                        .collect();
+                    let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
+                    // A search paints its matches over the same text.
+                    let overlaps = if scene.q.search.is_empty() { texts_overlapping(&texts) } else { Vec::new() };
+                    for p in texts_cut(&texts, &allowed).into_iter().chain(overlaps) {
+                        problems.push(format!("{name} at {pct}% and {w}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Library", problems);
+    }
+
+    #[test]
+    fn every_grid_card_fits_its_cell_at_every_text_size() {
+        let list = showcase();
+        for pct in [100, 115, 130] {
+            drawn_at_scale(pct, || {
+                let template = card_template(&list);
+                for card_w in (180..=320).step_by(10).map(|w| w as f32) {
+                    let cell_h = media_card_height(card_w, &template);
+                    for e in &list {
+                        let card = card_data(e);
+                        let meta = [(card.difficulty, card.tone), (card.length.as_str(), ChipTone::Neutral)];
+                        let own = media_card_height(card_w, &card_props(&card, &meta));
+                        assert!(own <= cell_h + 0.01, "{} at {pct}% and {card_w} px: {own} > {cell_h}", e.name);
+                    }
+                }
+            });
+        }
     }
 
     #[test]

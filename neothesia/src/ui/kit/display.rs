@@ -159,7 +159,7 @@ pub fn paint_list_row(rect: Rect, visual: Visual, props: &ListRowProps) {
         }
     }
     let title = row_title(props, lay.text_w);
-    let (title_h, sub_h) = (28.0, 20.0);
+    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
     let block = title_h + if props.subtitle.is_some() { sub_h } else { 0.0 };
     let top = rect.y + (rect.h - block) / 2.0;
     draw_styled(&title, lay.text_x, top, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
@@ -169,7 +169,7 @@ pub fn paint_list_row(rect: Rect, visual: Visual, props: &ListRowProps) {
     }
     if let Some(t) = props.trailing {
         let x = rect.right() - ROW_PAD - lay.trail_w;
-        draw_styled(t, x, rect.y + (rect.h - 28.0) / 2.0, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
+        draw_styled(t, x, rect.y + (rect.h - title_h) / 2.0, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
     }
     if visual.focused && alpha == 1.0 {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));

@@ -53,12 +53,48 @@ fn sub_h(row: &DeviceRowView) -> f32 {
     if row.caps.is_empty() { TextStyle::Small.spec().line_height } else { CHIP_H }
 }
 
-fn text_block_h(row: &DeviceRowView) -> f32 {
-    CHIP_H + LINE_GAP + sub_h(row)
+/// The status chip and its label.
+fn status_of(row: &DeviceRowView) -> (&'static str, ChipTone, bool) {
+    if row.connected { ("Connected", ChipTone::Success, true) } else { ("Not connected", ChipTone::Neutral, false) }
 }
 
-fn key_row_h(row: &DeviceRowView) -> f32 {
-    2.0 * ROW_PAD_Y + text_block_h(row).max(TILE)
+/// Whether the name and its chip do not fit side by side in a row `w` wide: the chip goes under the name.
+fn chip_below(row: &DeviceRowView, w: f32) -> bool {
+    let (status, _, dot) = status_of(row);
+    text_width(&row.name, TextStyle::BodyStrong) + TITLE_GAP + chip_width(status, dot) > key_text_w(row, w)
+}
+
+fn name_line_h() -> f32 {
+    TextStyle::BodyStrong.spec().line_height
+}
+
+fn head_h(row: &DeviceRowView, w: f32) -> f32 {
+    if chip_below(row, w) { name_line_h() + LINE_GAP + CHIP_H } else { CHIP_H }
+}
+
+fn text_block_h(row: &DeviceRowView, w: f32) -> f32 {
+    head_h(row, w) + LINE_GAP + sub_h(row)
+}
+
+fn key_row_h(row: &DeviceRowView, w: f32) -> f32 {
+    2.0 * ROW_PAD_Y + text_block_h(row, w).max(TILE)
+}
+
+/// The width the right-hand controls of a keyboard row take.
+fn key_controls_w(row: &DeviceRowView) -> f32 {
+    let mut w = TOGGLE_W + LABEL_GAP + text_width("Use", TextStyle::Small);
+    if row.game_sound.is_some() {
+        w += GROUP_GAP + TOGGLE_W + LABEL_GAP + text_width("Game sound", TextStyle::Small);
+    }
+    if row.lumi && row.enabled {
+        w += GROUP_GAP + options_w();
+    }
+    w
+}
+
+/// The width of the name column of a keyboard row `w` wide.
+fn key_text_w(row: &DeviceRowView, w: f32) -> f32 {
+    (w - key_controls_w(row) - 2.0 * TILE_GAP - TILE).max(0.0)
 }
 
 fn options_w() -> f32 {
@@ -73,6 +109,8 @@ pub(super) struct KeyRow {
     pub text_w: f32,
     pub title_y: f32,
     pub sub_y: f32,
+    /// The status chip goes under the name.
+    pub chip_below: bool,
     pub options: Option<Rect>,
     /// The "Game sound" label's x and its switch.
     pub game: Option<(f32, Rect)>,
@@ -81,6 +119,7 @@ pub(super) struct KeyRow {
 }
 
 pub(super) fn key_row_layout(row: &DeviceRowView, rect: Rect) -> KeyRow {
+    let head_h = head_h(row, rect.w);
     let cy = rect.y + rect.h / 2.0;
     let switch_at = |right: f32| Rect::new(right - TOGGLE_W, cy - size::HIT_MIN / 2.0, TOGGLE_W, size::HIT_MIN);
     let use_toggle = switch_at(rect.right());
@@ -99,14 +138,15 @@ pub(super) fn key_row_layout(row: &DeviceRowView, rect: Rect) -> KeyRow {
         r
     });
     let text_x = rect.x + TILE + TILE_GAP;
-    let title_y = rect.y + (rect.h - text_block_h(row)) / 2.0;
+    let title_y = rect.y + (rect.h - text_block_h(row, rect.w)) / 2.0;
     KeyRow {
         rect,
         tile: Rect::new(rect.x, cy - TILE / 2.0, TILE, TILE),
         text_x,
         text_w: (left - TILE_GAP - text_x).max(0.0),
         title_y,
-        sub_y: title_y + CHIP_H + LINE_GAP,
+        sub_y: title_y + head_h + LINE_GAP,
+        chip_below: chip_below(row, rect.w),
         options,
         game,
         use_label_x,
@@ -123,7 +163,7 @@ fn empty_h(w: f32) -> f32 {
 }
 
 fn keyboards_content_h(values: &Values, w: f32) -> f32 {
-    if values.devices.is_empty() { 2.0 * EMPTY_PAD + empty_h(w) } else { values.devices.iter().map(key_row_h).sum() }
+    if values.devices.is_empty() { 2.0 * EMPTY_PAD + empty_h(w) } else { values.devices.iter().map(|d| key_row_h(d, w)).sum() }
 }
 
 // ---------------------------------------------------------------- computer keyboard
@@ -485,7 +525,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let (keys, empty) = if values.devices.is_empty() {
         (Vec::new(), Some(Rect::new(body.x, body.y + EMPTY_PAD, body.w, empty_state_height(body.w, EMPTY_BODY, false))))
     } else {
-        let heights: Vec<f32> = values.devices.iter().map(key_row_h).collect();
+        let heights: Vec<f32> = values.devices.iter().map(|d| key_row_h(d, body.w)).collect();
         let rows = stack_rows(body, &heights);
         (values.devices.iter().zip(rows).map(|(d, r)| key_row_layout(d, r)).collect(), None)
     };
@@ -537,11 +577,16 @@ fn draw_key_row(row: &DeviceRowView, l: &KeyRow, first: bool, out: &mut Outcome)
     draw_rounded_rectangle(l.tile.x, l.tile.y, l.tile.w, l.tile.h, radius::CONTROL, tile_fill);
     draw_icon(Icon::Keys, l.tile.x + l.tile.w / 2.0, l.tile.y + l.tile.h / 2.0, 24.0, tile_icon);
 
-    let (status, tone, dot) = if row.connected { ("Connected", ChipTone::Success, true) } else { ("Not connected", ChipTone::Neutral, false) };
+    let (status, tone, dot) = status_of(row);
     let strong = TextStyle::BodyStrong;
-    let name = ellipsize(&row.name, strong, (l.text_w - chip_width(status, dot) - TITLE_GAP).max(0.0));
-    draw_styled(&name, l.text_x, l.title_y + (CHIP_H - strong.spec().line_height) / 2.0, strong, c(p.text));
-    chip((l.text_x + text_width(&name, strong) + TITLE_GAP, l.title_y), status, tone, dot);
+    if l.chip_below {
+        draw_styled(&ellipsize(&row.name, strong, l.text_w), l.text_x, l.title_y, strong, c(p.text));
+        chip((l.text_x, l.title_y + name_line_h() + LINE_GAP), status, tone, dot);
+    } else {
+        let name = ellipsize(&row.name, strong, (l.text_w - chip_width(status, dot) - TITLE_GAP).max(0.0));
+        draw_styled(&name, l.text_x, l.title_y + (CHIP_H - strong.spec().line_height) / 2.0, strong, c(p.text));
+        chip((l.text_x + text_width(&name, strong) + TITLE_GAP, l.title_y), status, tone, dot);
+    }
 
     let small = TextStyle::Small;
     let line = sub_h(row);

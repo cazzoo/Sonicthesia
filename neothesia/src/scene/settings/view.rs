@@ -1920,6 +1920,36 @@ pub(crate) mod tests {
         ]
     }
 
+    /// Every page state the snapshot writer draws, at every text size: no text is cut and none overlaps another.
+    #[test]
+    fn no_settings_text_is_cut_at_any_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping};
+        let mut problems = Vec::new();
+        for mut shot in settings_shots() {
+            for pct in [100, 115, 130] {
+                let mut ui = SettingsUi::default();
+                if let Some(piano) = shot.piano {
+                    ui.piano = piano();
+                }
+                if let Some(ask) = shot.confirm {
+                    ask(&mut ui);
+                }
+                shot.props.values.text_scale = pct;
+                let props = &shot.props;
+                let texts = crate::ui::theme::with_theme(shot.kind, || {
+                    drawn_at_scale(pct, || {
+                        crate::ui::kit::containers::scroll_start_at(scroll_id(props.section), shot.scroll);
+                        draw(&mut ui, props, content(shot.window));
+                    })
+                });
+                for p in texts_cut(&texts, &[]).into_iter().chain(texts_overlapping(&texts)) {
+                    problems.push(format!("{} at {pct}%: {p}", if shot.name.is_empty() { "rail" } else { shot.name }));
+                }
+            }
+        }
+        assert_no_problems("Settings", problems);
+    }
+
     /// The page in the shell, drawn offscreen.
     fn render_png(shot: &Shot) -> image::RgbaImage {
         use crate::gfx;
