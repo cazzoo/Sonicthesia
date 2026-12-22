@@ -46,7 +46,8 @@ pub struct SoundLabel {
 }
 
 pub const DEFAULT_BANK: &str = "Bundled piano";
-pub const DEFAULT_PRESET: &str = "Grand Piano";
+/// Shown for the bundled bank until its preset name is read, or if it has none.
+pub const DEFAULT_PRESET: &str = "Piano";
 const LOADING_PRESET: &str = "Loading\u{2026}";
 
 impl SoundLabel {
@@ -54,7 +55,7 @@ impl SoundLabel {
     /// No bank at all is the bundled piano.
     pub fn new(bank: Option<&str>, preset: Option<&str>) -> Self {
         match bank {
-            None => Self { bank: DEFAULT_BANK.into(), preset: DEFAULT_PRESET.into() },
+            None => Self { bank: DEFAULT_BANK.into(), preset: preset.unwrap_or(DEFAULT_PRESET).into() },
             Some(bank) => Self { bank: bank.into(), preset: preset.unwrap_or(LOADING_PRESET).into() },
         }
     }
@@ -88,7 +89,9 @@ mod tests {
     #[test]
     fn the_default_bank_reads_bundled_piano() {
         let l = SoundLabel::new(None, None);
-        assert_eq!((l.bank.as_str(), l.preset.as_str()), ("Bundled piano", "Grand Piano"));
+        assert_eq!((l.bank.as_str(), l.preset.as_str()), ("Bundled piano", "Piano"));
+        let named = SoundLabel::new(None, Some("Yamaha C7"));
+        assert_eq!((named.bank.as_str(), named.preset.as_str()), ("Bundled piano", "Yamaha C7"));
         assert_eq!(SoundLabel::new(Some("Salamander"), Some("Upright")).preset, "Upright");
         assert_eq!(SoundLabel::new(Some("Salamander"), None).preset, "Loading\u{2026}");
     }

@@ -292,7 +292,7 @@ mod tests {
     fn the_board_copy_is_drawn() {
         let sound = SoundLabel::new(None, None);
         let texts = drawn(100, true, &sound);
-        for want in ["Free play", "Play anything. Nothing is scored.", "SOUND \u{b7} BUNDLED PIANO", "Grand Piano", "MAIN VOLUME", "80%", "0%", "100%"] {
+        for want in ["Free play", "Play anything. Nothing is scored.", "SOUND \u{b7} BUNDLED PIANO", "Piano", "MAIN VOLUME", "80%", "0%", "100%"] {
             let found = texts.iter().any(|d| d.text.eq_ignore_ascii_case(want));
             assert!(found, "{want} not drawn: {:?}", texts.iter().map(|d| &d.text).collect::<Vec<_>>());
         }

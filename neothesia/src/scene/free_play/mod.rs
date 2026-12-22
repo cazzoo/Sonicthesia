@@ -26,6 +26,8 @@ pub struct PlyFreeplayScene {
     keyboard_grabbed: bool,
     banks: Vec<crate::sound::bank::BankEntry>,
     preset_cache: crate::sound::catalog::PresetCache,
+    /// The bundled bank's file, whose preset names the sound when no bank is selected.
+    bundled: Option<std::path::PathBuf>,
     /// Bank file and preset that sound now.
     selected: Option<(std::path::PathBuf, (u16, u16))>,
     audio_gain: f32,
@@ -48,8 +50,9 @@ impl PlyFreeplayScene {
 
         let piano_keyboard = PianoKeyboardRenderer::new(layout, &config);
 
+        let bundled = crate::utils::resources::default_sf2();
         let banks = crate::sound::bank::list_banks(
-            crate::utils::resources::default_sf2().as_deref(),
+            bundled.as_deref(),
             &crate::sound::bank::imported_dir(),
             ctx.config.synth_config.soundfont_folders(),
         );
@@ -71,6 +74,7 @@ impl PlyFreeplayScene {
             keyboard_grabbed: false,
             banks,
             preset_cache,
+            bundled,
             selected,
             audio_gain,
             gain_unsaved: false,
@@ -83,20 +87,24 @@ impl PlyFreeplayScene {
     /// The bank's file name and the preset's name, for the sound pill.
     fn current_sound_label(&self) -> SoundLabel {
         let Some((path, (bank, program))) = &self.selected else {
-            return SoundLabel::new(None, None);
+            let name = self.bundled.as_deref().and_then(|p| self.preset_name(p, 0, 0));
+            return SoundLabel::new(None, name);
         };
         let file = path
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Unknown".to_string());
-        let preset = match self.preset_cache.get(path) {
+        SoundLabel::new(Some(&file), self.preset_name(path, *bank, *program))
+    }
+
+    fn preset_name(&self, path: &std::path::Path, bank: u16, program: u16) -> Option<&str> {
+        match self.preset_cache.get(path) {
             Some(Ok(all)) => all
                 .iter()
-                .find(|p| p.bank == *bank && p.program == *program)
+                .find(|p| p.bank == bank && p.program == program)
                 .map(|p| p.name.as_str()),
             _ => None,
-        };
-        SoundLabel::new(Some(&file), preset)
+        }
     }
 
     fn step_soundfont(&mut self, delta: i32, ctx: &mut Context) {
