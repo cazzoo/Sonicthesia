@@ -4,12 +4,21 @@
 
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
-use super::data::{ItemRowView, ListBody, RowAction, Tab, header_pill, item_rows, list_body};
+use super::data::{
+    BestRowView, FeedRowView, ItemRowView, ListBody, RowAction, Tab, feed_rows, header_pill, item_rows, list_body, players_count, profile_view,
+    quoted_query,
+};
 use super::list::{ListAction, ListState};
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_styled_ellipsized, ellipsize, text_width};
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button};
+use super::players::{PlayersAction, PlayersState, ProfileState, UNKNOWN_SONG};
+use crate::gfx::{
+    draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_styled_ellipsized,
+    ellipsize, text_width, wrap_lines,
+};
+use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp};
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
-use crate::ui::kit::display::{ChipTone, empty_state, nickname_avatar, paint_card, skeleton_row, star_rating, tone_color, tone_fill};
+use crate::ui::kit::display::{
+    ChipTone, ICON_PILL_H, card_shadow, empty_state, icon_pill, icon_pill_width, nickname_avatar, paint_card, skeleton_row, star_rating, tone_color, tone_fill,
+};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::paint_generated_cover;
 use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
@@ -18,8 +27,9 @@ use crate::ui::kit::segmented::{segmented_fit, segmented_fit_width};
 use crate::ui::kit::text_input::search_field;
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme};
-use community_proto::api::{Account, ItemSummary, Sort};
+use crate::ui::theme::{c, theme, theme_kind};
+use community_proto::api::{Account, ItemSummary, PlayerSummary, Sort};
+use neothesia_core::design::studio::ThemeKind;
 
 const TABS: [Tab; 3] = [Tab::Songs, Tab::Courses, Tab::Players];
 const SORTS: [(Sort, &str); 2] = [(Sort::New, "Newest"), (Sort::Popular, "Most downloaded")];
@@ -52,7 +62,6 @@ const TAGS_W: f32 = 230.0;
 const STARS_W: f32 = 106.0;
 const STAR_SIZE: f32 = 18.0;
 const DOWNLOADS_W: f32 = 150.0;
-const AVATAR_D: f32 = 44.0;
 const TAG_H: f32 = 30.0;
 const TAG_PAD: f32 = space::S12;
 const TAG_GAP: f32 = 6.0;
@@ -62,12 +71,11 @@ const SCROLL_GUTTER: f32 = 14.0;
 const SKELETONS: usize = 4;
 const SKELETON_H: f32 = 68.0;
 const PILL_MAX_W: f32 = 300.0;
-const PILL_H: f32 = CONTROL_H;
-/// The kit avatar fits two wide initials from 44 px (as on the Song details board).
-const PILL_AVATAR: f32 = 44.0;
-const PILL_PAD_LEFT: f32 = 2.0;
+const PILL_H: f32 = size::HIT_MIN;
+const PILL_AVATAR: f32 = 32.0;
+const PILL_PAD_LEFT: f32 = (PILL_H - PILL_AVATAR) / 2.0;
 const PILL_PAD_RIGHT: f32 = space::S16;
-const UPLOADER_AVATAR: f32 = 44.0;
+const UPLOADER_AVATAR: f32 = 32.0;
 
 fn id(name: &str) -> WidgetId {
     WidgetId::new("community").with(name)
@@ -79,6 +87,8 @@ pub struct Outcome {
     /// The other tab was picked.
     pub tab: Option<Tab>,
     pub list: Option<ListAction>,
+    /// A choice on the Players tab or the profile.
+    pub players: Option<PlayersAction>,
     /// The header pill, while signed out.
     pub sign_in: bool,
 }
@@ -91,6 +101,8 @@ pub struct Props<'a> {
     pub error: Option<&'a (String, bool)>,
     pub contact: Option<&'a str>,
     pub account: Option<&'a Account>,
+    /// Unix seconds, for "2 h ago" on the feed.
+    pub now: i64,
 }
 
 /// State the page keeps between frames.
@@ -141,7 +153,7 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
     let tabs = Rect::new(x, controls_y, segmented_fit_width(&tab_labels(), false), CONTROL_H);
     let browsing = tab != Tab::Players;
     let search_w = if content.right() < WIDE_FROM { SEARCH_W_RAIL } else { SEARCH_W };
-    let search = browsing.then(|| Rect::new(tabs.right() + CONTROL_GAP, controls_y, search_w, CONTROL_H));
+    let search = Some(Rect::new(tabs.right() + CONTROL_GAP, controls_y, search_w, CONTROL_H));
     let sort = browsing.then(|| {
         let sw = sort_width();
         Rect::new(x + w - sw, controls_y, sw, CONTROL_H)
@@ -201,7 +213,7 @@ pub fn row_parts(row: Rect, wide: bool) -> RowParts {
     } else {
         (None, stars.x)
     };
-    let uploader = col(tags_x - COL_GAP, UPLOADER_W, AVATAR_D);
+    let uploader = col(tags_x - COL_GAP, UPLOADER_W, UPLOADER_AVATAR);
     let cover = Rect::new(row.x + ROW_PAD, mid - COVER / 2.0, COVER, COVER);
     let text_x = cover.right() + COL_GAP;
     let text = Rect::new(text_x, mid - 26.0, (uploader.x - COL_GAP - text_x).max(0.0), 52.0);
@@ -232,30 +244,37 @@ pub fn pill_rect(header: Rect, label: &str) -> Rect {
 
 // ---------------------------------------------------------------- drawing
 
-/// Draw the page inside `content`. `players_body` draws the Players tab in the area it is given.
+/// Draw the page inside `content`: the list of songs or courses, the Players tab, or a
+/// player's profile (which replaces the header and tabs).
 pub fn draw(
     ui: &mut CommunityUi,
     list: &mut ListState,
+    players: &mut PlayersState,
+    profile: &ProfileState,
     tab: Tab,
     props: &Props,
     content: Rect,
-    players_body: &mut dyn FnMut(Rect),
 ) -> Outcome {
     // An open menu takes Escape before the page does.
     ui.overlays.handle_escape();
     push_pointer_clip(content);
     let mut out = Outcome::default();
     let body = list_body(props.server, list.loaded, list.items.len(), props.error);
-    let lay = page_layout(content, tab, &body);
-    header(&lay, props, &mut out);
-    controls(ui, list, tab, &lay, &mut out);
-    if tab == Tab::Players && body != ListBody::Unavailable {
-        players_body(lay.card);
+    let players_tab = tab == Tab::Players && body != ListBody::Unavailable;
+    if players_tab && profile.is_open() {
+        profile_page(profile, props, content, &mut out);
     } else {
-        let wide = content.right() >= WIDE_FROM;
-        browse(ui, list, tab, &body, &lay, wide, &mut out);
-        if let Some(footer) = lay.footer {
-            footer_bar(list, props.contact, footer, &mut out);
+        let lay = page_layout(content, tab, &body);
+        header(&lay, props, &mut out);
+        controls(ui, list, players, tab, &lay, &mut out);
+        if players_tab {
+            players_page(players, props, &lay, &mut out);
+        } else {
+            let wide = content.right() >= WIDE_FROM;
+            browse(ui, list, tab, &body, &lay, wide, &mut out);
+            if let Some(footer) = lay.footer {
+                footer_bar(list, props.contact, footer, &mut out);
+            }
         }
     }
     match ui.overlays.draw() {
@@ -301,7 +320,7 @@ fn header(lay: &PageLayout, props: &Props, out: &mut Outcome) {
     draw_styled_ellipsized(SUBTITLE, h.x, sub_y, text_w, TextStyle::Small, c(p.text_muted));
 }
 
-fn controls(ui: &mut CommunityUi, list: &mut ListState, tab: Tab, lay: &PageLayout, out: &mut Outcome) {
+fn controls(ui: &mut CommunityUi, list: &mut ListState, players: &mut PlayersState, tab: Tab, lay: &PageLayout, out: &mut Outcome) {
     if let Some(r) = lay.tabs {
         let labels = tab_labels();
         let mut idx = TABS.iter().position(|t| *t == tab).unwrap_or(0);
@@ -310,9 +329,15 @@ fn controls(ui: &mut CommunityUi, list: &mut ListState, tab: Tab, lay: &PageLayo
         }
     }
     if let Some(r) = lay.search {
-        list.search.set_placeholder(if tab == Tab::Courses { "Search shared courses" } else { "Search shared songs" });
-        if search_field(id("search"), r, &mut list.search, true).clicked {
-            out.list = Some(ListAction::Search);
+        if tab == Tab::Players {
+            if search_field(id("players-search"), r, &mut players.search, true).clicked {
+                out.players = Some(PlayersAction::Search(players.search.text.trim().to_string()));
+            }
+        } else {
+            list.search.set_placeholder(if tab == Tab::Courses { "Search shared courses" } else { "Search shared songs" });
+            if search_field(id("search"), r, &mut list.search, true).clicked {
+                out.list = Some(ListAction::Search);
+            }
         }
     }
     if let Some(r) = lay.sort {
@@ -368,16 +393,20 @@ fn loading(inner: Rect) {
     }
 }
 
+/// An inline danger banner above rows that are already loaded.
+fn danger_banner(r: Rect, msg: &str) {
+    draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Danger));
+    let cy = r.y + r.h / 2.0;
+    draw_icon(Icon::Warning, r.x + space::S20 + 12.0, cy, 24.0, tone_color(ChipTone::Danger));
+    let tx = r.x + space::S20 + 24.0 + space::S12;
+    draw_styled_ellipsized(msg, tx, cy - TextStyle::BodyStrong.spec().line_height / 2.0, r.right() - space::S20 - tx, TextStyle::BodyStrong, tone_color(ChipTone::Danger));
+}
+
 fn rows(ui: &mut CommunityUi, list: &mut ListState, banner: Option<&str>, inner: Rect, wide: bool, out: &mut Outcome) {
     let p = theme();
     let mut view = inner;
     if let Some(msg) = banner {
-        let r = Rect::new(inner.x, inner.y, inner.w, BANNER_H);
-        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Danger));
-        let cy = r.y + r.h / 2.0;
-        draw_icon(Icon::Warning, r.x + space::S20 + 12.0, cy, 24.0, tone_color(ChipTone::Danger));
-        let tx = r.x + space::S20 + 24.0 + space::S12;
-        draw_styled_ellipsized(msg, tx, cy - TextStyle::BodyStrong.spec().line_height / 2.0, r.right() - space::S20 - tx, TextStyle::BodyStrong, tone_color(ChipTone::Danger));
+        danger_banner(Rect::new(inner.x, inner.y, inner.w, BANNER_H), msg);
         let used = BANNER_H + ROW_GAP;
         view = Rect::new(inner.x, inner.y + used, inner.w, (inner.h - used).max(0.0));
     }
@@ -485,6 +514,472 @@ fn footer_bar(list: &ListState, contact: Option<&str>, footer: Rect, out: &mut O
     }
 }
 
+// ---------------------------------------------------------------- players tab
+
+pub const EMPTY_FOLLOWING: &str = "You don't follow anyone yet. Search for a player to follow them.";
+pub const EMPTY_FEED: &str = "Nothing yet. Scores from people you follow show here.";
+pub const NO_PLAYERS: &str = "No players found.";
+const PLAYERS_HINT: &str =
+    "Open a player to see their level, streak and best songs. Following someone adds them to the Following board on every song.";
+/// Rows of a search the card lists.
+const MAX_RESULTS: usize = 20;
+const PLAYER_ROW_H: f32 = 68.0;
+const PLAYER_ROW_GAP: f32 = space::S8;
+const PLAYER_ROW_PAD: f32 = space::S16;
+const PLAYER_AVATAR: f32 = 40.0;
+const FEED_AVATAR: f32 = 36.0;
+const FEED_PAD_Y: f32 = space::S12;
+const FEED_LINES: usize = 3;
+const NAME_GAP: f32 = space::S12;
+const CARD_HEAD_GAP: f32 = space::S16;
+
+/// What a card of the Players tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardBody {
+    Loading,
+    /// The request failed: the banner says so, the card says nothing.
+    Unknown,
+    Empty,
+    Rows,
+}
+
+pub fn card_body(loaded: bool, rows: usize, failed: bool) -> CardBody {
+    match (loaded, rows) {
+        (_, n) if n > 0 => CardBody::Rows,
+        (false, _) if failed => CardBody::Unknown,
+        (false, _) => CardBody::Loading,
+        _ => CardBody::Empty,
+    }
+}
+
+/// The parts of one card of the Players tab.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardParts {
+    pub card: Rect,
+    /// The title line.
+    pub head: Rect,
+    pub body: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayersLayout {
+    pub banner: Option<Rect>,
+    pub following: CardParts,
+    pub search: CardParts,
+    pub feed: CardParts,
+}
+
+/// Three equal cards side by side in `area`, under an error banner when there is one.
+pub fn players_layout(area: Rect, banner: bool) -> PlayersLayout {
+    let off = if banner { BANNER_H + space::S16 } else { 0.0 };
+    let rest = Rect::new(area.x, area.y + off, area.w, (area.h - off).max(0.0));
+    let cols = rest.columns(&[1.0, 1.0, 1.0], space::CARD_GAP);
+    let parts = |card: Rect| {
+        let inner = card.inset(space::CARD_PAD);
+        let head = Rect::new(inner.x, inner.y, inner.w, TextStyle::H2.spec().line_height);
+        let top = head.bottom() + CARD_HEAD_GAP;
+        CardParts { card, head, body: Rect::new(inner.x, top, inner.w, (inner.bottom() - top).max(0.0)) }
+    };
+    PlayersLayout {
+        banner: banner.then(|| Rect::new(area.x, area.y, area.w, BANNER_H)),
+        following: parts(cols[0]),
+        search: parts(cols[1]),
+        feed: parts(cols[2]),
+    }
+}
+
+fn follow_props(followed: bool, size: ButtonSize) -> ButtonProps<'static> {
+    if followed {
+        ButtonProps { label: "Following", kind: ButtonKind::Secondary, size, icon: Some(Icon::Check), ..ButtonProps::default() }
+    } else {
+        ButtonProps { label: "Follow", kind: ButtonKind::Primary, size, icon: Some(Icon::Plus), ..ButtonProps::default() }
+    }
+}
+
+/// Below this row width the Follow buttons drop their icons, so a nickname keeps its room.
+const COMPACT_ROW_W: f32 = 420.0;
+
+fn row_follow_props(followed: bool, row_w: f32) -> ButtonProps<'static> {
+    let props = follow_props(followed, ButtonSize::Small);
+    if row_w < COMPACT_ROW_W { ButtonProps { icon: None, ..props } } else { props }
+}
+
+/// The parts of one Following or search row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerRowParts {
+    pub avatar: (f32, f32),
+    pub name: Rect,
+    pub button: Rect,
+    /// What a click opens the profile from: the row without the button.
+    pub hit: Rect,
+}
+
+pub fn player_row_parts(row: Rect, followed: bool) -> PlayerRowParts {
+    let mid = row.y + row.h / 2.0;
+    let h = ButtonSize::Small.height();
+    let w = |f| button_width(&row_follow_props(f, row.w));
+    let button = Rect::new(row.right() - PLAYER_ROW_PAD - w(followed), mid - h / 2.0, w(followed), h);
+    let name_x = row.x + PLAYER_ROW_PAD + PLAYER_AVATAR + NAME_GAP;
+    let widest = w(true).max(w(false));
+    let line = TextStyle::BodyStrong.spec().line_height;
+    let name_w = (row.right() - PLAYER_ROW_PAD - widest - NAME_GAP - name_x).max(0.0);
+    PlayerRowParts {
+        avatar: (row.x + PLAYER_ROW_PAD + PLAYER_AVATAR / 2.0, mid),
+        name: Rect::new(name_x, mid - line / 2.0, name_w, line),
+        button,
+        hit: Rect::new(row.x, row.y, (button.x - space::S8 - row.x).max(0.0), row.h),
+    }
+}
+
+fn feed_text_w(body_w: f32) -> f32 {
+    (body_w - FEED_AVATAR - NAME_GAP).max(0.0)
+}
+
+/// The wrapped lines and the height of every feed row at `body_w`.
+pub fn feed_row_layout(rows: &[FeedRowView], body_w: f32) -> Vec<(f32, Vec<String>)> {
+    let (line, meta) = (TextStyle::Small.spec().line_height, TextStyle::Caption.spec().line_height);
+    rows.iter()
+        .map(|r| {
+            let lines = wrap_lines(&r.line, TextStyle::Small, feed_text_w(body_w), Some(FEED_LINES));
+            (2.0 * FEED_PAD_Y + lines.len() as f32 * line + meta, lines)
+        })
+        .collect()
+}
+
+fn card_head(parts: &CardParts, title: &str, right: Option<&str>) {
+    let p = theme();
+    let h = parts.head;
+    let mut title_w = h.w;
+    if let Some(r) = right {
+        let r = ellipsize(r, TextStyle::Small, h.w / 2.0);
+        let w = text_width(&r, TextStyle::Small);
+        let line = TextStyle::Small.spec().line_height;
+        draw_styled(&r, h.right() - w, h.y + (h.h - line) / 2.0, TextStyle::Small, c(p.text_muted));
+        title_w = (h.w - w - space::S12).max(0.0);
+    }
+    draw_styled_ellipsized(title, h.x, h.y, title_w, TextStyle::H2, c(p.text));
+}
+
+/// A short sentence in the card body.
+fn card_note(text: &str, body: Rect) {
+    let p = theme();
+    for (i, line) in wrap_lines(text, TextStyle::Small, body.w, None).iter().enumerate() {
+        draw_styled(line, body.x, body.y + i as f32 * TextStyle::Small.spec().line_height, TextStyle::Small, c(p.text_muted));
+    }
+}
+
+fn players_page(players: &PlayersState, props: &Props, lay: &PageLayout, out: &mut Outcome) {
+    let failed = players.error.is_some();
+    let pl = players_layout(lay.card, failed);
+    if let (Some(r), Some(msg)) = (pl.banner, players.error.as_deref()) {
+        danger_banner(r, msg);
+    }
+    let signed_in = props.account.is_some();
+
+    let following = players.following.as_deref().unwrap_or(&[]);
+    paint_card(pl.following.card, true);
+    card_head(&pl.following, "Following", players.following.as_ref().map(|f| players_count(f.len())).as_deref());
+    let state = card_body(players.following.is_some(), following.len(), failed);
+    people_body("following", &pl.following, state, following, EMPTY_FOLLOWING, None, signed_in, out);
+
+    let results = &players.results[..players.results.len().min(MAX_RESULTS)];
+    paint_card(pl.search.card, true);
+    card_head(&pl.search, "Search results", quoted_query(&players.query).as_deref());
+    let state = card_body(players.loaded, results.len(), failed);
+    people_body("search", &pl.search, state, results, NO_PLAYERS, Some(PLAYERS_HINT), signed_in, out);
+
+    paint_card(pl.feed.card, true);
+    card_head(&pl.feed, "From people you follow", None);
+    let feed = players.feed.as_deref().unwrap_or(&[]);
+    let rows = feed_rows(feed, props.now);
+    match card_body(players.feed.is_some(), rows.len(), failed) {
+        CardBody::Loading => loading(pl.feed.body),
+        CardBody::Empty => card_note(EMPTY_FEED, pl.feed.body),
+        CardBody::Rows => feed_list(&rows, pl.feed.body),
+        CardBody::Unknown => {}
+    }
+}
+
+/// The body of the Following or search card.
+#[allow(clippy::too_many_arguments)]
+fn people_body(name: &str, parts: &CardParts, state: CardBody, rows: &[PlayerSummary], empty: &str, hint: Option<&str>, signed_in: bool, out: &mut Outcome) {
+    let p = theme();
+    let mut body = parts.body;
+    if let Some(hint) = hint {
+        let lines = wrap_lines(hint, TextStyle::Small, body.w, None).len() as f32 * TextStyle::Small.spec().line_height;
+        card_note(hint, Rect::new(body.x, body.bottom() - lines, body.w, lines));
+        body.h = (body.h - lines - space::S16).max(0.0);
+    }
+    match state {
+        CardBody::Loading => loading(body),
+        CardBody::Unknown => {}
+        CardBody::Empty => card_note(empty, body),
+        CardBody::Rows => {
+            let n = rows.len();
+            let content_h = n as f32 * PLAYER_ROW_H + (n - 1) as f32 * PLAYER_ROW_GAP;
+            let w = if content_h > body.h { (body.w - SCROLL_GUTTER).max(0.0) } else { body.w };
+            let scroll = id(name).with("scroll");
+            scroll_area_on(scroll, body, content_h, p.surface, |content| {
+                for (i, player) in rows.iter().enumerate() {
+                    let rect = Rect::new(content.x, content.y + i as f32 * (PLAYER_ROW_H + PLAYER_ROW_GAP), w, PLAYER_ROW_H);
+                    player_row(id(name).with(("row", player.nickname.as_str())), player, rect, signed_in, out);
+                }
+            });
+        }
+    }
+}
+
+fn player_row(row_id: WidgetId, player: &PlayerSummary, rect: Rect, signed_in: bool, out: &mut Outcome) {
+    let p = theme();
+    let parts = player_row_parts(rect, player.followed);
+    let res = interact(row_id, parts.hit, true, true);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, lerp(c(p.surface_raised), c(p.surface_hover), res.visual.hover));
+    nickname_avatar(parts.avatar.0, parts.avatar.1, PLAYER_AVATAR, &player.nickname, None);
+    draw_styled_ellipsized(&player.nickname, parts.name.x, parts.name.y, parts.name.w, TextStyle::BodyStrong, c(p.text));
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+    if res.clicked {
+        out.players = Some(PlayersAction::Open(player.nickname.clone()));
+    }
+    let props = ButtonProps { enabled: signed_in, ..row_follow_props(player.followed, rect.w) };
+    if button(row_id.with("follow"), parts.button, &props).clicked {
+        out.players = Some(follow_action(&player.nickname, player.followed));
+    }
+}
+
+/// Following someone, or the other way round, when `followed` is what the row shows now.
+fn follow_action(nickname: &str, followed: bool) -> PlayersAction {
+    if followed { PlayersAction::Unfollow(nickname.to_string()) } else { PlayersAction::Follow(nickname.to_string()) }
+}
+
+fn feed_list(rows: &[FeedRowView], body: Rect) {
+    let p = theme();
+    let mut layout = feed_row_layout(rows, body.w);
+    let mut content_h: f32 = layout.iter().map(|r| r.0).sum();
+    let mut w = body.w;
+    if content_h > body.h {
+        w = (body.w - SCROLL_GUTTER).max(0.0);
+        layout = feed_row_layout(rows, w);
+        content_h = layout.iter().map(|r| r.0).sum();
+    }
+    let (line, meta) = (TextStyle::Small.spec().line_height, TextStyle::Caption.spec().line_height);
+    scroll_area_on(id("feed-scroll"), body, content_h, p.surface, |content| {
+        let mut y = content.y;
+        for (row, (h, lines)) in rows.iter().zip(&layout) {
+            draw_rectangle(content.x, y, w, 1.0, c(p.border));
+            nickname_avatar(content.x + FEED_AVATAR / 2.0, y + FEED_PAD_Y + FEED_AVATAR / 2.0, FEED_AVATAR, &row.nickname, None);
+            let x = content.x + FEED_AVATAR + NAME_GAP;
+            let mut ty = y + FEED_PAD_Y;
+            for l in lines {
+                draw_styled(l, x, ty, TextStyle::Small, c(p.text));
+                ty += line;
+            }
+            draw_styled_ellipsized(&row.meta, x, ty, feed_text_w(w), TextStyle::Caption, c(p.text_muted));
+            debug_assert!(ty + meta <= y + h);
+            y += h;
+        }
+    });
+}
+
+// ---------------------------------------------------------------- profile
+
+const CRUMB: &str = "Community \u{b7} Players";
+const BEST_SUB: &str = "rank on each song's board \u{b7} score";
+const BEST_HINT: &str = "Open a song in the Library to see its full leaderboard";
+const NO_SCORES: &str = "No scores yet.";
+const PROFILE_ERROR_TITLE: &str = "Couldn't load this profile";
+const HERO_H: f32 = 224.0;
+const HERO_PAD: f32 = space::S40;
+const HERO_AVATAR: f32 = 144.0;
+const HERO_GAP: f32 = space::S32;
+const STAT_GAP: f32 = space::S40;
+const BEST_ROW_H: f32 = 64.0;
+const BEST_ROW_GAP: f32 = space::S12;
+const BEST_COL_GAP: f32 = space::S24;
+const RANK_W: f32 = 56.0;
+const RANK_H: f32 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProfileLayout {
+    pub back: Rect,
+    /// The "Community · Players" line beside Back.
+    pub crumb: Rect,
+    pub hero: Rect,
+    pub best: Rect,
+}
+
+pub fn profile_layout(content: Rect) -> ProfileLayout {
+    let x = content.x + space::PAGE_X;
+    let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
+    let top = content.y + space::PAGE_TOP;
+    let back = Rect::new(x, top, size::CONTROL, size::CONTROL);
+    let crumb = Rect::new(back.right() + space::S16, top, (w - back.w - space::S16).max(0.0), back.h);
+    let hero = Rect::new(x, back.bottom() + space::S24, w, HERO_H);
+    let best_y = hero.bottom() + space::S24;
+    ProfileLayout { back, crumb, hero, best: Rect::new(x, best_y, w, (content.bottom() - PAGE_BOTTOM - best_y).max(0.0)) }
+}
+
+/// Follow or Following in the hero card, right-aligned and centred on it.
+pub fn hero_button_rect(hero: Rect, followed: bool) -> Rect {
+    let props = follow_props(followed, ButtonSize::Medium);
+    let (w, h) = (button_width(&props), ButtonSize::Medium.height());
+    Rect::new(hero.right() - HERO_PAD - w, hero.y + (hero.h - h) / 2.0, w, h)
+}
+
+/// How a rank badge is filled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RankLook {
+    /// #1: the accent.
+    First,
+    /// #2 and #3: the soft accent.
+    Podium,
+    Plain,
+}
+
+pub fn rank_look(rank: &str) -> RankLook {
+    match rank.trim_start_matches('#').parse::<u32>() {
+        Ok(1) => RankLook::First,
+        Ok(2 | 3) => RankLook::Podium,
+        _ => RankLook::Plain,
+    }
+}
+
+/// The two columns of best songs: the first half (rounded up) on the left.
+pub fn best_columns(n: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let left = n.div_ceil(2);
+    (0..left, left..n)
+}
+
+fn profile_page(profile: &ProfileState, props: &Props, content: Rect, out: &mut Outcome) {
+    let p = theme();
+    let lay = profile_layout(content);
+    if icon_button(id("profile-back"), lay.back, Icon::Back, "Back", ButtonKind::Secondary, true).clicked {
+        out.players = Some(PlayersAction::CloseProfile);
+    }
+    let line = TextStyle::Small.spec().line_height;
+    draw_styled_ellipsized(CRUMB, lay.crumb.x, lay.crumb.y + (lay.crumb.h - line) / 2.0, lay.crumb.w, TextStyle::Small, c(p.text_muted));
+    let view = profile.data.as_ref().map(profile_view);
+    hero_card(profile, view.as_ref(), props, lay.hero, content.right() < WIDE_FROM, out);
+    best_card(profile, view.as_ref().map(|v| v.best.as_slice()), lay.best, out);
+}
+
+fn hero_card(profile: &ProfileState, view: Option<&super::data::ProfileView>, props: &Props, rect: Rect, rail: bool, out: &mut Outcome) {
+    let p = theme();
+    if let Some(s) = card_shadow(theme_kind()) {
+        draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::HERO, s);
+    }
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::HERO, lerp(c(p.surface), c(p.accent_soft), 0.6));
+    if theme_kind() == ThemeKind::HighContrast {
+        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::HERO, 1.0, c(p.border));
+    }
+    let name = profile.target.as_deref().unwrap_or("");
+    nickname_avatar(rect.x + HERO_PAD + HERO_AVATAR / 2.0, rect.y + rect.h / 2.0, HERO_AVATAR, name, None);
+    let left = rect.x + HERO_PAD + HERO_AVATAR + HERO_GAP;
+
+    // The stats and the button, from the right.
+    let mut text_right = rect.right() - HERO_PAD;
+    if let Some(v) = view {
+        let mut edge = rect.right() - HERO_PAD;
+        if props.account.is_none_or(|a| a.nickname != v.nickname) {
+            let b = hero_button_rect(rect, v.followed);
+            let props = ButtonProps { enabled: props.account.is_some(), ..follow_props(v.followed, ButtonSize::Medium) };
+            if button(id("profile-follow"), b, &props).clicked {
+                out.players = Some(follow_action(&v.nickname, v.followed));
+            }
+            edge = b.x - HERO_GAP;
+        }
+        let (number, label) = (TextStyle::H1, TextStyle::Small);
+        let block = number.spec().line_height + label.spec().line_height;
+        let top = rect.y + (rect.h - block) / 2.0;
+        for (value, caption) in [(&v.following, "following"), (&v.followers, "followers")] {
+            let w = text_width(value, number).max(text_width(caption, label));
+            draw_styled(value, edge - w, top, number, c(p.text));
+            draw_styled(caption, edge - w, top + number.spec().line_height, label, c(p.text_muted));
+            edge -= w + STAT_GAP;
+        }
+        text_right = edge + STAT_GAP - HERO_GAP;
+    }
+
+    let name_style = if rail { TextStyle::H1 } else { TextStyle::Display };
+    let name_h = name_style.spec().line_height;
+    let block = name_h + space::S12 + ICON_PILL_H;
+    let y = rect.y + (rect.h - block) / 2.0;
+    draw_styled_ellipsized(name, left, y, (text_right - left).max(0.0), name_style, c(p.text));
+    let Some(v) = view else { return };
+    let chip_y = y + name_h + space::S12;
+    let accent = tone_color(ChipTone::Accent);
+    let (level, _) = icon_pill(None, (left, chip_y), &v.level, None, tone_fill(ChipTone::Accent), accent);
+    let streak_x = level.right() + space::S12;
+    if streak_x + icon_pill_width(&v.streak, true) <= text_right {
+        icon_pill(None, (streak_x, chip_y), &v.streak, Some((Icon::Flame, accent)), tone_fill(ChipTone::Neutral), c(p.text));
+    }
+}
+
+fn best_card(profile: &ProfileState, best: Option<&[BestRowView]>, rect: Rect, out: &mut Outcome) {
+    let p = theme();
+    paint_card(rect, true);
+    if let Some(message) = &profile.error {
+        let target = profile.target.clone().unwrap_or_default();
+        if empty_state(id("profile-state"), rect, Icon::Warning, PROFILE_ERROR_TITLE, message, Some("Retry"), None).primary {
+            out.players = Some(PlayersAction::Open(target));
+        }
+        return;
+    }
+    let inner = rect.inset(space::CARD_PAD);
+    let head_h = TextStyle::H2.spec().line_height;
+    let title_w = draw_styled_ellipsized("Best songs", inner.x, inner.y, inner.w, TextStyle::H2, c(p.text));
+    let small = TextStyle::Small.spec().line_height;
+    let sub_x = inner.x + title_w + space::S16;
+    let sub_w = draw_styled_ellipsized(BEST_SUB, sub_x, inner.y + (head_h - small) / 2.0, (inner.right() - sub_x).max(0.0), TextStyle::Small, c(p.text_muted));
+    let hint_w = text_width(BEST_HINT, TextStyle::Caption);
+    if sub_x + sub_w + space::S24 + hint_w <= inner.right() {
+        let cap = TextStyle::Caption.spec().line_height;
+        draw_styled(BEST_HINT, inner.right() - hint_w, inner.y + (head_h - cap) / 2.0, TextStyle::Caption, c(p.text_muted));
+    }
+    let body = Rect::new(inner.x, inner.y + head_h + CARD_HEAD_GAP, inner.w, (inner.h - head_h - CARD_HEAD_GAP).max(0.0));
+    let Some(best) = best else {
+        loading(body);
+        return;
+    };
+    if best.is_empty() {
+        draw_styled(NO_SCORES, body.x, body.y, TextStyle::Body, c(p.text_muted));
+        return;
+    }
+    let (left, right) = best_columns(best.len());
+    let cols = body.columns(&[1.0, 1.0], BEST_COL_GAP);
+    for (col, range) in cols.iter().zip([left, right]) {
+        for (i, row) in best[range].iter().enumerate() {
+            best_row(row, Rect::new(col.x, col.y + i as f32 * (BEST_ROW_H + BEST_ROW_GAP), col.w, BEST_ROW_H));
+        }
+    }
+}
+
+fn best_row(row: &BestRowView, rect: Rect) {
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_raised));
+    let badge = Rect::new(rect.x + space::S16, rect.y + (rect.h - RANK_H) / 2.0, RANK_W, RANK_H);
+    let (fill, ink) = match rank_look(&row.rank) {
+        RankLook::First => (c(p.accent), c(p.on_accent)),
+        RankLook::Podium => (c(p.accent_soft), c(p.accent_text)),
+        RankLook::Plain => (c(p.surface), c(p.text)),
+    };
+    draw_rounded_rectangle(badge.x, badge.y, badge.w, badge.h, radius::CHIP, fill);
+    let style = TextStyle::BodyStrong;
+    let rank = ellipsize(&row.rank, style, badge.w - space::S8);
+    let line = style.spec().line_height;
+    draw_styled(&rank, badge.x + (badge.w - text_width(&rank, style)) / 2.0, badge.y + (badge.h - line) / 2.0, style, ink);
+    let score_w = text_width(&row.score, style);
+    draw_styled(&row.score, rect.right() - space::S16 - score_w, rect.y + (rect.h - line) / 2.0, style, c(p.text));
+    let tx = badge.right() + space::S16;
+    let tw = (rect.right() - space::S16 - score_w - space::S16 - tx).max(0.0);
+    let ty = rect.y + (rect.h - line) / 2.0;
+    match &row.title {
+        Some(t) => draw_styled_ellipsized(t, tx, ty, tw, style, c(p.text)),
+        None => draw_styled_ellipsized(UNKNOWN_SONG, tx, ty, tw, TextStyle::Body, c(p.text_muted)),
+    };
+}
+
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
@@ -497,9 +992,11 @@ mod tests {
     use crate::ui::kit::overlay::{MENU_MIN_W, menu_item_rects, menu_rect};
     use crate::ui::kit::testing::{frame, keys, press, release};
     use crate::ui::shell::shell_layout;
-    use community_proto::api::{ItemKind, ListPage};
+    use community_proto::api::{BestSong, FeedItem, ItemKind, ListPage, PlayerProfile};
     use neothesia_core::design::studio::ThemeKind;
     use std::collections::HashMap;
+
+    const NOW: i64 = 1_800_000_000;
 
     fn item(id: &str, title: &str, by: &str, version: u32) -> ItemSummary {
         ItemSummary {
@@ -558,7 +1055,7 @@ mod tests {
     }
 
     fn props<'a>(account: Option<&'a Account>, error: Option<&'a (String, bool)>) -> Props<'a> {
-        Props { server: true, error, contact: Some("rights@community.example"), account }
+        Props { server: true, error, contact: Some("rights@community.example"), account, now: NOW }
     }
 
     fn content(window: f32) -> Rect {
@@ -567,7 +1064,7 @@ mod tests {
 
     fn run_with(l: &mut ListState, ui: &mut CommunityUi, tab: Tab, p: &Props, input: FrameInput, window: f32) -> Outcome {
         let mut out = Outcome::default();
-        frame(input, || out = draw(ui, l, tab, p, content(window), &mut |_| {}));
+        frame(input, || out = draw(ui, l, &mut PlayersState::new(), &ProfileState::default(), tab, p, content(window)));
         out
     }
 
@@ -629,12 +1126,12 @@ mod tests {
         let with_tabs = lay(1920.0, Tab::Songs, &ListBody::Empty);
         assert!(with_tabs.tabs.is_some() && with_tabs.search.is_some() && with_tabs.sort.is_some());
         let players = lay(1920.0, Tab::Players, &ListBody::Empty);
-        assert!(players.tabs.is_some() && players.search.is_none() && players.footer.is_none());
+        assert!(players.tabs.is_some() && players.search.is_some() && players.sort.is_none() && players.footer.is_none());
 
         // A click where the Courses tab would be does nothing.
         let would_be = with_tabs.tabs.unwrap();
         let courses = Rect::new(would_be.x + would_be.w / 2.0 - 10.0, would_be.y, 20.0, would_be.h);
-        let p = Props { server: false, error: None, contact: None, account: None };
+        let p = Props { server: false, error: None, contact: None, account: None, now: NOW };
         let mut l = ListState::new();
         assert_eq!(click_at(&mut l, Tab::Songs, &p, mid(courses), 1920.0), Outcome::default());
         assert!(draw_headless(&mut l, Tab::Songs, &p, ThemeKind::Dark, 1920.0) > 10);
@@ -808,7 +1305,7 @@ mod tests {
                     gfx::begin_frame(egui_ui.ctx());
                     gfx::set_virtual_camera(window);
                     crate::ui::kit::begin_frame_with(FrameInput::default());
-                    draw(&mut ui, l, tab, p, content(window), &mut |_| {});
+                    draw(&mut ui, l, &mut PlayersState::new(), &ProfileState::default(), tab, p, content(window));
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 })
@@ -838,7 +1335,7 @@ mod tests {
                     assert!(draw_headless(&mut fresh, tab, &props(None, None), kind, w) > 20, "empty {kind:?} {w}");
                 }
                 let mut l = ListState::new();
-                let none = Props { server: false, error: None, contact: None, account: None };
+                let none = Props { server: false, error: None, contact: None, account: None, now: NOW };
                 assert!(draw_headless(&mut l, Tab::Songs, &none, kind, w) > 10, "unavailable {kind:?} {w}");
             }
         }
@@ -859,7 +1356,364 @@ mod tests {
         assert!(pill.w <= PILL_MAX_W + 0.01);
     }
 
+    // ------------------------------------------------------------ players and profile
+
+    fn player(nick: &str, followed: bool) -> PlayerSummary {
+        PlayerSummary { nickname: nick.into(), followed }
+    }
+
+    fn feed_item(nick: &str, title: Option<&str>, score: u64, rank: u32, ago: i64) -> FeedItem {
+        FeedItem { nickname: nick.into(), song_id: "s".into(), song_title: title.map(String::from), score, rank_at_time: rank, played_at: NOW - ago }
+    }
+
+    /// Following, a search for "pedal" and a feed, all answered.
+    fn players_state() -> PlayersState {
+        let mut s = PlayersState::new();
+        s.apply_following(["velvetkeys", "noteowl", "brassbird", "tidewater88", "quietthumb", "metronomad"].map(|n| player(n, true)).to_vec());
+        s.apply_results(
+            "pedal".into(),
+            vec![player("pedalpaw", false), player("pedal_point", true), player("soft-pedal", false), player("pedalsforward", false)],
+        );
+        s.apply_feed(vec![
+            feed_item("velvetkeys", Some("Clair de Lune"), 96_420, 1, 2 * 3600),
+            feed_item("noteowl", Some("Gymnop\u{e9}die No. 1"), 88_310, 4, 5 * 3600),
+            feed_item("brassbird", Some("The Entertainer"), 84_150, 7, 30 * 3600),
+            feed_item("tidewater88", None, 71_900, 12, 31 * 3600),
+            feed_item("quietthumb", Some("Scarborough Fair"), 69_040, 3, 2 * 86_400 + 60),
+        ]);
+        s.search.text = "pedal".into();
+        s
+    }
+
+    fn best_songs() -> Vec<BestSong> {
+        let rows: [(Option<&str>, u32, u64); 12] = [
+            (Some("Clair de Lune"), 1, 96_420),
+            (Some("Nocturne Op. 9 No. 2"), 2, 91_880),
+            (Some("Gymnop\u{e9}die No. 1"), 4, 88_310),
+            (Some("The Entertainer"), 7, 84_150),
+            (Some("F\u{fc}r Elise"), 12, 79_900),
+            (None, 3, 77_200),
+            (Some("Canon in D"), 18, 71_430),
+            (Some("Minuet in G"), 25, 64_000),
+            (Some("Prelude in C, BWV 846"), 9, 61_870),
+            (Some("Scarborough Fair"), 31, 58_300),
+            (Some("Arabesque No. 1"), 6, 55_120),
+            (Some("Ode to Joy"), 40, 49_760),
+        ];
+        rows.iter()
+            .enumerate()
+            .map(|(i, (t, rank, score))| BestSong { song_id: format!("s{i}"), song_title: t.map(String::from), score: *score, rank: *rank })
+            .collect()
+    }
+
+    fn profile_of(nick: &str, followed: bool) -> ProfileState {
+        let mut st = ProfileState::default();
+        st.open(nick.into());
+        st.apply(PlayerProfile {
+            nickname: nick.into(),
+            level: 14,
+            current_streak: 23,
+            best_streak: 41,
+            followers: 128,
+            following: 37,
+            best: best_songs(),
+            followed,
+        });
+        st
+    }
+
+    fn run_pl(ui: &mut CommunityUi, pl: &mut PlayersState, pr: &ProfileState, p: &Props, input: FrameInput, window: f32) -> Outcome {
+        let mut out = Outcome::default();
+        frame(input, || out = draw(ui, &mut ListState::new(), pl, pr, Tab::Players, p, content(window)));
+        out
+    }
+
+    fn click_pl(pl: &mut PlayersState, pr: &ProfileState, p: &Props, (x, y): (f32, f32), window: f32) -> Outcome {
+        crate::ui::kit::reset();
+        let mut ui = CommunityUi::default();
+        run_pl(&mut ui, pl, pr, p, FrameInput::default(), window);
+        run_pl(&mut ui, pl, pr, p, press(x, y), window);
+        let out = run_pl(&mut ui, pl, pr, p, release(x, y), window);
+        crate::ui::kit::reset();
+        out
+    }
+
+    fn players_rects(window: f32, banner: bool) -> PlayersLayout {
+        players_layout(lay(window, Tab::Players, &ListBody::Loading).card, banner)
+    }
+
+    fn row_rect(card: &CardParts, i: usize) -> Rect {
+        Rect::new(card.body.x, card.body.y + i as f32 * (PLAYER_ROW_H + PLAYER_ROW_GAP), card.body.w, PLAYER_ROW_H)
+    }
+
+    #[test]
+    fn the_three_cards_and_their_rows_fit_at_both_widths() {
+        for w in [1920.0, 1440.0] {
+            let area = lay(w, Tab::Players, &ListBody::Loading).card;
+            for banner in [false, true] {
+                let pl = players_layout(area, banner);
+                let cards = [pl.following, pl.search, pl.feed];
+                assert_eq!(pl.banner.is_some(), banner);
+                for c in cards {
+                    assert!((c.card.w - cards[0].card.w).abs() < 0.01, "{w}: equal cards");
+                    assert!(c.card.x >= area.x && c.card.right() <= area.right() + 0.01 && c.card.bottom() <= area.bottom() + 0.01);
+                    assert!(c.head.bottom() < c.body.y && c.body.h > 300.0);
+                }
+                assert!((cards[1].card.x - cards[0].card.right() - space::CARD_GAP).abs() < 0.01);
+                if let Some(b) = pl.banner {
+                    assert!(b.bottom() < cards[0].card.y);
+                }
+            }
+            let card = players_rects(w, false).search;
+            for followed in [false, true] {
+                let row = row_rect(&card, 0);
+                let parts = player_row_parts(row, followed);
+                assert!(parts.button.h >= size::HIT_MIN && parts.hit.h >= size::HIT_MIN);
+                assert!(parts.button.x >= row.x && parts.button.right() <= row.right() && parts.hit.right() < parts.button.x);
+                // A 10-letter nickname fits whole.
+                assert!(parts.name.w >= text_width("velvetkeys", TextStyle::BodyStrong), "{w}: the name has room: {:?}", parts.name);
+                assert!(parts.name.right() < parts.button.x);
+            }
+        }
+    }
+
+    #[test]
+    fn a_follow_click_asks_to_follow_and_a_following_click_to_unfollow() {
+        let acct = account();
+        let p = props(Some(&acct), None);
+        let mut pl = players_state();
+        let rects = players_rects(1920.0, false);
+        let results = player_row_parts(row_rect(&rects.search, 0), false);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(results.button), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Follow("pedalpaw".into())));
+        let following = player_row_parts(row_rect(&rects.following, 0), true);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(following.button), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Unfollow("velvetkeys".into())));
+        // A followed search row offers Following too.
+        let second = player_row_parts(row_rect(&rects.search, 1), true);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(second.button), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Unfollow("pedal_point".into())));
+    }
+
+    #[test]
+    fn a_row_click_opens_that_profile_and_the_button_does_not() {
+        let acct = account();
+        let p = props(Some(&acct), None);
+        let mut pl = players_state();
+        let rects = players_rects(1920.0, false);
+        let parts = player_row_parts(row_rect(&rects.search, 1), true);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(parts.name), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Open("pedal_point".into())));
+        let parts = player_row_parts(row_rect(&rects.following, 2), true);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, (parts.avatar.0, parts.avatar.1), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Open("brassbird".into())));
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(parts.button), 1920.0);
+        assert!(!matches!(out.players, Some(PlayersAction::Open(_))), "the button is not the row");
+    }
+
+    #[test]
+    fn signed_out_the_follow_buttons_do_nothing() {
+        let p = props(None, None);
+        let mut pl = players_state();
+        let rects = players_rects(1920.0, false);
+        let parts = player_row_parts(row_rect(&rects.search, 0), false);
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(parts.button), 1920.0);
+        assert_eq!(out.players, None);
+        // The row still opens the profile.
+        let out = click_pl(&mut pl, &ProfileState::default(), &p, mid(parts.name), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Open("pedalpaw".into())));
+    }
+
+    #[test]
+    fn enter_in_the_players_search_asks_for_that_search() {
+        let acct = account();
+        let p = props(Some(&acct), None);
+        let mut pl = PlayersState::new();
+        let search = lay(1920.0, Tab::Players, &ListBody::Loading).search.unwrap();
+        let (x, y) = mid(search);
+        crate::ui::kit::reset();
+        let mut ui = CommunityUi::default();
+        let none = ProfileState::default();
+        run_pl(&mut ui, &mut pl, &none, &p, FrameInput::default(), 1920.0);
+        run_pl(&mut ui, &mut pl, &none, &p, press(x, y), 1920.0);
+        run_pl(&mut ui, &mut pl, &none, &p, release(x, y), 1920.0);
+        run_pl(&mut ui, &mut pl, &none, &p, FrameInput { typed: " pedal ".into(), ..FrameInput::default() }, 1920.0);
+        let out = run_pl(&mut ui, &mut pl, &none, &p, keys(&[KeyCode::Enter]), 1920.0);
+        crate::ui::kit::reset();
+        assert_eq!(out.players, Some(PlayersAction::Search("pedal".into())));
+        assert_eq!(pl.search.placeholder(), "Search players");
+    }
+
+    #[test]
+    fn the_cards_say_loading_empty_or_nothing_when_the_request_failed() {
+        assert_eq!(card_body(false, 0, false), CardBody::Loading);
+        assert_eq!(card_body(false, 0, true), CardBody::Unknown);
+        assert_eq!(card_body(true, 0, false), CardBody::Empty);
+        assert_eq!(card_body(true, 0, true), CardBody::Empty);
+        assert_eq!(card_body(true, 3, true), CardBody::Rows);
+        assert_eq!(EMPTY_FOLLOWING, "You don't follow anyone yet. Search for a player to follow them.");
+        assert_eq!(EMPTY_FEED, "Nothing yet. Scores from people you follow show here.");
+        assert_eq!(NO_PLAYERS, "No players found.");
+    }
+
+    #[test]
+    fn a_long_feed_line_wraps_to_at_most_three_lines() {
+        let rows = feed_rows(
+            &[
+                feed_item("velvetkeys", Some("Clair de Lune"), 96_420, 1, 60),
+                feed_item("a_nickname_of_20_chrs", Some(&"A very long title ".repeat(12)), 1, 99, 60),
+            ],
+            NOW,
+        );
+        let laid = feed_row_layout(&rows, 400.0);
+        assert!(laid[0].1.len() <= 2 && laid[1].1.len() == 3, "{:?}", laid.iter().map(|l| l.1.len()).collect::<Vec<_>>());
+        assert!(laid[1].0 > laid[0].0);
+        let line = TextStyle::Small.spec().line_height;
+        assert_eq!(laid[1].0, 2.0 * FEED_PAD_Y + 3.0 * line + TextStyle::Caption.spec().line_height);
+    }
+
+    #[test]
+    fn rank_badges_and_columns() {
+        assert_eq!(rank_look("#1"), RankLook::First);
+        assert_eq!((rank_look("#2"), rank_look("#3")), (RankLook::Podium, RankLook::Podium));
+        assert_eq!((rank_look("#4"), rank_look("#12"), rank_look("?")), (RankLook::Plain, RankLook::Plain, RankLook::Plain));
+        assert_eq!(best_columns(12), (0..6, 6..12));
+        assert_eq!(best_columns(5), (0..3, 3..5));
+        assert_eq!(best_columns(1), (0..1, 1..1));
+        assert_eq!(best_columns(0), (0..0, 0..0));
+    }
+
+    #[test]
+    fn the_profile_has_back_a_follow_button_and_none_on_your_own() {
+        let acct = account();
+        let p = props(Some(&acct), None);
+        for w in [1920.0, 1440.0] {
+            let l = profile_layout(content(w));
+            assert!(l.back.w >= size::HIT_MIN && l.back.h >= size::HIT_MIN);
+            assert!(l.hero.bottom() < l.best.y && l.best.bottom() <= content(w).bottom());
+            let mut pl = PlayersState::new();
+            let out = click_pl(&mut pl, &profile_of("velvetkeys", true), &p, mid(l.back), w);
+            assert_eq!(out.players, Some(PlayersAction::CloseProfile));
+            let out = click_pl(&mut pl, &profile_of("velvetkeys", true), &p, mid(hero_button_rect(l.hero, true)), w);
+            assert_eq!(out.players, Some(PlayersAction::Unfollow("velvetkeys".into())));
+            let out = click_pl(&mut pl, &profile_of("noteowl", false), &p, mid(hero_button_rect(l.hero, false)), w);
+            assert_eq!(out.players, Some(PlayersAction::Follow("noteowl".into())));
+            // Your own profile has no Follow button; signed out it does nothing.
+            let out = click_pl(&mut pl, &profile_of("moonlit_keys", false), &p, mid(hero_button_rect(l.hero, false)), w);
+            assert_eq!(out.players, None);
+            let out = click_pl(&mut pl, &profile_of("noteowl", false), &props(None, None), mid(hero_button_rect(l.hero, false)), w);
+            assert_eq!(out.players, None);
+        }
+    }
+
+    #[test]
+    fn a_failed_profile_offers_retry_for_the_same_player() {
+        let acct = account();
+        let p = props(Some(&acct), None);
+        let mut st = ProfileState::default();
+        st.open("noteowl".into());
+        st.fail("Can't reach the server".into());
+        let best = profile_layout(content(1920.0)).best;
+        let (retry, _) = crate::ui::kit::display::empty_button_rects(best, PROFILE_ERROR_TITLE, "Can't reach the server", Some("Retry"), None);
+        let out = click_pl(&mut PlayersState::new(), &st, &p, mid(retry), 1920.0);
+        assert_eq!(out.players, Some(PlayersAction::Open("noteowl".into())));
+    }
+
+    /// Draw the Players tab or a profile in `kind` at `window`; returns the shape count.
+    fn draw_players(pl: &mut PlayersState, pr: &ProfileState, p: &Props, kind: ThemeKind, window: f32) -> usize {
+        use crate::gfx;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let mut ui = CommunityUi::default();
+        let mut shapes = 0;
+        for _ in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window, gfx::VIRTUAL_H))),
+                ..Default::default()
+            };
+            let mut out = crate::ui::theme::with_theme(kind, || {
+                ctx.run_ui(raw, |egui_ui| {
+                    gfx::begin_frame(egui_ui.ctx());
+                    gfx::set_virtual_camera(window);
+                    crate::ui::kit::begin_frame_with(FrameInput::default());
+                    draw(&mut ui, &mut ListState::new(), pl, pr, Tab::Players, p, content(window));
+                    crate::ui::kit::end_frame();
+                    gfx::end_frame();
+                })
+            });
+            out.textures_delta.clear();
+            shapes = out.shapes.len();
+        }
+        crate::ui::kit::reset();
+        shapes
+    }
+
+    #[test]
+    fn the_players_tab_and_the_profile_draw_in_every_theme_at_both_widths() {
+        let signed = account();
+        let other = Account { nickname: "noteowl".into(), public_key: "k".into() };
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for w in [1920.0, 1440.0] {
+                let none = ProfileState::default();
+                let p = props(Some(&signed), None);
+                assert!(draw_players(&mut players_state(), &none, &p, kind, w) > 100, "rows {kind:?} {w}");
+                assert!(draw_players(&mut PlayersState::new(), &none, &p, kind, w) > 30, "loading {kind:?} {w}");
+                let mut empty = PlayersState::new();
+                empty.apply_following(vec![]);
+                empty.apply_feed(vec![]);
+                empty.apply_results(String::new(), vec![]);
+                assert!(draw_players(&mut empty, &none, &p, kind, w) > 30, "empty {kind:?} {w}");
+                let mut failed = PlayersState::new();
+                failed.error = Some("Can't reach the server".into());
+                assert!(draw_players(&mut failed, &none, &props(None, None), kind, w) > 30, "error {kind:?} {w}");
+                // A profile: loaded (someone else's and your own), loading, failed, no scores.
+                assert!(draw_players(&mut PlayersState::new(), &profile_of("velvetkeys", true), &p, kind, w) > 60, "profile {kind:?} {w}");
+                let own = props(Some(&other), None);
+                assert!(draw_players(&mut PlayersState::new(), &profile_of("noteowl", false), &own, kind, w) > 60, "own {kind:?} {w}");
+                let mut loading = ProfileState::default();
+                loading.open("velvetkeys".into());
+                assert!(draw_players(&mut PlayersState::new(), &loading, &p, kind, w) > 10, "profile loading {kind:?} {w}");
+                loading.fail("Can't reach the server".into());
+                assert!(draw_players(&mut PlayersState::new(), &loading, &p, kind, w) > 10, "profile failed {kind:?} {w}");
+                let mut bare = profile_of("velvetkeys", false);
+                bare.data.as_mut().unwrap().best.clear();
+                assert!(draw_players(&mut PlayersState::new(), &bare, &p, kind, w) > 10, "no scores {kind:?} {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_nicknames_and_titles_are_cut_in_rows_the_feed_and_the_profile() {
+        let long = "a_nickname_of_20_chrs";
+        let mut pl = players_state();
+        pl.following.as_mut().unwrap()[0].nickname = long.into();
+        pl.results[0].nickname = long.into();
+        pl.feed.as_mut().unwrap()[0] = feed_item(long, Some(&"A very long title ".repeat(8)), 99_999, 1, 60);
+        let signed = Account { nickname: long.into(), public_key: "k".into() };
+        let mut st = profile_of(long, false);
+        st.data.as_mut().unwrap().best[0].song_title = Some("A very long title ".repeat(8));
+        for w in [1920.0, 1440.0] {
+            assert!(draw_players(&mut pl, &ProfileState::default(), &props(Some(&signed), None), ThemeKind::Dark, w) > 100);
+            assert!(draw_players(&mut PlayersState::new(), &st, &props(None, None), ThemeKind::Light, w) > 60);
+        }
+    }
+
+    #[test]
+    fn the_account_pill_and_uploader_avatars_are_32_px_in_a_44_px_pill() {
+        let h = lay(1920.0, Tab::Songs, &ListBody::Empty).header;
+        let pill = pill_rect(h, "moonlit_keys");
+        assert_eq!(pill.h, 44.0);
+        assert_eq!((PILL_AVATAR, UPLOADER_AVATAR), (32.0, 32.0));
+        assert!(PILL_PAD_LEFT * 2.0 + PILL_AVATAR <= pill.h + 0.01);
+        let parts = row_parts(Rect::new(0.0, 0.0, 1700.0, ROW_H), true);
+        assert_eq!(parts.uploader.h, 32.0);
+    }
+
     fn render_png(l: &mut ListState, tab: Tab, p: &Props, kind: ThemeKind, window: f32) -> image::RgbaImage {
+        render_png_with(l, &mut PlayersState::new(), &ProfileState::default(), tab, p, kind, window)
+    }
+
+    fn render_png_with(l: &mut ListState, pl: &mut PlayersState, pr: &ProfileState, tab: Tab, p: &Props, kind: ThemeKind, window: f32) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = shell_layout(window);
@@ -879,7 +1733,7 @@ mod tests {
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
                     crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Community, &device);
-                    draw(&mut ui, l, tab, p, shell.content, &mut |_| {});
+                    draw(&mut ui, l, pl, pr, tab, p, shell.content);
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 });
@@ -915,6 +1769,14 @@ mod tests {
         let mut empty = ListState::new();
         render_png(&mut empty, Tab::Songs, &props(Some(&signed), Some(&offline)), ThemeKind::Light, 1920.0)
             .save(out.join("community-offline-light.png"))
+            .unwrap();
+        let mut players = players_state();
+        let mut songs = list(ItemKind::Song);
+        render_png_with(&mut songs, &mut players, &ProfileState::default(), Tab::Players, &props(Some(&signed), None), ThemeKind::Light, 1920.0)
+            .save(out.join("community-players-light.png"))
+            .unwrap();
+        render_png_with(&mut songs, &mut players, &profile_of("velvetkeys", true), Tab::Players, &props(Some(&signed), None), ThemeKind::Dark, 1920.0)
+            .save(out.join("community-profile-dark.png"))
             .unwrap();
     }
 }

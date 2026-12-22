@@ -99,7 +99,6 @@ pub fn list_body(server: bool, loaded: bool, items: usize, error: Option<&(Strin
     }
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedRowView {
     pub nickname: String,
@@ -107,7 +106,6 @@ pub struct FeedRowView {
     pub meta: String,
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 pub fn feed_rows(items: &[FeedItem], now: i64) -> Vec<FeedRowView> {
     items
         .iter()
@@ -124,7 +122,6 @@ pub fn feed_rows(items: &[FeedItem], now: i64) -> Vec<FeedRowView> {
         .collect()
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 /// "just now", "5 min ago", "2 h ago", "yesterday", "3 days ago", then "Dec 3, 2026" (UTC).
 pub fn relative_time(then: i64, now: i64) -> String {
     let secs = now.saturating_sub(then).max(0);
@@ -141,7 +138,6 @@ pub fn relative_time(then: i64, now: i64) -> String {
     }
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BestRowView {
     pub rank: String,
@@ -149,7 +145,6 @@ pub struct BestRowView {
     pub score: String,
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileView {
     pub nickname: String,
@@ -161,6 +156,17 @@ pub struct ProfileView {
     pub best: Vec<BestRowView>,
 }
 
+/// "6 players", "1 player".
+pub fn players_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "player" } else { "players" })
+}
+
+/// The search query as the card shows it, in curly quotes; `None` when there is none.
+pub fn quoted_query(query: &str) -> Option<String> {
+    let q = query.trim();
+    (!q.is_empty()).then(|| format!("\u{201c}{q}\u{201d}"))
+}
+
 /// Best songs the profile lists.
 const MAX_BEST: usize = 12;
 
@@ -168,7 +174,6 @@ fn days(n: u32) -> String {
     format!("{n} {}", if n == 1 { "day" } else { "days" })
 }
 
-#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 pub fn profile_view(p: &PlayerProfile) -> ProfileView {
     ProfileView {
         nickname: p.nickname.clone(),
@@ -387,6 +392,15 @@ mod tests {
         let mut b = best(1);
         b[0].song_title = None;
         assert_eq!(profile_view(&profile(1, 1, b)).best[0].title, None);
+    }
+
+    #[test]
+    fn players_count_and_query_labels() {
+        assert_eq!(players_count(6), "6 players");
+        assert_eq!(players_count(1), "1 player");
+        assert_eq!(players_count(0), "0 players");
+        assert_eq!(quoted_query(" pedal ").as_deref(), Some("\u{201c}pedal\u{201d}"));
+        assert_eq!(quoted_query("  "), None);
     }
 
     #[test]

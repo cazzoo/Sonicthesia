@@ -363,9 +363,39 @@ pub fn avatar(cx: f32, cy: f32, d: f32, initials: &str, palette_index: usize, ri
         draw_circle_lines(cx, cy, d / 2.0 + RING_GAP + RING_W / 2.0, RING_W, tone_color(tone));
     }
     draw_circle(cx, cy, d / 2.0, lerp(c(p.surface_raised), ink, 0.18));
-    let text = ellipsize(initials, TextStyle::BodyStrong, d - 8.0);
-    let w = text_width(&text, TextStyle::BodyStrong);
-    draw_styled(&text, cx - w / 2.0, cy - 14.0, TextStyle::BodyStrong, ink);
+    let (style, text) = fit_initials(initials, d);
+    let w = text_width(&text, style);
+    draw_styled(&text, cx - w / 2.0, cy - style.spec().line_height / 2.0, style, ink);
+}
+
+/// The share of the diameter the initials may take.
+const INITIALS_FILL: f32 = 0.8;
+
+/// The style and text drawn for `initials` in a circle of diameter `d`: the style of
+/// [`initials_style`], one step smaller while the letters are too wide, and ellipsized as the
+/// last resort.
+pub fn fit_initials(initials: &str, d: f32) -> (TextStyle, Cow<'_, str>) {
+    const STEPS: [TextStyle; 4] = [TextStyle::Caption, TextStyle::BodyStrong, TextStyle::H2, TextStyle::Display];
+    let room = d * INITIALS_FILL;
+    let first = STEPS.iter().position(|s| *s == initials_style(d)).unwrap_or(0);
+    let style = STEPS[..=first]
+        .iter()
+        .rev()
+        .copied()
+        .find(|s| text_width(initials, *s) <= room)
+        .unwrap_or(TextStyle::Caption);
+    (style, ellipsize(initials, style, room))
+}
+
+/// The text style of the initials for a diameter: it grows with the avatar and is never
+/// smaller than Caption.
+pub fn initials_style(d: f32) -> TextStyle {
+    match d {
+        d if d <= 40.0 => TextStyle::Caption,
+        d if d <= 64.0 => TextStyle::BodyStrong,
+        d if d <= 100.0 => TextStyle::H2,
+        _ => TextStyle::Display,
+    }
 }
 
 /// Initials for an avatar: the first letters of the first two words of a nickname split at
@@ -840,6 +870,34 @@ mod tests {
         assert_eq!(initials("moonlit_keys"), "MK");
         assert_eq!(initials("a"), "A");
         assert_eq!(initials(""), "");
+    }
+
+    #[test]
+    fn initials_grow_with_the_avatar_and_fit_two_letters() {
+        let size = |d: f32| initials_style(d).spec().size;
+        let diameters = [28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 64.0, 84.0, 100.0, 104.0, 144.0];
+        let mut last = 0.0;
+        for d in diameters {
+            assert!(size(d) >= TextStyle::Caption.spec().size, "{d}: never below Caption");
+            assert!(size(d) >= last, "{d}: grows with the diameter");
+            last = size(d);
+        }
+        assert_eq!(initials_style(40.0), TextStyle::Caption);
+        assert_eq!(initials_style(48.0), TextStyle::BodyStrong);
+        assert_eq!(initials_style(84.0), TextStyle::H2);
+        assert_eq!(initials_style(144.0), TextStyle::Display);
+        // Two letters stay whole at the sizes the app draws, never below Caption.
+        for (d, text) in [(32.0, "MK"), (36.0, "VE"), (40.0, "MK"), (44.0, "MK"), (48.0, "MW"), (84.0, "MW"), (104.0, "VE"), (144.0, "VE")] {
+            let (style, shown) = fit_initials(text, d);
+            assert_eq!(shown, text, "{d}: {text} stays whole");
+            assert!(style.spec().size >= TextStyle::Caption.spec().size);
+            assert!(style.spec().size <= initials_style(d).spec().size);
+        }
+        // The nominal style is used when it fits.
+        assert_eq!(fit_initials("VE", 144.0).0, TextStyle::Display);
+        assert_eq!(fit_initials("VE", 40.0).0, TextStyle::Caption);
+        // Too narrow even for Caption: ellipsized.
+        assert_ne!(fit_initials("WWWW", 32.0).1, "WWWW");
     }
 
     #[test]

@@ -14,7 +14,6 @@ use crate::community::share::{ShareTarget, prepare_course_share, prepare_song_sh
 use crate::community::{Op, Request, Response};
 use crate::context::Context;
 use crate::gfx::{KeyCode, MouseButton, draw_styled, draw_styled_ellipsized, raw_mouse_button_pressed, wrap_lines};
-use crate::scene::courses::ui;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button};
 use crate::ui::kit::form::{FormModal, form_modal};
@@ -28,7 +27,7 @@ use data::Tab;
 use list::{ListAction, ListState, Step};
 use neothesia_core::design::studio::TextStyle;
 use nickname_form::{NickAction, NicknameForm};
-use players::{PlayersAction, PlayersState};
+use players::{PlayersAction, PlayersState, ProfileState};
 use share_form::{FormAction, ShareForm};
 use std::time::Duration;
 
@@ -73,6 +72,13 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
+}
+
+/// The answers this scene takes while it is the open page: its own, plus Following and the
+/// feed (which `is_community_scene` leaves to the Profile page, a page that is not open then).
+/// Board, transcription and score answers stay in the inbox for their pages.
+fn is_for_this_scene(r: &Response) -> bool {
+    r.is_community_scene() || matches!(r, Response::FollowingList(_) | Response::FeedItems(_))
 }
 
 /// What to do once an account exists.
@@ -170,6 +176,22 @@ impl Dialogs {
     }
 }
 
+/// The lists the Players tab shows besides the search; asked for when it opens and after every
+/// follow or unfollow.
+fn players_refresh() -> Vec<Request> {
+    vec![Request::Following, Request::Feed]
+}
+
+/// Switch to `to` and say what to ask for: `switch_tab`'s requests, and on Players also the
+/// Following list and the feed.
+fn tab_requests(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab) -> Vec<Request> {
+    let mut requests = switch_tab(tab, list, players_loaded, to);
+    if to == Tab::Players {
+        requests.extend(players_refresh());
+    }
+    requests
+}
+
 /// Switch to `to`: the requests that tab needs (the list of the other kind, or the first
 /// player search).
 fn switch_tab(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab) -> Vec<Request> {
@@ -192,20 +214,28 @@ pub struct CommunityScene {
     ui: view::CommunityUi,
     list: ListState,
     players: PlayersState,
+    /// The profile open on the Players tab.
+    profile: ProfileState,
     dlg: Dialogs,
     error: Option<(String, bool)>,
 }
 
 impl CommunityScene {
-    pub fn new(ctx: &mut Context, target: Option<ShareTarget>) -> Self {
-        let mut scene = Self {
+    /// The scene before anything is asked of the server.
+    fn blank() -> Self {
+        Self {
             tab: Tab::Songs,
             ui: view::CommunityUi::default(),
             list: ListState::new(),
             players: PlayersState::new(),
+            profile: ProfileState::default(),
             dlg: Dialogs::new(),
             error: None,
-        };
+        }
+    }
+
+    pub fn new(ctx: &mut Context, target: Option<ShareTarget>) -> Self {
+        let mut scene = Self::blank();
         if server_url().is_some() {
             ctx.community.submit(Request::Info);
             ctx.community.submit(scene.list.request());
@@ -229,15 +259,73 @@ impl CommunityScene {
     /// Open the page on a player's profile (from the Profile page).
     pub fn for_player(ctx: &mut Context, nickname: String) -> Self {
         let mut scene = Self::new(ctx, None);
-        scene.tab = Tab::Players;
+        let requests = scene.show_player(nickname);
         if server_url().is_some() {
-            if ctx.community.account.is_none() && ctx.community.has_key {
-                ctx.community.submit(Request::LoadAccount);
+            for r in requests {
+                ctx.community.submit(r);
             }
-            ctx.community.submit(Request::Players(String::new()));
-            ctx.community.submit(Request::Player(nickname));
         }
         scene
+    }
+
+    /// Open on Players with `nickname`'s profile loading; returns what to ask for.
+    fn show_player(&mut self, nickname: String) -> Vec<Request> {
+        self.tab = Tab::Players;
+        self.profile.open(nickname.clone());
+        let mut requests = vec![Request::Players(String::new())];
+        requests.extend(players_refresh());
+        requests.push(Request::Player(nickname));
+        requests
+    }
+
+    /// What the player chose on the Players tab or its profile; returns what to ask for.
+    fn players_step(&mut self, action: PlayersAction) -> Vec<Request> {
+        match action {
+            PlayersAction::Search(q) => {
+                self.players.error = None;
+                vec![Request::Players(q)]
+            }
+            PlayersAction::Open(n) => {
+                self.profile.open(n.clone());
+                vec![Request::Player(n)]
+            }
+            PlayersAction::Follow(n) => vec![Request::Follow(n)],
+            PlayersAction::Unfollow(n) => vec![Request::Unfollow(n)],
+            PlayersAction::CloseProfile => {
+                self.profile.close();
+                Vec::new()
+            }
+        }
+    }
+
+    /// A follow or unfollow went through: the rows change and the lists are asked for again.
+    fn on_followed(&mut self, nickname: &str, followed: bool) -> Vec<Request> {
+        self.players.apply_followed(nickname, followed);
+        self.profile.apply_followed(nickname, followed);
+        players_refresh()
+    }
+
+    /// A Players request failed: the profile that was loading says so, else the tab shows it.
+    /// Returns a line for a toast when the failure belongs to an open profile.
+    fn players_failed(&mut self, message: String) -> Option<String> {
+        if self.profile.fail(message.clone()) {
+            None
+        } else if self.profile.is_open() {
+            Some(message)
+        } else {
+            self.players.error = Some(message);
+            None
+        }
+    }
+
+    /// Escape closes an open profile before Back sees it (a dialog or menu goes first).
+    fn close_profile_on_escape(&mut self) -> bool {
+        let open = self.dlg.open.is_none() && self.tab == Tab::Players && self.profile.is_open() && !self.ui.overlays.is_open();
+        if open && focus::consume(KeyCode::Escape) {
+            self.profile.close();
+            return true;
+        }
+        false
     }
 
     fn request_account_then(&mut self, ctx: &mut Context, next: Next) {
@@ -273,9 +361,15 @@ impl CommunityScene {
                 ctx.toast.show("Report sent, thank you".to_string());
                 self.dlg.open = None;
             }
-            Response::PlayerResults { players, .. } => self.players.apply_results(players),
-            Response::PlayerProfile(p) => self.players.apply_profile(*p),
-            Response::Followed { nickname, followed } => self.players.apply_followed(&nickname, followed),
+            Response::PlayerResults { query, players } => self.players.apply_results(query, players),
+            Response::PlayerProfile(p) => self.profile.apply(*p),
+            Response::FollowingList(list) => self.players.apply_following(list),
+            Response::FeedItems(items) => self.players.apply_feed(items),
+            Response::Followed { nickname, followed } => {
+                for r in self.on_followed(&nickname, followed) {
+                    ctx.community.submit(r);
+                }
+            }
             Response::Failed { op, error } => self.apply_failure(ctx, op, &error),
             _ => {}
         }
@@ -283,7 +377,11 @@ impl CommunityScene {
 
     fn apply_failure(&mut self, ctx: &mut Context, op: Op, error: &ClientError) {
         match (op, &self.dlg.open) {
-            (Op::Players, _) if self.tab == Tab::Players => self.players.error = Some(user_message(error)),
+            (Op::Players, _) if self.tab == Tab::Players => {
+                if let Some(line) = self.players_failed(user_message(error)) {
+                    ctx.toast.show(line);
+                }
+            }
             (Op::Players | Op::Submit | Op::Stats, _) => {}
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
             (Op::Share, Some(CommunityDialog::Share)) => {
@@ -323,7 +421,7 @@ impl CommunityScene {
 
     fn handle_outcome(&mut self, ctx: &mut Context, out: view::Outcome) {
         if let Some(to) = out.tab {
-            let requests = switch_tab(&mut self.tab, &mut self.list, self.players.loaded, to);
+            let requests = tab_requests(&mut self.tab, &mut self.list, self.players.loaded, to);
             if to != Tab::Players && !requests.is_empty() {
                 self.error = None;
             }
@@ -333,6 +431,11 @@ impl CommunityScene {
         }
         if let Some(action) = out.list {
             self.handle_list_action(ctx, action);
+        }
+        if let Some(action) = out.players {
+            for r in self.players_step(action) {
+                ctx.community.submit(r);
+            }
         }
         if out.sign_in {
             self.request_account_then(ctx, Next::SignIn);
@@ -373,62 +476,30 @@ impl PlyScene for CommunityScene {
     }
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        for response in ctx.community.poll_where(Response::is_community_scene) {
+        for response in ctx.community.poll_where(is_for_this_scene) {
             self.apply(ctx, response);
         }
         None
     }
 
     fn render(&mut self, ctx: &mut Context) {
-        // A profile opened on the Players tab closes before Back.
-        if self.dlg.open.is_none()
-            && self.tab == Tab::Players
-            && self.players.profile.is_some()
-            && !self.ui.overlays.is_open()
-            && focus::consume(KeyCode::Escape)
-        {
-            self.players.profile = None;
-        }
+        self.close_profile_on_escape();
         let account = ctx.community.account.clone();
         let contact = ctx.community.takedown_contact.clone();
-        let signed_in = account.is_some();
-        let own = account.as_ref().map(|a| a.nickname.clone());
         let props = view::Props {
             server: server_url().is_some(),
             error: self.error.as_ref(),
             contact: contact.as_deref(),
             account: account.as_ref(),
+            now: crate::progress::clock_now().0,
         };
-        let input = ui::content_input();
-        let mut players_action = None;
-        let players = &mut self.players;
-        let out = view::draw(&mut self.ui, &mut self.list, self.tab, &props, content_rect(), &mut |body| {
-            players_action = players.render(body.x, body.y, input, signed_in, own.as_deref());
-        });
+        let out = view::draw(&mut self.ui, &mut self.list, &mut self.players, &self.profile, self.tab, &props, content_rect());
         self.handle_outcome(ctx, out);
-        self.handle_players_action(ctx, players_action);
         self.render_dialog(ctx);
     }
 }
 
 impl CommunityScene {
-    // Interim: the Players tab keeps its legacy drawing until it moves onto the kit.
-    fn handle_players_action(&mut self, ctx: &mut Context, action: Option<PlayersAction>) {
-        match action {
-            Some(PlayersAction::Search(q)) => ctx.community.submit(Request::Players(q)),
-            Some(PlayersAction::Open(n)) => ctx.community.submit(Request::Player(n)),
-            Some(PlayersAction::Follow(n)) => ctx.community.submit(Request::Follow(n)),
-            Some(PlayersAction::Unfollow(n)) => ctx.community.submit(Request::Unfollow(n)),
-            Some(PlayersAction::CloseProfile) => self.players.profile = None,
-            Some(PlayersAction::Leave) => {
-                for r in switch_tab(&mut self.tab, &mut self.list, true, Tab::Songs) {
-                    ctx.community.submit(r);
-                }
-            }
-            None => {}
-        }
-    }
-
     /// The open dialog, drawn in a form modal over the page.
     fn render_dialog(&mut self, ctx: &mut Context) {
         let Some(dialog) = self.dlg.open.clone() else { return };
@@ -644,6 +715,144 @@ mod tests {
         d.account(Some("CODE".into()), true);
         d.finish_recovery(true);
         assert_eq!(d.open, None);
+    }
+
+    use crate::ui::kit::testing::{frame, keys};
+    use community_proto::api::{PlayerProfile, Scope};
+
+    fn profile(nick: &str) -> PlayerProfile {
+        PlayerProfile {
+            nickname: nick.into(),
+            level: 3,
+            current_streak: 1,
+            best_streak: 2,
+            followers: 4,
+            following: 1,
+            best: vec![],
+            followed: false,
+        }
+    }
+
+    #[test]
+    fn opening_players_asks_for_following_and_the_feed_once_each() {
+        for loaded in [false, true] {
+            let mut tab = Tab::Songs;
+            let mut list = ListState::new();
+            let requests = tab_requests(&mut tab, &mut list, loaded, Tab::Players);
+            let count = |f: fn(&Request) -> bool| requests.iter().filter(|r| f(r)).count();
+            assert_eq!(tab, Tab::Players);
+            assert_eq!(count(|r| matches!(r, Request::Following)), 1);
+            assert_eq!(count(|r| matches!(r, Request::Feed)), 1);
+            assert_eq!(count(|r| matches!(r, Request::Players(q) if q.is_empty())), usize::from(!loaded), "the first search only once");
+            // The other tabs ask for neither.
+            let requests = tab_requests(&mut tab, &mut list, loaded, Tab::Courses);
+            assert!(!requests.iter().any(|r| matches!(r, Request::Following | Request::Feed)));
+        }
+    }
+
+    #[test]
+    fn follow_asks_to_follow_and_the_answer_asks_for_both_lists_again() {
+        let mut scene = CommunityScene::blank();
+        scene.tab = Tab::Players;
+        assert!(matches!(&scene.players_step(PlayersAction::Follow("ann".into()))[..], [Request::Follow(n)] if n == "ann"));
+        assert!(matches!(&scene.players_step(PlayersAction::Unfollow("ann".into()))[..], [Request::Unfollow(n)] if n == "ann"));
+        scene.players.apply_results(String::new(), vec![community_proto::api::PlayerSummary { nickname: "ann".into(), followed: false }]);
+        let refresh = scene.on_followed("ann", true);
+        assert!(matches!(&refresh[..], [Request::Following, Request::Feed]));
+        assert!(scene.players.results[0].followed);
+    }
+
+    #[test]
+    fn a_row_click_asks_for_that_profile_which_then_shows() {
+        let mut scene = CommunityScene::blank();
+        scene.tab = Tab::Players;
+        let requests = scene.players_step(PlayersAction::Open("ann".into()));
+        assert!(matches!(&requests[..], [Request::Player(n)] if n == "ann"));
+        assert!(scene.profile.is_open() && scene.profile.loading, "the page opens while it loads");
+        scene.profile.apply(profile("ann"));
+        assert!(scene.profile.data.is_some() && !scene.profile.loading);
+        // Back from the profile asks for nothing.
+        assert!(scene.players_step(PlayersAction::CloseProfile).is_empty());
+        assert!(!scene.profile.is_open());
+    }
+
+    #[test]
+    fn escape_closes_the_profile_and_is_not_left_for_back() {
+        let mut scene = CommunityScene::blank();
+        scene.tab = Tab::Players;
+        scene.profile.open("ann".into());
+        let mut back_sees_escape = true;
+        frame(keys(&[KeyCode::Escape]), || {
+            assert!(scene.close_profile_on_escape());
+            back_sees_escape = focus::consume(KeyCode::Escape);
+        });
+        assert!(!scene.profile.is_open());
+        assert!(!back_sees_escape, "Escape was used up");
+        // With no profile open, Escape goes on to Back.
+        frame(keys(&[KeyCode::Escape]), || {
+            assert!(!scene.close_profile_on_escape());
+            assert!(focus::consume(KeyCode::Escape));
+        });
+        // A dialog takes it first.
+        scene.profile.open("ann".into());
+        scene.dlg.open = Some(CommunityDialog::Nickname);
+        frame(keys(&[KeyCode::Escape]), || assert!(!scene.close_profile_on_escape()));
+        assert!(scene.profile.is_open());
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn show_player_opens_on_players_with_the_profile_loading() {
+        let mut scene = CommunityScene::blank();
+        let requests = scene.show_player("noteowl".into());
+        assert_eq!(scene.tab, Tab::Players);
+        assert!(scene.profile.is_open() && scene.profile.loading);
+        assert_eq!(scene.profile.target.as_deref(), Some("noteowl"));
+        let kinds: Vec<&str> = requests
+            .iter()
+            .map(|r| match r {
+                Request::Players(q) if q.is_empty() => "players",
+                Request::Following => "following",
+                Request::Feed => "feed",
+                Request::Player(n) if n == "noteowl" => "player",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["players", "following", "feed", "player"]);
+    }
+
+    #[test]
+    fn a_failed_request_goes_to_the_profile_that_was_loading_else_the_tab() {
+        let mut scene = CommunityScene::blank();
+        scene.tab = Tab::Players;
+        assert_eq!(scene.players_failed("Can't reach the server".into()), None);
+        assert_eq!(scene.players.error.as_deref(), Some("Can't reach the server"));
+        scene.players.error = None;
+        scene.profile.open("ann".into());
+        assert_eq!(scene.players_failed("Not found on the server".into()), None);
+        assert!(scene.profile.error.is_some() && scene.players.error.is_none());
+        // A profile that is showing keeps its page: the line is for a toast.
+        scene.profile.close();
+        scene.profile.open("ann".into());
+        scene.profile.apply(profile("ann"));
+        assert_eq!(scene.players_failed("Too many requests, try again in a minute".into()).as_deref(), Some("Too many requests, try again in a minute"));
+        assert!(scene.profile.data.is_some() && scene.players.error.is_none());
+    }
+
+    #[test]
+    fn the_scene_takes_following_and_the_feed_but_not_other_pages_answers() {
+        use crate::community::SongRef;
+        assert!(is_for_this_scene(&Response::FollowingList(vec![])));
+        assert!(is_for_this_scene(&Response::FeedItems(vec![])));
+        assert!(is_for_this_scene(&Response::PlayerResults { query: String::new(), players: vec![] }));
+        assert!(is_for_this_scene(&Response::Failed { op: Op::Players, error: ClientError::Unreachable }));
+        // The leaderboard, the transcription panel and the ranked scores are not its to take.
+        let board = Response::BoardFailed { song: SongRef::Id("s".into()), scope: Scope::All, error: ClientError::Unreachable };
+        assert!(!is_for_this_scene(&board));
+        assert!(!is_for_this_scene(&Response::CheckoutUrl("https://pay.example".into())));
+        assert!(!is_for_this_scene(&Response::Failed { op: Op::TranscribeCredits, error: ClientError::Unreachable }));
+        assert!(!is_for_this_scene(&Response::Failed { op: Op::Submit, error: ClientError::Unreachable }));
+        assert!(!is_for_this_scene(&Response::Scores(vec![])));
     }
 
     #[test]
