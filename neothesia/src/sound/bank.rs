@@ -189,8 +189,9 @@ pub fn piano_presets(all: &[PresetInfo], show_all: bool) -> (Vec<PresetInfo>, bo
     (piano, found)
 }
 
+/// Sound banks are installation-wide resources, shared by every local profile.
 pub fn imported_dir() -> PathBuf {
-    crate::utils::config_root()
+    neothesia_core::utils::resources::installation_data_dir()
         .unwrap_or_else(|| PathBuf::from(".").join("neothesia"))
         .join("banks")
 }
