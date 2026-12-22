@@ -109,18 +109,22 @@ fn page_rects(content: Rect, hero_h: f32) -> (Rect, Vec<Rect>) {
 }
 
 /// The hero's height: 420, or taller when its text needs more room at the current text size.
+/// When Today's practice cannot show all its rows below, the hero gives up height down to what its
+/// text needs.
 fn hero_height(data: &HomeData, content: Rect, rail: bool) -> f32 {
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
-    match &data.hero {
+    let need = match &data.hero {
         Hero::Continue { title, .. } => {
             let lines = continue_title_lines(title, continue_text_w(w, rail)).len();
-            HERO_H.max(continue_end(lines) + CONTINUE_TOP)
+            continue_end(lines) + CONTINUE_TOP
         }
-        Hero::PickFirst(songs) => {
-            HERO_H.max(pick_layout(songs.len(), data.first_visit, w, rail).block + 2.0 * space::S16)
-        }
+        Hero::PickFirst(songs) => pick_layout(songs.len(), data.first_visit, w, rail).block + 2.0 * space::S16,
         Hero::Empty => HERO_H,
-    }
+    };
+    let nominal = HERO_H.max(need);
+    let today = page_rects(content, nominal).1[0];
+    let short = today_card_height(&data.today, today.w) - today.h;
+    if short > 0.0 { (nominal - short).max(need) } else { nominal }
 }
 
 /// Draw Home inside `content` and return the player's choice, if any.
@@ -659,20 +663,10 @@ fn card_with_header(rect: Rect, title: &str, right: &str) -> Rect {
 /// A title that does not fit beside the right-hand text wraps to a second line; only when it
 /// still does not fit are parts of the right-hand text dropped from the end.
 fn card_with_header_reserving(rect: Rect, title: &str, right: &str, reserved: f32) -> Rect {
-    use crate::gfx::{drop_parts, wrap_lines, wrap_whole};
     let p = theme();
     paint_card(rect, true);
     let inner = rect.inset(space::CARD_PAD);
-    let room = |right: &str| {
-        let side = if right.is_empty() { reserved } else { text_width(right, TextStyle::Small) };
-        (inner.w - side - if side > 0.0 { space::S12 } else { 0.0 }).max(0.0)
-    };
-    let right = if wrap_whole(title, TextStyle::H2, room(right), 2).is_some() {
-        right.to_string()
-    } else {
-        drop_parts(right, |r| wrap_whole(title, TextStyle::H2, room(r), 2).is_some())
-    };
-    let lines = wrap_lines(title, TextStyle::H2, room(&right), Some(2));
+    let (lines, right) = card_head_layout(inner.w, title, right, reserved);
     let line_h = TextStyle::H2.spec().line_height;
     for (i, line) in lines.iter().enumerate() {
         draw_styled(line, inner.x, inner.y + i as f32 * line_h, TextStyle::H2, c(p.text));
@@ -687,8 +681,62 @@ fn card_with_header_reserving(rect: Rect, title: &str, right: &str, reserved: f3
             c(p.text_muted),
         );
     }
-    let used = (lines.len() as f32 * line_h).max(32.0) + 6.0 + space::S12;
+    let used = card_head_used(lines.len());
     Rect::new(inner.x, inner.y + used, inner.w, (inner.h - used).max(0.0))
+}
+
+/// The lines of a card title and the right-hand text that stays, for a card `inner_w` wide
+/// inside its padding.
+fn card_head_layout(inner_w: f32, title: &str, right: &str, reserved: f32) -> (Vec<String>, String) {
+    use crate::gfx::{drop_parts, wrap_lines, wrap_whole};
+    let room = |right: &str| {
+        let side = if right.is_empty() { reserved } else { text_width(right, TextStyle::Small) };
+        (inner_w - side - if side > 0.0 { space::S12 } else { 0.0 }).max(0.0)
+    };
+    let right = if wrap_whole(title, TextStyle::H2, room(right), 2).is_some() {
+        right.to_string()
+    } else {
+        drop_parts(right, |r| wrap_whole(title, TextStyle::H2, room(r), 2).is_some())
+    };
+    (wrap_lines(title, TextStyle::H2, room(&right), Some(2)), right)
+}
+
+/// How far the body of a card starts below its padding, for a title of `lines` lines.
+fn card_head_used(lines: usize) -> f32 {
+    (lines as f32 * TextStyle::H2.spec().line_height).max(32.0) + 6.0 + space::S12
+}
+
+/// The height Today's practice needs to show every row, for a card `w` wide.
+fn today_card_height(card: &TodayCard, w: f32) -> f32 {
+    let inner_w = (w - 2.0 * space::CARD_PAD).max(0.0);
+    let (lines, _) = card_head_layout(inner_w, card.title, &card.summary, 0.0);
+    let rows: f32 = card.rows.iter().map(|r| today_row_layout(r, inner_w).2).sum();
+    let gaps = card.rows.len().saturating_sub(1) as f32 * ROW_GAP;
+    2.0 * space::CARD_PAD + card_head_used(lines.len()) + rows + gaps + space::S12 + BUTTON_H
+}
+
+/// Which rows of Today's practice to draw in `room` px, as indices in their own order. The
+/// current step always stays; then the steps still to do, then the finished ones, while they fit.
+fn today_rows_to_show(rows: &[(RowState, f32)], room: f32) -> Vec<usize> {
+    let rank = |s: RowState| match s {
+        RowState::Current => 0,
+        RowState::Todo => 1,
+        RowState::Done => 2,
+    };
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| rank(rows[i].0));
+    let mut shown: Vec<usize> = Vec::new();
+    let mut used = 0.0;
+    for i in order {
+        let h = rows[i].1 + if shown.is_empty() { 0.0 } else { ROW_GAP };
+        if rows[i].0 != RowState::Current && used + h > room {
+            continue;
+        }
+        used += h;
+        shown.push(i);
+    }
+    shown.sort_unstable();
+    shown
 }
 
 /// How a Today row lays out at width `w`: the label's lines, whether the minutes show, and the
@@ -766,13 +814,11 @@ fn paint_today_row(rect: Rect, row: &TodayRow) {
 fn today_card(card: &TodayCard, rect: Rect, _rail: bool) -> Option<HomeAction> {
     let body = card_with_header(rect, card.title, &card.summary);
     let button_rect = Rect::new(body.x, body.bottom() - BUTTON_H, body.w, BUTTON_H);
+    let heights: Vec<(RowState, f32)> = card.rows.iter().map(|r| (r.state, today_row_layout(r, body.w).2)).collect();
     let mut y = body.y;
-    for row in &card.rows {
-        let h = today_row_layout(row, body.w).2;
-        if y + h > button_rect.y - space::S12 {
-            break;
-        }
-        paint_today_row(Rect::new(body.x, y, body.w, h), row);
+    for i in today_rows_to_show(&heights, button_rect.y - space::S12 - body.y) {
+        let h = heights[i].1;
+        paint_today_row(Rect::new(body.x, y, body.w, h), &card.rows[i]);
         y += h + ROW_GAP;
     }
     let props = btn(card.button, ButtonKind::Secondary, ButtonSize::Medium, None);
@@ -1173,6 +1219,52 @@ mod tests {
                         "{name} in {kind:?} at {w} drew {shapes} shapes"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn today_rows_drop_the_finished_ones_first_and_never_the_current_one() {
+        use RowState::{Current, Done, Todo};
+        let rows = [(Done, 56.0), (Current, 56.0), (Todo, 56.0)];
+        assert_eq!(today_rows_to_show(&rows, 1000.0), vec![0, 1, 2]);
+        assert_eq!(today_rows_to_show(&rows, 56.0 * 2.0 + ROW_GAP), vec![1, 2]);
+        assert_eq!(today_rows_to_show(&rows, 56.0), vec![1]);
+        assert_eq!(today_rows_to_show(&rows, 0.0), vec![1]);
+        // The nearest upcoming step wins over a later one.
+        let tall = [(Done, 56.0), (Todo, 56.0), (Current, 80.0), (Todo, 56.0)];
+        assert_eq!(today_rows_to_show(&tall, 80.0 + ROW_GAP + 56.0), vec![1, 2]);
+    }
+
+    /// Today's practice always shows the current step, and every step while the text is not
+    /// enlarged. When room runs out, finished steps go before the ones still to do.
+    #[test]
+    fn today_practice_shows_the_current_step_at_every_text_size() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let (_, data) = page_states().remove(0);
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                let layout = shell_layout(w);
+                let mut ui = HomeUi::new();
+                let texts = drawn_at_scale(pct, || {
+                    draw(&data, &mut ui, layout.content, layout.rail);
+                });
+                let shown: Vec<bool> = data
+                    .today
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let first = row.label.split(' ').next().unwrap();
+                        texts.iter().any(|t| t.text.contains(first))
+                    })
+                    .collect();
+                for (row, shown) in data.today.rows.iter().zip(&shown) {
+                    let ok = *shown || (row.state != RowState::Current && pct > 100);
+                    assert!(ok, "{pct}% and {w}: the step {:?} is not drawn", row.label);
+                }
+                let todo_hidden = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Todo && !s);
+                let done_shown = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Done && *s);
+                assert!(!(todo_hidden && done_shown), "{pct}% and {w}: a finished step stays over an upcoming one");
             }
         }
     }
