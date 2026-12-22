@@ -214,7 +214,7 @@ impl Sonicthesia {
         let frame = crate::ui::theme::frame_prefs(&prefs, system, self.current_scene.layout());
         crate::ui::theme::set_theme_kind(frame.theme);
         crate::ui::theme::set_reduce_motion(frame.reduce_motion);
-        // Task 2: neothesia_core::design::studio::set_text_scale(frame.text_scale);
+        neothesia_core::design::studio::set_text_scale(frame.text_scale);
     }
 
     fn update(&mut self, delta: Duration) {
