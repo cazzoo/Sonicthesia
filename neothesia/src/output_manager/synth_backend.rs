@@ -272,7 +272,7 @@ mod oxi_engine {
     use super::{SynthEvent, SynthSource};
     use crate::sound::engine::{swap_sequence, SynthCmd};
     use crate::sound::loader::BankPayload;
-    use crate::sound::router::{ChannelRouter, FontPick, ProgramTarget};
+    use crate::sound::router::{resolve_preset, ChannelRouter, FontPick, ProgramTarget};
     use crate::sound::tone::ReverbSetting;
 
     type Presets = Arc<HashSet<(u16, u16)>>;
@@ -293,6 +293,9 @@ mod oxi_engine {
         router: ChannelRouter,
         held: Vec<(u8, u8)>,
         tuning: Option<[f64; 128]>,
+        /// `select_program` calls that failed (oxisynth logs an error for each).
+        #[cfg(test)]
+        pub(super) failed_selects: u32,
     }
 
     impl OxiEngine {
@@ -334,9 +337,11 @@ mod oxi_engine {
                 chosen: None,
                 chosen_preset: (0, 0),
                 preview_font: None,
-                router: ChannelRouter::new((0, 0), Box::new(|_, _| false)),
+                router: ChannelRouter::new((0, 0), Box::new(|_, _| false), Box::new(|_, _| false)),
                 held: Vec::new(),
                 tuning: None,
+                #[cfg(test)]
+                failed_selects: 0,
             }
         }
 
@@ -353,32 +358,58 @@ mod oxi_engine {
             }
         }
 
+        fn presets_of(&self, id: oxisynth::SoundFontId) -> Presets {
+            [self.default.as_ref(), self.chosen.as_ref()]
+                .into_iter()
+                .flatten()
+                .find(|f| f.0 == id)
+                .map(|f| f.1.clone())
+                .unwrap_or_default()
+        }
+
+        /// Selects the preset, or the nearest one the font holds; never asks
+        /// oxisynth for a preset it would log an error about.
+        fn select_in(
+            &mut self,
+            channel: u8,
+            id: oxisynth::SoundFontId,
+            presets: &Presets,
+            bank: u32,
+            program: u32,
+        ) {
+            let Some((bank, program)) = resolve_preset(presets, bank, program) else {
+                return;
+            };
+            if self.synth.select_program(channel, id, bank, program).is_err() {
+                #[cfg(test)]
+                {
+                    self.failed_selects += 1;
+                }
+            }
+        }
+
         fn select(&mut self, channel: u8, target: ProgramTarget) {
             let Some(id) = self.font_id(target.font) else {
                 return;
             };
-            if self
-                .synth
-                .select_program(channel, id, target.bank, target.program as u8)
-                .is_err()
-            {
-                // Missing preset: stay audible on the first preset of the font.
-                self.synth.select_program(channel, id, 0, 0).ok();
-            }
+            let presets = self.presets_of(id);
+            self.select_in(channel, id, &presets, target.bank, target.program);
         }
 
         /// Rebuilds the router and points every channel at its preset.
         fn rebuild(&mut self) {
-            let presets: Presets = self
+            let chosen: Presets = self
                 .chosen
                 .as_ref()
                 .or(self.default.as_ref())
                 .map(|c| c.1.clone())
                 .unwrap_or_default();
+            let default: Presets = self.default.as_ref().map(|d| d.1.clone()).unwrap_or_default();
             // Per-channel programs survive a swap; they resolve against the new font.
             self.router.reconfigure(
                 self.chosen_preset,
-                Box::new(move |bank, program| presets.contains(&(bank, program))),
+                Box::new(move |bank, program| chosen.contains(&(bank, program))),
+                Box::new(move |bank, program| default.contains(&(bank, program))),
             );
             for (channel, target) in self.router.targets() {
                 self.select(channel, target);
@@ -459,23 +490,21 @@ mod oxi_engine {
 
         fn start_preview(&mut self, bank: Option<Box<BankPayload>>, preset: (u16, u16)) {
             self.end_preview();
-            let id = match bank {
+            let (id, presets) = match bank {
                 Some(bank) => {
+                    let presets = bank.presets.clone();
                     let id = self.synth.add_font(bank.font, false);
                     self.preview_font = Some(id);
-                    Some(id)
+                    (Some(id), presets)
                 }
-                None => self.font_id(FontPick::Chosen),
+                None => {
+                    let id = self.font_id(FontPick::Chosen);
+                    (id, id.map(|id| self.presets_of(id)).unwrap_or_default())
+                }
             };
             let Some(id) = id else { return };
             let ch = crate::sound::router::PREVIEW_CHANNEL;
-            if self
-                .synth
-                .select_program(ch, id, preset.0 as u32, preset.1 as u8)
-                .is_err()
-            {
-                self.synth.select_program(ch, id, 0, 0).ok();
-            }
+            self.select_in(ch, id, &presets, preset.0 as u32, preset.1 as u32);
         }
 
         fn track(&mut self, event: &oxisynth::MidiEvent) {
@@ -713,5 +742,52 @@ mod tests {
         tx.send(SynthEvent::SwapBank(None, (0, 0))).unwrap();
         engine.drain();
         assert!(energy(&mut engine, 500) < 0.01);
+    }
+
+    fn sf3_fixture() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sf3/test_piano.sf3")
+    }
+
+    #[test]
+    fn bank_without_drum_kit_makes_no_failed_selects() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut engine = OxiEngine::new(44100.0, 0.5, rx);
+        let bank = load_bank(&sf3_fixture()).unwrap().song;
+        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0))).unwrap();
+        for program in [0u8, 40, 127] {
+            tx.send(SynthEvent::Midi(oxisynth::MidiEvent::ProgramChange {
+                channel: 9,
+                program_id: program,
+            }))
+            .unwrap();
+        }
+        tx.send(SynthEvent::SelectPreset(0, 0)).unwrap();
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::SystemReset)).unwrap();
+        engine.drain();
+        assert_eq!(engine.failed_selects, 0);
+
+        // The drum channel plays the chosen piano instead of failing.
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn { channel: 9, key: 60, vel: 100 }))
+            .unwrap();
+        engine.drain();
+        assert!(energy(&mut engine, 2000) > 0.0);
+    }
+
+    #[test]
+    fn default_font_without_drums_does_not_fail_either() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut engine = OxiEngine::new(44100.0, 0.5, rx);
+        tx.send(SynthEvent::SetDefaultBank(Box::new(load_bank(&sin_wave()).unwrap().song)))
+            .unwrap();
+        let bank = load_bank(&sf3_fixture()).unwrap().song;
+        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0))).unwrap();
+        // A violin neither font has.
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::ProgramChange {
+            channel: 3,
+            program_id: 40,
+        }))
+        .unwrap();
+        engine.drain();
+        assert_eq!(engine.failed_selects, 0);
     }
 }
