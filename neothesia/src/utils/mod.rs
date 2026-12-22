@@ -4,8 +4,7 @@ pub use neothesia_core::utils::*;
 
 /// `<config dir>/neothesia`, the folder every user file lives in; the test root while testing.
 pub fn config_root() -> Option<std::path::PathBuf> {
-    resources::test_root()
-        .map(std::path::Path::to_path_buf)
+    resources::user_config_dir()
         .or_else(|| dirs::config_dir().map(|d| d.join("neothesia")))
 }
 
