@@ -18,9 +18,10 @@ pub fn courses_dir_in(base: &Path) -> PathBuf {
 }
 
 /// `<config dir>/neothesia/community/songs`.
+///
+/// Resolve on every call: the active profile can change between application sessions.
 pub fn community_songs_dir() -> Option<PathBuf> {
-    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| base_dir().map(|b| songs_dir_in(&b))).clone()
+    base_dir().map(|b| songs_dir_in(&b))
 }
 
 pub fn install_song_in(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
