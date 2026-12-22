@@ -1,7 +1,6 @@
 //! Saving, reopening and autosaving recordings.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use course_model::smf::{SmfMeta, read_smf, render_smf_with};
@@ -18,12 +17,10 @@ pub fn recordings_dir_in(base: &Path) -> PathBuf {
 }
 
 /// `<config dir>/neothesia/recordings`, when the platform has a config dir.
+///
+/// Resolve on every call so a new profile never reuses a previous profile's path.
 pub fn recordings_dir() -> Option<PathBuf> {
-    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        crate::community::download::base_dir().map(|b| recordings_dir_in(&b))
-    })
-    .clone()
+    crate::community::download::base_dir().map(|b| recordings_dir_in(&b))
 }
 
 /// Lower-case `[a-z0-9_-]`; spaces become `-`, anything else is dropped. Empty gives `recording`.
