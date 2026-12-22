@@ -231,6 +231,17 @@ impl SoundState {
         self.default_path.as_deref().filter(|_| !self.bundled_failed)
     }
 
+    /// Resets the per-sync state. A bundled-bank failure stays until the bundled bank is
+    /// requested again (`reload_sound`): a sync does not reload it.
+    fn begin_sync(&mut self, available: Vec<PathBuf>) {
+        self.available = available;
+        self.failed.clear();
+        if let Some(bundled) = self.default_path.clone().filter(|_| self.bundled_failed) {
+            self.failed.push(bundled);
+        }
+        self.fallback_of = None;
+    }
+
     /// Status while the bundled bank is the one that should play.
     fn bundled_status(&self) -> BankStatus {
         if self.usable_bundled().is_none() {
@@ -487,7 +498,11 @@ impl OutputManager {
         self.sound.loaded = None;
         self.cancel_preview();
         match self.sound.default_path.clone() {
-            Some(path) => self.sound.default_loader.request(path),
+            Some(path) => {
+                self.sound.bundled_failed = false;
+                self.sound.failed.retain(|p| *p != path);
+                self.sound.default_loader.request(path);
+            }
             None => log::warn!("No bundled sound bank found"),
         }
         let tone = self.sound.tone;
@@ -518,7 +533,7 @@ impl OutputManager {
     #[cfg(feature = "synth")]
     pub fn sync_from_config(&mut self, config: &neothesia_core::config::Config) {
         let sel = config.bank_selection();
-        self.sound.available = crate::sound::bank::list_banks(
+        let available = crate::sound::bank::list_banks(
             self.sound.default_path.as_deref(),
             &crate::sound::bank::imported_dir(),
             config.synth_config.soundfont_folders(),
@@ -526,9 +541,7 @@ impl OutputManager {
         .into_iter()
         .map(|e| e.path)
         .collect();
-        self.sound.failed.clear();
-        self.sound.bundled_failed = false;
-        self.sound.fallback_of = None;
+        self.sound.begin_sync(available);
 
         let missing = sel.filter(|s| !s.path.exists()).map(|s| s.path.clone());
         let plan = fallback::plan(
@@ -928,6 +941,18 @@ mod tests {
         s.bundled_failed = false;
         s.default_path = None;
         assert_eq!(s.bundled_status(), BankStatus::NoBank);
+    }
+
+    #[test]
+    fn a_sync_keeps_the_bundled_bank_failure() {
+        let mut s = SoundState::new();
+        s.default_path = Some(PathBuf::from("/app/default.sf2"));
+        s.bundled_failed = true;
+        s.begin_sync(vec![PathBuf::from("/x/Other.sf2")]);
+        assert_eq!(s.usable_bundled(), None);
+        assert_eq!(s.bundled_status(), BankStatus::NoBank);
+        assert_eq!(s.available, vec![PathBuf::from("/x/Other.sf2")]);
+        assert!(s.fallback_of.is_none());
     }
 
     #[test]
