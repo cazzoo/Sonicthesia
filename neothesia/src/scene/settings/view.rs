@@ -1242,6 +1242,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_preview_button_keeps_its_whole_label() {
+        use crate::ui::kit::button::{button_width, drawn_label};
+        use neothesia_core::design::studio::with_text_scale;
+        for window in [1920.0, 1440.0] {
+            for pct in [100, 130] {
+                for previewing in [false, true] {
+                    with_text_scale(pct, || {
+                        let (mut ui, p) = piano_page(window);
+                        ui.piano.previewing = previewing;
+                        let l = piano_layout(&ui, &p, window);
+                        let row = piano_sound::tone_rows(&ui.piano, l.tone)[0];
+                        let (r, props) = piano_sound::preview_button_rect_in(&ui.piano, row);
+                        let want = button_width(&props);
+                        let ctx = format!("{window} px, {pct}%, previewing {previewing}");
+                        assert!(r.w >= want, "{ctx}: button {} px, label needs {want}", r.w);
+                        assert!(r.h >= size::HIT_MIN, "{ctx}");
+                        assert!(r.right() <= row.right() + 0.01 && r.x >= row.x, "{ctx}: inside the row");
+                        assert_eq!(drawn_label(&props, r.w), props.label, "{ctx}");
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_height_is_the_bottom_of_the_lower_column() {
         for window in [1920.0, 1440.0] {
             let (ui, p) = piano_page(window);

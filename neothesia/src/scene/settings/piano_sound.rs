@@ -436,6 +436,18 @@ fn tone_row<'a>(field: ToneField, preview_help: &'a str, previewing: bool) -> Se
     SettingRow { title, help, control_w, first: field == ToneField::Preview, ..Default::default() }
 }
 
+/// The Preview button inside its control slot.
+fn preview_button_rect(slot: Rect) -> Rect {
+    Rect::new(slot.x, slot.y + (slot.h - ButtonSize::Medium.height()) / 2.0, slot.w, ButtonSize::Medium.height())
+}
+
+/// The Preview button of the Tone card, for a Tone-card row `row`.
+#[cfg(test)]
+pub(super) fn preview_button_rect_in(p: &PianoSound, row: Rect) -> (Rect, ButtonProps<'static>) {
+    let slot = crate::ui::kit::settings::setting_row_control(row, &tone_row(ToneField::Preview, &help_text(p), p.previewing));
+    (preview_button_rect(slot), preview_props(p.previewing, true))
+}
+
 fn tone_row_heights(help: &str, previewing: bool, inner: f32) -> Vec<f32> {
     TONE_FIELDS.iter().map(|f| setting_row_height(&tone_row(*f, help, previewing), inner)).collect()
 }
@@ -790,7 +802,7 @@ fn draw_tone_card(ui: &SettingsUi, values: &Values, card: Rect, out: &mut Outcom
     let slot = setting_row(id("preview_row"), preview_row, &tone_row(ToneField::Preview, &help, state.previewing));
     let target = state.preview_target(&values.piano);
     let props = preview_props(state.previewing, state.can_preview && target.is_some());
-    let r = Rect::new(slot.x, slot.y + (slot.h - ButtonSize::Medium.height()) / 2.0, slot.w, ButtonSize::Medium.height());
+    let r = preview_button_rect(slot);
     if button(id("preview"), r, &props).clicked
         && let Some((path, preset)) = target
     {

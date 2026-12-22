@@ -204,24 +204,33 @@ fn paint_spinner(cx: f32, cy: f32, color: Color) {
 }
 
 /// A label over a Caption line, left-aligned inside the button.
-fn paint_two_lines(r: Rect, fg: Color, style: TextStyle, label: &str, sub: &str) {
+fn paint_two_lines(r: Rect, max_w: f32, fg: Color, style: TextStyle, label: &str, sub: &str) {
     let (top, bottom) = (style.spec().line_height, TextStyle::Caption.spec().line_height);
-    let max_w = (r.w - 2.0 * PAD_X).max(0.0);
     let y = r.y + (r.h - top - bottom) / 2.0;
     draw_styled(&ellipsize(label, style, max_w), r.x + PAD_X, y, style, fg);
     draw_styled(&ellipsize(sub, TextStyle::Caption, max_w), r.x + PAD_X, y + top, TextStyle::Caption, with_alpha(fg, 0.8));
+}
+
+/// Float noise in `button_width` must not cost a fitting label its last letters.
+const LABEL_SLACK: f32 = 0.5;
+
+/// The label as drawn in a button `w` wide.
+pub(crate) fn drawn_label<'a>(props: &ButtonProps<'a>, w: f32) -> std::borrow::Cow<'a, str> {
+    let lead_w = if props.loading || props.icon.is_some() { ICON_SIZE + ICON_GAP } else { 0.0 };
+    ellipsize(props.label, props.size.text_style(), (w - 2.0 * PAD_X - lead_w).max(0.0) + LABEL_SLACK)
 }
 
 fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps) {
     let (r, fg) = paint_shape(rect, visual, press, props.kind, radius::CONTROL);
     let style = props.size.text_style();
     if let Some(sub) = props.sub_label {
-        paint_two_lines(r, fg, style, props.label, sub);
+        paint_two_lines(r, (rect.w - 2.0 * PAD_X).max(0.0) + LABEL_SLACK, fg, style, props.label, sub);
         return;
     }
     let lead = props.loading || props.icon.is_some();
     let lead_w = if lead { ICON_SIZE + ICON_GAP } else { 0.0 };
-    let label = ellipsize(props.label, style, (r.w - 2.0 * PAD_X - lead_w).max(0.0));
+    // Measured on the unpressed rect: the press scale must not truncate the label.
+    let label = drawn_label(props, rect.w);
     let content_w = lead_w + text_width(&label, style);
     let x = r.x + (r.w - content_w) / 2.0;
     let cy = r.y + r.h / 2.0;
@@ -376,6 +385,45 @@ mod tests {
             ..props("Go")
         });
         assert_eq!(with_icon, short + ICON_SIZE + ICON_GAP);
+    }
+
+    /// A button sized by `button_width` keeps its whole label in a real window, where the
+    /// drawing scale makes widths fractional.
+    #[test]
+    fn a_button_at_its_own_width_never_truncates_its_label() {
+        use crate::gfx;
+        use neothesia_core::design::studio::with_text_scale;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let labels = [("Preview", Some(Icon::Play)), ("Stop preview", Some(Icon::Close)), ("Go", None)];
+        let mut truncated = Vec::new();
+        for window_w in (960..=2560).step_by(40) {
+            for pct in [100, 115, 130] {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(window_w as f32, window_w as f32 * 9.0 / 16.0),
+                    )),
+                    ..Default::default()
+                };
+                with_text_scale(pct, || {
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        gfx::begin_frame(ui.ctx());
+                        gfx::set_virtual_camera(gfx::VIRTUAL_W);
+                        for (label, icon) in labels {
+                            let p = ButtonProps { icon, ..props(label) };
+                            let w = button_width(&p);
+                            if drawn_label(&p, w) != label {
+                                truncated.push(format!("{label} at {pct}% in a {window_w}px window"));
+                            }
+                        }
+                        gfx::end_frame();
+                    });
+                    out.textures_delta.clear();
+                });
+            }
+        }
+        assert!(truncated.is_empty(), "{truncated:#?}");
     }
 
     #[test]
