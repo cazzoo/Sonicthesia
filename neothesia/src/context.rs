@@ -127,6 +127,14 @@ impl Drop for Context {
     }
 }
 
+/// Where the library database goes when the real one cannot be opened.
+pub(crate) fn disabled_library_path() -> std::path::PathBuf {
+    crate::utils::resources::test_root()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("neothesia_song_library_disabled.db")
+}
+
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
@@ -144,10 +152,7 @@ impl Context {
                 "Failed to initialize song library: {}. Song library features will be disabled.",
                 e
             );
-            SongLibraryDatabase::new(std::path::PathBuf::from(
-                "/tmp/neothesia_song_library_disabled.db",
-            ))
-            .unwrap_or_else(|_| {
+            SongLibraryDatabase::new(disabled_library_path()).unwrap_or_else(|_| {
                 log::error!("Completely unable to initialize any song library database");
                 std::process::exit(1);
             })

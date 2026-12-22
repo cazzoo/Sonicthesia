@@ -3,6 +3,10 @@ name = "neothesia-core"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+# Tests only: every user file path resolves into a per-process temp folder.
+test-isolation = []
+
 [dependencies]
 serde = { workspace = true, features = ["serde_derive"] }
 bytes.workspace = true

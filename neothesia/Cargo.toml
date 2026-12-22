@@ -67,6 +67,7 @@ name = "neothesia"
 embed-resource.workspace = true
 
 [dev-dependencies]
+neothesia-core = { workspace = true, features = ["test-isolation"] }
 lumi = { workspace = true, features = ["sim"] }
 devices = { workspace = true, features = ["fake"] }
 tempfile = "3"

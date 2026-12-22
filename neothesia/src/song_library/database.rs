@@ -564,14 +564,10 @@ impl SqliteSongRepository {
         Self::new(db_path)
     }
 
-    fn default_db_path() -> Result<PathBuf> {
-        let base_dir = if let Some(config_dir) = dirs::config_dir() {
-            config_dir.join("neothesia")
-        } else {
-            return Err(DatabaseError::PathNotSet);
-        };
-
-        Ok(base_dir.join("song_library.db"))
+    pub(crate) fn default_db_path() -> Result<PathBuf> {
+        crate::utils::config_root()
+            .map(|base_dir| base_dir.join("song_library.db"))
+            .ok_or(DatabaseError::PathNotSet)
     }
 
     pub fn path(&self) -> &Path {

@@ -259,10 +259,14 @@ pub fn text_scale() -> f32 {
 /// Run `f` with `pct` as this thread's text scale, leaving the process-wide scale untouched
 /// (a screen drawn at a fixed scale, and the tests).
 pub fn with_text_scale<R>(pct: u16, f: impl FnOnce() -> R) -> R {
-    let prev = TEXT_SCALE_OVERRIDE.with(|o| o.replace(Some(valid_scale_pct(pct))));
-    let r = f();
-    TEXT_SCALE_OVERRIDE.with(|o| o.set(prev));
-    r
+    struct Restore(Option<u16>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEXT_SCALE_OVERRIDE.with(|o| o.set(self.0));
+        }
+    }
+    let _restore = Restore(TEXT_SCALE_OVERRIDE.with(|o| o.replace(Some(valid_scale_pct(pct)))));
+    f()
 }
 
 impl TextStyle {
@@ -423,6 +427,14 @@ mod tests {
         set_text_scale(120);
         assert_eq!(text_scale(), 1.0);
         with_text_scale(120, || assert_eq!(text_scale(), 1.0));
+    }
+
+    #[test]
+    fn text_scale_is_restored_after_a_panic() {
+        let result = std::panic::catch_unwind(|| with_text_scale(130, || panic!("boom")));
+        assert!(result.is_err());
+        assert_eq!(text_scale(), 1.0);
+        assert_eq!(TextStyle::Caption.spec().size, 16.0);
     }
 
     #[test]
