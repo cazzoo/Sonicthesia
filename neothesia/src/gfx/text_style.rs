@@ -58,7 +58,11 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
     let (row_height, ascent) = line_metrics(style);
     // Centre the font's row box (not the em size) in the line.
     let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
-    draw_spaced(&shown, x, baseline, spec.size, font, color, spacing).width
+    let drawn = draw_spaced(&shown, x, baseline, spec.size, font, color, spacing).width;
+    // Without a window nothing is measured; tests get the width layout would see.
+    #[cfg(test)]
+    let drawn = if drawn == 0.0 { width_of(&shown, &spec) } else { drawn };
+    drawn
 }
 
 /// Records every styled text drawn, so layout tests can check where text lands without a GPU.
@@ -241,6 +245,27 @@ pub fn drop_parts(text: &str, fits: impl Fn(&str) -> bool) -> String {
     String::new()
 }
 
+/// `text` split at " \u{b7} " into at most `max_lines` lines of `max_w`. Parts stay whole; a line
+/// break takes the place of its dot. What does not fit the last line is ellipsized.
+pub fn wrap_parts(text: &str, style: TextStyle, max_w: f32, max_lines: usize) -> Vec<String> {
+    const SEP: &str = " \u{b7} ";
+    let mut lines: Vec<String> = Vec::new();
+    for part in text.split(SEP) {
+        match lines.last_mut() {
+            Some(last) if text_width(&format!("{last}{SEP}{part}"), style) <= max_w => {
+                last.push_str(SEP);
+                last.push_str(part);
+            }
+            _ => lines.push(part.to_string()),
+        }
+    }
+    if lines.len() > max_lines.max(1) {
+        let rest = lines.split_off(max_lines.max(1) - 1).join(SEP);
+        lines.push(rest);
+    }
+    lines.into_iter().map(|l| ellipsize(&l, style, max_w).into_owned()).collect()
+}
+
 /// Draw wrapped text; returns the height used (`lines * line_height`).
 pub fn draw_wrapped(
     text: &str,
@@ -290,6 +315,21 @@ mod tests {
 
     const COPY: &str =
         "Connect your keyboard with a USB cable, then press any key to check it works.";
+
+    #[test]
+    fn wrap_parts_breaks_between_parts_and_keeps_them_whole() {
+        let text = "12 current \u{b7} 21 longest \u{b7} 1/2 freezes";
+        let all = text_width(text, Body);
+        assert_eq!(wrap_parts(text, Body, all + 1.0, 2), vec![text.to_string()]);
+        let two = wrap_parts(text, Body, all - 20.0, 2);
+        assert_eq!(two, vec!["12 current \u{b7} 21 longest".to_string(), "1/2 freezes".to_string()]);
+        let three = wrap_parts(text, Body, text_width("12 current", Body) + 1.0, 3);
+        assert_eq!(three.len(), 3);
+        // Out of lines: the rest joins the last line and is cut there.
+        let cut = wrap_parts(text, Body, text_width("12 current", Body) + 1.0, 2);
+        assert_eq!(cut.len(), 2);
+        assert!(cut[1].ends_with(ELLIPSIS), "{cut:?}");
+    }
 
     #[test]
     fn ellipsize_keeps_fitting_text() {
