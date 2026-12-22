@@ -172,6 +172,17 @@ fn virtual_width_for_layout(
 
 impl Sonicthesia {
     fn new() -> Self {
+        // Resolve the active local profile before any settings, database or user-data path
+        // is opened. The Default profile keeps the legacy data directory unchanged.
+        let profile_root = neothesia_core::utils::resources::user_config_dir()
+            .expect("could not resolve the Sonicthesia config directory");
+        let profiles = crate::profiles::ProfileStore::open(&profile_root)
+            .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
+        let active_profile_dir = profiles.active().data_dir.clone();
+        // This is set during single-threaded application startup, before Context creates
+        // workers or opens any user data paths.
+        unsafe { std::env::set_var("SONICTHESIA_PROFILE_DIR", &active_profile_dir); }
+
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let mut context = Context::new();
