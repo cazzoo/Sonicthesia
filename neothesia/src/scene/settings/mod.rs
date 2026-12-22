@@ -3,10 +3,16 @@
 //! The page state is pure ([`data`]); `render` only draws it and carries the player's choices
 //! out as [`SettingsInteraction`]s that `update` applies to the config and the devices.
 
+mod about;
+mod appearance;
 pub mod data;
+mod general;
 pub mod view;
 
+use std::path::PathBuf;
 use std::time::Duration;
+
+use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
@@ -36,9 +42,21 @@ impl Enumerations {
     }
 }
 
+/// The chosen bank and instrument, and the name of that instrument once read.
+type BankLabel = (Option<(PathBuf, u16, u16)>, Option<String>);
+
 pub struct SettingsScene {
     section: SettingsSection,
     ui: view::SettingsUi,
+    /// What the sections show; refreshed in `update`.
+    values: data::Values,
+    /// The theme High contrast replaced, so turning it off brings it back.
+    replaced_theme: Option<ThemeKind>,
+    /// The number of songs in the library, read when the scene is built and when it changes.
+    songs: Option<usize>,
+    bank: Option<BankLabel>,
+    /// Where the settings are kept, with `~` for the home folder.
+    settings_file: String,
     /// Chosen in `render`, applied in `update`.
     pending_section: Option<SettingsSection>,
     pending: Vec<SettingsInteraction>,
@@ -50,14 +68,72 @@ pub struct SettingsScene {
 impl SettingsScene {
     /// Opens on the section last shown this session (a deep link sets it first).
     pub fn new(ctx: &mut Context) -> Self {
-        Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let settings_file = crate::utils::resources::settings_ron()
+            .map(|p| data::home_relative(&p, home.as_deref()))
+            .unwrap_or_default();
+        let mut scene = Self {
             section: ctx.settings_section,
             ui: view::SettingsUi::default(),
+            values: data::Values::default(),
+            replaced_theme: None,
+            songs: None,
+            bank: None,
+            settings_file,
             pending_section: None,
             pending: Vec::new(),
             enumerated: Enumerations::read(ctx),
             import_rx: None,
+        };
+        scene.read_song_count(ctx);
+        scene.refresh_values(ctx);
+        scene
+    }
+
+    fn read_song_count(&mut self, ctx: &Context) {
+        use crate::song_library::SongRepository;
+        self.songs = ctx.song_library_db.song_count().ok();
+    }
+
+    /// The name of the chosen instrument; the soundfont is read again only when the choice changes.
+    fn bank_label(&mut self, ctx: &Context) -> Option<String> {
+        let key = ctx.config.bank_selection().map(|s| (s.path.clone(), s.bank, s.program));
+        if self.bank.as_ref().is_none_or(|(k, _)| *k != key) {
+            let label = key.as_ref().and_then(|(path, bank, program)| {
+                let presets = crate::sound::bank::read_presets(path).ok()?;
+                presets.into_iter().find(|p| p.bank == *bank && p.program == *program).map(|p| p.name)
+            });
+            self.bank = Some((key, label));
         }
+        self.bank.as_ref().and_then(|(_, label)| label.clone())
+    }
+
+    fn refresh_values(&mut self, ctx: &Context) {
+        let device = crate::ui::shell::device_status(&ctx.midi_input.devices());
+        let bank = self.bank_label(ctx);
+        let glance = data::glance_rows(
+            &device,
+            ctx.config.output(),
+            bank.as_deref(),
+            data::chosen_theme(&ctx.config),
+            ctx.config.piano_theme_name(),
+            ctx.config.song_directories().len(),
+            self.songs,
+        );
+        self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone());
+    }
+
+    /// Back to the defaults, then the output, volumes and tone follow the new settings.
+    fn reset_settings(&mut self, ctx: &mut Context) {
+        data::apply(&mut ctx.config, &mut self.replaced_theme, &SettingsInteraction::ResetSettings);
+        if let Some(synth) = ctx.output_manager.outputs().into_iter().find(|o| o.is_synth()) {
+            ctx.output_manager.connect(synth);
+        }
+        ctx.output_manager.sync_from_config(&ctx.config);
+        ctx.output_manager.connection().set_gain(ctx.config.audio_gain());
+        ctx.output_manager.set_keyboard_gain(ctx.config.keyboard_gain());
+        ctx.config.save();
+        ctx.toast.show("Settings reset".to_string());
     }
 
     fn select(&mut self, ctx: &mut Context, section: SettingsSection) {
@@ -71,6 +147,23 @@ impl SettingsScene {
     fn handle_interaction(&mut self, ctx: &mut Context, interaction: SettingsInteraction) {
         match interaction {
             SettingsInteraction::None => {}
+            SettingsInteraction::UiThemeSelected(_)
+            | SettingsInteraction::FollowSystemTheme(_)
+            | SettingsInteraction::HighContrast(_)
+            | SettingsInteraction::ReduceMotion(_)
+            | SettingsInteraction::TextScale(_)
+            | SettingsInteraction::PianoThemeSelected(_) => {
+                if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
+                    ctx.config.save();
+                }
+            }
+            SettingsInteraction::ResetSettings => self.reset_settings(ctx),
+            SettingsInteraction::ShowSection(section) => self.select(ctx, section),
+            SettingsInteraction::OpenUrl(url) => {
+                if webbrowser::open(url).is_err() {
+                    ctx.toast.show("Could not open your browser".to_string());
+                }
+            }
             SettingsInteraction::AddSongDirectory => self.pick_song_directory(ctx),
             SettingsInteraction::RemoveSongDirectory(idx) => {
                 ctx.config.remove_song_directory(idx);
@@ -182,8 +275,7 @@ impl SettingsScene {
                 ctx.config.save();
             }
             // Leave the page (see `data::leave_event`), or are not sent yet.
-            SettingsInteraction::ResetToDefaults
-            | SettingsInteraction::RunSetup
+            SettingsInteraction::RunSetup
             | SettingsInteraction::CalibrateMicrophone
             | SettingsInteraction::Back => {}
         }
@@ -280,6 +372,7 @@ impl PlyScene for SettingsScene {
             self.select(ctx, ctx.settings_section);
         }
         self.poll_import(ctx);
+        self.refresh_values(ctx);
 
         let mut event = None;
         for interaction in std::mem::take(&mut self.pending) {
@@ -291,12 +384,17 @@ impl PlyScene for SettingsScene {
         event
     }
 
+    fn on_library_updated(&mut self, ctx: &mut Context) {
+        self.read_song_count(ctx);
+    }
+
     fn render(&mut self, ctx: &mut Context) {
         let (w, _) = crate::gfx::virtual_size();
         let props = view::Props {
             section: self.section,
             rail: shell_layout(w).rail,
             back: ctx.resume_song.is_some(),
+            values: self.values.clone(),
         };
         let out = view::draw(&mut self.ui, &props, content_rect());
         if out.section.is_some() {

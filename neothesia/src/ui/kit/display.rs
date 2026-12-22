@@ -253,6 +253,18 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
+/// The Sonicthesia mark (three bars) in a `size` square at `(x, y)`, on a 26-unit grid.
+pub fn logo_mark(x: f32, y: f32, size: f32) {
+    let p = theme();
+    let k = size / 26.0;
+    let bar = |bx: f32, by: f32, bw: f32, bh: f32, col| {
+        draw_rounded_rectangle(x + bx * k, y + by * k, bw * k, bh * k, 1.5 * k, col);
+    };
+    bar(2.0, 6.0, 5.0, 18.0, c(p.accent));
+    bar(10.5, 2.0, 5.0, 22.0, c(p.text));
+    bar(19.0, 10.0, 5.0, 14.0, with_alpha(c(p.text), 0.55));
+}
+
 /// The height of a [`kbd`] key cap.
 pub const KBD_H: f32 = 28.0;
 const KBD_PAD: f32 = 8.0;

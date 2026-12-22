@@ -37,13 +37,18 @@ pub struct SettingRow<'a> {
     /// The first row of a card has no hairline above it.
     pub first: bool,
     pub enabled: bool,
+    /// Height of content the caller paints under the help (a preview), 12 px below it; see
+    /// [`setting_row_extra`]. The row grows by it.
+    pub extra_h: f32,
 }
 
 impl Default for SettingRow<'_> {
     fn default() -> Self {
-        SettingRow { title: "", help: None, leading: None, control_w: 0.0, first: false, enabled: true }
+        SettingRow { title: "", help: None, leading: None, control_w: 0.0, first: false, enabled: true, extra_h: 0.0 }
     }
 }
+
+const EXTRA_GAP: f32 = 12.0;
 
 /// The width of the title and help column in a row `w` wide.
 fn text_width_of(props: &SettingRow, w: f32) -> f32 {
@@ -60,7 +65,23 @@ fn help_lines(props: &SettingRow, w: f32) -> Vec<String> {
 fn text_block_h(props: &SettingRow, w: f32) -> f32 {
     let help = help_lines(props, w).len() as f32;
     let help_h = if help > 0.0 { HELP_GAP + help * TextStyle::Small.spec().line_height } else { 0.0 };
-    TextStyle::BodyStrong.spec().line_height + help_h
+    let extra = if props.extra_h > 0.0 { EXTRA_GAP + props.extra_h } else { 0.0 };
+    TextStyle::BodyStrong.spec().line_height + help_h + extra
+}
+
+/// Where the caller paints the `extra_h` content of a row drawn in `rect`: under the help, as
+/// wide as the text column.
+pub fn setting_row_extra(rect: Rect, props: &SettingRow) -> Rect {
+    let top = rect.y + (rect.h - text_block_h(props, rect.w)) / 2.0;
+    let help = help_lines(props, rect.w).len() as f32;
+    let help_h = if help > 0.0 { HELP_GAP + help * TextStyle::Small.spec().line_height } else { 0.0 };
+    let lead = if props.leading.is_some() { LEAD_BOX + LEAD_GAP } else { 0.0 };
+    Rect::new(
+        rect.x + lead,
+        top + TextStyle::BodyStrong.spec().line_height + help_h + EXTRA_GAP,
+        text_width_of(props, rect.w),
+        props.extra_h,
+    )
 }
 
 /// The row height at width `w`: the wrapped help grows it; at least 72, with 16 px above and below.
@@ -113,12 +134,28 @@ const CARD_PAD_BOTTOM: f32 = 12.0;
 const CARD_HEADER_H: f32 = 44.0;
 const CARD_HEADER_GAP: f32 = 4.0;
 
+/// The width of the content of a card `card_w` wide.
+pub fn settings_card_content_w(card_w: f32) -> f32 {
+    (card_w - 2.0 * CARD_PAD_X).max(0.0)
+}
+
+/// The height of a card whose rows and tiles take `content_h`.
+pub fn settings_card_height(content_h: f32) -> f32 {
+    CARD_PAD_TOP + CARD_HEADER_H + CARD_HEADER_GAP + content_h + CARD_PAD_BOTTOM
+}
+
+/// Where the rows and tiles go in a card at `rect`, below its header.
+pub fn settings_card_content(rect: Rect) -> Rect {
+    let top = rect.y + CARD_PAD_TOP + CARD_HEADER_H + CARD_HEADER_GAP;
+    Rect::new(rect.x + CARD_PAD_X, top, settings_card_content_w(rect.w), (rect.bottom() - CARD_PAD_BOTTOM - top).max(0.0))
+}
+
 /// A card with an overline title (in a 44 px header, as in the boards); returns the content
 /// rect, where rows and tiles go.
 pub fn settings_card(rect: Rect, overline: &str) -> Rect {
     let p = theme();
     paint_card(rect, true);
-    let inner_w = (rect.w - 2.0 * CARD_PAD_X).max(0.0);
+    let inner_w = settings_card_content_w(rect.w);
     let header_y = rect.y + CARD_PAD_TOP;
     let line_h = TextStyle::Overline.spec().line_height;
     let title = ellipsize(overline, TextStyle::Overline, inner_w);
@@ -129,8 +166,7 @@ pub fn settings_card(rect: Rect, overline: &str) -> Rect {
         TextStyle::Overline,
         c(p.text_muted),
     );
-    let top = header_y + CARD_HEADER_H + CARD_HEADER_GAP;
-    Rect::new(rect.x + CARD_PAD_X, top, inner_w, (rect.bottom() - CARD_PAD_BOTTOM - top).max(0.0))
+    settings_card_content(rect)
 }
 
 // ---------------------------------------------------------------- choice tile
@@ -139,6 +175,8 @@ const TILE_PAD: f32 = 12.0;
 const TILE_GAP: f32 = 12.0;
 const BADGE_D: f32 = 28.0;
 const BADGE_INSET: f32 = 10.0;
+/// Between a tile's label and its tag.
+const TAG_GAP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileLayout {
@@ -201,7 +239,7 @@ pub fn paint_choice_tile(
         let w = chip_width(tag, false);
         let cy = lay.label_y + label_h() / 2.0;
         chip((lay.preview.right() - w, cy - CHIP_H / 2.0), tag, ChipTone::Neutral, false);
-        label_w = (inner_w - w - TILE_GAP).max(0.0);
+        label_w = (inner_w - w - TAG_GAP).max(0.0);
     }
     let text = ellipsize(label, TextStyle::BodyStrong, label_w);
     draw_styled(&text, lay.preview.x, lay.label_y, TextStyle::BodyStrong, c(p.text));
@@ -262,7 +300,7 @@ mod tests {
     use super::*;
 
     fn props<'a>(help: Option<&'a str>, leading: Option<Icon>, control_w: f32) -> SettingRow<'a> {
-        SettingRow { title: "Sensitivity", help, leading, control_w, first: false, enabled: true }
+        SettingRow { title: "Sensitivity", help, leading, control_w, ..Default::default() }
     }
 
     const LONG: &str = "Raise this if quiet notes are missed and lower it if the room noise starts notes by itself. \
@@ -279,6 +317,30 @@ mod tests {
         assert!(setting_row_height(&props(Some(LONG), None, 200.0), 500.0) > long);
         // The 48 px icon box is taller than a title alone.
         assert!(setting_row_height(&props(None, Some(Icon::Mic), 0.0), 900.0) >= 48.0 + 32.0);
+    }
+
+    #[test]
+    fn extra_content_grows_the_row_and_sits_under_the_help() {
+        let base = props(Some("Hint"), Some(Icon::TextSize), 200.0);
+        let with = SettingRow { extra_h: 100.0, ..base };
+        assert_eq!(setting_row_height(&with, 900.0) - setting_row_height(&base, 900.0), 100.0 + EXTRA_GAP);
+        let rect = Rect::new(100.0, 40.0, 900.0, setting_row_height(&with, 900.0));
+        let extra = setting_row_extra(rect, &with);
+        assert_eq!(extra.h, 100.0);
+        assert_eq!(extra.bottom(), rect.bottom() - ROW_PAD_Y);
+        assert_eq!(extra.x, rect.x + LEAD_BOX + LEAD_GAP);
+        assert_eq!(extra.right(), rect.right() - 200.0 - ROW_GAP);
+        // No extra: the row is as before.
+        assert_eq!(setting_row_height(&base, 900.0), setting_row_height(&SettingRow { extra_h: 0.0, ..base }, 900.0));
+    }
+
+    #[test]
+    fn the_card_height_fits_its_content() {
+        let content_h = 200.0;
+        let rect = Rect::new(10.0, 20.0, 800.0, settings_card_height(content_h));
+        let body = settings_card(rect, "Card");
+        assert_eq!(body.h, content_h);
+        assert_eq!(body.bottom() + CARD_PAD_BOTTOM, rect.bottom());
     }
 
     #[test]

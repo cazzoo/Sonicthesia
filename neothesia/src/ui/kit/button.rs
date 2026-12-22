@@ -26,6 +26,9 @@ pub enum ButtonKind {
     /// A Link in the info tone, for links on an info-tinted surface (the Score's lesson tip).
     InfoLink,
     Danger,
+    /// A Secondary button whose label is in the danger tone: the entry point of a
+    /// destructive flow that then asks to confirm.
+    DangerOutline,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -152,6 +155,11 @@ fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
             lerp(c(p.danger), WHITE, 0.2 * hover),
             None,
             c(danger_text()),
+        ),
+        ButtonKind::DangerOutline => (
+            with_alpha(c(p.surface_hover), hover),
+            Some(c(p.border)),
+            c(p.danger),
         ),
     }
 }
@@ -427,6 +435,20 @@ mod tests {
                 let p = theme();
                 assert_eq!(kind_colors_for_test(ButtonKind::Link).2, c(p.accent_text));
                 assert_eq!(kind_colors_for_test(ButtonKind::InfoLink).2, c(p.info));
+            });
+        }
+    }
+
+    #[test]
+    fn the_danger_outline_is_a_secondary_with_a_danger_label() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            with_theme(kind, || {
+                let p = theme();
+                let (bg, outline, fg) = kind_colors_for_test(ButtonKind::DangerOutline);
+                let (sec_bg, sec_outline, _) = kind_colors_for_test(ButtonKind::Secondary);
+                assert_eq!((bg, outline), (sec_bg, sec_outline));
+                assert_eq!(fg, c(p.danger));
+                assert!(contrast_ratio(p.danger, p.surface) >= 4.5, "{kind:?}");
             });
         }
     }

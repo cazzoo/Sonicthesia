@@ -256,10 +256,10 @@ fn setting_rows_section(card: Rect) {
     let p = theme();
     let body = settings_card(card, "Settings card \u{b7} rows");
     let rows = [
-        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), control_w: 240.0, first: true, enabled: true },
-        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true },
-        SettingRow { title: "Metronome click", help: None, leading: None, control_w: 120.0, first: false, enabled: true },
-        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), control_w: 240.0, first: false, enabled: false },
+        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Metronome click", help: None, leading: None, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
     ];
     let mut y = body.y;
     for (i, props) in rows.iter().enumerate() {

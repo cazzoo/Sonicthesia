@@ -39,7 +39,21 @@ pub enum SettingsInteraction {
     VelocityMinChanged(f32),
     VelocityMaxChanged(f32),
     PressureSensitivityChanged(f32),
-    ResetToDefaults,
+    UiThemeSelected(neothesia_core::design::studio::ThemeKind),
+    FollowSystemTheme(bool),
+    /// The Accessibility switch: the High contrast theme on, or the theme it replaced back.
+    HighContrast(bool),
+    ReduceMotion(bool),
+    /// A text size in percent: 100, 115 or 130.
+    TextScale(u16),
+    /// A piano theme by name.
+    PianoThemeSelected(String),
+    /// Open a web page. Sent from `render` and carried out in `update`.
+    OpenUrl(&'static str),
+    /// Show another section of the page.
+    ShowSection(crate::scene::settings::SettingsSection),
+    /// Reset settings, after the confirm.
+    ResetSettings,
     /// "Run setup again": open first-run.
     RunSetup,
     Back,
