@@ -232,9 +232,6 @@ pub(crate) mod ui {
     use crate::gfx::prelude::*;
     use neothesia_core::design::colors;
 
-    /// Added to the content's y positions so it sits below the header.
-    pub const BELOW_HEADER: f32 = 48.0;
-
     pub fn rgb(c: (u8, u8, u8)) -> Color {
         let (r, g, b) = colors::to_normalized(c);
         Color::new(r, g, b, 1.0)
@@ -263,10 +260,6 @@ pub(crate) mod ui {
         draw_rectangle(x, y, w, h, fill);
         ply_fonts::draw_body_centered(label, x + w / 2.0, y + h / 2.0 + 6.0, 18.0, rgb(colors::ON_SURFACE));
         hovered && pressed
-    }
-
-    pub fn title(text: &str, x: f32, y: f32) {
-        ply_fonts::draw_headline(text, x, y, 32.0, rgb(colors::ON_SURFACE));
     }
 
     pub fn body(text: &str, x: f32, y: f32, size: f32) {

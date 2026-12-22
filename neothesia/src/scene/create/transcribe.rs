@@ -1,32 +1,27 @@
 //! The Create page's "Transcribe audio" mode: record from the microphone or import a file, see
 //! the cost and balance, buy minutes, send the audio to the community server and follow the job.
-//! The state and the rules are in `create::transcribe`; this drives them and draws them.
+//! The state and the rules are in `create::transcribe`; this drives them, and
+//! `transcribe_view` draws them.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::{Duration, Instant};
 
-use community_proto::credits::{Credits, JobState};
+use community_proto::credits::{Credits, JobState, Pack};
 use devices::mic::{AudioTap, MicStatus};
-use neothesia_core::design::colors;
 
+use super::transcribe_view::TxOutcome;
 use crate::community::client::ClientError;
 use crate::community::server_url::server_url;
 use crate::community::{Op, Request, Response};
 use crate::context::Context;
 use crate::create::doc::EditDoc;
 use crate::create::take::Metre;
-use crate::create::transcribe::{
-    IMPORT_BPM, JobFile, TranscribeState, cost_minutes, disabled_reason, new_upload_id, notes_to_take,
-    prepare_audio, recording_full, start_retryable, truncate_recording,
-};
-use crate::gfx::prelude::*;
+use crate::create::transcribe::{IMPORT_BPM, JobFile, TranscribeState, disabled_reason, new_upload_id, notes_to_take, prepare_audio, recording_full, start_retryable, truncate_recording};
 use crate::scene::community::nickname_form::NicknameForm;
-use crate::scene::community::{DialogAction, nickname_dialog};
 use crate::scene::community::user_message;
-use crate::scene::courses::ui::{self, rgb};
-use crate::scene::ply_fonts;
+use crate::scene::community::{DialogAction, nickname_dialog};
 
 const POLL_EVERY: Duration = Duration::from_secs(2);
 const CREDITS_EVERY: Duration = Duration::from_secs(10);
@@ -128,6 +123,68 @@ impl TranscribePanel {
         self.file.clone().unwrap_or_else(|| "Recording".to_string())
     }
 
+    pub(super) fn imported_file(&self) -> bool {
+        self.file.is_some()
+    }
+
+    pub(super) fn state(&self) -> &TranscribeState {
+        &self.state
+    }
+
+    pub(super) fn packs(&self) -> &[Pack] {
+        self.credits.as_ref().map_or(&[], |c| &c.packs)
+    }
+
+    pub(super) fn packs_open(&self) -> bool {
+        self.packs_open
+    }
+
+    /// No server in the build, or a server that cannot transcribe.
+    pub(super) fn unavailable(&self) -> bool {
+        server_url().is_none() || self.credits.as_ref().is_some_and(|c| !c.transcription_available)
+    }
+
+    /// The nickname dialog is up (it takes Escape before the page does).
+    pub(super) fn dialog_open(&self) -> bool {
+        self.nickname.is_some()
+    }
+
+    /// Something is going on that the page must keep following after Back: audio being
+    /// prepared, an upload in flight, or a job waiting or running.
+    pub(super) fn keeps_running(&self) -> bool {
+        matches!(
+            self.state,
+            TranscribeState::Preparing | TranscribeState::Uploading | TranscribeState::Queued(_) | TranscribeState::Running(_)
+        )
+    }
+
+    /// The server knows the job, so Cancel can name it.
+    pub(super) fn cancellable(&self) -> bool {
+        matches!(self.state, TranscribeState::Queued(_) | TranscribeState::Running(_))
+            && self.job.as_ref().is_some_and(|j| !j.id.is_empty())
+    }
+
+    /// The upload was never answered: the saved audio can go again under the same upload id.
+    pub(super) fn can_retry(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.id.is_empty())
+    }
+
+    /// A note for the player (a checkout that opened, a recording that stopped), once.
+    pub fn take_message(&mut self) -> Option<String> {
+        self.message.take()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_state_for_test(&mut self, state: TranscribeState, job: Option<JobFile>) {
+        self.state = state;
+        self.job = job;
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_dialog_for_test(&mut self) {
+        self.nickname = Some(NicknameForm::new());
+    }
+
     #[cfg(test)]
     pub(super) fn set_for_test(&mut self, credits: Option<Credits>, declined: bool, mic_ready: bool) {
         self.credits = credits;
@@ -179,6 +236,7 @@ impl TranscribePanel {
     pub fn leave(&mut self) {
         self.stop_listening();
         self.declined = false;
+        self.nickname = None;
         if matches!(self.state, TranscribeState::Recording) {
             self.state.reset();
         }
@@ -189,8 +247,9 @@ impl TranscribePanel {
     }
 
     /// Per-frame work: take the worker's answers, drain the microphone, poll the job. Returns the
-    /// notes to open when a job finishes.
-    pub fn update(&mut self, ctx: &mut Context) -> Option<EditDoc> {
+    /// notes to open when a job finishes. `on_page` is true on the Transcribe page itself, where
+    /// a missing account asks for a nickname; on the landing a running job is only followed.
+    pub fn update(&mut self, ctx: &mut Context, on_page: bool) -> Option<EditDoc> {
         server_url()?;
         self.mic_ready = matches!(ctx.midi_input.microphone_status(), MicStatus::Running);
         self.mic_level = super::record::mic_meter(ctx.midi_input.microphone_level_db());
@@ -211,7 +270,7 @@ impl TranscribePanel {
         }
 
         if !Self::has_account(ctx) {
-            if !self.declined {
+            if on_page && !self.declined {
                 self.nickname.get_or_insert_with(NicknameForm::new);
             }
             return opened;
@@ -226,7 +285,9 @@ impl TranscribePanel {
                     // id makes the server hand back the first job instead of charging twice.
                     self.job = Some(job);
                     self.state = TranscribeState::Uploading;
-                    self.resend_upload(ctx);
+                    if let Some(request) = self.resend_request() {
+                        ctx.community.submit(request);
+                    }
                 } else {
                     self.state = TranscribeState::Queued(0);
                     self.job = Some(job);
@@ -250,12 +311,9 @@ impl TranscribePanel {
         opened
     }
 
-    fn resend_upload(&mut self, ctx: &mut Context) {
-        let (Some(job), Some(dir)) = (&self.job, &self.dir) else { return };
-        ctx.community.submit(Request::ResumeTranscription {
-            upload_id: job.upload_id.clone(),
-            path: JobFile::audio_path(dir),
-        });
+    fn resend_request(&self) -> Option<Request> {
+        let (Some(job), Some(dir)) = (&self.job, &self.dir) else { return None };
+        Some(Request::ResumeTranscription { upload_id: job.upload_id.clone(), path: JobFile::audio_path(dir) })
     }
 
     fn apply(&mut self, response: Response) -> Option<EditDoc> {
@@ -465,178 +523,75 @@ impl TranscribePanel {
                     ctx.community.submit(req);
                 }
             }
-            DialogAction::Cancel => {
-                self.message = Some("An account is needed to transcribe".to_string());
-                self.nickname = None;
-                self.declined = true;
-            }
+            DialogAction::Cancel => self.nickname_cancelled(),
             DialogAction::None => {}
         }
     }
 
-    pub fn render(&mut self, ctx: &mut Context, click: (f32, f32, bool)) {
-        let x = 80.0;
-        let y = 64.0 + ui::BELOW_HEADER + 40.0;
-        ui::title("Transcribe audio", x, y);
-        let body_y = y + 50.0;
-
-        if server_url().is_none() {
-            ui::body(UNAVAILABLE, x, body_y, 20.0);
-            return;
-        }
-        if self.nickname.is_some() {
-            return;
-        }
-        if self.declined && !Self::has_account(ctx) {
-            if let Some(m) = &self.message {
-                ui::body(m, x, body_y, 20.0);
-            }
-            return;
-        }
-        if self.credits.as_ref().is_some_and(|c| !c.transcription_available) {
-            ui::body(UNAVAILABLE, x, body_y, 20.0);
-            return;
-        }
-
-        let balance = self.credits.as_ref().map(|c| c.balance_secs);
-        let balance_text = match balance {
-            Some(s) => format!("Balance: {} min", s.max(0) / 60),
-            None => "Balance: ...".to_string(),
-        };
-        ply_fonts::draw_body(&balance_text, x, body_y + 4.0, 22.0, rgb(colors::PRIMARY));
-        let off = (-1.0, -1.0, false);
-        if ui::button("Buy minutes", x + 300.0, body_y - 24.0, 200.0, 44.0, self.packs_open, click) {
-            self.packs_open = !self.packs_open;
-        }
-        let mut row = body_y + 50.0;
-        if self.packs_open {
-            let packs = self.credits.as_ref().map(|c| c.packs.clone()).unwrap_or_default();
-            if packs.is_empty() {
-                ui::body("No packs are for sale here", x, row + 20.0, 18.0);
-            }
-            let mut px = x;
-            for p in &packs {
-                let label = format!("{} min  {}", p.minutes, p.price_label);
-                if ui::button(&label, px, row, 260.0, 48.0, false, click) {
-                    ctx.community.submit(Request::Checkout(p.id.clone()));
-                }
-                px += 272.0;
-            }
-            row += 64.0;
-        }
-
-        match self.state.clone() {
-            TranscribeState::Idle | TranscribeState::Failed(_) | TranscribeState::Done => {
-                if let TranscribeState::Failed(reason) = &self.state {
-                    ply_fonts::draw_body(reason, x, row + 24.0, 20.0, rgb(colors::ERROR));
-                    row += 44.0;
-                    // An upload without an answer: the saved audio goes again under the same id.
-                    if self.job.as_ref().is_some_and(|j| j.id.is_empty())
-                        && ui::button("Try again", x, row, 200.0, 48.0, true, click)
-                    {
-                        self.state = TranscribeState::Uploading;
-                        self.resend_upload(ctx);
-                    }
-                    row += 64.0;
-                }
-                self.render_sources(ctx, x, row, click);
-            }
-            TranscribeState::Recording => {
-                let secs = self.recorded.len() as f32 / self.rate.max(1) as f32;
-                ply_fonts::draw_body(
-                    &format!("Recording {}:{:02}", secs as u32 / 60, secs as u32 % 60),
-                    x,
-                    row + 30.0,
-                    24.0,
-                    rgb(colors::ON_SURFACE),
-                );
-                let level = super::record::mic_meter(ctx.midi_input.microphone_level_db());
-                draw_rectangle(x, row + 50.0, 600.0, 12.0, rgb(colors::SURFACE_CONTAINER_HIGH));
-                draw_rectangle(x, row + 50.0, 600.0 * level.clamp(0.0, 1.0), 12.0, rgb(colors::PRIMARY));
-                if ui::button("Stop", x, row + 90.0, 200.0, 56.0, true, click) {
-                    self.stop_recording();
-                }
-            }
-            TranscribeState::Preparing => {
-                ply_fonts::draw_body("Preparing audio…", x, row + 30.0, 24.0, rgb(colors::ON_SURFACE));
-            }
-            TranscribeState::Ready { secs, .. } => {
-                let cost = cost_minutes(secs);
-                ply_fonts::draw_body(
-                    &format!("{}:{:02} of audio, costs {cost} min", secs as u32 / 60, secs as u32 % 60),
-                    x,
-                    row + 30.0,
-                    22.0,
-                    rgb(colors::ON_SURFACE),
-                );
-                let reason = disabled_reason(&self.state, balance.unwrap_or(0));
-                let go = ui::button("Transcribe", x, row + 60.0, 220.0, 56.0, true, if reason.is_none() { click } else { off });
-                if let Some(reason) = &reason {
-                    draw_rectangle(x, row + 60.0, 220.0, 56.0, Color::new(0.0, 0.0, 0.0, 0.5));
-                    ui::body(reason, x + 240.0, row + 94.0, 18.0);
-                }
-                if go && let Some(wav) = self.state.begin_upload() {
-                    let upload_id = new_upload_id();
-                    let job = JobFile { id: String::new(), upload_id: upload_id.clone(), started_at: unix_now() };
-                    let keep = self.dir.as_deref().map(|d| {
-                        job.save(d);
-                        JobFile::audio_path(d)
-                    });
-                    self.job = Some(job);
-                    ctx.community.submit(Request::StartTranscription { upload_id, wav, keep });
-                }
-                if ui::button("Choose other audio", x, row + 130.0, 260.0, 48.0, false, click) {
-                    self.state.reset();
-                }
-            }
-            TranscribeState::Uploading => {
-                ply_fonts::draw_body("Uploading…", x, row + 30.0, 24.0, rgb(colors::ON_SURFACE));
-            }
-            TranscribeState::Queued(n) => {
-                let text = if n == 0 {
-                    "Checking your transcription…".to_string()
-                } else {
-                    format!("Waiting — {n} ahead of you")
-                };
-                ply_fonts::draw_body(&text, x, row + 30.0, 24.0, rgb(colors::ON_SURFACE));
-                if ui::button("Cancel", x, row + 60.0, 200.0, 48.0, false, click)
-                    && let Some(job) = &self.job
-                {
-                    ctx.community.submit(Request::CancelJob(job.id.clone()));
-                }
-            }
-            TranscribeState::Running(p) => {
-                ply_fonts::draw_body(&format!("Transcribing — {p} %"), x, row + 30.0, 24.0, rgb(colors::ON_SURFACE));
-                draw_rectangle(x, row + 50.0, 600.0, 12.0, rgb(colors::SURFACE_CONTAINER_HIGH));
-                draw_rectangle(x, row + 50.0, 6.0 * p as f32, 12.0, rgb(colors::PRIMARY));
-            }
-        }
-        if let Some(m) = &self.message {
-            ui::body(m, x, 1080.0 - 60.0, 18.0);
-        }
+    /// The nickname dialog was cancelled: it stays closed and the page says "An account is
+    /// needed to transcribe" until the player asks again or leaves and returns.
+    pub(super) fn nickname_cancelled(&mut self) {
+        self.nickname = None;
+        self.declined = true;
     }
 
-    fn render_sources(&mut self, ctx: &mut Context, x: f32, y: f32, click: (f32, f32, bool)) {
-        let mic_ready = matches!(ctx.midi_input.microphone_status(), MicStatus::Running);
-        let off = (-1.0, -1.0, false);
-        if ui::button("Record", x, y, 200.0, 56.0, true, if mic_ready { click } else { off }) {
+    /// What the page chose, carried out. Returns what to send to the community worker; leaving
+    /// the page (`back`) is the scene's.
+    pub fn act(&mut self, out: &TxOutcome) -> Vec<Request> {
+        let mut requests = Vec::new();
+        if out.toggle_packs {
+            self.packs_open = !self.packs_open;
+        }
+        if out.open_packs {
+            self.packs_open = true;
+        }
+        if let Some(id) = &out.pack {
+            requests.push(Request::Checkout(id.clone()));
+        }
+        if out.choose_nickname {
+            self.declined = false;
+        }
+        if out.record && self.mic_ready {
             self.start_recording();
         }
-        if !mic_ready {
-            draw_rectangle(x, y, 200.0, 56.0, Color::new(0.0, 0.0, 0.0, 0.5));
+        if out.stop && matches!(self.state, TranscribeState::Recording) {
+            self.stop_recording();
         }
-        let loading = self.prepare.is_some();
-        if ui::button("Import file", x + 220.0, y, 220.0, 56.0, false, if loading { off } else { click }) {
+        if out.import && self.prepare.is_none() {
             self.import_file();
         }
-        let hint = if loading {
-            "Reading the file…"
-        } else if mic_ready {
-            "Record piano with the microphone, or import MP3, WAV, FLAC or OGG (up to 10 minutes)"
-        } else {
-            "Turn the microphone on in Settings to record, or import MP3, WAV, FLAC or OGG"
-        };
-        ui::body(hint, x, y + 90.0, 18.0);
+        if out.choose_other {
+            self.state.reset();
+        }
+        if out.try_again {
+            if self.can_retry() {
+                self.state = TranscribeState::Uploading;
+                requests.extend(self.resend_request());
+            } else {
+                self.state.reset();
+            }
+        }
+        if out.transcribe && disabled_reason(&self.state, self.credits.as_ref().map_or(0, |c| c.balance_secs)).is_none() {
+            requests.extend(self.begin_upload());
+        }
+        if out.cancel && self.cancellable() {
+            requests.extend(self.job.as_ref().map(|j| Request::CancelJob(j.id.clone())));
+        }
+        requests
+    }
+
+    /// Transcribe pressed: the audio is saved with its upload id (so a lost answer can be
+    /// retried without charging twice) and sent.
+    fn begin_upload(&mut self) -> Option<Request> {
+        let wav = self.state.begin_upload()?;
+        let upload_id = new_upload_id();
+        let job = JobFile { id: String::new(), upload_id: upload_id.clone(), started_at: unix_now() };
+        let keep = self.dir.as_deref().map(|d| {
+            job.save(d);
+            JobFile::audio_path(d)
+        });
+        self.job = Some(job);
+        Some(Request::StartTranscription { upload_id, wav, keep })
     }
 }
 
@@ -645,4 +600,121 @@ fn unix_now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::create::data::{TxCard, tx_card};
+
+    fn panel() -> TranscribePanel {
+        TranscribePanel::with_tap(AudioTap::new(), None)
+    }
+
+    fn job(id: &str) -> JobFile {
+        JobFile { id: id.to_string(), upload_id: "up-1".to_string(), started_at: 0 }
+    }
+
+    fn credits(minutes: i64) -> Credits {
+        let packs = vec![Pack { id: "pack-30".to_string(), minutes: 30, price_label: "\u{20ac}3.00".to_string() }];
+        Credits { balance_secs: minutes * 60, packs, transcription_available: true }
+    }
+
+    fn ready() -> TranscribeState {
+        TranscribeState::Ready { secs: 192.0, wav: vec![1, 2, 3] }
+    }
+
+    #[test]
+    fn cancel_sends_cancel_job_for_a_job_the_server_knows() {
+        let mut p = panel();
+        p.set_state_for_test(TranscribeState::Running(30), Some(job("job-1")));
+        let sent = p.act(&TxOutcome { cancel: true, ..Default::default() });
+        assert!(matches!(sent.as_slice(), [Request::CancelJob(id)] if id == "job-1"));
+        // Queued too; an upload without an answer has no job to cancel yet.
+        p.set_state_for_test(TranscribeState::Queued(2), Some(job("job-2")));
+        assert!(matches!(p.act(&TxOutcome { cancel: true, ..Default::default() }).as_slice(), [Request::CancelJob(id)] if id == "job-2"));
+        p.set_state_for_test(TranscribeState::Uploading, Some(job("")));
+        assert!(p.act(&TxOutcome { cancel: true, ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn buy_minutes_toggles_the_packs_and_a_pack_click_sends_checkout() {
+        let mut p = panel();
+        p.set_for_test(Some(credits(42)), false, true);
+        assert!(!p.packs_open());
+        p.act(&TxOutcome { toggle_packs: true, ..Default::default() });
+        assert!(p.packs_open());
+        assert_eq!(p.packs().len(), 1);
+        let sent = p.act(&TxOutcome { pack: Some("pack-30".to_string()), ..Default::default() });
+        assert!(matches!(sent.as_slice(), [Request::Checkout(id)] if id == "pack-30"));
+        p.act(&TxOutcome { toggle_packs: true, ..Default::default() });
+        assert!(!p.packs_open());
+        // "Buy minutes" on the not-enough card opens them and never closes them.
+        p.act(&TxOutcome { open_packs: true, ..Default::default() });
+        p.act(&TxOutcome { open_packs: true, ..Default::default() });
+        assert!(p.packs_open());
+    }
+
+    #[test]
+    fn cancelling_the_nickname_dialog_says_an_account_is_needed_to_transcribe() {
+        let mut p = panel();
+        p.open_dialog_for_test();
+        assert!(p.dialog_open());
+        assert_eq!(tx_card(p.state(), &p), TxCard::Idle { mic: false });
+        p.nickname_cancelled();
+        assert!(!p.dialog_open(), "nothing is left open");
+        assert_eq!(tx_card(p.state(), &p), TxCard::NeedAccount);
+        assert_eq!(crate::scene::create::transcribe_view::NEED_ACCOUNT, "An account is needed to transcribe");
+        // "Choose a nickname" asks again; leaving the page forgets the refusal.
+        p.act(&TxOutcome { choose_nickname: true, ..Default::default() });
+        assert_eq!(tx_card(p.state(), &p), TxCard::Idle { mic: false });
+        p.nickname_cancelled();
+        p.leave();
+        assert_eq!(tx_card(p.state(), &p), TxCard::Idle { mic: false });
+    }
+
+    #[test]
+    fn transcribe_sends_the_audio_only_when_the_balance_covers_it() {
+        let mut p = panel();
+        p.set_state_for_test(ready(), None);
+        let go = TxOutcome { transcribe: true, ..Default::default() };
+        assert!(p.act(&go).is_empty(), "the balance is unknown");
+        p.set_for_test(Some(credits(2)), false, true);
+        assert!(p.act(&go).is_empty(), "4 minutes are needed, 2 are left");
+        assert!(matches!(p.state(), TranscribeState::Ready { .. }));
+        p.set_for_test(Some(credits(42)), false, true);
+        let sent = p.act(&go);
+        assert!(matches!(sent.as_slice(), [Request::StartTranscription { wav, .. }] if wav == &[1, 2, 3]));
+        assert_eq!(p.state(), &TranscribeState::Uploading);
+        assert!(p.can_retry(), "the upload has no answer yet");
+    }
+
+    #[test]
+    fn try_again_resends_a_lost_upload_or_starts_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = TranscribePanel::with_tap(AudioTap::new(), Some(dir.path().to_path_buf()));
+        p.set_state_for_test(TranscribeState::Failed("Could not reach the server".to_string()), Some(job("")));
+        let again = TxOutcome { try_again: true, ..Default::default() };
+        let sent = p.act(&again);
+        assert!(matches!(sent.as_slice(), [Request::ResumeTranscription { upload_id, .. }] if upload_id == "up-1"));
+        assert_eq!(p.state(), &TranscribeState::Uploading);
+        p.set_state_for_test(TranscribeState::Failed("The server no longer has this transcription".to_string()), None);
+        assert!(p.act(&again).is_empty());
+        assert_eq!(p.state(), &TranscribeState::Idle);
+    }
+
+    #[test]
+    fn record_needs_a_microphone_and_choose_other_audio_starts_over() {
+        let mut p = panel();
+        p.act(&TxOutcome { record: true, ..Default::default() });
+        assert_eq!(p.state(), &TranscribeState::Idle, "no microphone, no recording");
+        p.set_for_test(None, false, true);
+        p.act(&TxOutcome { record: true, ..Default::default() });
+        assert_eq!(p.state(), &TranscribeState::Recording);
+        p.leave();
+        assert_eq!(p.state(), &TranscribeState::Idle, "Back drops an unfinished recording");
+        p.set_state_for_test(ready(), None);
+        p.act(&TxOutcome { choose_other: true, ..Default::default() });
+        assert_eq!(p.state(), &TranscribeState::Idle);
+    }
 }

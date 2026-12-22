@@ -207,6 +207,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
+| Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
 | Media card | `media_card(id, rect, &MediaCardProps{cover, seed, title, subtitle, meta, trailing, progress, aspect})` | Songs and courses with a cover |
 | Cover images | `ImageCache::new(max).request(path) -> &CoverState` and `poll()`; `find_cover(midi_path)` | Loading covers off-thread. A missing, unreadable or huge file shows the generated cover; images are downscaled to 1024 px on the long side |

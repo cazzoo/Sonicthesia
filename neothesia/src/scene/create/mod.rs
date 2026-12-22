@@ -7,6 +7,7 @@ mod piano_roll;
 mod record;
 mod save_form;
 mod transcribe;
+mod transcribe_view;
 mod view;
 
 use std::path::PathBuf;
@@ -23,7 +24,6 @@ use crate::create::store::{self, SaveError, SaveTarget};
 use crate::create::take::Metre;
 use crate::gfx::prelude::*;
 use crate::output_manager::OutputConnection;
-use crate::scene::courses::ui;
 use crate::scene::library::query::Source;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::layout::Rect;
@@ -149,6 +149,28 @@ enum Mode {
     Transcribe,
 }
 
+/// What the Transcribe panel does this frame, from where the player is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TxTick {
+    /// Nothing: the editor is up, and its edits are never replaced by a finished job.
+    Idle,
+    /// The landing only reads the balance.
+    Balance,
+    /// The landing follows a job that is still going after Back.
+    Follow,
+    /// The page itself.
+    Page,
+}
+
+fn tx_tick(mode: Mode, take_running: bool, draft_waiting: bool, keeps_running: bool) -> TxTick {
+    match mode {
+        Mode::Transcribe if !take_running => TxTick::Page,
+        Mode::Record if keeps_running && !take_running && !draft_waiting => TxTick::Follow,
+        Mode::Record => TxTick::Balance,
+        _ => TxTick::Idle,
+    }
+}
+
 pub struct CreateScene {
     mode: Mode,
     settings: RecordSettings,
@@ -161,6 +183,8 @@ pub struct CreateScene {
     /// The draft found on entering; blocks recording and editing until resumed or discarded.
     guard: DraftGuard,
     transcribe: transcribe::TranscribePanel,
+    /// What the Transcribe page chose in `render`; `update` carries it out.
+    tx_out: transcribe_view::TxOutcome,
     /// Edits since the last save or open.
     dirty: bool,
     /// The file being edited, when the recording came from one.
@@ -218,6 +242,7 @@ impl CreateScene {
             prompt: DraftPrompt::None,
             guard: DraftGuard::new(found_draft, open),
             transcribe,
+            tx_out: transcribe_view::TxOutcome::default(),
             dirty: false,
             current: None,
             title: String::new(),
@@ -547,19 +572,9 @@ impl PlyScene for CreateScene {
             }
         }
 
-        // Escape: the dialogs and menus close on it in `render`, a running take ignores it, the
-        // editor goes back to the landing (also in `render`), and the landing goes Back through
-        // the shell. Transcribe still leaves the page itself until it moves onto the shell.
-        if is_key_pressed(KeyCode::Escape)
-            && self.take.is_none()
-            && self.form.is_none()
-            && self.prompt == DraftPrompt::None
-            && self.mode == Mode::Transcribe
-        {
-            self.before_leave(ctx);
-            return Some(NeothesiaEvent::Back);
-        }
-
+        // Escape: the dialogs and menus close on it in `render`, a running take ignores it, and
+        // the editor and Transcribe go back to the landing (also in `render`). The landing goes
+        // Back through the shell.
         let act = std::mem::take(&mut self.edit_act);
         if self.mode == Mode::Edit && self.take.is_none() {
             if act.play {
@@ -575,18 +590,7 @@ impl PlyScene for CreateScene {
         let out = std::mem::take(&mut self.outcome);
         let event = self.act(ctx, out);
 
-        if self.mode == Mode::Transcribe
-            && self.take.is_none()
-            && let Some(doc) = self.transcribe.update(ctx)
-        {
-            self.load_doc(doc);
-            self.dirty = true;
-            self.title.clear();
-            self.artist.clear();
-            self.write_draft_if_dirty();
-        } else if self.mode == Mode::Record {
-            self.transcribe.update_balance(ctx);
-        }
+        self.update_transcribe(ctx);
 
         self.write_draft_if_due(now);
 
@@ -605,11 +609,13 @@ impl PlyScene for CreateScene {
         match self.mode {
             Mode::Record => out = self.render_record(ctx, content),
             Mode::Edit => self.render_edit(content),
-            Mode::Transcribe => self.render_legacy(ctx, content),
+            Mode::Transcribe => self.render_transcribe(content),
         }
         self.ask_discard(&mut out);
-        // Then the editor takes it: back to the landing, unless something else asked for it.
+        // Then the editor and Transcribe take it: back to the landing, unless something else
+        // asked for it.
         self.editor_escape(closed);
+        self.transcribe_escape(closed);
         self.editor_space();
         if let Some(form) = &mut self.form {
             let action = view::save_dialog(form);
@@ -801,25 +807,72 @@ impl CreateScene {
         view::draw(&mut self.ui, &mut self.settings, &props, content)
     }
 
-    /// Transcribe: its old drawing, moved into the content area until its own task puts it
-    /// on the kit.
-    fn render_legacy(&mut self, ctx: &mut Context, content: Rect) {
-        let (mx, my) = vmouse();
-        let pressed = is_mouse_button_pressed(MouseButton::Left);
-        let modal = self.prompt != DraftPrompt::None || self.form.is_some();
-        crate::gfx::set_paint_offset(content.x);
-        let click = (mx - content.x, my, pressed && !modal);
-        ui::title("Create", 80.0, 64.0 + ui::BELOW_HEADER - 12.0);
-        self.render_transcribe(ctx, click);
-        crate::gfx::clear_paint_offset();
+    /// The Transcribe page, from what the panel knows of the audio and the account.
+    fn render_transcribe(&mut self, content: Rect) {
+        let card = data::tx_card(self.transcribe.state(), &self.transcribe);
+        let file = self.transcribe.audio_name();
+        let props = transcribe_view::TxProps {
+            card: &card,
+            unavailable: self.transcribe.unavailable(),
+            balance: self.transcribe.balance_minutes(),
+            packs: self.transcribe.packs(),
+            packs_open: self.transcribe.packs_open(),
+            file: &file,
+            imported: self.transcribe.imported_file(),
+            can_cancel: self.transcribe.cancellable(),
+        };
+        self.tx_out = transcribe_view::draw(&props, content);
     }
 
-    fn render_transcribe(&mut self, ctx: &mut Context, click: (f32, f32, bool)) {
-        // The transcription panel has its own way back to Record.
-        self.transcribe.render(ctx, click);
-        if ui::button("Back to recording", 80.0, 1080.0 - 130.0, 260.0, 48.0, false, click) {
-            self.transcribe.leave();
-            self.mode = Mode::Record;
+    /// Escape on the Transcribe page goes back to the landing, unless a menu or a dialog (the
+    /// nickname dialog included) took it.
+    fn transcribe_escape(&mut self, closed_an_overlay: bool) {
+        if self.mode == Mode::Transcribe
+            && !closed_an_overlay
+            && self.form.is_none()
+            && self.prompt == DraftPrompt::None
+            && !self.ui.overlays.is_open()
+            && !self.transcribe.dialog_open()
+            && crate::ui::kit::focus::consume_unclaimed(KeyCode::Escape)
+        {
+            self.tx_out.back = true;
+        }
+    }
+
+    /// Back from Transcribe: the landing, in the same scene. A job that is running carries on.
+    fn leave_transcribe(&mut self) {
+        self.transcribe.leave();
+        self.mode = Mode::Record;
+    }
+
+    /// What the Transcribe panel does this frame; a finished job opens in the editor.
+    fn update_transcribe(&mut self, ctx: &mut Context) {
+        let tick = tx_tick(self.mode, self.take.is_some(), self.guard.blocked(), self.transcribe.keeps_running());
+        match tick {
+            TxTick::Idle => {}
+            TxTick::Balance => self.transcribe.update_balance(ctx),
+            TxTick::Follow | TxTick::Page => {
+                if let Some(doc) = self.transcribe.update(ctx, tick == TxTick::Page) {
+                    self.load_doc(doc);
+                    self.dirty = true;
+                    self.title.clear();
+                    self.artist.clear();
+                    self.write_draft_if_dirty();
+                }
+            }
+        }
+        let out = std::mem::take(&mut self.tx_out);
+        if self.mode == Mode::Transcribe {
+            if out.back {
+                self.leave_transcribe();
+            } else {
+                for request in self.transcribe.act(&out) {
+                    ctx.community.submit(request);
+                }
+            }
+        }
+        if let Some(message) = self.transcribe.take_message() {
+            ctx.toast.show(message);
         }
     }
 
@@ -1228,6 +1281,58 @@ mod tests {
         let mut landing = scene_in(dir.path(), None, None);
         frame(esc(), || landing.editor_escape(false));
         assert!(!landing.edit_act.back);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_transcribe_panel_ticks_where_it_may_and_never_over_an_edit() {
+        // The page itself, and the landing following a job that carries on after Back.
+        assert_eq!(tx_tick(Mode::Transcribe, false, false, false), TxTick::Page);
+        assert_eq!(tx_tick(Mode::Record, false, false, true), TxTick::Follow);
+        assert_eq!(tx_tick(Mode::Record, false, false, false), TxTick::Balance);
+        // A waiting draft or a running take keep the landing from opening a finished job.
+        assert_eq!(tx_tick(Mode::Record, false, true, true), TxTick::Balance);
+        assert_eq!(tx_tick(Mode::Record, true, false, true), TxTick::Balance);
+        // The editor is never replaced under the player's hands; its job waits unread.
+        assert_eq!(tx_tick(Mode::Edit, false, false, true), TxTick::Idle);
+        assert_eq!(tx_tick(Mode::Transcribe, true, false, true), TxTick::Idle);
+    }
+
+    #[test]
+    fn back_from_transcribe_returns_to_the_landing_and_a_running_job_keeps_polling() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = scene_in(dir.path(), None, None);
+        scene.mode = Mode::Transcribe;
+        let job = crate::create::transcribe::JobFile { id: "job-1".to_string(), upload_id: "up-1".to_string(), started_at: 0 };
+        scene.transcribe.set_state_for_test(crate::create::transcribe::TranscribeState::Running(40), Some(job));
+        scene.leave_transcribe();
+        assert_eq!(scene.mode, Mode::Record, "the same scene, the landing");
+        assert!(scene.transcribe.keeps_running(), "the job is still followed");
+        assert!(matches!(scene.transcribe.state(), crate::create::transcribe::TranscribeState::Running(40)));
+        assert!(scene.transcribe.cancellable());
+        assert_eq!(tx_tick(scene.mode, false, scene.guard.blocked(), scene.transcribe.keeps_running()), TxTick::Follow);
+    }
+
+    #[test]
+    fn escape_on_transcribe_goes_back_unless_an_overlay_or_the_nickname_dialog_took_it() {
+        use crate::ui::kit::testing::{frame, keys};
+        let dir = tempfile::tempdir().unwrap();
+        let esc = || keys(&[KeyCode::Escape]);
+        let mut scene = scene_in(dir.path(), None, None);
+        scene.mode = Mode::Transcribe;
+        crate::ui::kit::reset();
+        frame(esc(), || scene.transcribe_escape(true));
+        assert!(!scene.tx_out.back, "a closed menu or dialog took this Escape");
+        scene.transcribe.open_dialog_for_test();
+        frame(esc(), || scene.transcribe_escape(false));
+        assert!(!scene.tx_out.back, "the nickname dialog is open: it closes first");
+        scene.transcribe.nickname_cancelled();
+        frame(esc(), || scene.transcribe_escape(false));
+        assert!(scene.tx_out.back, "then Escape goes back to the landing");
+        // The landing and the editor leave it to the shell and the editor.
+        let mut landing = scene_in(dir.path(), None, None);
+        frame(esc(), || landing.transcribe_escape(false));
+        assert!(!landing.tx_out.back);
         crate::ui::kit::reset();
     }
 

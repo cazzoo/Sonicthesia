@@ -1,6 +1,5 @@
 //! Pure view state for the Create scene: the recordings list, the take counter, the editor
 //! overline and status line, and the Transcribe state card. The drawing is in the views.
-#![allow(dead_code)] // drawn by the Create landing, the editor and Transcribe in the next tasks
 
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
