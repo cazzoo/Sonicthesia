@@ -199,6 +199,7 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
 **Batch 5: Settings and mic calibration.**
 - *Settings*: page with an inner left list (General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility, About), each a stack of grouped cards made of kit rows (label, help text, control on the right). Appearance holds the app theme, piano theme and reduce motion. Accessibility holds high contrast, reduce motion and text size (100/115/130%, scaling the type tokens). Changes apply immediately; risky ones (reset, delete) get a confirm dialog.
 - *Mic calibration*: full-screen step flow with a live level meter, using the kit.
+- *5 mockups*: design/studio-stage/5/ (Settings, SettingsAppearance, SettingsDevices, SettingsRail, SettingsMidi, SettingsAudio, SettingsPianoSound, SettingsFolders, SettingsCommunity, SettingsAccessibility, SettingsAbout, SettingsStates, MicCalibration, MicCalibrationStates), approved 2026-12-22. Questions and rulings: design/studio-stage/5/QUESTIONS.md.
 
 **Batch 6: play view and Free Play adoption.**
 - The play HUD moves to the kit and tokens (`play_hud/widgets.rs` removed). Layout, behaviour and #61's interactions stay as they are; only colours, type and widgets change. Check whether window fill can apply to the play view without hurting readability. Free Play gets the same HUD treatment. `ply_scene.rs` is split into playing, free play and score files (behaviour unchanged).
@@ -257,6 +258,13 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
    - The save form, discard prompt, share form, nickname form, recovery code and report become kit dialogs over the current page.
    - Community's Players tab holds the Following list (`/v1/follows`), player search and "From people you follow" (`/v1/feed`). The profile shows follower and following counts, and the counts are not clickable.
    - There is no global leaderboard, and no "My shared items" view or unshare. Only "Can't reach the server" offers Retry. Rows show the API's 1–5 difficulty stars.
+15. **Batch 5 planning rulings** (approved by the user 2026-12-22, with the proposed answers to every question in `design/studio-stage/5/QUESTIONS.md`):
+   - Settings moves into the shell with ten sections and deep links (`Route::Settings { section }`); the sidebar device card opens Devices. Controls that are fake today (latency, pedal, the Main and Metro sliders, Scan All, Clear Cache, Optimize, the fake scan status, Theme Creator, Save Changes) are dropped, and settings that nothing reads (glow, note labels, guidelines, separate channels) are not drawn.
+   - The app theme (Dark, Light, High contrast) is set in Appearance and leaves the dev flag; "Match my computer" follows egui's system theme between Dark and Light. Reduce motion and text size (100, 115, 130 %, scaling the type tokens; not the play view) become settings.
+   - "Reset settings" resets `settings.ron` to its defaults but keeps song folders, known devices with their microphone and LUMI settings, sound bank folders and imports, and the share flag.
+   - "Use computer keyboard" is a new input (A W S E D F T G Y H U J K play C to C, Z and X shift the octave, fixed velocity, ignored while a text field has focus), off by default, also offered in first-run step 2.
+   - MIDI gains the piano range control (88, 76, 61, 49 keys); Audio shows Main volume, Song and Your playing. About lists the bundled `default.sf2` with no credit until the user supplies one.
+   - Mic calibration is a full-screen four-step flow (Get ready, Quiet, Timing, Result) with the measurements unchanged; Start is disabled with a warning when the sound output is No output.
 
 ## Left to the builder
 
