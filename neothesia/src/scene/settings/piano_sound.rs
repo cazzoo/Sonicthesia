@@ -15,6 +15,7 @@ use super::data::{PianoValues, Values, home_relative};
 use super::view::{Cards, Confirm, Outcome, SettingsUi, id};
 use crate::gfx::{draw_rounded_rectangle, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines};
 use crate::output_manager::BankStatus;
+use crate::sound::fallback::{self, Playing, Reason};
 use crate::settings::SettingsInteraction;
 use crate::sound::bank::{BankEntry, BankFormat, BankSource, PresetInfo, imported_dir, list_banks, piano_presets};
 use crate::sound::catalog::PresetCache;
@@ -133,7 +134,15 @@ pub fn preview_help(can_preview: bool, status: &BankStatus, notice: Option<&str>
     match status {
         _ if !can_preview => "Preview is off while a song is playing".to_string(),
         BankStatus::Loading(p) => format!("Loading {}…", file_name_of(p)),
-        BankStatus::Failed(p, _) => format!("Unreadable: {}", file_name_of(p)),
+        BankStatus::Fallback { wanted, reason, playing } => fallback::notice_text(
+            wanted,
+            *reason,
+            Some(match playing {
+                Some(p) => Playing::Bank(p),
+                None => Playing::Bundled,
+            }),
+        ),
+        BankStatus::NoBank => "No sound bank loaded. Import one or add a folder.".to_string(),
         _ => notice.unwrap_or(PREVIEW_HELP).to_string(),
     }
 }
@@ -279,7 +288,7 @@ impl PianoSound {
             return BankRowState::Missing;
         }
         let path = &row.entry.path;
-        if matches!(&self.status, BankStatus::Failed(p, _) if p == path) {
+        if matches!(&self.status, BankStatus::Fallback { wanted, reason: Reason::Unreadable, .. } if wanted == path) {
             return BankRowState::Unreadable;
         }
         match self.cache.get(path) {
@@ -941,8 +950,29 @@ pub(crate) mod tests {
         assert_eq!(preview_help(false, &idle, Some("Saved")), "Preview is off while a song is playing");
         let loading = BankStatus::Loading(PathBuf::from("/banks/Felt Upright.sf2"));
         assert_eq!(preview_help(true, &loading, None), "Loading Felt Upright.sf2…");
-        let failed = BankStatus::Failed(PathBuf::from("/banks/Broken.sf2"), "bad".into());
-        assert_eq!(preview_help(true, &failed, None), "Unreadable: Broken.sf2");
+        let fallback = BankStatus::Fallback {
+            wanted: PathBuf::from("/banks/Broken.sf2"),
+            reason: Reason::Unreadable,
+            playing: None,
+        };
+        assert_eq!(
+            preview_help(true, &fallback, None),
+            "“Broken” could not be loaded. Playing the built-in piano instead."
+        );
+        let missing = BankStatus::Fallback {
+            wanted: PathBuf::from("/banks/Gone.sf2"),
+            reason: Reason::Missing,
+            playing: Some(PathBuf::from("/banks/Grand.sf2")),
+        };
+        assert_eq!(
+            preview_help(true, &missing, None),
+            "“Gone” was not found. Playing “Grand” instead."
+        );
+        assert_eq!(
+            preview_help(true, &BankStatus::NoBank, None),
+            "No sound bank loaded. Import one or add a folder."
+        );
+        assert_eq!(preview_help(false, &BankStatus::NoBank, None), "Preview is off while a song is playing");
     }
 
     #[test]
@@ -977,8 +1007,21 @@ pub(crate) mod tests {
         assert_eq!(row(&p, 2), BankRowState::Loading);
         // A bank the output failed to load is unreadable, and one it is loading is loading.
         p.cache.insert(&path, Ok(vec![preset("Grand Piano", 0, 0)]));
-        p.status = BankStatus::Failed(path.clone(), "bad".into());
+        p.status = BankStatus::Fallback {
+            wanted: path.clone(),
+            reason: Reason::Unreadable,
+            playing: None,
+        };
         assert_eq!(row(&p, 2), BankRowState::Unreadable);
+        // The bank that plays instead is fine, and so is a missing one that is not this row.
+        p.status = BankStatus::Fallback {
+            wanted: PathBuf::from("/banks/Other.sf2"),
+            reason: Reason::Unreadable,
+            playing: Some(path.clone()),
+        };
+        assert_eq!(row(&p, 2), BankRowState::Normal);
+        p.status = BankStatus::NoBank;
+        assert_eq!(row(&p, 2), BankRowState::Normal);
         p.status = BankStatus::Loading(path);
         assert_eq!(row(&p, 2), BankRowState::Loading);
     }
