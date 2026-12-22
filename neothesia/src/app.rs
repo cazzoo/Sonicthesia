@@ -203,6 +203,20 @@ impl Sonicthesia {
         )
     }
 
+    /// Apply the player's theme, motion and text size for this frame. `system` is the
+    /// operating system's light or dark setting, when the window reports one.
+    fn apply_ui_prefs(&mut self, system: Option<egui::Theme>) {
+        let prefs = crate::ui::theme::ui_prefs(
+            &self.context.config,
+            self.context.theme_env,
+            self.context.reduce_motion_env,
+        );
+        let frame = crate::ui::theme::frame_prefs(&prefs, system, self.current_scene.layout());
+        crate::ui::theme::set_theme_kind(frame.theme);
+        crate::ui::theme::set_reduce_motion(frame.reduce_motion);
+        // Task 2: neothesia_core::design::studio::set_text_scale(frame.text_scale);
+    }
+
     fn update(&mut self, delta: Duration) {
         // Before anything reads the pointer: update-time hit-testing uses the flexible width.
         crate::gfx::set_virtual_width(self.frame_virtual_w());
@@ -733,6 +747,7 @@ impl eframe::App for EguiApp {
         crate::gfx::begin_frame(&ctx);
         // CPU time of the previous frame, egui's own work included.
         let cpu = Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
+        self.app.apply_ui_prefs(ctx.system_theme());
         self.frame(cpu);
         crate::gfx::end_frame();
 

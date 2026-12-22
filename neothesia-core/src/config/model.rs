@@ -46,6 +46,22 @@ pub struct Model {
     /// Library sort id. `None` means recently added.
     #[serde(default)]
     pub library_sort: Option<String>,
+    /// Animations snap to their end state.
+    #[serde(default)]
+    pub reduce_motion: bool,
+    /// Text size in percent (100, 115 or 130).
+    #[serde(default = "default_text_scale")]
+    pub text_scale: u16,
+    /// Pick Dark or Light from the system theme.
+    #[serde(default)]
+    pub follow_system_theme: bool,
+    /// Play the piano from the computer keyboard.
+    #[serde(default)]
+    pub use_computer_keyboard: bool,
+}
+
+fn default_text_scale() -> u16 {
+    100
 }
 
 fn default_share_scores() -> bool {
@@ -75,6 +91,10 @@ impl Default for Model {
             ui_theme: default_ui_theme(),
             library_view: None,
             library_sort: None,
+            reduce_motion: false,
+            text_scale: default_text_scale(),
+            follow_system_theme: false,
+            use_computer_keyboard: false,
         }
     }
 }

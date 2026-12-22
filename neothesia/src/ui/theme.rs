@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use neothesia_core::design::studio::{Palette, Rgba, ThemeKind};
 
 use crate::gfx::Color;
+use crate::scene::ply_scene::SceneLayout;
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
@@ -82,47 +83,181 @@ pub fn c(token: Rgba) -> Color {
     Color::from(token)
 }
 
-/// Pick the theme: a valid `env_value` wins over `config_value`; Light and High contrast
-/// need `dev_themes_enabled`; anything unknown is Dark.
-pub fn resolve_theme(
-    config_value: &str,
-    env_value: Option<&str>,
-    dev_themes_enabled: bool,
-) -> ThemeKind {
-    let kind = env_value
+/// Pick the theme: a valid `env_value` wins over `config_value`; anything unknown is Dark.
+pub fn resolve_theme(config_value: &str, env_value: Option<&str>) -> ThemeKind {
+    env_value
         .and_then(ThemeKind::from_id)
         .or_else(|| ThemeKind::from_id(config_value))
-        .unwrap_or_default();
-    if kind != ThemeKind::Dark && !dev_themes_enabled {
-        return ThemeKind::Dark;
+        .unwrap_or_default()
+}
+
+/// The player's UI preferences, before the system theme and the scene are considered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiPrefs {
+    /// The chosen theme: the saved one, or `SONICTHESIA_THEME` for this session.
+    pub theme: ThemeKind,
+    pub follow_system: bool,
+    /// On when the setting or `SONICTHESIA_REDUCE_MOTION=1` says so.
+    pub reduce_motion: bool,
+    pub text_scale: u16,
+}
+
+/// What a frame draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePrefs {
+    pub theme: ThemeKind,
+    pub reduce_motion: bool,
+    pub text_scale: u16,
+}
+
+/// Preferences from the saved settings and the start-up environment overrides.
+pub fn ui_prefs(
+    config: &neothesia_core::config::Config,
+    theme_env: Option<ThemeKind>,
+    reduce_motion_env: bool,
+) -> UiPrefs {
+    UiPrefs {
+        theme: theme_env.unwrap_or_else(|| resolve_theme(config.ui_theme(), None)),
+        follow_system: config.follow_system_theme(),
+        reduce_motion: config.reduce_motion() || reduce_motion_env,
+        text_scale: config.text_scale(),
     }
-    kind
+}
+
+/// Resolve this frame's theme, motion and text size.
+///
+/// Following the system picks Dark or Light, except that High contrast is never replaced,
+/// and an unknown system theme keeps the chosen one. Letterbox scenes (the play view, Free
+/// Play and legacy scenes) always draw at 100 % text.
+pub fn frame_prefs(p: &UiPrefs, system: Option<egui::Theme>, layout: SceneLayout) -> FramePrefs {
+    let theme = match (p.follow_system && p.theme != ThemeKind::HighContrast, system) {
+        (true, Some(egui::Theme::Dark)) => ThemeKind::Dark,
+        (true, Some(egui::Theme::Light)) => ThemeKind::Light,
+        _ => p.theme,
+    };
+    let text_scale = match layout {
+        SceneLayout::Letterbox => 100,
+        SceneLayout::Shell(_) | SceneLayout::FullFlex => p.text_scale,
+    };
+    FramePrefs {
+        theme,
+        reduce_motion: p.reduce_motion,
+        text_scale,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::shell::SidebarItem;
+
+    fn prefs() -> UiPrefs {
+        UiPrefs {
+            theme: ThemeKind::Dark,
+            follow_system: false,
+            reduce_motion: false,
+            text_scale: 100,
+        }
+    }
 
     #[test]
     fn resolve_defaults_to_dark() {
-        assert_eq!(resolve_theme("dark", None, false), ThemeKind::Dark);
+        assert_eq!(resolve_theme("dark", None), ThemeKind::Dark);
     }
 
     #[test]
     fn resolve_unknown_is_dark() {
-        assert_eq!(resolve_theme("purple", Some("nope"), true), ThemeKind::Dark);
+        assert_eq!(resolve_theme("purple", Some("nope")), ThemeKind::Dark);
     }
 
     #[test]
-    fn light_hidden_without_dev_flag() {
-        assert_eq!(resolve_theme("light", None, false), ThemeKind::Dark);
-        assert_eq!(resolve_theme("light", None, true), ThemeKind::Light);
+    fn light_needs_no_flag() {
+        assert_eq!(resolve_theme("light", None), ThemeKind::Light);
+        assert_eq!(resolve_theme("high_contrast", None), ThemeKind::HighContrast);
     }
 
     #[test]
     fn env_wins() {
         assert_eq!(
-            resolve_theme("dark", Some("high_contrast"), true),
+            resolve_theme("dark", Some("high_contrast")),
+            ThemeKind::HighContrast
+        );
+    }
+
+    #[test]
+    fn high_contrast_ignores_the_system() {
+        let p = UiPrefs {
+            theme: ThemeKind::HighContrast,
+            follow_system: true,
+            ..prefs()
+        };
+        let f = frame_prefs(&p, Some(egui::Theme::Dark), SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::HighContrast);
+        let f = frame_prefs(&p, Some(egui::Theme::Light), SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::HighContrast);
+    }
+
+    #[test]
+    fn following_uses_the_system_theme() {
+        let p = UiPrefs {
+            follow_system: true,
+            ..prefs()
+        };
+        let f = frame_prefs(&p, Some(egui::Theme::Light), SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::Light);
+        let f = frame_prefs(&p, Some(egui::Theme::Dark), SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::Dark);
+    }
+
+    #[test]
+    fn following_without_a_system_theme_keeps_the_chosen_one() {
+        let p = UiPrefs {
+            theme: ThemeKind::Light,
+            follow_system: true,
+            ..prefs()
+        };
+        let f = frame_prefs(&p, None, SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::Light);
+    }
+
+    #[test]
+    fn not_following_ignores_the_system() {
+        let f = frame_prefs(&prefs(), Some(egui::Theme::Light), SceneLayout::FullFlex);
+        assert_eq!(f.theme, ThemeKind::Dark);
+    }
+
+    #[test]
+    fn text_scale_follows_the_layout() {
+        let p = UiPrefs {
+            text_scale: 130,
+            ..prefs()
+        };
+        assert_eq!(frame_prefs(&p, None, SceneLayout::Letterbox).text_scale, 100);
+        assert_eq!(
+            frame_prefs(&p, None, SceneLayout::Shell(SidebarItem::Home)).text_scale,
+            130
+        );
+        assert_eq!(frame_prefs(&p, None, SceneLayout::FullFlex).text_scale, 130);
+    }
+
+    #[test]
+    fn reduce_motion_is_on_for_either_source() {
+        let mut cfg = neothesia_core::config::Config::for_tests();
+        assert!(!ui_prefs(&cfg, None, false).reduce_motion);
+        assert!(ui_prefs(&cfg, None, true).reduce_motion);
+        cfg.set_reduce_motion(true);
+        assert!(ui_prefs(&cfg, None, false).reduce_motion);
+        let f = frame_prefs(&ui_prefs(&cfg, None, false), None, SceneLayout::Letterbox);
+        assert!(f.reduce_motion);
+    }
+
+    #[test]
+    fn prefs_take_the_env_theme_over_the_saved_one() {
+        let mut cfg = neothesia_core::config::Config::for_tests();
+        cfg.set_ui_theme("light".into());
+        assert_eq!(ui_prefs(&cfg, None, false).theme, ThemeKind::Light);
+        assert_eq!(
+            ui_prefs(&cfg, Some(ThemeKind::HighContrast), false).theme,
             ThemeKind::HighContrast
         );
     }

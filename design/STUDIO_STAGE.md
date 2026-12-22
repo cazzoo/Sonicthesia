@@ -242,9 +242,8 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
   scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`). PageUp and PageDown change page, T
   changes theme, Esc goes back.
-- `SONICTHESIA_THEME` overrides the configured theme at start (`dark`, `light`, `high_contrast`). Light and High contrast take effect only together with `SONICTHESIA_DEV_THEMES=1`; otherwise the app stays Dark.
-- `SONICTHESIA_DEV_THEMES=1` allows Light and High contrast (they are dev-only until the theme settings ship).
-- `SONICTHESIA_REDUCE_MOTION=1` starts with reduce motion on.
+- `SONICTHESIA_THEME` overrides the configured theme for the session, without saving it (`dark`, `light`, `high_contrast`).
+- `SONICTHESIA_REDUCE_MOTION=1` forces reduce motion on, whatever the setting says.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
   `design/studio-stage/0b/gallery-<page>-<theme>.png` (4 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.

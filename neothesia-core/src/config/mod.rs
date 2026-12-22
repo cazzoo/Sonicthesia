@@ -85,6 +85,10 @@ impl Model {
             setup_completed,
             library_view,
             library_sort,
+            reduce_motion,
+            text_scale,
+            follow_system_theme,
+            use_computer_keyboard,
         } = config;
 
         Self {
@@ -104,6 +108,10 @@ impl Model {
             setup_completed,
             library_view,
             library_sort,
+            reduce_motion,
+            text_scale,
+            follow_system_theme,
+            use_computer_keyboard,
         }
     }
 
@@ -119,6 +127,10 @@ impl Model {
             setup_completed: self.setup_completed,
             library_view: self.library_view,
             library_sort: self.library_sort,
+            reduce_motion: self.reduce_motion,
+            text_scale: self.text_scale,
+            follow_system_theme: self.follow_system_theme,
+            use_computer_keyboard: self.use_computer_keyboard,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -162,6 +174,10 @@ pub struct Config {
     setup_completed: Option<bool>,
     library_view: Option<String>,
     library_sort: Option<String>,
+    reduce_motion: bool,
+    text_scale: u16,
+    follow_system_theme: bool,
+    use_computer_keyboard: bool,
 }
 
 /// Decision behind `Config::settings_file_exists`: the writable settings file counts,
@@ -179,6 +195,66 @@ impl Default for Config {
 impl Config {
     pub fn new() -> Self {
         Model::load().build()
+    }
+
+    /// The default settings. Never reads or writes `settings.ron`, so tests can use it.
+    pub fn for_tests() -> Self {
+        Model::default().build()
+    }
+
+    /// "Reset settings": back to the defaults, keeping the song and soundfont folders, the
+    /// known devices (with their mic and LUMI settings), the score-sharing flag, the setup
+    /// flag, the history and the community server.
+    pub fn reset_settings(&mut self) {
+        let mut fresh = Model::default().build();
+        fresh
+            .song_library
+            .set_song_directories(self.song_library.song_directories().clone());
+        fresh
+            .synth_config
+            .set_soundfont_folders(self.synth_config.soundfont_folders().clone());
+        fresh.devices.known_devices = std::mem::take(&mut self.devices.known_devices);
+        fresh.share_scores = self.share_scores;
+        fresh.setup_completed = self.setup_completed;
+        fresh.history = self.history.clone();
+        fresh.community_server = self.community_server.take();
+        *self = fresh;
+    }
+
+    pub fn reduce_motion(&self) -> bool {
+        self.reduce_motion
+    }
+
+    pub fn set_reduce_motion(&mut self, on: bool) {
+        self.reduce_motion = on;
+    }
+
+    /// Text size in percent: 100, 115 or 130. Any other stored value reads as 100.
+    pub fn text_scale(&self) -> u16 {
+        match self.text_scale {
+            115 | 130 => self.text_scale,
+            _ => 100,
+        }
+    }
+
+    pub fn set_text_scale(&mut self, percent: u16) {
+        self.text_scale = percent;
+    }
+
+    pub fn follow_system_theme(&self) -> bool {
+        self.follow_system_theme
+    }
+
+    pub fn set_follow_system_theme(&mut self, on: bool) {
+        self.follow_system_theme = on;
+    }
+
+    pub fn use_computer_keyboard(&self) -> bool {
+        self.use_computer_keyboard
+    }
+
+    pub fn set_use_computer_keyboard(&mut self, on: bool) {
+        self.use_computer_keyboard = on;
     }
 
     /// Whether ranked scores are sent to the community server (default on).
@@ -1058,6 +1134,103 @@ mod tests {
         let bak = std::fs::read_to_string(dir.join("settings.ron.bak")).unwrap();
         assert_eq!(bak, "(this is not valid");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_file_without_ui_fields_loads_defaults() {
+        let cfg = parse("(share_scores: true)");
+        assert!(!cfg.reduce_motion());
+        assert_eq!(cfg.text_scale(), 100);
+        assert!(!cfg.follow_system_theme());
+        assert!(!cfg.use_computer_keyboard());
+    }
+
+    #[test]
+    fn text_scale_accepts_only_known_steps() {
+        assert_eq!(parse("(text_scale: 120)").text_scale(), 100);
+        assert_eq!(parse("(text_scale: 115)").text_scale(), 115);
+        assert_eq!(parse("(text_scale: 130)").text_scale(), 130);
+        let mut cfg = Config::for_tests();
+        cfg.set_text_scale(130);
+        assert_eq!(cfg.text_scale(), 130);
+        cfg.set_text_scale(7);
+        assert_eq!(cfg.text_scale(), 100);
+    }
+
+    #[test]
+    fn ui_fields_round_trip_through_file() {
+        let dir = temp_dir("ui");
+        let path = dir.join("settings.ron");
+        let mut cfg = Config::for_tests();
+        cfg.set_reduce_motion(true);
+        cfg.set_text_scale(115);
+        cfg.set_follow_system_theme(true);
+        cfg.set_use_computer_keyboard(true);
+        cfg.save_to(&path).unwrap();
+        let back = Model::load_from(&path, true).build();
+        assert!(back.reduce_motion());
+        assert_eq!(back.text_scale(), 115);
+        assert!(back.follow_system_theme());
+        assert!(back.use_computer_keyboard());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reset_settings_keeps_folders_devices_and_flags() {
+        let mut cfg = Config::for_tests();
+        cfg.song_library.add_song_directory(PathBuf::from("/songs/public-domain"));
+        cfg.synth_config.add_soundfont_folder(PathBuf::from("/fonts/free"));
+        cfg.set_known_devices(vec![KnownDeviceV1 {
+            id: "Microphone".into(),
+            enabled: true,
+            game_sound: false,
+            lumi: None,
+            mic: Some(MicSettingsV1 {
+                latency_ms: 90.0,
+                ..Default::default()
+            }),
+        }]);
+        cfg.set_share_scores(false);
+        cfg.set_setup_completed(true);
+        cfg.community_server = Some("https://example.invalid".into());
+        cfg.history.last_opened_song = Some(PathBuf::from("/songs/public-domain/a.mid"));
+
+        cfg.set_ui_theme("light".into());
+        cfg.set_text_scale(130);
+        cfg.set_reduce_motion(true);
+        cfg.set_follow_system_theme(true);
+        cfg.set_use_computer_keyboard(true);
+        cfg.set_audio_gain(2.5);
+        cfg.set_piano_range_start(30);
+        cfg.set_piano_range_end(100);
+        cfg.set_output(None);
+
+        cfg.reset_settings();
+
+        assert_eq!(cfg.song_directories(), vec![PathBuf::from("/songs/public-domain")]);
+        assert_eq!(
+            cfg.synth_config.soundfont_folders(),
+            &vec![PathBuf::from("/fonts/free")]
+        );
+        assert_eq!(cfg.known_devices().len(), 1);
+        assert_eq!(cfg.mic_settings("Microphone").unwrap().latency_ms, 90.0);
+        assert!(!cfg.share_scores());
+        assert!(!cfg.needs_first_run(true));
+        assert_eq!(cfg.community_server.as_deref(), Some("https://example.invalid"));
+        assert_eq!(
+            cfg.history.last_opened_song,
+            Some(PathBuf::from("/songs/public-domain/a.mid"))
+        );
+
+        let defaults = Config::for_tests();
+        assert_eq!(cfg.ui_theme(), "dark");
+        assert_eq!(cfg.text_scale(), 100);
+        assert!(!cfg.reduce_motion());
+        assert!(!cfg.follow_system_theme());
+        assert!(!cfg.use_computer_keyboard());
+        assert_eq!(cfg.audio_gain(), defaults.audio_gain());
+        assert_eq!(cfg.piano_range(), defaults.piano_range());
+        assert_eq!(cfg.output(), defaults.output());
     }
 
     #[test]

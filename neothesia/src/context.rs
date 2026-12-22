@@ -106,6 +106,11 @@ pub struct Context {
     /// At least one part of today's practice was played to completion with a star.
     pub practice_passed: bool,
 
+    /// `SONICTHESIA_THEME`, read once at start: it overrides the saved theme for the session.
+    pub theme_env: Option<neothesia_core::design::studio::ThemeKind>,
+    /// `SONICTHESIA_REDUCE_MOTION=1` was set at start.
+    pub reduce_motion_env: bool,
+
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
@@ -122,14 +127,14 @@ impl Drop for Context {
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
-        crate::ui::theme::set_theme_kind(crate::ui::theme::resolve_theme(
-            config.ui_theme(),
-            std::env::var("SONICTHESIA_THEME").ok().as_deref(),
-            std::env::var("SONICTHESIA_DEV_THEMES").as_deref() == Ok("1"),
-        ));
-        crate::ui::theme::set_reduce_motion(
-            std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1"),
-        );
+        let theme_env = std::env::var("SONICTHESIA_THEME")
+            .ok()
+            .and_then(|v| neothesia_core::design::studio::ThemeKind::from_id(&v));
+        let reduce_motion_env = std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1");
+        // The first frame refreshes these from the settings; set now for anything drawn before it.
+        let prefs = crate::ui::theme::ui_prefs(&config, theme_env, reduce_motion_env);
+        crate::ui::theme::set_theme_kind(prefs.theme);
+        crate::ui::theme::set_reduce_motion(prefs.reduce_motion);
 
         let song_library_db = SongLibraryDatabase::with_default_path().unwrap_or_else(|e| {
             log::error!(
@@ -204,6 +209,8 @@ impl Context {
             lesson_leave: None,
             practice_size: 0,
             practice_passed: false,
+            theme_env,
+            reduce_motion_env,
             library_scan: None,
 
             #[cfg(debug_assertions)]

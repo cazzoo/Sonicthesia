@@ -9,7 +9,7 @@ use crate::gfx::{self, KeyCode};
 use crate::scene::PlyScene;
 use crate::ui::kit::gallery::{draw_gallery, GalleryPage};
 use crate::ui::layout::Rect;
-use crate::ui::theme::{set_theme_kind, theme_kind};
+use crate::ui::theme::theme_kind;
 use crate::virtual_resolution::{vh, vw};
 use crate::NeothesiaEvent;
 
@@ -32,7 +32,7 @@ fn next_theme(k: ThemeKind) -> ThemeKind {
 }
 
 impl PlyScene for KitGalleryScene {
-    fn update(&mut self, _ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         let n = GalleryPage::ALL.len();
         if gfx::is_key_pressed(KeyCode::PageDown) {
             self.page = (self.page + 1) % n;
@@ -41,7 +41,8 @@ impl PlyScene for KitGalleryScene {
             self.page = (self.page + n - 1) % n;
         }
         if gfx::is_key_pressed(KeyCode::T) {
-            set_theme_kind(next_theme(theme_kind()));
+            // The per-frame preferences would undo a direct change, so override the session theme.
+            ctx.theme_env = Some(next_theme(theme_kind()));
         }
         if gfx::is_key_pressed(KeyCode::Escape) {
             return Some(NeothesiaEvent::Back);
