@@ -8,6 +8,7 @@ mod mic_calibration;
 mod midi_input;
 mod common;
 mod context;
+mod profiles;
 mod output_manager;
 mod sound;
 mod scene;
