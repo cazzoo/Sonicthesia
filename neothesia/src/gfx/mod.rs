@@ -413,7 +413,7 @@ pub fn draw_shadow(x: f32, y: f32, w: f32, h: f32, radius: f32, s: neothesia_cor
             offset: [0, (s.y * t.scale).round().clamp(-128.0, 127.0) as i8],
             blur: (s.blur * t.scale).round().clamp(0.0, 255.0) as u8,
             spread: 0,
-            color: egui::Color32::from_black_alpha((s.alpha.clamp(0.0, 1.0) * 255.0).round() as u8),
+            color: egui::Color32::from_black_alpha((s.alpha.clamp(0.0, 1.0) * opacity() * 255.0).round() as u8),
         };
         shapes.push(shadow.as_shape(rect(t, x, y, w, h), corner(t, radius)).into());
     });
@@ -969,5 +969,37 @@ mod shape_tests {
         let pts = arc_points(0.0, std::f32::consts::FRAC_PI_2);
         let (c, s) = *pts.last().unwrap();
         assert!(c.abs() < 1e-5 && (s - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn opacity_multiplies_and_nests() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera(VIRTUAL_W);
+            with_opacity(0.5, || {
+                draw_rectangle(0.0, 0.0, 10.0, 10.0, WHITE);
+                with_opacity(0.5, || draw_rectangle(20.0, 0.0, 10.0, 10.0, WHITE));
+                draw_circle(50.0, 5.0, 5.0, WHITE);
+            });
+            draw_rectangle(80.0, 0.0, 10.0, 10.0, WHITE);
+            end_frame();
+        });
+        out.textures_delta.clear();
+        let alphas: Vec<u8> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) => Some(r.fill.a()),
+                Shape::Circle(c) => Some(c.fill.a()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(alphas, vec![128, 64, 128, 255]);
+        assert_eq!(opacity(), 1.0);
     }
 }

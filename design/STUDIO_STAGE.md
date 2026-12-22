@@ -165,8 +165,13 @@ Rules for screens:
 Call `kit::reset()` when the scene changes. Widgets are keyed by `WidgetId::new("home").with(i)`.
 Kit state is thread-local and pruned when a widget is not drawn for a frame.
 
-Each interactive widget has a pure painter `paint_xxx(rect, visual, props)` (used by the gallery and
-screenshots) and an interactive wrapper `xxx(id, rect, ...) -> Response`. `Response` has `clicked`,
+Each interactive widget has a pure painter `paint_xxx(rect, props, visual)` (used by the gallery,
+screenshots and the play HUD, which keeps its own hit testing) and an interactive wrapper
+`xxx(id, rect, ...) -> Response`; the wrapper calls the painter, so there is one look. The
+paint-only set is `paint_button`, `paint_icon_button`, `paint_play_button`, `paint_slider`,
+`paint_tooltip` (with a key cap), `paint_dialog_panel` and `paint_scrim`, and `ui/kit/stage.rs`
+adds `paint_floating_panel`, `paint_popover_panel` and the toggle chip. `gfx::with_opacity(alpha, f)`
+multiplies the alpha of everything drawn inside it (the HUD's idle fade). `Response` has `clicked`,
 `hovered`, `focused` and a `Visual` (`hover`, `pressed`, `focused`, `disabled`, `selected`).
 Layers (`interact::with_layer`, `block_rect`, `modal_rect`) make higher layers block the page.
 
@@ -252,12 +257,12 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage). PageUp and PageDown change page, T
   changes theme, Esc goes back.
 - `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
 - Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
-  `design/studio-stage/0b/gallery-<page>-<theme>.png` (5 pages x 3 themes). See
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (6 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.

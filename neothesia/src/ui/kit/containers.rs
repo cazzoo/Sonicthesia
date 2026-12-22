@@ -9,7 +9,7 @@ use neothesia_core::design::studio::{Rgba, TextStyle, motion, radius, size};
 use super::anim::tween;
 use super::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
-    paint_button, paint_icon_button_static, with_alpha,
+    paint_button, paint_icon_button, with_alpha,
 };
 use super::display::{BADGE_H, badge_count, badge_width};
 use super::focus;
@@ -554,10 +554,10 @@ pub fn paint_page_header(rect: Rect, title: &str, subtitle: Option<&str>, back: 
     let l = page_header_layout(rect, back, actions);
     paint_header_text(&l, title, subtitle);
     if let Some(r) = l.back {
-        paint_icon_button_static(r, Visual::default(), Icon::Back, ButtonKind::Secondary);
+        paint_icon_button(r, Icon::Back, ButtonKind::Secondary, Visual::default());
     }
     for (r, (label, kind)) in l.actions.iter().zip(actions) {
-        paint_button(*r, Visual::default(), &action_props(label, *kind));
+        paint_button(*r, &action_props(label, *kind), Visual::default());
     }
 }
 

@@ -248,8 +248,8 @@ fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps)
     );
 }
 
-/// Draw a button in the given visual state.
-pub fn paint_button(rect: Rect, visual: Visual, props: &ButtonProps) {
+/// Draw a button in the given visual state (the paint-only half of [`button`]).
+pub fn paint_button(rect: Rect, props: &ButtonProps, visual: Visual) {
     paint_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, props);
 }
 
@@ -301,13 +301,13 @@ pub fn icon_button(
         res.visual.pressed as u32 as f32,
         motion::PRESS_MS,
     );
-    paint_icon_button(rect, res.visual, press, icon, kind);
+    paint_icon_button_with_press(rect, res.visual, press, icon, kind);
     res
 }
 
-/// An icon button in a given visual state.
-pub fn paint_icon_button_static(rect: Rect, visual: Visual, icon: Icon, kind: ButtonKind) {
-    paint_icon_button(
+/// An icon button in a given visual state (the paint-only half of [`icon_button`]).
+pub fn paint_icon_button(rect: Rect, icon: Icon, kind: ButtonKind, visual: Visual) {
+    paint_icon_button_with_press(
         rect,
         visual,
         if visual.pressed { 1.0 } else { 0.0 },
@@ -316,7 +316,7 @@ pub fn paint_icon_button_static(rect: Rect, visual: Visual, icon: Icon, kind: Bu
     );
 }
 
-fn paint_icon_button(rect: Rect, visual: Visual, press: f32, icon: Icon, kind: ButtonKind) {
+fn paint_icon_button_with_press(rect: Rect, visual: Visual, press: f32, icon: Icon, kind: ButtonKind) {
     let (r, fg) = paint_shape(rect, visual, press, kind, radius::CONTROL);
     draw_icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 22.0, fg);
 }
@@ -330,17 +330,23 @@ pub fn play_button(id: WidgetId, cx: f32, cy: f32, diameter: f32) -> Response {
         res.visual.pressed as u32 as f32,
         motion::PRESS_MS,
     );
-    paint_play_button(rect, res.visual, press);
+    paint_play_with_press(rect, res.visual, press, false);
     res
 }
 
-/// A play button in a given visual state.
-pub fn paint_play_button_static(rect: Rect, visual: Visual) {
-    paint_play_button(rect, visual, if visual.pressed { 1.0 } else { 0.0 });
+/// A play button centred at (`cx`, `cy`) in a given visual state (the paint-only half of
+/// [`play_button`]); it shows Pause while `playing`.
+pub fn paint_play_button(cx: f32, cy: f32, diameter: f32, playing: bool, visual: Visual) {
+    let rect = Rect::new(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter);
+    paint_play_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, playing);
 }
 
-fn paint_play_button(rect: Rect, visual: Visual, press: f32) {
+fn paint_play_with_press(rect: Rect, visual: Visual, press: f32, playing: bool) {
     let (r, fg) = paint_shape(rect, visual, press, ButtonKind::Primary, rect.w / 2.0);
+    if playing {
+        draw_icon(Icon::Pause, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.4, fg);
+        return;
+    }
     // The triangle's centroid sits left of its bounding box; nudge it right to look centred.
     draw_icon(
         Icon::Play,
@@ -364,6 +370,22 @@ mod tests {
             label,
             ..ButtonProps::default()
         }
+    }
+
+    #[test]
+    fn button_and_paint_button_draw_the_same() {
+        let p = ButtonProps { icon: Some(Icon::Play), sub_label: Some("Unit 1"), ..props("Start") };
+        let rect = Rect::new(100.0, 100.0, 260.0, 72.0);
+        reset();
+        let live = crate::gfx::record::capture(|| {
+            frame(FrameInput::default(), || {
+                button(WidgetId::new("b"), rect, &p);
+            });
+        });
+        let painted = crate::gfx::record::capture(|| paint_button(rect, &p, Visual::default()));
+        assert!(!live.is_empty());
+        let key = |d: &crate::gfx::record::Drawn| (d.text.clone(), d.x, d.y, d.w, d.h);
+        assert_eq!(live.iter().map(key).collect::<Vec<_>>(), painted.iter().map(key).collect::<Vec<_>>());
     }
 
     #[test]

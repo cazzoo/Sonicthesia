@@ -346,6 +346,8 @@ pub mod shadow {
     pub const POPOVER_LIGHT: Shadow = Shadow { y: 16.0, blur: 48.0, alpha: 0.16 };
     /// Cards in the Light theme.
     pub const CARD_LIGHT: Shadow = Shadow { y: 1.0, blur: 3.0, alpha: 0.06 };
+    /// Panels floating over the notes in the play view (the HUD's cards).
+    pub const FLOATING: Shadow = Shadow { y: 8.0, blur: 24.0, alpha: 0.35 };
 }
 
 pub mod motion {
