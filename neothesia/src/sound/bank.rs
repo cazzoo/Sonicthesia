@@ -191,9 +191,15 @@ pub fn piano_presets(all: &[PresetInfo], show_all: bool) -> (Vec<PresetInfo>, bo
 
 /// Sound banks are installation-wide resources, shared by every local profile.
 pub fn imported_dir() -> PathBuf {
-    neothesia_core::utils::resources::installation_data_dir()
-        .unwrap_or_else(|| PathBuf::from(".").join("neothesia"))
-        .join("banks")
+    imported_dir_in(
+        &neothesia_core::utils::resources::installation_data_dir()
+            .unwrap_or_else(|| PathBuf::from(".").join("neothesia")),
+    )
+}
+
+/// Resolve the installation-wide bank folder. Kept pure so profile sharing is testable.
+pub fn imported_dir_in(installation_root: &Path) -> PathBuf {
+    installation_root.join("banks")
 }
 
 /// Copies `src` into `dir`; on a name clash saves as `name (2).ext`, `(3)`...
@@ -256,6 +262,17 @@ mod tests {
         let f = d.path().join("bad.sf2");
         std::fs::write(&f, data).unwrap();
         assert_eq!(read_presets(&f).unwrap_err(), "corrupt preset header");
+    }
+
+    #[test]
+    fn imported_banks_live_outside_profile_directories() {
+        let installation = Path::new("/data/neothesia");
+        let profile_a = installation.join("profiles/alice");
+        let profile_b = installation.join("profiles/bob");
+        let shared = imported_dir_in(installation);
+        assert_eq!(shared, PathBuf::from("/data/neothesia/banks"));
+        assert!(!shared.starts_with(profile_a));
+        assert!(!shared.starts_with(profile_b));
     }
 
     #[test]
