@@ -8,6 +8,12 @@ pub fn config_root() -> Option<std::path::PathBuf> {
         .or_else(|| dirs::config_dir().map(|d| d.join("neothesia")))
 }
 
+/// Installation-wide writable data shared across all local profiles (e.g. imported SF2/SF3).
+pub fn shared_data_root() -> Option<std::path::PathBuf> {
+    resources::installation_data_dir()
+        .or_else(|| dirs::config_dir().map(|d| d.join("neothesia")))
+}
+
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
 pub mod task;
