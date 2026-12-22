@@ -2,12 +2,8 @@
 
 use crate::community::share::{CourseShare, ShareItem};
 use crate::community::Request;
-use crate::gfx::prelude::*;
-use crate::scene::courses::ui;
-use crate::scene::ply_fonts;
-use crate::ui::components::TextField;
+use crate::ui::kit::text_input::TextInput;
 use community_proto::api::{ItemKind, ShareMeta};
-use neothesia_core::design::colors;
 
 /// Text next to the checkbox (also what `RightsRequired` shows).
 pub const RIGHTS_TEXT: &str = "I have the right to share this";
@@ -19,37 +15,34 @@ enum Payload {
 
 pub struct ShareForm {
     pub kind: ItemKind,
-    pub title: TextField,
-    pub subtitle: TextField,
-    pub tags: TextField,
+    pub title: TextInput,
+    pub subtitle: TextInput,
+    pub tags: TextInput,
     pub difficulty: u8,
     pub rights: bool,
     /// Songs a course brings along.
     pub song_count: usize,
     pub error: Option<String>,
     pub submitting: bool,
+    /// The Title field takes focus when the dialog first draws.
+    pub focus_pending: bool,
     payload: Payload,
-}
-
-pub enum FormAction {
-    None,
-    Submit,
-    Cancel,
 }
 
 impl ShareForm {
     fn base(kind: ItemKind, title: &str, subtitle: &str, sub_max: usize, payload: Payload) -> Self {
         Self {
             kind,
-            title: TextField::new(80, "Title").with_text(title),
-            subtitle: TextField::new(sub_max, if kind == ItemKind::Song { "Artist" } else { "Description" })
+            title: TextInput::new(80, "Title").with_text(title),
+            subtitle: TextInput::new(sub_max, if kind == ItemKind::Song { "Artist" } else { "Description" })
                 .with_text(subtitle),
-            tags: TextField::new(120, "Tags, separated by commas"),
+            tags: TextInput::new(120, "calm, waltz"),
             difficulty: 3,
             rights: false,
             song_count: 0,
             error: None,
             submitting: false,
+            focus_pending: true,
             payload,
         }
     }
@@ -113,61 +106,6 @@ impl ShareForm {
 
     pub fn heading(&self) -> &'static str {
         if self.kind == ItemKind::Song { "Share a song" } else { "Share a course" }
-    }
-
-    /// The form without its heading, from (`left`, `top`).
-    pub fn render(&mut self, left: f32, top: f32, input: (f32, f32, bool)) -> FormAction {
-        let w = 640.0;
-        let mut y = top;
-        let mut entered = false;
-        entered |= self.title.render(left, y, w, 48.0, input);
-        y += 64.0;
-        entered |= self.subtitle.render(left, y, w, 48.0, input);
-        y += 64.0;
-        entered |= self.tags.render(left, y, w, 48.0, input);
-        y += 72.0;
-
-        ui::body("Difficulty", left, y + 24.0, 18.0);
-        for d in 1..=5u8 {
-            let x = left + 130.0 + (d - 1) as f32 * 60.0;
-            if ui::button(&d.to_string(), x, y, 52.0, 40.0, d == self.difficulty, input) {
-                self.difficulty = d;
-            }
-        }
-        y += 64.0;
-
-        if let Some(line) = self.info_line() {
-            ui::body(&line, left, y + 16.0, 18.0);
-            y += 40.0;
-        }
-
-        // The rights checkbox.
-        let box_size = 32.0;
-        draw_rectangle_lines(left, y, box_size, box_size, 2.0, ui::rgb(colors::PRIMARY));
-        if self.rights {
-            draw_rectangle(left + 6.0, y + 6.0, box_size - 12.0, box_size - 12.0, ui::rgb(colors::PRIMARY));
-        }
-        ply_fonts::draw_body(RIGHTS_TEXT, left + 48.0, y + 24.0, 20.0, ui::rgb(colors::ON_SURFACE));
-        if input.2 && ui::hit(input.0, input.1, left, y, 48.0 + 420.0, box_size) {
-            self.rights = !self.rights;
-        }
-        y += 60.0;
-
-        let ready = self.can_submit();
-        // A disabled button looks flat and ignores clicks.
-        let click_input = if ready { input } else { (-1.0, -1.0, false) };
-        let label = if self.submitting { "Sharing..." } else { "Share" };
-        let mut action = FormAction::None;
-        if ui::button(label, left, y, 200.0, 52.0, ready, click_input) || (entered && ready) {
-            action = FormAction::Submit;
-        }
-        if ui::button("Cancel", left + 220.0, y, 140.0, 52.0, false, input) {
-            action = FormAction::Cancel;
-        }
-        if let Some(e) = &self.error {
-            ply_fonts::draw_body(e, left, y + 90.0, 18.0, ui::rgb(colors::ERROR));
-        }
-        action
     }
 }
 

@@ -13,25 +13,21 @@ use crate::community::server_url::server_url;
 use crate::community::share::{ShareTarget, prepare_course_share, prepare_song_share, user_courses};
 use crate::community::{Op, Request, Response};
 use crate::context::Context;
-use crate::gfx::{KeyCode, MouseButton, draw_styled, draw_styled_ellipsized, raw_mouse_button_pressed, wrap_lines};
+use crate::gfx::KeyCode;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button};
-use crate::ui::kit::form::{FormModal, form_modal};
-use crate::ui::kit::{WidgetId, focus};
-use crate::ui::layout::Rect;
+use crate::ui::kit::focus;
 use crate::ui::shell::{SidebarItem, content_rect};
-use crate::ui::theme::{c, theme};
-use crate::virtual_resolution::vmouse;
 use community_proto::api::{ApiErrorCode, ItemSummary, Report, ReportReason};
 use data::Tab;
 use list::{ListAction, ListState, Step};
-use neothesia_core::design::studio::TextStyle;
-use nickname_form::{NickAction, NicknameForm};
+use nickname_form::NicknameForm;
 use players::{PlayersAction, PlayersState, ProfileState};
-use share_form::{FormAction, ShareForm};
+use share_form::ShareForm;
+use view::{report_dialog, recovery_dialog, share_dialog};
 use std::time::Duration;
 
 pub use share_form::RIGHTS_TEXT;
+pub(crate) use view::{DialogAction, nickname_dialog};
 
 /// The line shown for a failed request. Every error code has its own text.
 pub fn user_message(e: &ClientError) -> String {
@@ -97,7 +93,26 @@ enum CommunityDialog {
     /// Shown once, right after the account was made.
     RecoveryCode(String),
     Share,
-    Report(ItemSummary),
+    Report(ReportForm),
+}
+
+/// The report dialog: the item, the reason picked and whether the report is on its way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportForm {
+    pub item: ItemSummary,
+    /// An index into `REPORT_REASONS`.
+    pub reason: usize,
+    pub sending: bool,
+}
+
+impl ReportForm {
+    pub fn new(item: ItemSummary) -> Self {
+        Self { item, reason: 0, sending: false }
+    }
+
+    fn request(&self) -> Request {
+        Request::Report(Report { kind: self.item.kind, id: self.item.id.clone(), reason: REPORT_REASONS[self.reason].1, note: None })
+    }
 }
 
 /// The dialogs and the steps between them. Pure of `Context`, so the order can be tested.
@@ -131,6 +146,7 @@ impl Dialogs {
     fn go(&mut self, has_account: bool, next: Next) {
         if !has_account {
             self.next = Some(next);
+            self.nickname.focus_pending = true;
             self.open = Some(CommunityDialog::Nickname);
             return;
         }
@@ -138,7 +154,7 @@ impl Dialogs {
             Next::SignIn => None,
             Next::Share if self.share.is_some() => Some(CommunityDialog::Share),
             Next::Share => None,
-            Next::Report(item) => Some(CommunityDialog::Report(item)),
+            Next::Report(item) => Some(CommunityDialog::Report(ReportForm::new(item))),
         };
     }
 
@@ -173,6 +189,55 @@ impl Dialogs {
     fn cancel_nickname(&mut self) {
         self.next = None;
         self.open = None;
+    }
+
+    fn cancel_share(&mut self) {
+        self.share = None;
+        self.open = None;
+    }
+
+    /// The upload was refused: the dialog stays open and says why.
+    fn share_failed(&mut self, error: &ClientError) {
+        if let Some(f) = self.share.as_mut() {
+            f.submitting = false;
+            f.error = Some(user_message(error));
+        }
+    }
+
+    /// Draw the open dialog; returns the request it asks for.
+    fn render(&mut self, has_account: bool) -> Option<Request> {
+        match self.open.as_mut()? {
+            CommunityDialog::Nickname => match nickname_dialog(&mut self.nickname) {
+                DialogAction::Submit => return self.nickname.submit(),
+                DialogAction::Cancel => self.cancel_nickname(),
+                DialogAction::None => {}
+            },
+            CommunityDialog::RecoveryCode(code) => {
+                if recovery_dialog(code) {
+                    self.finish_recovery(has_account);
+                }
+            }
+            CommunityDialog::Share => {
+                let Some(form) = self.share.as_mut() else {
+                    self.open = None;
+                    return None;
+                };
+                match share_dialog(form) {
+                    DialogAction::Submit => return form.take_request(),
+                    DialogAction::Cancel => self.cancel_share(),
+                    DialogAction::None => {}
+                }
+            }
+            CommunityDialog::Report(form) => match report_dialog(form) {
+                DialogAction::Submit if !form.sending => {
+                    form.sending = true;
+                    return Some(form.request());
+                }
+                DialogAction::Cancel => self.open = None,
+                _ => {}
+            },
+        }
+        None
     }
 }
 
@@ -384,12 +449,7 @@ impl CommunityScene {
             }
             (Op::Players | Op::Submit | Op::Stats, _) => {}
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
-            (Op::Share, Some(CommunityDialog::Share)) => {
-                if let Some(f) = self.dlg.share.as_mut() {
-                    f.submitting = false;
-                    f.error = Some(user_message(error));
-                }
-            }
+            (Op::Share, Some(CommunityDialog::Share)) => self.dlg.share_failed(error),
             _ => {
                 self.error = Some(list::error_line(error));
                 if op == Op::Account {
@@ -502,132 +562,18 @@ impl PlyScene for CommunityScene {
 impl CommunityScene {
     /// The open dialog, drawn in a form modal over the page.
     fn render_dialog(&mut self, ctx: &mut Context) {
-        let Some(dialog) = self.dlg.open.clone() else { return };
-        // The legacy fields inside read the raw pointer: the modal hides it from legacy code.
-        let (mx, my) = vmouse();
-        let raw = (mx, my, raw_mouse_button_pressed(MouseButton::Left));
-        let id = WidgetId::new("community-dialog");
-        match dialog {
-            CommunityDialog::Nickname => {
-                let mut action = NickAction::None;
-                let spec = FormModal { title: "Choose a nickname".into(), width: 700.0, dismissable: true };
-                let res = form_modal(id, &spec, 240.0, |body| {
-                    action = self.dlg.nickname.render_form(body.x, body.y + 16.0, raw);
-                });
-                match action {
-                    NickAction::Submit => {
-                        if let Some(req) = self.dlg.nickname.submit() {
-                            ctx.community.submit(req);
-                        }
-                    }
-                    NickAction::Cancel => self.dlg.cancel_nickname(),
-                    NickAction::None if res.dismissed => self.dlg.cancel_nickname(),
-                    NickAction::None => {}
-                }
-            }
-            CommunityDialog::RecoveryCode(code) => {
-                let mut saved = false;
-                let spec = FormModal { title: "Your account is ready".into(), width: 560.0, dismissable: false };
-                form_modal(id, &spec, 220.0, |body| saved = recovery_body(body, &code));
-                if saved {
-                    self.dlg.finish_recovery(ctx.community.account.is_some());
-                }
-            }
-            CommunityDialog::Share => {
-                let Some(form) = self.dlg.share.as_mut() else {
-                    self.dlg.open = None;
-                    return;
-                };
-                let mut action = FormAction::None;
-                let spec = FormModal { title: form.heading().into(), width: 720.0, dismissable: !form.submitting };
-                let res = form_modal(id, &spec, 540.0, |body| action = form.render(body.x, body.y, raw));
-                match action {
-                    FormAction::Submit => {
-                        if let Some(req) = form.take_request() {
-                            ctx.community.submit(req);
-                        }
-                    }
-                    FormAction::Cancel => self.cancel_share(),
-                    FormAction::None if res.dismissed => self.cancel_share(),
-                    FormAction::None => {}
-                }
-            }
-            CommunityDialog::Report(item) => {
-                let busy = ctx.community.busy();
-                let mut chosen = None;
-                let mut cancel = false;
-                let spec = FormModal { title: "Report a problem".into(), width: 560.0, dismissable: true };
-                let res = form_modal(id, &spec, 340.0, |body| (chosen, cancel) = report_body(body, &item, busy));
-                if let Some(reason) = chosen {
-                    ctx.community.submit(Request::Report(Report {
-                        kind: item.kind,
-                        id: item.id.clone(),
-                        reason,
-                        note: None,
-                    }));
-                } else if cancel || res.dismissed {
-                    self.dlg.open = None;
-                }
-            }
+        if let Some(request) = self.dlg.render(ctx.community.account.is_some()) {
+            ctx.community.submit(request);
         }
     }
-
-    fn cancel_share(&mut self) {
-        self.dlg.share = None;
-        self.dlg.open = None;
-    }
 }
 
-const DIALOG_BUTTON_H: f32 = 48.0;
-
-fn dialog_button(id: WidgetId, rect: Rect, label: &str, kind: ButtonKind) -> bool {
-    button(id, rect, &ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() }).clicked
-}
-
-/// The recovery code and "I saved it"; true once it is clicked.
-fn recovery_body(body: Rect, code: &str) -> bool {
-    let p = theme();
-    let id = WidgetId::new("community-recovery");
-    let mut y = body.y;
-    draw_styled("Your recovery code:", body.x, y, TextStyle::Body, c(p.text_muted));
-    y += TextStyle::Body.spec().line_height + 8.0;
-    draw_styled_ellipsized(code, body.x, y, body.w, TextStyle::H2, c(p.accent_text));
-    y += TextStyle::H2.spec().line_height + 16.0;
-    for line in wrap_lines("Save this code to restore your account on another computer", TextStyle::Body, body.w, None) {
-        draw_styled(&line, body.x, y, TextStyle::Body, c(p.text));
-        y += TextStyle::Body.spec().line_height;
-    }
-    let rect = Rect::new(body.x, body.bottom() - DIALOG_BUTTON_H, 160.0, DIALOG_BUTTON_H);
-    dialog_button(id.with("saved"), rect, "I saved it", ButtonKind::Primary)
-}
-
-const REPORT_REASONS: [(&str, ReportReason); 4] = [
+pub const REPORT_REASONS: [(&str, ReportReason); 4] = [
     ("Rights problem (copyright)", ReportReason::Copyright),
     ("Broken file", ReportReason::Broken),
     ("Offensive", ReportReason::Offensive),
     ("Something else", ReportReason::Other),
 ];
-
-/// The item, the four reasons and Cancel; returns the chosen reason, and whether Cancel was clicked.
-fn report_body(body: Rect, item: &ItemSummary, busy: bool) -> (Option<ReportReason>, bool) {
-    let p = theme();
-    let id = WidgetId::new("community-report");
-    draw_styled_ellipsized(&format!("{} (by {})", item.title, item.uploader), body.x, body.y, body.w, TextStyle::Body, c(p.text_muted));
-    let mut y = body.y + TextStyle::Body.spec().line_height + 16.0;
-    let mut chosen = None;
-    for (i, (label, reason)) in REPORT_REASONS.into_iter().enumerate() {
-        let rect = Rect::new(body.x, y, body.w, DIALOG_BUTTON_H);
-        if dialog_button(id.with(i), rect, label, ButtonKind::Secondary) {
-            chosen = Some(reason);
-        }
-        y += DIALOG_BUTTON_H + 12.0;
-    }
-    let cancel = dialog_button(id.with("cancel"), Rect::new(body.x, y, 160.0, DIALOG_BUTTON_H), "Cancel", ButtonKind::Ghost);
-    if busy {
-        draw_styled("Sending...", body.x + 180.0, y + 12.0, TextStyle::Small, c(p.text_muted));
-    }
-    (chosen, cancel)
-}
 
 #[cfg(test)]
 mod tests {
@@ -668,7 +614,7 @@ mod tests {
     fn report_opens_its_dialog_once_there_is_an_account() {
         let mut d = Dialogs::new();
         assert!(!d.ask(true, true, Next::Report(item())));
-        assert_eq!(d.open, Some(CommunityDialog::Report(item())));
+        assert_eq!(d.open, Some(CommunityDialog::Report(ReportForm::new(item()))));
     }
 
     #[test]
@@ -677,7 +623,7 @@ mod tests {
         assert!(d.ask(false, true, Next::Report(item())), "the lookup is sent");
         assert_eq!(d.open, None);
         d.lookup_done(true);
-        assert_eq!(d.open, Some(CommunityDialog::Report(item())));
+        assert_eq!(d.open, Some(CommunityDialog::Report(ReportForm::new(item()))));
         // No account behind the key: the nickname comes next.
         let mut d = Dialogs::new();
         assert!(d.ask(false, true, Next::Report(item())));
@@ -895,37 +841,280 @@ mod tests {
     }
 
     #[test]
-    fn the_four_dialogs_draw_their_forms_inside_a_modal() {
-        let id = WidgetId::new("t");
-        let modal = |title: &str, dismissable| FormModal { title: title.into(), width: 560.0, dismissable };
-        let raw = (0.0, 0.0, false);
+    fn the_four_dialogs_draw_inside_a_modal() {
         let bare = headless(|| {});
         let mut nick = NicknameForm::new();
-        let shapes = headless(|| {
-            form_modal(id, &modal("Choose a nickname", true), 240.0, |b| {
-                nick.render_form(b.x, b.y + 16.0, raw);
-            });
-        });
-        assert!(shapes > bare + 10, "nickname");
+        assert!(headless(|| { nickname_dialog(&mut nick); }) > bare + 10, "nickname");
         let mut form = share_form();
-        let shapes = headless(|| {
-            form_modal(id, &modal("Share a song", true), 540.0, |b| {
-                form.render(b.x, b.y, raw);
+        assert!(headless(|| { share_dialog(&mut form); }) > bare + 10, "share");
+        assert!(headless(|| { recovery_dialog("ABCD-EFGH-IJKL"); }) > bare + 10, "recovery code");
+        let mut report = ReportForm::new(item());
+        assert!(headless(|| { report_dialog(&mut report); }) > bare + 10, "report");
+    }
+
+    use crate::ui::kit::FrameInput;
+    use crate::ui::kit::WidgetId;
+    use crate::ui::kit::form::{FormModal, form_modal_body, form_modal_rect};
+    use crate::ui::layout::Rect;
+    use crate::ui::shell::content_rect;
+    use neothesia_core::design::studio::TextStyle;
+    use crate::ui::kit::testing::{press, release};
+    use view::{NicknameRects, RecoveryRects, ReportRects, ShareRects};
+
+    /// The body rect of a form modal of `width` whose height comes from `height_for(body)`.
+    fn body_of(width: f32, height_for: impl Fn(Rect) -> f32) -> Rect {
+        let spec = FormModal { title: String::new(), width, dismissable: true };
+        let w = form_modal_rect(content_rect(), &spec, 0.0).w - 64.0;
+        let h = height_for(Rect::new(0.0, 0.0, w, 0.0));
+        form_modal_body(form_modal_rect(content_rect(), &spec, h), h)
+    }
+
+    fn share_rects(form: &ShareForm) -> ShareRects {
+        let info = form.info_line().is_some();
+        let error = form.error.as_ref().map(|_| view::error_row_h(1));
+        view::share_rects(body_of(680.0, |b| view::share_rects(b, info, error).height), info, error)
+    }
+
+    fn nickname_rects() -> NicknameRects {
+        let hint = |b: Rect| wrap_lines_for_test(b.w);
+        view::nickname_rects(body_of(560.0, |b| view::nickname_rects(b, hint(b)).height), hint(Rect::new(0.0, 0.0, 496.0, 0.0)))
+    }
+
+    fn wrap_lines_for_test(w: f32) -> usize {
+        crate::gfx::wrap_lines("Other players see it next to what you share. 3 to 20 letters, digits, - or _.", TextStyle::Small, w, None).len()
+    }
+
+    fn report_rects() -> ReportRects {
+        view::report_rects(body_of(560.0, |b| view::report_rects(b).height))
+    }
+
+    fn recovery_rects(code: &str) -> RecoveryRects {
+        let lines = view::code_lines(code, 5).len();
+        let note = crate::gfx::wrap_lines("Save this code to restore your account on another computer", TextStyle::Small, 496.0, None).len();
+        view::recovery_rects(body_of(560.0, |b| view::recovery_rects(b, lines, note).height), lines, note)
+    }
+
+    fn mid(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    fn settle(d: &mut Dialogs) {
+        crate::ui::kit::reset();
+        for _ in 0..2 {
+            frame(FrameInput::default(), || {
+                d.render(true);
             });
-        });
-        assert!(shapes > bare + 10, "share");
-        let shapes = headless(|| {
-            form_modal(id, &modal("Your account is ready", false), 220.0, |b| {
-                recovery_body(b, "ABCD-EFGH-IJKL");
+        }
+    }
+
+    /// Click at `at`; what the dialogs asked for in that click.
+    fn tap(d: &mut Dialogs, at: (f32, f32)) -> Option<Request> {
+        let mut asked = None;
+        for input in [press(at.0, at.1), release(at.0, at.1)] {
+            frame(input, || asked = asked.take().or(d.render(true)));
+        }
+        asked
+    }
+
+    fn with_share(form: ShareForm) -> Dialogs {
+        let mut d = Dialogs::new();
+        d.share = Some(form);
+        d.open = Some(CommunityDialog::Share);
+        settle(&mut d);
+        d
+    }
+
+    #[test]
+    fn share_does_nothing_until_there_is_a_title_and_the_rights_box_is_ticked() {
+        let mut d = with_share(share_form());
+        let r = share_rects(d.share.as_ref().unwrap());
+        assert!(tap(&mut d, mid(r.share)).is_none(), "rights not ticked");
+        assert!(tap(&mut d, mid(r.rights)).is_none());
+        assert!(d.share.as_ref().unwrap().rights, "the box is ticked by a click");
+        d.share.as_mut().unwrap().title.text.clear();
+        assert!(tap(&mut d, mid(r.share)).is_none(), "no title");
+        d.share.as_mut().unwrap().title.type_in("Tune", 0);
+        let asked = tap(&mut d, mid(r.share));
+        assert!(matches!(asked, Some(Request::Share { meta, .. }) if meta.title == "Tune" && meta.rights_confirmed));
+        let form = d.share.as_ref().unwrap();
+        assert!(form.submitting);
+        // While it runs the button is dead and Cancel is disabled.
+        assert!(tap(&mut d, mid(r.share)).is_none());
+        tap(&mut d, mid(r.cancel));
+        assert_eq!(d.open, Some(CommunityDialog::Share));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn a_star_change_lands_in_the_difficulty_sent() {
+        let mut d = with_share(share_form());
+        let r = share_rects(d.share.as_ref().unwrap());
+        let fifth = (r.stars.x + 4.5 * r.stars.w / 5.0, r.stars.y + r.stars.h / 2.0);
+        tap(&mut d, fifth);
+        assert_eq!(d.share.as_ref().unwrap().meta().difficulty, 5);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn escape_closes_share_nickname_and_report_but_not_the_recovery_code() {
+        let escape = |d: &mut Dialogs| {
+            settle(d);
+            frame(crate::ui::kit::testing::keys(&[KeyCode::Escape]), || {
+                d.render(true);
             });
+        };
+        let mut d = with_share(share_form());
+        escape(&mut d);
+        assert_eq!(d.open, None, "share");
+        assert!(d.share.is_none());
+
+        let mut d = Dialogs::new();
+        d.open = Some(CommunityDialog::Nickname);
+        d.next = Some(Next::Share);
+        escape(&mut d);
+        assert_eq!(d.open, None, "nickname");
+        assert!(d.next.is_none(), "cancelling leaves no share dialog to come");
+
+        let mut d = Dialogs::new();
+        d.open = Some(CommunityDialog::Report(ReportForm::new(item())));
+        escape(&mut d);
+        assert_eq!(d.open, None, "report");
+
+        let mut d = Dialogs::new();
+        d.open = Some(CommunityDialog::RecoveryCode("CODE-1234".into()));
+        escape(&mut d);
+        assert_eq!(d.open, Some(CommunityDialog::RecoveryCode("CODE-1234".into())), "recovery code");
+        // Escape is used up there too, so it does not fall through to Back.
+        let mut leaked = true;
+        frame(crate::ui::kit::testing::keys(&[KeyCode::Escape]), || {
+            d.render(true);
+            leaked = focus::consume_unclaimed(KeyCode::Escape);
         });
-        assert!(shapes > bare + 10, "recovery code");
-        let shapes = headless(|| {
-            form_modal(id, &modal("Report a problem", true), 340.0, |b| {
-                report_body(b, &item(), true);
-            });
+        assert!(!leaked);
+        // Neither does a click outside it.
+        tap(&mut d, (5.0, 5.0));
+        assert!(matches!(d.open, Some(CommunityDialog::RecoveryCode(_))));
+        // Only "I saved it" closes it.
+        let r = recovery_rects("CODE-1234");
+        tap(&mut d, mid(r.saved));
+        assert_eq!(d.open, None);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn a_share_in_flight_is_not_dismissed_by_escape() {
+        let mut form = share_form();
+        form.rights = true;
+        form.submitting = true;
+        let mut d = with_share(form);
+        frame(crate::ui::kit::testing::keys(&[KeyCode::Escape]), || {
+            d.render(true);
         });
-        assert!(shapes > bare + 10, "report");
+        assert_eq!(d.open, Some(CommunityDialog::Share));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn report_sends_the_chosen_reason_once() {
+        let mut d = Dialogs::new();
+        d.open = Some(CommunityDialog::Report(ReportForm::new(item())));
+        settle(&mut d);
+        let r = report_rects();
+        let row = |i: usize| (r.reasons.x + 40.0, r.reasons.y + (i as f32 + 0.5) * r.reasons.h / 4.0);
+        assert!(tap(&mut d, row(2)).is_none(), "picking a reason sends nothing");
+        let asked = tap(&mut d, mid(r.send));
+        match asked {
+            Some(Request::Report(rep)) => {
+                assert_eq!((rep.reason, rep.id.as_str(), rep.kind), (ReportReason::Offensive, "a", ItemKind::Song));
+            }
+            _ => panic!("no report asked for"),
+        }
+        let Some(CommunityDialog::Report(form)) = &d.open else { panic!("still open") };
+        assert!(form.sending);
+        assert!(tap(&mut d, mid(r.send)).is_none(), "not twice while it is on its way");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn a_refused_share_stays_in_the_dialog_with_the_reason() {
+        let mut form = share_form();
+        form.rights = true;
+        let mut d = with_share(form);
+        let r = share_rects(d.share.as_ref().unwrap());
+        assert!(tap(&mut d, mid(r.share)).is_some());
+        d.share_failed(&api(ApiErrorCode::AlreadyShared, Some(ItemSummary { uploader: "noteowl".into(), ..item() })));
+        assert_eq!(d.open, Some(CommunityDialog::Share), "the dialog stays");
+        let form = d.share.as_ref().unwrap();
+        assert!(!form.submitting, "and can be tried again");
+        assert_eq!(form.error.as_deref(), Some("Already shared by noteowl"));
+        settle(&mut d);
+        assert_eq!(d.open, Some(CommunityDialog::Share));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn typing_goes_to_the_focused_field_and_no_key_leaks_to_the_page() {
+        let mut d = with_share(share_form());
+        let title = WidgetId::new("community-dialog").with("share").with("title");
+        assert!(focus::is_focused(title), "the first field has focus when the dialog opens");
+        let mut leaked = true;
+        frame(FrameInput { typed: "x y".into(), keys: vec![KeyCode::Space], ..FrameInput::default() }, || {
+            d.render(true);
+            leaked = focus::consume_unclaimed(KeyCode::Space);
+        });
+        assert_eq!(d.share.as_ref().unwrap().title.text, "Tunex y");
+        assert!(!leaked, "Space stays in the field");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn nickname_dialog_creates_an_account_or_cancels_leaving_nothing_open() {
+        let mut d = Dialogs::new();
+        d.ask(false, false, Next::Share);
+        settle(&mut d);
+        let r = nickname_rects();
+        assert!(tap(&mut d, mid(r.create)).is_none(), "too short: refused here");
+        assert!(d.nickname.error.is_some());
+        d.nickname.nick.type_in("moonlit_keys", 0);
+        assert!(matches!(tap(&mut d, mid(r.create)), Some(Request::CreateAccount(n)) if n == "moonlit_keys"));
+        d.nickname.apply_error(&api(ApiErrorCode::NicknameTaken, None));
+        assert_eq!(d.open, Some(CommunityDialog::Nickname), "an error stays in the dialog");
+        assert_eq!(d.nickname.error.as_deref(), Some("That nickname is taken"));
+        tap(&mut d, mid(r.cancel));
+        assert_eq!(d.open, None);
+        assert!(d.next.is_none());
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_recovery_code_is_read_in_groups_of_four_and_fits_its_box() {
+        let code = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567-ABCD-EFGH-IJKL-MNOP-QRST";
+        let lines = view::code_lines(code, 5);
+        assert_eq!(lines, ["ABCD EFGH IJKL MNOP QRST", "UVWX YZ23 4567 ABCD EFGH", "IJKL MNOP QRST"]);
+        assert_eq!(view::code_lines("K7QF-2M9X-TR4D-88WN", 5), ["K7QF 2M9X TR4D 88WN"]);
+        let r = recovery_rects(code);
+        for line in &lines {
+            assert!(crate::gfx::text_width(line, TextStyle::H3) < r.code.w - 40.0, "{line}");
+        }
+    }
+
+    #[test]
+    fn every_dialog_button_is_44_px_or_more_and_inside_its_body() {
+        let share = share_rects(&share_form());
+        for r in [share.cancel, share.share, share.rights, share.stars, share.title, share.tags] {
+            assert!(r.h >= 44.0, "{r:?}");
+        }
+        let n = nickname_rects();
+        let rep = report_rects();
+        let rec = recovery_rects("ABCD-EFGH");
+        for r in [n.cancel, n.create, rep.cancel, rep.send, rec.saved] {
+            assert!(r.h >= 44.0 && r.w >= 44.0, "{r:?}");
+        }
+        assert!(rep.reasons.h / 4.0 >= 44.0, "each reason is a 44 px row");
+        assert!(share.share.right() <= share.tags.right() + 0.01 && share.cancel.right() < share.share.x);
+        // The tallest share dialog (a course with a two-line error) fits the canvas.
+        let tall = view::share_rects(Rect::new(0.0, 0.0, 616.0, 0.0), true, Some(view::error_row_h(2)));
+        assert!(tall.height + 2.0 * 32.0 + 28.0 + 16.0 < 1080.0);
     }
 
     #[test]

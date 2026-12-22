@@ -182,6 +182,17 @@ pub fn paint_text_field(rect: Rect, visual: Visual, props: &TextFieldProps) {
             2.0,
             c(p.danger),
         );
+    } else {
+        // Keeps the field visible on a raised surface (a dialog), like the boards' 1 px border.
+        draw_rounded_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            1.0,
+            with_alpha(c(p.border), a),
+        );
     }
     if visual.focused && !visual.disabled {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));

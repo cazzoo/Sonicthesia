@@ -44,6 +44,7 @@ pub enum Icon {
     Flame,
     Lightbulb,
     Download,
+    Key,
 }
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
@@ -168,6 +169,11 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             pen.path(&[(12.0, 4.0), (12.0, 16.0)]);
             pen.path(&[(7.0, 11.0), (12.0, 16.0), (17.0, 11.0)]);
             pen.path(&[(4.0, 20.0), (20.0, 20.0)]);
+        }
+        Icon::Key => {
+            pen.ring(8.0, 15.0, 4.0);
+            pen.path(&[(11.0, 12.0), (20.0, 3.0)]);
+            pen.path(&[(16.0, 7.0), (19.0, 10.0)]);
         }
         Icon::Lightbulb => {
             pen.closed(&[(9.0, 16.0), (8.0, 14.0), (6.5, 11.0), (7.5, 6.5), (12.0, 3.0), (16.5, 6.5), (17.5, 11.0), (16.0, 14.0), (15.0, 16.0)]);

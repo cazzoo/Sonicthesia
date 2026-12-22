@@ -3,29 +3,24 @@
 use super::user_message;
 use crate::community::Request;
 use crate::community::client::ClientError;
-use crate::scene::courses::ui;
-use crate::ui::components::TextField;
+use crate::ui::kit::text_input::TextInput;
 use community_proto::api::ApiError;
 use community_proto::ids::validate_nickname;
-use neothesia_core::design::colors;
 
 pub struct NicknameForm {
-    pub nick: TextField,
+    pub nick: TextInput,
     pub error: Option<String>,
-}
-
-pub enum NickAction {
-    None,
-    Submit,
-    Cancel,
+    /// The field takes focus when the dialog next draws.
+    pub focus_pending: bool,
 }
 
 impl NicknameForm {
     pub fn new() -> Self {
         Self {
-            nick: TextField::new(20, "Nickname")
+            nick: TextInput::new(20, "Your nickname")
                 .allowing(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
             error: None,
+            focus_pending: true,
         }
     }
 
@@ -50,34 +45,6 @@ impl NicknameForm {
     /// Show a server error under the field; the typed text stays.
     pub fn apply_error(&mut self, e: &ClientError) {
         self.error = Some(user_message(e));
-    }
-
-    /// The page with its heading, as Transcribe shows it.
-    pub fn render(&mut self, left: f32, top: f32, input: (f32, f32, bool)) -> NickAction {
-        ui::title("Choose a nickname", left, top);
-        self.render_form(left, top + 44.0, input)
-    }
-
-    /// The form without its heading, from (`left`, `top`).
-    pub fn render_form(&mut self, left: f32, top: f32, input: (f32, f32, bool)) -> NickAction {
-        ui::body(
-            "Other players see it next to what you share. 3 to 20 letters, digits, - or _.",
-            left,
-            top,
-            18.0,
-        );
-        let entered = self.nick.render(left, top + 26.0, 420.0, 48.0, input);
-        let mut action = NickAction::None;
-        if ui::button("Create account", left, top + 96.0, 220.0, 52.0, true, input) || entered {
-            action = NickAction::Submit;
-        }
-        if ui::button("Cancel", left + 240.0, top + 96.0, 140.0, 52.0, false, input) {
-            action = NickAction::Cancel;
-        }
-        if let Some(e) = &self.error {
-            crate::scene::ply_fonts::draw_body(e, left, top + 186.0, 18.0, ui::rgb(colors::ERROR));
-        }
-        action
     }
 }
 

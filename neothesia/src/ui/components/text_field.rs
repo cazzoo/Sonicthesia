@@ -24,6 +24,7 @@ impl TextField {
     }
 
     /// Only characters for which `allow` is true are accepted.
+    #[allow(dead_code)] // the Community dialogs moved to the kit field; the legacy type goes with the last legacy form
     pub fn allowing(mut self, allow: fn(char) -> bool) -> Self {
         self.allow = allow;
         self

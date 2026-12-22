@@ -22,7 +22,8 @@ use crate::create::transcribe::{
     prepare_audio, recording_full, start_retryable, truncate_recording,
 };
 use crate::gfx::prelude::*;
-use crate::scene::community::nickname_form::{NickAction, NicknameForm};
+use crate::scene::community::nickname_form::NicknameForm;
+use crate::scene::community::{DialogAction, nickname_dialog};
 use crate::scene::community::user_message;
 use crate::scene::courses::ui::{self, rgb};
 use crate::scene::ply_fonts;
@@ -43,6 +44,8 @@ pub struct TranscribePanel {
     credits_in_flight: bool,
     packs_open: bool,
     nickname: Option<NicknameForm>,
+    /// The nickname dialog was cancelled: it stays closed until the player leaves and returns.
+    declined: bool,
     job: Option<JobFile>,
     last_poll: Instant,
     polling: bool,
@@ -70,6 +73,7 @@ impl TranscribePanel {
             credits_in_flight: false,
             packs_open: false,
             nickname: None,
+            declined: false,
             job: None,
             last_poll: Instant::now(),
             polling: false,
@@ -93,6 +97,7 @@ impl TranscribePanel {
     /// Back to the Record page: an unfinished recording is dropped, a running job carries on.
     pub fn leave(&mut self) {
         self.stop_listening();
+        self.declined = false;
         if matches!(self.state, TranscribeState::Recording) {
             self.state.reset();
         }
@@ -122,7 +127,9 @@ impl TranscribePanel {
         }
 
         if !Self::has_account(ctx) {
-            self.nickname.get_or_insert_with(NicknameForm::new);
+            if !self.declined {
+                self.nickname.get_or_insert_with(NicknameForm::new);
+            }
             return opened;
         }
         self.nickname = None;
@@ -358,6 +365,24 @@ impl TranscribePanel {
         }
     }
 
+    /// The nickname dialog, when an account is needed. Drawn last so it sits over the page.
+    pub fn render_dialogs(&mut self, ctx: &mut Context) {
+        let Some(form) = &mut self.nickname else { return };
+        match nickname_dialog(form) {
+            DialogAction::Submit => {
+                if let Some(req) = form.submit() {
+                    ctx.community.submit(req);
+                }
+            }
+            DialogAction::Cancel => {
+                self.message = Some("An account is needed to transcribe".to_string());
+                self.nickname = None;
+                self.declined = true;
+            }
+            DialogAction::None => {}
+        }
+    }
+
     pub fn render(&mut self, ctx: &mut Context, click: (f32, f32, bool)) {
         let x = 80.0;
         let y = 64.0 + ui::BELOW_HEADER + 40.0;
@@ -368,15 +393,12 @@ impl TranscribePanel {
             ui::body(UNAVAILABLE, x, body_y, 20.0);
             return;
         }
-        if let Some(form) = &mut self.nickname {
-            match form.render(x, body_y, click) {
-                NickAction::Submit => {
-                    if let Some(req) = form.submit() {
-                        ctx.community.submit(req);
-                    }
-                }
-                NickAction::Cancel => self.message = Some("An account is needed to transcribe".to_string()),
-                NickAction::None => {}
+        if self.nickname.is_some() {
+            return;
+        }
+        if self.declined && !Self::has_account(ctx) {
+            if let Some(m) = &self.message {
+                ui::body(m, x, body_y, 20.0);
             }
             return;
         }

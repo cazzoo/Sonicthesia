@@ -555,6 +555,9 @@ impl CreateScene {
             self.transcribe.leave();
             self.mode = Mode::Record;
         }
+        if self.mode == Mode::Transcribe {
+            self.transcribe.render_dialogs(ctx);
+        }
     }
 
     fn render_edit(&mut self, ctx: &mut Context, click: (f32, f32, bool), modal: bool) {

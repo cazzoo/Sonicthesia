@@ -9,7 +9,10 @@ use super::data::{
     quoted_query,
 };
 use super::list::{ListAction, ListState};
+use super::nickname_form::NicknameForm;
 use super::players::{PlayersAction, PlayersState, ProfileState, UNKNOWN_SONG};
+use super::share_form::ShareForm;
+use super::{REPORT_REASONS, ReportForm};
 use crate::gfx::{
     draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_styled_ellipsized,
     ellipsize, text_width, wrap_lines,
@@ -17,18 +20,23 @@ use crate::gfx::{
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp};
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
 use crate::ui::kit::display::{
-    ChipTone, ICON_PILL_H, card_shadow, empty_state, icon_pill, icon_pill_width, nickname_avatar, paint_card, skeleton_row, star_rating, tone_color, tone_fill,
+    ChipTone, ICON_PILL_H, card_shadow, empty_state, icon_pill, icon_pill_width, nickname_avatar, paint_card, skeleton_row, star_picker, star_rating, tone_color,
+    tone_fill,
 };
+use crate::ui::kit::focus;
+use crate::ui::kit::form::{FormModal, form_modal, form_modal_rect};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::paint_generated_cover;
 use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{FilterLook, FilterPick, MenuItem, MenuSpec, OverlayResult, Overlays, filter_select, filter_select_width};
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_width};
-use crate::ui::kit::text_input::search_field;
+use crate::ui::kit::text_input::{search_field, text_field};
+use crate::ui::kit::toggle::{Check, checkbox, radio_group};
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
+use crate::ui::shell::content_rect;
 use crate::ui::theme::{c, theme, theme_kind};
-use community_proto::api::{Account, ItemSummary, PlayerSummary, Sort};
+use community_proto::api::{Account, ItemKind, ItemSummary, PlayerSummary, Sort};
 use neothesia_core::design::studio::ThemeKind;
 
 const TABS: [Tab; 3] = [Tab::Songs, Tab::Courses, Tab::Players];
@@ -980,6 +988,388 @@ fn best_row(row: &BestRowView, rect: Rect) {
     };
 }
 
+// ---------------------------------------------------------------- dialogs
+
+/// What a dialog asked for this frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DialogAction {
+    #[default]
+    None,
+    Submit,
+    Cancel,
+}
+
+const SHARE_W: f32 = 680.0;
+const NICKNAME_W: f32 = 560.0;
+const RECOVERY_W: f32 = 560.0;
+const REPORT_W: f32 = 560.0;
+/// The modal's own padding (`kit::form`), which the body width is measured inside.
+const MODAL_PAD: f32 = space::S32;
+const NICKNAME_HINT: &str = "Other players see it next to what you share. 3 to 20 letters, digits, - or _.";
+const RECOVERY_NOTE: &str = "Save this code to restore your account on another computer";
+const FIELD_H: f32 = size::CONTROL;
+const BLOCK_GAP_Y: f32 = space::S16;
+const LABEL_GAP: f32 = space::S8;
+const ACTIONS_GAP: f32 = space::S24;
+const BUTTON_GAP: f32 = space::S12;
+const COLUMN_GAP: f32 = space::S16;
+const DIFFICULTY_W: f32 = 120.0;
+const STAR_COUNT: u8 = 5;
+const NOTE_PAD_X: f32 = space::S16;
+const NOTE_PAD_Y: f32 = 14.0;
+const NOTE_ICON: f32 = 22.0;
+const NOTE_LINES: usize = 2;
+const KEY_TILE: f32 = 52.0;
+const CODE_GROUPS_PER_LINE: usize = 5;
+const CODE_PAD: f32 = space::S20;
+const CODE_STYLE: TextStyle = TextStyle::H3;
+
+fn dlg_id(name: &str) -> WidgetId {
+    WidgetId::new("community-dialog").with(name)
+}
+
+fn dialog_props(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
+    ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() }
+}
+
+/// The inside width of a form modal drawn from `spec`.
+fn modal_body_w(spec: &FormModal) -> f32 {
+    (form_modal_rect(content_rect(), spec, 0.0).w - 2.0 * MODAL_PAD).max(0.0)
+}
+
+fn label_h() -> f32 {
+    TextStyle::BodyStrong.spec().line_height
+}
+
+/// A field's label, above `field`.
+fn field_label(field: Rect, text: &str) {
+    draw_styled_ellipsized(text, field.x, field.y - LABEL_GAP - label_h(), field.w, TextStyle::BodyStrong, c(theme().text));
+}
+
+/// Cancel and the primary button on the row at `y`, right-aligned; `primary_w` is the widest
+/// the primary button gets, so it does not change size while it works.
+fn action_rects(body: Rect, y: f32, primary_w: f32) -> (Rect, Rect) {
+    let cancel_w = button_width(&dialog_props("Cancel", ButtonKind::Secondary));
+    let primary = Rect::new(body.right() - primary_w, y, primary_w, FIELD_H);
+    (Rect::new(primary.x - BUTTON_GAP - cancel_w, y, cancel_w, FIELD_H), primary)
+}
+
+fn loading_w(label: &str) -> f32 {
+    button_width(&ButtonProps { label, loading: true, ..ButtonProps::default() })
+}
+
+/// A danger row inside a dialog: the lines of the message beside a warning icon.
+pub fn error_row_h(lines: usize) -> f32 {
+    2.0 * NOTE_PAD_Y + lines.max(1) as f32 * label_h()
+}
+
+fn error_lines(msg: &str, w: f32) -> Vec<String> {
+    wrap_lines(msg, TextStyle::BodyStrong, w - 2.0 * NOTE_PAD_X - NOTE_ICON - space::S12, Some(NOTE_LINES))
+}
+
+fn paint_error_row(r: Rect, lines: &[String]) {
+    let tone = ChipTone::Danger;
+    draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(tone));
+    draw_icon(Icon::Warning, r.x + NOTE_PAD_X + NOTE_ICON / 2.0, r.y + NOTE_PAD_Y + label_h() / 2.0, NOTE_ICON, tone_color(tone));
+    let tx = r.x + NOTE_PAD_X + NOTE_ICON + space::S12;
+    for (i, line) in lines.iter().enumerate() {
+        draw_styled(line, tx, r.y + NOTE_PAD_Y + i as f32 * label_h(), TextStyle::BodyStrong, tone_color(tone));
+    }
+}
+
+/// Where the share dialog's parts go, for a body of `body.w`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShareRects {
+    pub title: Rect,
+    pub subtitle: Rect,
+    pub tags: Rect,
+    pub difficulty: Rect,
+    pub stars: Rect,
+    pub info: Option<Rect>,
+    pub rights: Rect,
+    pub error: Option<Rect>,
+    pub cancel: Rect,
+    pub share: Rect,
+    /// The body height the modal needs.
+    pub height: f32,
+}
+
+pub fn share_rects(body: Rect, info: bool, error_h: Option<f32>) -> ShareRects {
+    let col = (body.w - COLUMN_GAP) / 2.0;
+    let mut y = body.y + label_h() + LABEL_GAP;
+    let title = Rect::new(body.x, y, col, FIELD_H);
+    let subtitle = Rect::new(body.x + col + COLUMN_GAP, y, col, FIELD_H);
+    y = title.bottom() + BLOCK_GAP_Y + label_h() + LABEL_GAP;
+    let tags = Rect::new(body.x, y, body.w, FIELD_H);
+    y = tags.bottom() + BLOCK_GAP_Y;
+    let difficulty = Rect::new(body.x, y, DIFFICULTY_W, size::HIT_MIN);
+    let stars = Rect::new(body.x + DIFFICULTY_W, y, STAR_COUNT as f32 * size::HIT_MIN, size::HIT_MIN);
+    y = stars.bottom() + BLOCK_GAP_Y;
+    let info = info.then(|| Rect::new(body.x, y, body.w, FIELD_H));
+    if let Some(r) = info {
+        y = r.bottom() + BLOCK_GAP_Y;
+    }
+    // The box, its gap and the label.
+    let rights_w = (24.0 + space::S12 + text_width(super::RIGHTS_TEXT, TextStyle::Small) + space::S16).min(body.w);
+    let rights = Rect::new(body.x, y, rights_w, size::HIT_MIN);
+    y = rights.bottom() + BLOCK_GAP_Y;
+    let error = error_h.map(|h| Rect::new(body.x, y, body.w, h));
+    if let Some(r) = error {
+        y = r.bottom() + BLOCK_GAP_Y;
+    }
+    y += ACTIONS_GAP - BLOCK_GAP_Y;
+    let (cancel, share) = action_rects(body, y, loading_w("Sharing..."));
+    ShareRects { title, subtitle, tags, difficulty, stars, info, rights, error, cancel, share, height: share.bottom() - body.y }
+}
+
+/// The Share dialog. Submit asks for the upload (the form decides if it is ready).
+pub fn share_dialog(form: &mut ShareForm) -> DialogAction {
+    let spec = FormModal { title: form.heading().into(), width: SHARE_W, dismissable: !form.submitting };
+    let w = modal_body_w(&spec);
+    let info = form.info_line();
+    let lines = form.error.as_deref().map(|m| error_lines(m, w)).unwrap_or_default();
+    let error_h = form.error.is_some().then(|| error_row_h(lines.len()));
+    let height = share_rects(Rect::new(0.0, 0.0, w, 0.0), info.is_some(), error_h).height;
+    let mut action = DialogAction::None;
+    let res = form_modal(dlg_id("share"), &spec, height, |body| {
+        action = draw_share(form, &share_rects(body, info.is_some(), error_h), info.as_deref(), &lines);
+    });
+    if action == DialogAction::None && res.dismissed {
+        action = DialogAction::Cancel;
+    }
+    action
+}
+
+fn draw_share(form: &mut ShareForm, r: &ShareRects, info: Option<&str>, lines: &[String]) -> DialogAction {
+    let p = theme();
+    let id = dlg_id("share");
+    if std::mem::take(&mut form.focus_pending) {
+        focus::focus(id.with("title"));
+    }
+    let editable = !form.submitting;
+    let mut entered = false;
+    field_label(r.title, "Title");
+    entered |= text_field(id.with("title"), r.title, &mut form.title, None, editable).clicked;
+    field_label(r.subtitle, if form.kind == ItemKind::Song { "Artist" } else { "Description" });
+    entered |= text_field(id.with("subtitle"), r.subtitle, &mut form.subtitle, None, editable).clicked;
+    field_label(r.tags, "Tags, separated by commas");
+    entered |= text_field(id.with("tags"), r.tags, &mut form.tags, None, editable).clicked;
+
+    draw_styled("Difficulty", r.difficulty.x, r.difficulty.y + (r.difficulty.h - label_h()) / 2.0, TextStyle::BodyStrong, c(p.text));
+    star_picker(id.with("stars"), r.stars, &mut form.difficulty, STAR_COUNT, editable);
+
+    if let (Some(rect), Some(text)) = (r.info, info) {
+        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, tone_fill(ChipTone::Info));
+        draw_icon(Icon::Info, rect.x + NOTE_PAD_X + 10.0, rect.y + rect.h / 2.0, 20.0, tone_color(ChipTone::Info));
+        let tx = rect.x + NOTE_PAD_X + 20.0 + space::S12;
+        let line = TextStyle::Small.spec().line_height;
+        draw_styled_ellipsized(text, tx, rect.y + (rect.h - line) / 2.0, rect.right() - NOTE_PAD_X - tx, TextStyle::Small, tone_color(ChipTone::Info));
+    }
+
+    let mut rights = if form.rights { Check::On } else { Check::Off };
+    checkbox(id.with("rights"), r.rights, &mut rights, super::RIGHTS_TEXT, editable);
+    form.rights = rights == Check::On;
+
+    if let Some(rect) = r.error {
+        paint_error_row(rect, lines);
+    }
+
+    let cancel = button(id.with("cancel"), r.cancel, &ButtonProps { enabled: editable, ..dialog_props("Cancel", ButtonKind::Secondary) });
+    let label = if form.submitting { "Sharing..." } else { "Share" };
+    let share = button(
+        id.with("share"),
+        r.share,
+        &ButtonProps { loading: form.submitting, enabled: form.can_submit() || form.submitting, ..dialog_props(label, ButtonKind::Primary) },
+    );
+    if cancel.clicked {
+        DialogAction::Cancel
+    } else if share.clicked || (entered && form.can_submit()) {
+        DialogAction::Submit
+    } else {
+        DialogAction::None
+    }
+}
+
+/// Where the nickname dialog's parts go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NicknameRects {
+    pub hint: Rect,
+    pub field: Rect,
+    pub cancel: Rect,
+    pub create: Rect,
+    pub height: f32,
+}
+
+pub fn nickname_rects(body: Rect, hint_lines: usize) -> NicknameRects {
+    let small = TextStyle::Small.spec().line_height;
+    let hint = Rect::new(body.x, body.y, body.w, hint_lines as f32 * small);
+    let field = Rect::new(body.x, hint.bottom() + BLOCK_GAP_Y + label_h() + LABEL_GAP, body.w, FIELD_H);
+    // Room for the error line under the field, so the dialog does not change size with it.
+    let y = field.bottom() + LABEL_GAP + small + ACTIONS_GAP;
+    let (cancel, create) = action_rects(body, y, button_width(&dialog_props("Create account", ButtonKind::Primary)));
+    NicknameRects { hint, field, cancel, create, height: create.bottom() - body.y }
+}
+
+/// The "Choose a nickname" dialog. Submit means Create account (or Enter in the field); the
+/// caller validates and sends. Also drawn by Transcribe.
+pub fn nickname_dialog(form: &mut NicknameForm) -> DialogAction {
+    let spec = FormModal { title: "Choose a nickname".into(), width: NICKNAME_W, dismissable: true };
+    let hint = wrap_lines(NICKNAME_HINT, TextStyle::Small, modal_body_w(&spec), None);
+    let height = nickname_rects(Rect::new(0.0, 0.0, modal_body_w(&spec), 0.0), hint.len()).height;
+    let id = dlg_id("nickname");
+    let mut action = DialogAction::None;
+    let res = form_modal(id, &spec, height, |body| {
+        let r = nickname_rects(body, hint.len());
+        let line = TextStyle::Small.spec().line_height;
+        for (i, text) in hint.iter().enumerate() {
+            draw_styled(text, r.hint.x, r.hint.y + i as f32 * line, TextStyle::Small, c(theme().text_muted));
+        }
+        if std::mem::take(&mut form.focus_pending) {
+            focus::focus(id.with("nick"));
+        }
+        field_label(r.field, "Nickname");
+        let entered = text_field(id.with("nick"), r.field, &mut form.nick, form.error.as_deref(), true).clicked;
+        let cancel = button(id.with("cancel"), r.cancel, &dialog_props("Cancel", ButtonKind::Secondary)).clicked;
+        let create = button(id.with("create"), r.create, &dialog_props("Create account", ButtonKind::Primary)).clicked;
+        if cancel {
+            action = DialogAction::Cancel;
+        } else if create || entered {
+            action = DialogAction::Submit;
+        }
+    });
+    if action == DialogAction::None && res.dismissed {
+        action = DialogAction::Cancel;
+    }
+    action
+}
+
+/// The recovery code in groups of four with spaces, `per_line` groups to a line. The server
+/// sends it joined with hyphens; this is for reading only.
+pub fn code_lines(code: &str, per_line: usize) -> Vec<String> {
+    let clean: Vec<char> = code.chars().filter(|ch| *ch != '-' && !ch.is_whitespace()).collect();
+    let groups: Vec<String> = clean.chunks(4).map(|g| g.iter().collect()).collect();
+    groups.chunks(per_line.max(1)).map(|line| line.join(" ")).collect()
+}
+
+/// Where the recovery-code dialog's parts go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecoveryRects {
+    pub tile: Rect,
+    pub caption: Rect,
+    pub code: Rect,
+    pub note: Rect,
+    pub saved: Rect,
+    pub height: f32,
+}
+
+pub fn recovery_rects(body: Rect, code_lines: usize, note_lines: usize) -> RecoveryRects {
+    let small = TextStyle::Small.spec().line_height;
+    let tile = Rect::new(body.x, body.y, KEY_TILE, KEY_TILE);
+    let caption = Rect::new(tile.right() + space::S16, tile.y + (KEY_TILE - small) / 2.0, (body.right() - tile.right() - space::S16).max(0.0), small);
+    let code = Rect::new(body.x, tile.bottom() + BLOCK_GAP_Y, body.w, 2.0 * CODE_PAD + code_lines as f32 * CODE_STYLE.spec().line_height);
+    let note = Rect::new(body.x, code.bottom() + BLOCK_GAP_Y, body.w, note_lines as f32 * small);
+    let w = button_width(&dialog_props("I saved it", ButtonKind::Primary));
+    let saved = Rect::new(body.right() - w, note.bottom() + ACTIONS_GAP, w, FIELD_H);
+    RecoveryRects { tile, caption, code, note, saved, height: saved.bottom() - body.y }
+}
+
+/// A rounded box with a dashed outline.
+fn paint_dashed_box(r: Rect, corner: f32, fill: crate::gfx::Color, line: crate::gfx::Color) {
+    const DASH: f32 = 8.0;
+    const GAP: f32 = 6.0;
+    draw_rounded_rectangle(r.x, r.y, r.w, r.h, corner, fill);
+    let edge = |x1: f32, y1: f32, x2: f32, y2: f32| {
+        let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
+        let (dx, dy) = ((x2 - x1) / len, (y2 - y1) / len);
+        let mut at = 0.0;
+        while at < len {
+            let end = (at + DASH).min(len);
+            crate::gfx::draw_line(x1 + dx * at, y1 + dy * at, x1 + dx * end, y1 + dy * end, 1.0, line);
+            at += DASH + GAP;
+        }
+    };
+    // The corners are rounded, so the dashes run along the straight parts.
+    edge(r.x + corner, r.y + 0.5, r.right() - corner, r.y + 0.5);
+    edge(r.x + corner, r.bottom() - 0.5, r.right() - corner, r.bottom() - 0.5);
+    edge(r.x + 0.5, r.y + corner, r.x + 0.5, r.bottom() - corner);
+    edge(r.right() - 0.5, r.y + corner, r.right() - 0.5, r.bottom() - corner);
+}
+
+/// The recovery-code dialog. It cannot be dismissed; true once "I saved it" is clicked.
+pub fn recovery_dialog(code: &str) -> bool {
+    let spec = FormModal { title: "Your account is ready".into(), width: RECOVERY_W, dismissable: false };
+    let w = modal_body_w(&spec);
+    let lines = code_lines(code, CODE_GROUPS_PER_LINE);
+    let note = wrap_lines(RECOVERY_NOTE, TextStyle::Small, w, None);
+    let height = recovery_rects(Rect::new(0.0, 0.0, w, 0.0), lines.len(), note.len()).height;
+    let mut saved = false;
+    form_modal(dlg_id("recovery"), &spec, height, |body| {
+        let p = theme();
+        let r = recovery_rects(body, lines.len(), note.len());
+        let tone = ChipTone::Success;
+        draw_rounded_rectangle(r.tile.x, r.tile.y, r.tile.w, r.tile.h, 14.0, tone_fill(tone));
+        draw_icon(Icon::Key, r.tile.x + r.tile.w / 2.0, r.tile.y + r.tile.h / 2.0, 26.0, tone_color(tone));
+        draw_styled_ellipsized("Your recovery code:", r.caption.x, r.caption.y, r.caption.w, TextStyle::Small, c(p.text_muted));
+        paint_dashed_box(r.code, radius::CONTROL, c(p.surface), c(p.border));
+        let line_h = CODE_STYLE.spec().line_height;
+        for (i, line) in lines.iter().enumerate() {
+            let x = r.code.x + (r.code.w - text_width(line, CODE_STYLE)) / 2.0;
+            draw_styled(line, x, r.code.y + CODE_PAD + i as f32 * line_h, CODE_STYLE, c(p.text));
+        }
+        let small = TextStyle::Small.spec().line_height;
+        for (i, line) in note.iter().enumerate() {
+            draw_styled(line, r.note.x, r.note.y + i as f32 * small, TextStyle::Small, c(p.text_muted));
+        }
+        saved = button(dlg_id("recovery").with("saved"), r.saved, &dialog_props("I saved it", ButtonKind::Primary)).clicked;
+    });
+    saved
+}
+
+/// Where the report dialog's parts go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReportRects {
+    pub subject: Rect,
+    pub reasons: Rect,
+    pub cancel: Rect,
+    pub send: Rect,
+    pub height: f32,
+}
+
+pub fn report_rects(body: Rect) -> ReportRects {
+    let small = TextStyle::Small.spec().line_height;
+    let subject = Rect::new(body.x, body.y, body.w, small);
+    let reasons = Rect::new(body.x, subject.bottom() + BLOCK_GAP_Y, body.w, REPORT_REASONS.len() as f32 * size::HIT_MIN);
+    let (cancel, send) = action_rects(body, reasons.bottom() + ACTIONS_GAP, loading_w("Sending..."));
+    ReportRects { subject, reasons, cancel, send, height: send.bottom() - body.y }
+}
+
+/// The "Report a problem" dialog; Submit means Send with the chosen reason.
+pub fn report_dialog(form: &mut ReportForm) -> DialogAction {
+    let spec = FormModal { title: "Report a problem".into(), width: REPORT_W, dismissable: !form.sending };
+    let height = report_rects(Rect::new(0.0, 0.0, modal_body_w(&spec), 0.0)).height;
+    let id = dlg_id("report");
+    let mut action = DialogAction::None;
+    let res = form_modal(id, &spec, height, |body| {
+        let r = report_rects(body);
+        let subject = format!("{} \u{b7} by {}", form.item.title, form.item.uploader);
+        draw_styled_ellipsized(&subject, r.subject.x, r.subject.y, r.subject.w, TextStyle::Small, c(theme().text_muted));
+        let labels: Vec<&str> = REPORT_REASONS.iter().map(|(label, _)| *label).collect();
+        radio_group(id.with("reasons"), r.reasons, &labels, &mut form.reason, !form.sending);
+        let cancel = button(id.with("cancel"), r.cancel, &ButtonProps { enabled: !form.sending, ..dialog_props("Cancel", ButtonKind::Secondary) });
+        let label = if form.sending { "Sending..." } else { "Send" };
+        let send = button(id.with("send"), r.send, &ButtonProps { loading: form.sending, ..dialog_props(label, ButtonKind::Primary) });
+        if cancel.clicked {
+            action = DialogAction::Cancel;
+        } else if send.clicked {
+            action = DialogAction::Submit;
+        }
+    });
+    if action == DialogAction::None && res.dismissed {
+        action = DialogAction::Cancel;
+    }
+    action
+}
+
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
@@ -1714,6 +2104,21 @@ mod tests {
     }
 
     fn render_png_with(l: &mut ListState, pl: &mut PlayersState, pr: &ProfileState, tab: Tab, p: &Props, kind: ThemeKind, window: f32) -> image::RgbaImage {
+        render_png_over(l, pl, pr, tab, p, kind, window, &mut || {})
+    }
+
+    /// The page with `dialog` drawn over it.
+    #[allow(clippy::too_many_arguments)]
+    fn render_png_over(
+        l: &mut ListState,
+        pl: &mut PlayersState,
+        pr: &ProfileState,
+        tab: Tab,
+        p: &Props,
+        kind: ThemeKind,
+        window: f32,
+        dialog: &mut dyn FnMut(),
+    ) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = shell_layout(window);
@@ -1734,6 +2139,7 @@ mod tests {
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
                     crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Community, &device);
                     draw(&mut ui, l, pl, pr, tab, p, shell.content);
+                    dialog();
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 });
@@ -1778,5 +2184,48 @@ mod tests {
         render_png_with(&mut songs, &mut players, &profile_of("velvetkeys", true), Tab::Players, &props(Some(&signed), None), ThemeKind::Dark, 1920.0)
             .save(out.join("community-profile-dark.png"))
             .unwrap();
+
+        // The dialogs, over the Songs tab.
+        let mut over = |name: &str, dialog: &mut dyn FnMut()| {
+            render_png_over(&mut songs, &mut PlayersState::new(), &ProfileState::default(), Tab::Songs, &props(Some(&signed), None), ThemeKind::Dark, 1920.0, dialog)
+                .save(out.join(name))
+                .unwrap();
+        };
+        let mut share = ShareForm::for_song(vec![1], &community_proto::api::ShareMeta {
+            title: "Gymnop\u{e9}die No. 1".into(),
+            subtitle: "Erik Satie".into(),
+            difficulty: 2,
+            tags: vec![],
+            rights_confirmed: false,
+        });
+        share.tags.type_in("calm, waltz", 0);
+        share.rights = true;
+        over("community-share-dark.png", &mut || {
+            share_dialog(&mut share);
+        });
+        let mut nickname = NicknameForm::new();
+        nickname.nick.type_in("velvetkeys", 0);
+        nickname.error = Some("That nickname is taken".into());
+        over("community-nickname-dark.png", &mut || {
+            nickname_dialog(&mut nickname);
+        });
+        over("community-recovery-dark.png", &mut || {
+            recovery_dialog("K7QF-2M9X-TR4D-88WN-PLQA-3VZ6-H2JC-9TEB-4UXD-7MNA-5RGY-2KWS-QH8F");
+        });
+        let mut course = ShareForm::for_course(
+            "Five-finger warm-ups",
+            "Six short lessons for both hands",
+            crate::community::share::CourseShare { songs: (0..6).map(|i| (std::path::PathBuf::from(format!("{i}.mid")), "x".to_string())).collect(), ron: String::new() },
+        );
+        course.difficulty = 1;
+        course.rights = true;
+        course.submitting = true;
+        over("community-share-course-sending-dark.png", &mut || {
+            share_dialog(&mut course);
+        });
+        let mut report = ReportForm::new(item("a", "Clair de Lune", "velvetkeys", 1));
+        over("community-report-dark.png", &mut || {
+            report_dialog(&mut report);
+        });
     }
 }
