@@ -12,7 +12,7 @@ use super::button::{
 };
 use super::display::{
     ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
-    empty_state, level_meter, logo_mark, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
+    NoticeLead, NoticeProps, empty_state, level_meter, logo_mark, notice, notice_height, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::{Icon, draw_icon};
@@ -274,7 +274,7 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
 /// with rows with and without icon, help and control, a disabled row and a long help that wraps.
 fn setting_rows_section(card: Rect) {
     let p = theme();
-    let body = settings_card(card, "Settings card \u{b7} rows");
+    let body = settings_card(card, "Settings card \u{b7} rows and notices");
     let rows = [
         SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
         SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
@@ -294,6 +294,18 @@ fn setting_rows_section(card: Rect) {
             draw_rounded_rectangle(e.x, e.y, e.w, e.h, radius::CONTROL, c(p.surface_raised));
         }
         y += h;
+    }
+    // Notices under the rows: info, danger with a title, and a neutral one that is busy.
+    y += space::S24;
+    let notices = [
+        NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body: "These volumes are for the built-in synth. Your sound output is IAC Bus 1, a MIDI output." },
+        NoticeProps { tone: ChipTone::Danger, lead: NoticeLead::Icon(Icon::Warning), title: Some("Microphone unavailable"), body: "No input device was found. Connect a microphone, then turn it off and on again." },
+        NoticeProps { tone: ChipTone::Neutral, lead: NoticeLead::Spinner, title: None, body: "Starting the microphone\u{2026}" },
+    ];
+    for props in &notices {
+        let h = notice_height(body.w, props);
+        notice(Rect::new(body.x, y, body.w, h), props);
+        y += h + space::S12;
     }
 }
 
