@@ -182,13 +182,17 @@ struct LessonRun {
 
 impl PlyPlayingScene {
     pub fn new(song: Song, session: &crate::common::SessionConfig) -> Self {
-        let config = Config::new();
+        Self::with_config(song, session, &Config::new())
+    }
+
+    /// Like `new`, with the config given: tests use it so they never read `settings.ron`.
+    pub(crate) fn with_config(song: Song, session: &crate::common::SessionConfig, config: &Config) -> Self {
         let range = config.piano_range();
         let keyboard_range = piano_layout::KeyboardRange::new(range.clone());
         let sizing = piano_layout::Sizing::new(40.0, 120.0);
         let layout = KeyboardLayout::from_range(sizing, keyboard_range);
 
-        let piano_keyboard = PianoKeyboardRenderer::new(layout, &config);
+        let piano_keyboard = PianoKeyboardRenderer::new(layout, config);
 
         // Compute song duration from tracks and count total notes
         let lead_in = 3.0f32;
@@ -253,8 +257,16 @@ impl PlyPlayingScene {
     /// Play one rung of a lesson: only the active hand's track is scored and waited for;
     /// the other track is played by the game and drawn dimmed.
     pub fn new_lesson(song: Song, play: crate::scene::courses::LessonPlay) -> Self {
+        Self::new_lesson_with_config(song, play, &Config::new())
+    }
+
+    pub(crate) fn new_lesson_with_config(
+        song: Song,
+        play: crate::scene::courses::LessonPlay,
+        config: &Config,
+    ) -> Self {
         let session = crate::common::SessionConfig::default();
-        let mut scene = Self::new(song, &session);
+        let mut scene = Self::with_config(song, &session, config);
         scene.speed_multiplier = logic::clamp_speed(play.speed);
         scene.wait_mode = play.learn_mode;
         scene.song.config.wait_mode = play.learn_mode;
@@ -1740,7 +1752,7 @@ mod loop_tests {
 
     #[test]
     fn set_loop_starts_playback_at_the_loop_and_it_wraps() {
-        let mut scene = PlyPlayingScene::new(song(), &crate::common::SessionConfig::default());
+        let mut scene = PlyPlayingScene::with_config(song(), &crate::common::SessionConfig::default(), &Config::for_tests());
         assert!(scene.playback_time < 0.0, "a normal start has a lead-in");
         scene.set_loop(2.0, 6.0);
         assert!(scene.looper_active);
@@ -1753,12 +1765,11 @@ mod loop_tests {
 }
 
 #[cfg(test)]
-mod hands_tests {
+mod test_support {
     use super::*;
-    use crate::common::{HandSelection, SessionConfig};
 
     /// Two tracks: a right hand of three high notes and a left hand of two low ones.
-    fn two_hand_song() -> Song {
+    pub fn two_hand_song() -> Song {
         let mut bytes = b"MThd".to_vec();
         bytes.extend([0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0]);
         for pitches in [&[72u8, 74, 76][..], &[40, 43][..]] {
@@ -1773,13 +1784,20 @@ mod hands_tests {
         }
         Song::new(midi_file::MidiFile::from_bytes("Hands", &bytes).unwrap())
     }
+}
+
+#[cfg(test)]
+mod hands_tests {
+    use super::*;
+    use super::test_support::two_hand_song;
+    use crate::common::{HandSelection, SessionConfig};
 
     #[test]
     fn the_other_hands_notes_are_not_misses() {
         let song = two_hand_song();
         let tracks = midi_file::hand_tracks(&song.file);
         assert_eq!(tracks, Some((0, 1)));
-        let mut scene = PlyPlayingScene::new(song.clone(), &SessionConfig::default());
+        let mut scene = PlyPlayingScene::with_config(song.clone(), &SessionConfig::default(), &Config::for_tests());
         assert_eq!(scene.live_score.total_song_notes(), 5, "both hands: every note counts");
 
         scene.set_hands(HandSelection::Right, tracks);
@@ -1804,7 +1822,7 @@ mod hands_tests {
     fn the_recorded_run_expects_only_the_chosen_hand() {
         let song = two_hand_song();
         let tracks = midi_file::hand_tracks(&song.file);
-        let mut scene = PlyPlayingScene::new(song.clone(), &SessionConfig::default());
+        let mut scene = PlyPlayingScene::with_config(song.clone(), &SessionConfig::default(), &Config::for_tests());
         scene.set_hands(HandSelection::Right, tracks);
         let expected = crate::coach::recorder::expected_notes(
             &song.file.tracks,
@@ -1837,5 +1855,125 @@ mod hit_once_tests {
             }
         }
         assert_eq!(scored, 1);
+    }
+}
+
+#[cfg(test)]
+mod behaviour_tests {
+    use super::test_support::two_hand_song;
+    use super::*;
+    use crate::common::SessionConfig;
+    use crate::render::ply::waterfall::PlyWaterfallRenderer;
+
+    fn scene(session: &SessionConfig) -> PlyPlayingScene {
+        PlyPlayingScene::with_config(two_hand_song(), session, &Config::for_tests())
+    }
+
+    /// The scene with its waterfall built from the test config, as the first frame does.
+    fn scene_with_notes() -> PlyPlayingScene {
+        let config = Config::for_tests();
+        let mut scene = scene(&SessionConfig::default());
+        let layout = KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(config.piano_range()),
+        );
+        let mut waterfall = PlyWaterfallRenderer::new();
+        waterfall.initialize(&scene.song.file.tracks, &[], &[], &config, &layout);
+        scene.waterfall = Some(waterfall);
+        scene
+    }
+
+    fn first_note(scene: &PlyPlayingScene) -> (u8, f32) {
+        let n = &scene.waterfall.as_ref().unwrap().notes().inner()[0];
+        (n.note, n.start.as_secs_f32())
+    }
+
+    #[test]
+    fn a_hit_on_time_scores_and_builds_the_streak() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        assert_eq!(scene.hud_view().score, 0);
+        scene.playback_time = start;
+        scene.process_note_hit(pitch, 0.0);
+        let hud = scene.hud_view();
+        assert!(hud.score > 0, "an on-time hit scores");
+        assert_eq!(hud.score, 50, "a Perfect hit is 50 points at x1");
+        assert_eq!(hud.streak, 1);
+        assert_eq!(hud.accuracy, 20.0, "one of the five notes");
+        assert_eq!(scene.consumed_notes.len(), 1);
+        assert_eq!(scene.presses, vec![(pitch, start)]);
+        assert!(scene.lumi_flashes[0].1, "a hit flashes green");
+    }
+
+    #[test]
+    fn a_wrong_key_scores_nothing_and_leaves_the_streak() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        scene.playback_time = start;
+        scene.process_note_hit(pitch, 0.0);
+        let (score, streak) = (scene.hud_view().score, scene.hud_view().streak);
+        assert_eq!(streak, 1);
+
+        // 100 matches no note: it is recorded and flashes red, but today it does not score
+        // and does not break the streak.
+        scene.process_note_hit(100, 0.0);
+        let hud = scene.hud_view();
+        assert_eq!(hud.score, score);
+        assert_eq!(hud.streak, 1);
+        assert_eq!(scene.consumed_notes.len(), 1);
+        assert_eq!(scene.presses.len(), 2);
+        assert!(!scene.lumi_flashes[1].1, "a wrong key flashes red");
+    }
+
+    #[test]
+    fn speed_from_the_session_is_clamped() {
+        let speed_for = |speed: f32| {
+            let session = SessionConfig { speed, ..SessionConfig::default() };
+            scene(&session).hud_view().speed
+        };
+        assert_eq!(speed_for(0.0), 0.25);
+        assert_eq!(speed_for(f32::NAN), 1.0);
+        assert_eq!(speed_for(3.0), 2.0);
+        assert_eq!(speed_for(1.0), 1.0);
+    }
+
+    #[test]
+    fn hud_view_reflects_the_scene() {
+        let mut scene = scene(&SessionConfig::default());
+        let hud = scene.hud_view();
+        assert!(!hud.paused);
+        assert_eq!(hud.looper, None);
+        assert!(!hud.locked);
+        assert!(!hud.wait_mode, "Practice does not wait");
+        assert_eq!(hud.lead_in, 3.0);
+        assert_eq!(hud.playback_time, -3.0);
+        assert_eq!(hud.subtitle, "MIDI Performance");
+
+        scene.set_loop(1.0, 2.0);
+        assert_eq!(scene.hud_view().looper, Some((1.0, 2.0)));
+
+        let learn = SessionConfig { mode: crate::common::PlayMode::Learn, ..SessionConfig::default() };
+        assert!(self::scene(&learn).hud_view().wait_mode, "Learn waits");
+    }
+
+    #[test]
+    fn lessons_lock_the_hud() {
+        let play = crate::scene::courses::LessonPlay {
+            active: crate::course::Hands::Right,
+            rh_track: 0,
+            lh_track: 1,
+            learn_mode: true,
+            speed: 0.7,
+            label: "Rung 1/3 \u{00b7} 70 % speed \u{00b7} Right hand".to_string(),
+            song_key: "lesson:test/one".to_string(),
+            time_offset: 0.0,
+        };
+        let scene = PlyPlayingScene::new_lesson_with_config(two_hand_song(), play, &Config::for_tests());
+        let hud = scene.hud_view();
+        assert!(hud.locked);
+        assert!(hud.wait_mode);
+        assert_eq!(hud.speed, 0.7);
+        assert_eq!(hud.subtitle, "Rung 1/3 \u{00b7} 70 % speed \u{00b7} Right hand");
+        assert_eq!(scene.live_score.total_song_notes(), 3, "only the active hand is scored");
     }
 }
