@@ -31,8 +31,7 @@ use egui::{Pos2, Rect, Shape, Stroke, pos2, vec2 as evec2};
 /// Everything a screen file needs: `use crate::gfx::prelude::*;`.
 pub mod prelude {
     pub use super::{
-        Color, KeyCode, MouseButton, Vec2, WHITE, YELLOW, clear_background, draw_circle,
-        draw_circle_lines, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
+        Color, KeyCode, MouseButton, Vec2, YELLOW, clear_background, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
         draw_triangle, get_time, is_key_pressed, is_mouse_button_down, is_mouse_button_pressed,
         measure_text, mouse_wheel, set_default_camera,
     };

@@ -40,8 +40,6 @@ const INTER_600: &[u8] = font_bytes!("Inter-SemiBold.ttf");
 /// Which typeface to draw with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
-    /// Space Grotesk, for titles.
-    Headline,
     /// Inter, for everything else.
     Body,
     Sora600,
@@ -54,7 +52,6 @@ pub enum Font {
 impl Font {
     fn family(self) -> FontFamily {
         match self {
-            Font::Headline => FontFamily::Name("headline".into()),
             Font::Body => FontFamily::Proportional,
             Font::Sora600 => FontFamily::Name("sora-600".into()),
             Font::Sora700 => FontFamily::Name("sora-700".into()),
@@ -81,7 +78,6 @@ pub fn font_for(family: studio::Family, weight: u16) -> Font {
     }
 }
 
-pub static HEADLINE: Font = Font::Headline;
 pub static BODY: Font = Font::Body;
 
 /// The game's fonts, each followed by egui's symbol and emoji fallbacks.
@@ -371,7 +367,7 @@ mod tests {
         }
 
         let ctx = context();
-        for family in [Font::Headline.family(), Font::Body.family()] {
+        for family in [FontFamily::Name("headline".into()), Font::Body.family()] {
             let missing: String = ctx.fonts_mut(|f| {
                 chars
                     .iter()

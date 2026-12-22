@@ -113,7 +113,7 @@ pub fn render_countdown(view: &HudView, canvas: (f32, f32)) {
     let faded = |t: Rgba, k: f32| Color::new(c(t).r, c(t).g, c(t).b, k * alpha);
     let (text, font) = (digit.to_string(), countdown_font());
     let x = canvas.0 / 2.0 - measure(&text, font, size).width / 2.0;
-    let mut draw = |dy: f32, color: Color| {
+    let draw = |dy: f32, color: Color| {
         draw_text_ex(&text, x, cy + dy, TextParams { font: Some(&font), font_size: size as u16, color, ..Default::default() });
     };
     draw(6.0, faded(pal.bg, 0.35));
