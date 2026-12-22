@@ -180,9 +180,10 @@ pub fn reward_text(steps: usize) -> String {
     format!("Finish {which} for {REWARD} and today's streak day.")
 }
 
-/// "+50 XP · 3-day streak"; the streak part is left out at zero.
+/// "+50 XP · 3-day streak"; a part that is zero is left out.
 pub fn done_line(xp: u32, streak: u32) -> String {
-    if streak == 0 { format!("+{xp} XP") } else { format!("+{xp} XP \u{b7} {streak}-day streak") }
+    let parts = [(xp > 0).then(|| format!("+{xp} XP")), (streak > 0).then(|| format!("{streak}-day streak"))];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 fn week_note(cell: WeekCell) -> &'static str {
@@ -1233,6 +1234,8 @@ pub(crate) mod tests {
         assert_eq!(DONE_TITLE, "Done for today");
         assert_eq!(done_line(50, 3), "+50 XP \u{b7} 3-day streak");
         assert_eq!(done_line(50, 0), "+50 XP");
+        assert_eq!(done_line(0, 3), "3-day streak");
+        assert_eq!(done_line(0, 0), "");
         assert_eq!(session_overline(2), "Wednesday \u{b7} today's session");
         assert_eq!(NO_COURSES_TITLE, "No courses yet");
         assert_eq!(size_label(&cards()[0]), "4 units \u{b7} 14 lessons");

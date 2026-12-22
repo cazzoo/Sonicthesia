@@ -38,6 +38,10 @@ pub enum Op {
     /// Sending level and streaks.
     Stats,
     Players,
+    /// The Following list.
+    Following,
+    /// The feed of the people you follow.
+    Feed,
     /// The minute balance.
     TranscribeCredits,
     /// A checkout page.
@@ -149,7 +153,7 @@ impl Response {
             Response::FollowingList(_)
                 | Response::FeedItems(_)
                 | Response::Failed {
-                    op: Op::Players,
+                    op: Op::Players | Op::Following | Op::Feed,
                     ..
                 }
         )
@@ -467,7 +471,7 @@ impl Worker {
             },
             Request::Following => match self.client.following() {
                 Ok(v) => Response::FollowingList(v),
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Err(error) => Response::Failed { op: Op::Following, error },
             },
             Request::Players(q) => match self.client.players(&q) {
                 Ok(players) => Response::PlayerResults { query: q, players },
@@ -479,7 +483,7 @@ impl Worker {
             },
             Request::Feed => match self.client.feed() {
                 Ok(v) => Response::FeedItems(self.with_local_feed_titles(v)),
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Err(error) => Response::Failed { op: Op::Feed, error },
             },
             Request::Credits => match self.client.credits() {
                 Ok(c) => Response::Credits(c),

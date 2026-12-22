@@ -443,25 +443,32 @@ impl CommunityScene {
     }
 
     fn apply_failure(&mut self, ctx: &mut Context, op: Op, error: &ClientError) {
+        if let Some(line) = self.failure_line(op, error, ctx.community.account.is_some()) {
+            ctx.toast.show(line);
+        }
+    }
+
+    /// Takes a failed request into the page's state; returns the line for a toast, if it has one.
+    fn failure_line(&mut self, op: Op, error: &ClientError, has_account: bool) -> Option<String> {
+        let mut toast = None;
         match (op, &self.dlg.open) {
-            (Op::Players, _) if self.tab == Tab::Players => {
-                if let Some(line) = self.players_failed(user_message(error)) {
-                    ctx.toast.show(line);
-                }
-            }
+            (Op::Players, _) if self.tab == Tab::Players => toast = self.players_failed(user_message(error)),
+            // The two lists load beside the search results; a failure there must not replace the page.
+            (Op::Following | Op::Feed, _) => toast = Some(user_message(error)),
             (Op::Players | Op::Submit | Op::Stats, _) => {}
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
             (Op::Share, Some(CommunityDialog::Share)) => self.dlg.share_failed(error),
             _ => {
                 self.error = Some(list::error_line(error));
                 if op == Op::Account {
-                    self.dlg.lookup_done(ctx.community.account.is_some());
+                    self.dlg.lookup_done(has_account);
                 }
             }
         }
         if op == Op::Report {
             self.dlg.open = None;
         }
+        toast
     }
 
     fn handle_list_action(&mut self, ctx: &mut Context, action: ListAction) {
@@ -788,12 +795,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_feed_or_following_load_is_a_toast_and_leaves_the_page_alone() {
+        let mut scene = CommunityScene::blank();
+        scene.tab = Tab::Players;
+        let line = scene.failure_line(Op::Feed, &ClientError::Unreachable, true);
+        assert_eq!(line.as_deref(), Some("Can't reach the server"));
+        assert_eq!(scene.players.error, None);
+        let line = scene.failure_line(Op::Following, &ClientError::Unreachable, true);
+        assert_eq!(line.as_deref(), Some("Can't reach the server"));
+        assert_eq!(scene.players.error, None);
+        assert_eq!(scene.error, None);
+        // The search still shows its own failure on the page.
+        assert_eq!(scene.failure_line(Op::Players, &ClientError::Unreachable, true), None);
+        assert_eq!(scene.players.error.as_deref(), Some("Can't reach the server"));
+    }
+
+    #[test]
     fn the_scene_takes_following_and_the_feed_but_not_other_pages_answers() {
         use crate::community::SongRef;
         assert!(is_for_this_scene(&Response::FollowingList(vec![])));
         assert!(is_for_this_scene(&Response::FeedItems(vec![])));
         assert!(is_for_this_scene(&Response::PlayerResults { query: String::new(), players: vec![] }));
         assert!(is_for_this_scene(&Response::Failed { op: Op::Players, error: ClientError::Unreachable }));
+        assert!(is_for_this_scene(&Response::Failed { op: Op::Feed, error: ClientError::Unreachable }));
+        assert!(is_for_this_scene(&Response::Failed { op: Op::Following, error: ClientError::Unreachable }));
         // The leaderboard, the transcription panel and the ranked scores are not its to take.
         let board = Response::BoardFailed { song: SongRef::Id("s".into()), scope: Scope::All, error: ClientError::Unreachable };
         assert!(!is_for_this_scene(&board));
