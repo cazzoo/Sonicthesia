@@ -244,6 +244,15 @@ impl Sonicthesia {
             .frame(&pressed, &released, blocked, enabled)
     }
 
+    /// Remember the keyboard layout that key presses revealed, saving only when it changed.
+    fn learn_keyboard_layout(&mut self) {
+        if let Some(layout) = crate::gfx::take_detected_layout()
+            && self.context.config.set_detected_keyboard_layout(layout)
+        {
+            self.context.config.save();
+        }
+    }
+
     fn update(&mut self, delta: Duration) {
         // Before anything reads the pointer: update-time hit-testing uses the flexible width.
         crate::gfx::set_virtual_width(self.frame_virtual_w());
@@ -273,6 +282,7 @@ impl Sonicthesia {
 
         // Before the scene reads keys: the piano letters are the keyboard's while it is on.
         let keyboard_messages = self.computer_keyboard_messages();
+        self.learn_keyboard_layout();
 
         if let Some(event) = self.current_scene.update(&mut self.context, delta) {
             self.event_queue.push(event);

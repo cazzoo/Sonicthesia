@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
-use neothesia_core::config::{ColourModeV1, ComputerKeyboardLayout, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
+use neothesia_core::config::{ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -600,8 +600,10 @@ pub struct Values {
     /// The LUMI whose options are open; the Devices section shows them instead of the list.
     pub lumi: Option<LumiView>,
     pub use_computer_keyboard: bool,
-    /// The layout printed on the computer keyboard's keys.
-    pub computer_layout: ComputerKeyboardLayout,
+    /// Match the detected layout, or the one chosen by hand.
+    pub computer_choice: ComputerKeyboardChoice,
+    /// The layout learned from key presses, if any.
+    pub detected_layout: Option<ComputerKeyboardLayout>,
     /// The stored sound output; `None` is the built-in synth.
     pub output: Option<String>,
     pub outputs: Vec<String>,
@@ -620,6 +622,11 @@ pub struct Values {
 }
 
 impl Values {
+    /// The layout whose letters the caps show.
+    pub fn computer_layout(&self) -> ComputerKeyboardLayout {
+        self.computer_choice.resolve(self.detected_layout)
+    }
+
     pub fn read(config: &Config, glance: Vec<GlanceRow>, settings_file: String, live: Live) -> Self {
         let mic_device = live
             .devices
@@ -649,7 +656,8 @@ impl Values {
             },
             lumi,
             use_computer_keyboard: config.use_computer_keyboard(),
-            computer_layout: config.computer_keyboard_layout(),
+            computer_choice: config.computer_keyboard_choice(),
+            detected_layout: config.detected_keyboard_layout(),
             output: config.output().map(str::to_string),
             outputs: live.outputs,
             audio_gain: config.audio_gain(),
@@ -698,7 +706,7 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
             config.set_piano_range_end(*hi);
         }
         SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
-        SettingsInteraction::ComputerKeyboardLayout(layout) => config.set_computer_keyboard_layout(*layout),
+        SettingsInteraction::ComputerKeyboardChoice(choice) => config.set_computer_keyboard_choice(*choice),
         SettingsInteraction::AudioGainChanged(gain) => config.set_audio_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
@@ -1115,10 +1123,19 @@ mod tests {
         assert_eq!(config.piano_range(), 36..=96);
         assert!(apply(&mut config, &mut none, &SettingsInteraction::UseComputerKeyboard(true)));
         assert!(config.use_computer_keyboard());
-        let azerty = SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Azerty);
+        let azerty = SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
         assert!(apply(&mut config, &mut none, &azerty));
         assert_eq!(config.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
-        assert_eq!(Values::read(&config, Vec::new(), String::new(), Live::default()).computer_layout, ComputerKeyboardLayout::Azerty);
+        let read = |config: &Config| Values::read(config, Vec::new(), String::new(), Live::default());
+        assert_eq!(read(&config).computer_choice, ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
+        assert_eq!(read(&config).computer_layout(), ComputerKeyboardLayout::Azerty);
+        // Back to matching: the letters follow what was detected, QWERTY before anything was.
+        assert!(apply(&mut config, &mut none, &SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Match)));
+        assert_eq!(read(&config).computer_layout(), ComputerKeyboardLayout::Qwerty);
+        config.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz);
+        let values = read(&config);
+        assert_eq!((values.computer_choice, values.detected_layout), (ComputerKeyboardChoice::Match, Some(ComputerKeyboardLayout::Qwertz)));
+        assert_eq!(values.computer_layout(), ComputerKeyboardLayout::Qwertz);
     }
 
     #[test]

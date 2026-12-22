@@ -58,10 +58,14 @@ pub struct Model {
     /// Play the piano from the computer keyboard.
     #[serde(default)]
     pub use_computer_keyboard: bool,
-    /// The layout printed on the computer keyboard's keys: the stored id of a
-    /// [`ComputerKeyboardLayout`]. It only changes the letters shown, not the keys that play.
+    /// The player's choice for the letters shown: the stored id of a
+    /// [`ComputerKeyboardChoice`] ("auto", or a layout). It only changes the letters, not the
+    /// keys that play.
     #[serde(default = "default_computer_keyboard_layout")]
     pub computer_keyboard_layout: String,
+    /// The layout learned from key presses: the stored id of a [`ComputerKeyboardLayout`].
+    #[serde(default)]
+    pub detected_keyboard_layout: Option<String>,
 }
 
 /// The layout of the letters printed on the computer keyboard.
@@ -85,9 +89,9 @@ impl ComputerKeyboardLayout {
         }
     }
 
-    /// The layout with this stored id; an unknown id is QWERTY.
-    pub fn from_id(id: &str) -> Self {
-        Self::ALL.into_iter().find(|l| l.id() == id).unwrap_or_default()
+    /// The layout with this stored id, if it is one.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.id() == id)
     }
 
     /// The name on the Settings control.
@@ -100,8 +104,57 @@ impl ComputerKeyboardLayout {
     }
 }
 
+/// What the player chose for the computer keyboard's letters: follow the layout detected from
+/// key presses, or one layout by hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputerKeyboardChoice {
+    #[default]
+    Match,
+    Manual(ComputerKeyboardLayout),
+}
+
+impl ComputerKeyboardChoice {
+    /// The choices in the order of the Settings control.
+    pub const ALL: [Self; 4] = [
+        Self::Match,
+        Self::Manual(ComputerKeyboardLayout::Qwerty),
+        Self::Manual(ComputerKeyboardLayout::Azerty),
+        Self::Manual(ComputerKeyboardLayout::Qwertz),
+    ];
+
+    /// The id stored in `settings.ron`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Match => "auto",
+            Self::Manual(layout) => layout.id(),
+        }
+    }
+
+    /// The choice with this stored id; an unknown id is [`Self::Match`].
+    pub fn from_id(id: &str) -> Self {
+        ComputerKeyboardLayout::from_id(id).map_or(Self::Match, Self::Manual)
+    }
+
+    /// The layout whose letters are shown: the manual choice, else the detected layout, else
+    /// QWERTY.
+    pub fn resolve(self, detected: Option<ComputerKeyboardLayout>) -> ComputerKeyboardLayout {
+        match self {
+            Self::Manual(layout) => layout,
+            Self::Match => detected.unwrap_or_default(),
+        }
+    }
+
+    /// The name on the Settings control.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Match => "Match my layout",
+            Self::Manual(layout) => layout.label(),
+        }
+    }
+}
+
 fn default_computer_keyboard_layout() -> String {
-    ComputerKeyboardLayout::default().id().to_string()
+    ComputerKeyboardChoice::default().id().to_string()
 }
 
 fn default_text_scale() -> u16 {
@@ -140,6 +193,7 @@ impl Default for Model {
             follow_system_theme: false,
             use_computer_keyboard: false,
             computer_keyboard_layout: default_computer_keyboard_layout(),
+            detected_keyboard_layout: None,
         }
     }
 }

@@ -353,7 +353,7 @@ pub(crate) mod tests {
     use super::super::controls;
     use ::devices::mic::MicStatus;
     use ::devices::{Capabilities, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
-    use neothesia_core::config::{ColourModeV1, ComputerKeyboardLayout, LumiSettingsV1, MicSettingsV1};
+    use neothesia_core::config::{ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, LumiSettingsV1, MicSettingsV1};
     use neothesia_core::design::studio::{ThemeKind, size};
 
     use super::super::data::{AccountView, BuiltIn, CommunityView, FolderRowView, ScanView};
@@ -978,7 +978,7 @@ pub(crate) mod tests {
             (ComputerKeyboardLayout::Azerty, "QZSEDFTGYHUJKWX"),
             (ComputerKeyboardLayout::Qwertz, "AWSEDFTGZHUJKYX"),
         ] {
-            let p = Props { values: Values { computer_layout: layout, ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
+            let p = Props { values: Values { computer_choice: ComputerKeyboardChoice::Manual(layout), ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
             let mut ui = SettingsUi::default();
             let texts = drawn_at_scale(100, || {
                 draw(&mut ui, &p, content(1920.0));
@@ -988,22 +988,88 @@ pub(crate) mod tests {
         }
     }
 
+    const CHOICES: [&str; 4] = ["Match my layout", "QWERTY", "AZERTY", "QWERTZ"];
+
     #[test]
-    fn the_layout_picker_sits_under_the_computer_keyboard_row_and_sends_the_choice() {
+    fn the_layout_picker_has_four_segments_on_its_own_line_under_the_row_and_sends_the_choice() {
         use crate::ui::kit::segmented::segmented_fit_rects;
+        use ComputerKeyboardChoice::{Manual, Match};
         for on in [false, true] {
             let p = Props { values: Values { use_computer_keyboard: on, ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
             let l = devices_layout(&p.values, 1920.0);
-            assert!(l.layout_row.y >= l.computer_row.bottom() && l.layout_segments.h >= size::HIT_MIN);
-            let segs = segmented_fit_rects(l.layout_segments, &["QWERTY", "AZERTY", "QWERTZ"], false);
-            assert_eq!(segs.len(), 3);
-            let out = click(&p, segs[1], 1920.0);
-            assert!(matches!(only(out), SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Azerty)), "keyboard on: {on}");
-            let out = click(&p, segs[2], 1920.0);
-            assert!(matches!(only(out), SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Qwertz)));
-            // The layout already chosen sends nothing.
+            assert!(l.layout_segments.y >= l.layout_row.bottom() && l.layout_segments.h >= size::HIT_MIN);
+            assert_eq!(l.layout_segments.right(), l.computer_row.right(), "right-aligned");
+            let segs = segmented_fit_rects(l.layout_segments, &CHOICES, false);
+            assert_eq!(segs.len(), 4);
+            // Match my layout is chosen and sends nothing; the others send their choice.
             assert!(click(&p, segs[0], 1920.0).interactions.is_empty());
+            for (i, want) in [(1, Manual(ComputerKeyboardLayout::Qwerty)), (2, Manual(ComputerKeyboardLayout::Azerty)), (3, Manual(ComputerKeyboardLayout::Qwertz))] {
+                let got = only(click(&p, segs[i], 1920.0));
+                assert!(matches!(got, SettingsInteraction::ComputerKeyboardChoice(c) if c == want), "keyboard on: {on}, segment {i}");
+            }
+            let manual = Props { values: Values { computer_choice: Manual(ComputerKeyboardLayout::Azerty), ..p.values.clone() }, ..p };
+            let got = only(click(&manual, segs[0], 1920.0));
+            assert!(matches!(got, SettingsInteraction::ComputerKeyboardChoice(Match)));
         }
+    }
+
+    #[test]
+    fn the_four_segments_fit_the_card_on_the_rail_and_the_help_never_overlaps_them() {
+        for window in [1440.0, 1920.0] {
+            let l = devices_layout(&sample_values(), window);
+            assert!(l.layout_segments.w <= l.computer_row.w, "{window}");
+            assert!(l.layout_segments.x >= l.computer_row.x, "{window}");
+            assert!(l.layout_segments.bottom() <= l.cards[1].bottom(), "{window}");
+        }
+    }
+
+    #[test]
+    fn the_layout_help_says_what_was_detected_or_asks_for_a_key_press_or_names_the_manual_layout() {
+        use ComputerKeyboardChoice::{Manual, Match};
+        use ComputerKeyboardLayout::{Azerty, Qwertz};
+        let tail = "Only the letters change; the keys that play stay in place.";
+        assert_eq!(devices::layout_help(Match, Some(Qwertz)), format!("Detected: QWERTZ. {tail}"));
+        assert_eq!(
+            devices::layout_help(Match, None),
+            "Press any key to detect your layout. Until then, QWERTY letters are shown."
+        );
+        assert_eq!(devices::layout_help(Manual(Azerty), Some(Qwertz)), format!("Letters for AZERTY. {tail}"));
+    }
+
+    #[test]
+    fn the_devices_page_draws_the_help_and_the_segment_labels_of_the_layout_choice() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        use ComputerKeyboardChoice::{Manual, Match};
+        for (choice, detected, help) in [
+            (Match, Some(ComputerKeyboardLayout::Qwertz), "Detected: QWERTZ. Only the letters change; the keys that play stay in place."),
+            (Match, None, "Press any key to detect your layout. Until then, QWERTY letters are shown."),
+            (Manual(ComputerKeyboardLayout::Azerty), None, "Letters for AZERTY. Only the letters change; the keys that play stay in place."),
+        ] {
+            let p = Props { values: Values { computer_choice: choice, detected_layout: detected, ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
+            let mut ui = SettingsUi::default();
+            let texts = drawn_at_scale(100, || {
+                draw(&mut ui, &p, content(1920.0));
+            });
+            let drawn: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+            assert!(drawn.contains(&help), "{help}");
+            for label in CHOICES {
+                assert!(drawn.contains(&label), "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_caps_follow_the_detected_layout_while_matching() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let values = Values { detected_layout: Some(ComputerKeyboardLayout::Qwertz), ..sample_values() };
+        assert_eq!(values.computer_layout(), ComputerKeyboardLayout::Qwertz);
+        let p = Props { values, ..props(SettingsSection::Devices, 1920.0) };
+        let mut ui = SettingsUi::default();
+        let texts = drawn_at_scale(100, || {
+            draw(&mut ui, &p, content(1920.0));
+        });
+        let caps: String = texts.iter().filter(|t| t.text.len() == 1 && t.text.chars().all(|c| c.is_ascii_uppercase())).map(|t| t.text.as_str()).collect();
+        assert_eq!(caps, "AWSEDFTGZHUJKYX");
     }
 
     #[test]
@@ -1769,19 +1835,23 @@ pub(crate) mod tests {
         Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: None, scroll: 0.0, piano: None }
     }
 
-    /// Devices at 1440 wide, scrolled so the computer keyboard and the microphone fill the page.
-    fn devices_rail_shot(values: Values) -> Shot {
-        let body = section_body(SettingsSection::Devices, 1440.0);
-        let computer = devices_layout(&values, 1440.0).cards[1];
+    /// Devices at `window` wide, scrolled so the computer keyboard and the microphone fill the page.
+    fn devices_computer_shot(name: &'static str, kind: ThemeKind, window: f32, values: Values) -> Shot {
+        let body = section_body(SettingsSection::Devices, window);
+        let computer = devices_layout(&values, window).cards[1];
         Shot {
-            name: "settings-devices-rail-light.png",
-            props: Props { rail: true, values, ..props(SettingsSection::Devices, 1440.0) },
-            kind: ThemeKind::Light,
-            window: 1440.0,
+            name,
+            props: Props { values, ..props(SettingsSection::Devices, window) },
+            kind,
+            window,
             confirm: None,
             scroll: computer.y - body.y - 80.0,
             piano: None,
         }
+    }
+
+    fn devices_rail_shot(values: Values) -> Shot {
+        devices_computer_shot("settings-devices-rail-light.png", ThemeKind::Light, 1440.0, values)
     }
 
     fn settings_shots() -> Vec<Shot> {
@@ -1795,13 +1865,19 @@ pub(crate) mod tests {
             shot("settings-about-light.png", SettingsSection::About, ThemeKind::Light, light.clone()),
             Shot { confirm: Some(SettingsUi::ask_reset), ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()) },
             shot("settings-devices-dark.png", SettingsSection::Devices, ThemeKind::Dark, dark.clone()),
-            shot(
+            devices_computer_shot(
                 "settings-devices-azerty-dark.png",
-                SettingsSection::Devices,
                 ThemeKind::Dark,
-                Values { computer_layout: ComputerKeyboardLayout::Azerty, use_computer_keyboard: true, ..sample_values() },
+                1920.0,
+                Values { computer_choice: ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty), use_computer_keyboard: true, ..sample_values() },
             ),
-            devices_rail_shot(Values { theme: ThemeKind::Light, ..sample_values() }),
+            devices_computer_shot(
+                "settings-devices-match-qwertz-dark.png",
+                ThemeKind::Dark,
+                1920.0,
+                Values { detected_layout: Some(ComputerKeyboardLayout::Qwertz), use_computer_keyboard: true, ..sample_values() },
+            ),
+            devices_rail_shot(Values { theme: ThemeKind::Light, detected_layout: Some(ComputerKeyboardLayout::Qwertz), ..sample_values() }),
             shot("settings-midi-light.png", SettingsSection::Midi, ThemeKind::Light, light),
             shot("settings-audio-dark.png", SettingsSection::Audio, ThemeKind::Dark, dark.clone()),
             Shot {

@@ -355,7 +355,7 @@ impl SettingsScene {
             }
             SettingsInteraction::PianoRangeChanged(..)
             | SettingsInteraction::UseComputerKeyboard(_)
-            | SettingsInteraction::ComputerKeyboardLayout(_) => {
+            | SettingsInteraction::ComputerKeyboardChoice(_) => {
                 if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
                     ctx.config.save();
                 }

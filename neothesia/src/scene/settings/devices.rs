@@ -1,7 +1,7 @@
 //! Devices: the keyboards, the computer keyboard and the microphone, and the options of an
 //! enabled LUMI in place of the list.
 
-use neothesia_core::config::{ComputerKeyboardLayout, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1, MicSettingsV1};
+use neothesia_core::config::{ComputerKeyboardChoice, ComputerKeyboardLayout, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1, MicSettingsV1};
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use ::devices::mic::MicStatus;
@@ -131,7 +131,9 @@ fn keyboards_content_h(values: &Values, w: f32) -> f32 {
 const KEYS_HELP: &str = "Play with the letter keys when no piano is near.";
 const KEYS_GAP_LINES: f32 = space::S8;
 const CAPTION_GAP: f32 = 14.0;
-const LAYOUT_HELP: &str = "Match the letters printed on your keys.";
+const LAYOUT_TAIL: &str = "Only the letters change; the keys that play stay in place.";
+/// Room under the layout row's help for its choice: the control, then the row's bottom padding.
+const LAYOUT_CONTROL_H: f32 = size::HIT_MIN + space::S16;
 
 /// One piece of the key legend.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,12 +199,29 @@ fn keys_row(legend_h: f32) -> SettingRow<'static> {
     }
 }
 
-fn layout_labels() -> [&'static str; 3] {
-    ComputerKeyboardLayout::ALL.map(ComputerKeyboardLayout::label)
+fn layout_labels() -> [&'static str; 4] {
+    ComputerKeyboardChoice::ALL.map(ComputerKeyboardChoice::label)
 }
 
-fn layout_row() -> SettingRow<'static> {
-    SettingRow { title: "Keyboard layout", help: Some(LAYOUT_HELP), control_w: segmented_fit_width(&layout_labels(), false), ..Default::default() }
+/// What the layout row says: what was detected, how to get it detected, or what the chosen
+/// layout changes.
+pub(super) fn layout_help(choice: ComputerKeyboardChoice, detected: Option<ComputerKeyboardLayout>) -> String {
+    match (choice, detected) {
+        (ComputerKeyboardChoice::Manual(layout), _) => format!("Letters for {}. {LAYOUT_TAIL}", layout.label()),
+        (ComputerKeyboardChoice::Match, Some(layout)) => format!("Detected: {}. {LAYOUT_TAIL}", layout.label()),
+        (ComputerKeyboardChoice::Match, None) => {
+            "Press any key to detect your layout. Until then, QWERTY letters are shown.".to_string()
+        }
+    }
+}
+
+fn layout_row(help: &str) -> SettingRow<'_> {
+    SettingRow { title: "Keyboard layout", help: Some(help), ..Default::default() }
+}
+
+/// Whether the four choices need the compact padding to fit a card `inner` wide.
+fn layout_compact(inner: f32) -> bool {
+    segmented_fit_width(&layout_labels(), false) > inner
 }
 
 // ---------------------------------------------------------------- microphone
@@ -451,12 +470,13 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         return Layout::Lumi(lumi_layout(lumi, rect));
     }
     let inner = settings_card_content_w(rect.w);
-    let keys_row_props = keys_row(legend_flow(values.computer_layout, legend_width(inner)).1);
+    let keys_row_props = keys_row(legend_flow(values.computer_layout(), legend_width(inner)).1);
     let keys_h = setting_row_height(&keys_row_props, inner);
-    let layout_h = setting_row_height(&layout_row(), inner);
+    let help = layout_help(values.computer_choice, values.detected_layout);
+    let layout_h = setting_row_height(&layout_row(&help), inner);
     let mut stack = Cards::new(rect);
     let keyboards = stack.next(settings_card_height(keyboards_content_h(values, inner)));
-    let computer = stack.next(settings_card_height(keys_h + layout_h));
+    let computer = stack.next(settings_card_height(keys_h + layout_h + LAYOUT_CONTROL_H));
     let mic_content = Rect::new(0.0, 0.0, inner, 0.0);
     let mic_h = mic_layout(&values.mic, mic_content).content_h;
     let mic_card = stack.next(settings_card_height(mic_h));
@@ -472,6 +492,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let body = settings_card_content(computer);
     let computer_row = Rect::new(body.x, body.y, body.w, keys_h);
     let layout_rect = Rect::new(body.x, computer_row.bottom(), body.w, layout_h);
+    let choice_w = segmented_fit_width(&layout_labels(), layout_compact(inner)).min(body.w);
     let legend = setting_row_extra(computer_row, &keys_row_props);
     let mic = mic_layout(&values.mic, settings_card_content(mic_card));
     Layout::List(Box::new(ListLayout {
@@ -482,7 +503,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         computer_toggle: toggle_rect(setting_row_control(computer_row, &keys_row_props)),
         legend,
         layout_row: layout_rect,
-        layout_segments: setting_row_control(layout_rect, &layout_row()),
+        layout_segments: Rect::new(body.right() - choice_w, layout_rect.bottom(), choice_w, size::HIT_MIN),
         mic,
     }))
 }
@@ -767,17 +788,18 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
 
             settings_card(l.cards[1], "Computer keyboard");
             setting_row(id("computer_keyboard"), l.computer_row, &keys_row(l.legend.h));
-            draw_legend(values.computer_layout, l.legend);
+            draw_legend(values.computer_layout(), l.legend);
             let mut on = values.use_computer_keyboard;
             if toggle(id("computer_keyboard_switch"), l.computer_toggle, &mut on, "", true).clicked {
                 out.interactions.push(SettingsInteraction::UseComputerKeyboard(on));
             }
-            setting_row(id("keyboard_layout"), l.layout_row, &layout_row());
-            let current = ComputerKeyboardLayout::ALL.iter().position(|k| *k == values.computer_layout);
-            if let Some(i) = segmented_fit_pick(id("keyboard_layout_seg"), l.layout_segments, &layout_labels(), current, false, true)
+            setting_row(id("keyboard_layout"), l.layout_row, &layout_row(&layout_help(values.computer_choice, values.detected_layout)));
+            let current = ComputerKeyboardChoice::ALL.iter().position(|c| *c == values.computer_choice);
+            let compact = layout_compact(l.layout_row.w);
+            if let Some(i) = segmented_fit_pick(id("keyboard_layout_seg"), l.layout_segments, &layout_labels(), current, compact, true)
                 && current != Some(i)
             {
-                out.interactions.push(SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::ALL[i]));
+                out.interactions.push(SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::ALL[i]));
             }
 
             settings_card(l.cards[2], "Microphone");

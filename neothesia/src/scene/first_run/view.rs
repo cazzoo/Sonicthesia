@@ -910,6 +910,19 @@ mod tests {
         assert_eq!(keyboard_card_text(Azerty, false), ["Play with the letter keys"]);
     }
 
+    #[test]
+    fn the_keyboard_card_follows_the_detected_layout_while_matching_and_the_manual_choice_otherwise() {
+        use neothesia_core::config::{ComputerKeyboardChoice, Config};
+        let mut config = Config::for_tests();
+        let first = |config: &Config| keyboard_card_text(config.computer_keyboard_layout(), true);
+        // Nothing detected yet: QWERTY letters.
+        assert_eq!(first(&config), ["On \u{b7} A to K play C to C"]);
+        config.set_detected_keyboard_layout(ComputerKeyboardLayout::Azerty);
+        assert_eq!(first(&config), ["On \u{b7} Q to K play C to C"]);
+        config.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Qwertz));
+        assert_eq!(first(&config), ["On \u{b7} A to K play C to C"]);
+    }
+
     /// At every text size no two texts overlap, and the header and footer keep their own text.
     #[test]
     fn first_run_text_stays_clear_at_every_text_size() {

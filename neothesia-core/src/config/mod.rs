@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 mod model;
 
 pub use model::{
-    ComputerKeyboardLayout, resolve_selection, BankSelectionV1, RoomV1, SoundConfigV1, ToneV1, TouchV1,
+    ComputerKeyboardChoice, ComputerKeyboardLayout, resolve_selection, BankSelectionV1, RoomV1, SoundConfigV1, ToneV1, TouchV1,
     ColorSchemaV1, ColourModeV1, KnownDeviceV1, LumiSettingsV1, MicSettingsV1, OctaveModeV1, LUMI_UI_BRIGHTNESS,
     LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY,
 };
@@ -90,6 +90,7 @@ impl Model {
             follow_system_theme,
             use_computer_keyboard,
             computer_keyboard_layout,
+            detected_keyboard_layout,
         } = config;
 
         Self {
@@ -114,6 +115,7 @@ impl Model {
             follow_system_theme,
             use_computer_keyboard,
             computer_keyboard_layout,
+            detected_keyboard_layout,
         }
     }
 
@@ -134,6 +136,7 @@ impl Model {
             follow_system_theme: self.follow_system_theme,
             use_computer_keyboard: self.use_computer_keyboard,
             computer_keyboard_layout: self.computer_keyboard_layout,
+            detected_keyboard_layout: self.detected_keyboard_layout,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -182,6 +185,7 @@ pub struct Config {
     follow_system_theme: bool,
     use_computer_keyboard: bool,
     computer_keyboard_layout: String,
+    detected_keyboard_layout: Option<String>,
 }
 
 /// Decision behind `Config::settings_file_exists`: the writable settings file counts,
@@ -208,7 +212,7 @@ impl Config {
 
     /// "Reset settings": back to the defaults, keeping the song and soundfont folders, the
     /// known devices (with their mic and LUMI settings), the score-sharing flag, the setup
-    /// flag, the history and the community server.
+    /// flag, the history, the community server and the detected keyboard layout.
     pub fn reset_settings(&mut self) {
         let mut fresh = Model::default().build();
         fresh
@@ -222,6 +226,8 @@ impl Config {
         fresh.setup_completed = self.setup_completed;
         fresh.history = self.history.clone();
         fresh.community_server = self.community_server.take();
+        // What was learned about the hardware is not a preference.
+        fresh.detected_keyboard_layout = self.detected_keyboard_layout.take();
         *self = fresh;
     }
 
@@ -261,14 +267,35 @@ impl Config {
         self.use_computer_keyboard = on;
     }
 
-    /// The layout printed on the computer keyboard's keys (default QWERTY; an unknown stored
-    /// value reads as QWERTY).
-    pub fn computer_keyboard_layout(&self) -> ComputerKeyboardLayout {
-        ComputerKeyboardLayout::from_id(&self.computer_keyboard_layout)
+    /// The player's choice for the computer keyboard's letters (default: match the detected
+    /// layout; an unknown stored value reads as that too).
+    pub fn computer_keyboard_choice(&self) -> ComputerKeyboardChoice {
+        ComputerKeyboardChoice::from_id(&self.computer_keyboard_layout)
     }
 
-    pub fn set_computer_keyboard_layout(&mut self, layout: ComputerKeyboardLayout) {
-        self.computer_keyboard_layout = layout.id().to_string();
+    pub fn set_computer_keyboard_choice(&mut self, choice: ComputerKeyboardChoice) {
+        self.computer_keyboard_layout = choice.id().to_string();
+    }
+
+    /// The layout learned from key presses, if any (an unknown stored value reads as none).
+    pub fn detected_keyboard_layout(&self) -> Option<ComputerKeyboardLayout> {
+        self.detected_keyboard_layout.as_deref().and_then(ComputerKeyboardLayout::from_id)
+    }
+
+    /// Remember the detected layout; true when it is not the one already stored, so the caller
+    /// saves only on a change.
+    pub fn set_detected_keyboard_layout(&mut self, layout: ComputerKeyboardLayout) -> bool {
+        if self.detected_keyboard_layout() == Some(layout) {
+            return false;
+        }
+        self.detected_keyboard_layout = Some(layout.id().to_string());
+        true
+    }
+
+    /// The layout whose letters are shown: the manual choice, else the detected layout, else
+    /// QWERTY.
+    pub fn computer_keyboard_layout(&self) -> ComputerKeyboardLayout {
+        self.computer_keyboard_choice().resolve(self.detected_keyboard_layout())
     }
 
     /// Whether ranked scores are sent to the community server (default on).
@@ -1160,25 +1187,55 @@ mod tests {
     }
 
     #[test]
-    fn computer_keyboard_layout_defaults_to_qwerty_and_unknown_ids_read_as_qwerty() {
-        assert_eq!(parse("(share_scores: true)").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
-        assert_eq!(Config::for_tests().computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
-        assert_eq!(parse("(computer_keyboard_layout: \"azerty\")").computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
-        assert_eq!(parse("(computer_keyboard_layout: \"qwertz\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
-        assert_eq!(parse("(computer_keyboard_layout: \"dvorak\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
-        assert_eq!(parse("(computer_keyboard_layout: \"\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+    fn the_keyboard_layout_choice_defaults_to_match_and_unknown_ids_read_as_match() {
+        use ComputerKeyboardChoice::{Manual, Match};
+        // An old file without the setting, a fresh install and a stored "auto" all match.
+        assert_eq!(parse("(share_scores: true)").computer_keyboard_choice(), Match);
+        assert_eq!(Config::for_tests().computer_keyboard_choice(), Match);
+        assert_eq!(parse("(computer_keyboard_layout: \"auto\")").computer_keyboard_choice(), Match);
+        assert_eq!(parse("(computer_keyboard_layout: \"azerty\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Azerty));
+        assert_eq!(parse("(computer_keyboard_layout: \"qwertz\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Qwertz));
+        assert_eq!(parse("(computer_keyboard_layout: \"qwerty\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Qwerty));
+        assert_eq!(parse("(computer_keyboard_layout: \"dvorak\")").computer_keyboard_choice(), Match);
+        assert_eq!(parse("(computer_keyboard_layout: \"\")").computer_keyboard_choice(), Match);
     }
 
     #[test]
-    fn computer_keyboard_layout_round_trips_with_its_stored_id() {
+    fn the_detected_layout_defaults_to_none_and_an_unknown_one_reads_as_none() {
+        assert_eq!(parse("(share_scores: true)").detected_keyboard_layout(), None);
+        assert_eq!(Config::for_tests().detected_keyboard_layout(), None);
+        assert_eq!(parse("(detected_keyboard_layout: Some(\"qwertz\"))").detected_keyboard_layout(), Some(ComputerKeyboardLayout::Qwertz));
+        assert_eq!(parse("(detected_keyboard_layout: Some(\"dvorak\"))").detected_keyboard_layout(), None);
+    }
+
+    #[test]
+    fn the_letters_shown_are_the_manual_choice_else_the_detected_layout_else_qwerty() {
+        use ComputerKeyboardChoice::{Manual, Match};
+        let mut cfg = Config::for_tests();
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty, "nothing detected yet");
+        assert!(cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz), "a new layout is a change");
+        assert!(!cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz), "the same one is not");
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
+        cfg.set_computer_keyboard_choice(Manual(ComputerKeyboardLayout::Azerty));
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty, "a manual choice wins");
+        cfg.set_computer_keyboard_choice(Match);
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
+    }
+
+    #[test]
+    fn the_keyboard_layout_choice_and_the_detected_layout_round_trip_with_their_stored_ids() {
         let dir = temp_dir("kb_layout");
         let path = dir.join("settings.ron");
         let mut cfg = Config::for_tests();
-        cfg.set_computer_keyboard_layout(ComputerKeyboardLayout::Azerty);
+        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
+        cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz);
         cfg.save_to(&path).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("computer_keyboard_layout: \"azerty\""));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("computer_keyboard_layout: \"azerty\""));
+        assert!(text.contains("detected_keyboard_layout: Some(\"qwertz\")"));
         let back = Model::load_from(&path, true).build();
-        assert_eq!(back.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
+        assert_eq!(back.computer_keyboard_choice(), ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
+        assert_eq!(back.detected_keyboard_layout(), Some(ComputerKeyboardLayout::Qwertz));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1237,7 +1294,8 @@ mod tests {
         cfg.set_reduce_motion(true);
         cfg.set_follow_system_theme(true);
         cfg.set_use_computer_keyboard(true);
-        cfg.set_computer_keyboard_layout(ComputerKeyboardLayout::Qwertz);
+        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Qwertz));
+        cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Azerty);
         cfg.set_audio_gain(2.5);
         cfg.set_piano_range_start(30);
         cfg.set_piano_range_end(100);
@@ -1266,7 +1324,11 @@ mod tests {
         assert!(!cfg.reduce_motion());
         assert!(!cfg.follow_system_theme());
         assert!(!cfg.use_computer_keyboard());
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+        // The choice is a preference and resets; the detected layout is a fact about the
+        // hardware and stays.
+        assert_eq!(cfg.computer_keyboard_choice(), ComputerKeyboardChoice::Match);
+        assert_eq!(cfg.detected_keyboard_layout(), Some(ComputerKeyboardLayout::Azerty));
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
         assert_eq!(cfg.audio_gain(), defaults.audio_gain());
         assert_eq!(cfg.piano_range(), defaults.piano_range());
         assert_eq!(cfg.output(), defaults.output());

@@ -493,6 +493,7 @@ mod tests {
             (Step::Keyboard, ThemeKind::Dark, "keyboard-dark", false, qwerty),
             (Step::Keyboard, ThemeKind::Light, "keyboard-light", false, qwerty),
             (Step::Keyboard, ThemeKind::Dark, "keyboard-azerty-dark", true, ComputerKeyboardLayout::Azerty),
+            (Step::Keyboard, ThemeKind::Dark, "keyboard-qwertz-detected-dark", true, ComputerKeyboardLayout::Qwertz),
             (Step::Songs, ThemeKind::Dark, "songs-dark", false, qwerty),
             (Step::SoundCheck, ThemeKind::Dark, "sound-dark", false, qwerty),
             (Step::Done, ThemeKind::Dark, "done-dark", false, qwerty),
