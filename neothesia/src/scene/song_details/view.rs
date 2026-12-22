@@ -546,13 +546,31 @@ fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionDat
 const TRACK_TEXT_X: f32 = 16.0 + 36.0 + 14.0;
 const TRACK_EYE_GAP: f32 = 8.0;
 
-/// Whether a row `w` wide shows its name and instrument whole beside the narrower of the two
+/// The two chips that say who plays a track.
+const TRACK_CHIPS: [&str; 2] = ["You play", "Plays for you"];
+
+/// The width left for the text of a row `w` wide: beside the chip `label`, or, when `stacked`,
+/// the chip is under the text and only the number badge and the eye take room.
+fn track_text_w(w: f32, stacked: bool, label: &str) -> f32 {
+    let chip = if stacked { 0.0 } else { chip_width(label, false) + 12.0 };
+    (w - TRACK_EYE_GAP - size::HIT_MIN - TRACK_EYE_GAP - chip - TRACK_TEXT_X).max(0.0)
+}
+
+/// Whether a row `w` wide shows its name and instrument whole beside the wider of the two
 /// "who plays it" chips (so the choice does not change with the hands). When it does not, the chip
 /// goes under the text and the row grows.
 fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
-    let chip_w = chip_width("You play", false);
-    let beside = w - TRACK_EYE_GAP - size::HIT_MIN - TRACK_EYE_GAP - chip_w - 12.0 - TRACK_TEXT_X + 1.0;
+    let beside = TRACK_CHIPS.iter().map(|l| track_text_w(w, false, l)).fold(f32::MAX, f32::min);
     text_width(&row.name, TextStyle::BodyStrong) > beside || text_width(&row.instrument, TextStyle::Caption) > beside
+}
+
+/// The lines of the instrument name: one, or more when a stacked row is still too narrow.
+fn track_instrument_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
+    if !track_stacked(w, row) {
+        return vec![row.instrument.clone()];
+    }
+    let lines = wrap_lines(&row.instrument, TextStyle::Caption, track_text_w(w, true, ""), None);
+    if lines.is_empty() { vec![String::new()] } else { lines }
 }
 
 /// The heights of the track rows in a column `col` wide.
@@ -561,7 +579,7 @@ fn track_heights(col: Rect, rows: &[super::data::TrackRow]) -> Vec<f32> {
     rows.iter()
         .map(|row| {
             if track_stacked(w, row) {
-                let text = TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height;
+                let text = TextStyle::BodyStrong.spec().line_height + track_instrument_lines(w, row).len() as f32 * TextStyle::Caption.spec().line_height;
                 TRACK_ROW_H.max(12.0 + text + 6.0 + CHIP_H + 12.0)
             } else {
                 TRACK_ROW_H
@@ -590,18 +608,22 @@ fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::Tr
     let text_x = rect.x + TRACK_TEXT_X;
     let name_h = TextStyle::BodyStrong.spec().line_height;
     let cap_h = TextStyle::Caption.spec().line_height;
+    let lines = track_instrument_lines(rect.w, row);
     let (text_w, top) = if track_stacked(rect.w, row) {
-        let top = rect.y + (rect.h - name_h - cap_h - 6.0 - CHIP_H) / 2.0;
-        chip((text_x, top + name_h + cap_h + 6.0), label, tone, false);
-        ((eye.x - TRACK_EYE_GAP - text_x).max(0.0), top)
+        let text_h = name_h + lines.len() as f32 * cap_h;
+        let top = rect.y + (rect.h - text_h - 6.0 - CHIP_H) / 2.0;
+        chip((text_x, top + text_h + 6.0), label, tone, false);
+        (track_text_w(rect.w, true, label), top)
     } else {
         let chip_x = eye.x - TRACK_EYE_GAP - chip_width(label, false);
         chip((chip_x, rect.y + (rect.h - CHIP_H) / 2.0), label, tone, false);
-        ((chip_x - 12.0 - text_x).max(0.0), rect.y + (rect.h - name_h - cap_h) / 2.0)
+        (track_text_w(rect.w, false, label), rect.y + (rect.h - name_h - cap_h) / 2.0)
     };
     let name_color = if row.visible { c(p.text) } else { c(p.text_muted) };
     draw_styled_ellipsized(&row.name, text_x, top, text_w, TextStyle::BodyStrong, name_color);
-    draw_styled_ellipsized(&row.instrument, text_x, top + name_h, text_w, TextStyle::Caption, c(p.text_muted));
+    for (i, line) in lines.iter().enumerate() {
+        draw_styled_ellipsized(line, text_x, top + name_h + i as f32 * cap_h, text_w, TextStyle::Caption, c(p.text_muted));
+    }
 
     let (icon, tip) = if row.visible {
         (Icon::Eye, format!("Hide {}", row.name))
@@ -1138,11 +1160,7 @@ mod tests {
                         draw(&mut ui, &d, &mut plan, &super::snapshot::mockup_section(), &summary, "Library", &[Overflow::Share], &mut images, shell.content, shell.rail, &mut side);
                     });
                     // The song's title, its track names and the players' names come from files and the server.
-                    let mut allowed = vec![d.title.as_str(), "Melody", "Accompaniment", "tempo_quill", "ArpeggioRay", "PianoFox", "MeloMouse"];
-                    // At 100 % the 1440 px page has always cut this instrument beside "Plays for you".
-                    if pct == 100 && w == 1440.0 {
-                        allowed.push("Acoustic Grand Piano");
-                    }
+                    let allowed = vec![d.title.as_str(), "Melody", "Accompaniment", "tempo_quill", "ArpeggioRay", "PianoFox", "MeloMouse"];
                     let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &allowed)).chain(texts_overlapping(&texts));
                     for p in found {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
@@ -1151,6 +1169,44 @@ mod tests {
             }
         }
         assert_no_problems("Song details", problems);
+    }
+
+    /// Every General MIDI instrument name is whole in a track row, beside either chip or under
+    /// the text, and the row is tall enough for the lines it wraps to.
+    #[test]
+    fn every_instrument_name_fits_its_track_row() {
+        let mut problems = Vec::new();
+        let names = (0..=127u8).map(midi_file::gm_program_name).chain(["Drums"]);
+        let names: Vec<&str> = names.collect();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                neothesia_core::design::studio::with_text_scale(pct, || {
+                    let shell = shell_layout(w);
+                    let l = layout(shell.content, shell.rail, false, true);
+                    let row_w = l.right_col.w - 2.0 * space::CARD_PAD;
+                    for name in &names {
+                        let row = crate::scene::song_details::data::TrackRow { track_id: 0, name: "Melody".into(), instrument: (*name).into(), visible: true, drums: false };
+                        let stacked = track_stacked(row_w, &row);
+                        let lines = track_instrument_lines(row_w, &row);
+                        for label in TRACK_CHIPS {
+                            let avail = track_text_w(row_w, stacked, label);
+                            for line in &lines {
+                                if text_width(line, TextStyle::Caption) > avail {
+                                    problems.push(format!("{name:?} line {line:?} is wider than {avail:.0} ({label}, stacked {stacked}) at {pct}% and {w}"));
+                                }
+                            }
+                        }
+                        let h = track_heights(l.right_col, std::slice::from_ref(&row))[0];
+                        let needed = TextStyle::BodyStrong.spec().line_height + lines.len() as f32 * TextStyle::Caption.spec().line_height;
+                        let needed = if stacked { 12.0 + needed + 6.0 + CHIP_H + 12.0 } else { 0.0 };
+                        if h + 0.01 < needed {
+                            problems.push(format!("{name:?} row is {h:.0} high, needs {needed:.0} at {pct}% and {w}"));
+                        }
+                    }
+                });
+            }
+        }
+        assert_no_problems("Track rows", problems);
     }
 
     fn held(x: f32, y: f32) -> FrameInput {
@@ -1407,7 +1463,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1920.0).content, false, false, true);
-        let sl = side_layout(l.right_col, false, 2);
+        let sl = side_layout_with(l.right_col, false, &track_heights(l.right_col, &side.tracks.rows));
         let (head, _) = board_parts(sl.board_card);
         let seg = scope_rect(head);
         let (x, y) = (seg.x + seg.w * 0.85, seg.y + seg.h / 2.0);
@@ -1420,7 +1476,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::SignedOut);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1440.0).content, true, false, true);
-        let sl = side_layout(l.right_col, true, 2);
+        let sl = side_layout_with(l.right_col, true, &track_heights(l.right_col, &side.tracks.rows));
         let (_, body) = board_parts(sl.board_card);
         let (_, _, _, button) = signed_out_parts(body, true);
         assert!(button.h >= size::HIT_MIN && button.w >= size::HIT_MIN);
