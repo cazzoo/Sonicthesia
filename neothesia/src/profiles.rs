@@ -66,7 +66,7 @@ impl ProfileStore {
             });
             let mut text = String::new();
             for profile in &profiles {
-                text.push_str(&format!("{}\\t{}\\n", profile.id, profile.name));
+                text.push_str(&format!("{}\t{}\n", profile.id, profile.name));
             }
             std::fs::write(&registry, text)
                 .map_err(|e| format!("cannot restore Default profile entry: {e}"))?;
@@ -143,7 +143,7 @@ impl ProfileStore {
     fn save_registry(&self) -> Result<(), String> {
         let mut text = String::new();
         for p in &self.profiles {
-            text.push_str(&format!("{}\t{}\n", p.id, p.name.replace(['\n', '\r', '\t'], " ")));
+            text.push_str(&format!("{}\t{}\n", p.id, p.name));
         }
         std::fs::write(self.root.join(REGISTRY_FILE), text)
             .map_err(|e| format!("cannot save profile registry: {e}"))
@@ -209,7 +209,7 @@ mod tests {
     fn registry_without_default_restores_legacy_default() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("profiles/alice")).unwrap();
-        std::fs::write(dir.path().join(REGISTRY_FILE), "alice\\tAlice\\n").unwrap();
+        std::fs::write(dir.path().join(REGISTRY_FILE), "alice\tAlice\n").unwrap();
         let store = ProfileStore::open(dir.path()).unwrap();
         assert_eq!(store.active().id, "default");
         assert_eq!(store.profiles()[0].data_dir, dir.path());
@@ -220,11 +220,11 @@ mod tests {
     fn profile_names_reject_tsv_control_characters() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ProfileStore::open(dir.path()).unwrap();
-        for bad in ["Alice\\tAdmin", "Alice\\nBob", "Alice\\rBob"] {
+        for bad in ["Alice\tAdmin", "Alice\nBob", "Alice\rBob"] {
             assert!(store.create(bad).is_err(), "{bad:?}");
         }
         let profile = store.create("Alice").unwrap().clone();
-        for bad in ["Alice\\tAdmin", "Alice\\nBob", ""] {
+        for bad in ["Alice\tAdmin", "Alice\nBob", ""] {
             assert!(store.rename(&profile.id, bad).is_err(), "{bad:?}");
         }
     }
