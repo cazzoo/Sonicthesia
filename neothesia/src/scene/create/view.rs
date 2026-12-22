@@ -657,7 +657,8 @@ fn transcribe_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     for (i, text) in wrap_lines(TX_BODY, TextStyle::Small, t.body.w, Some(fit.max(1))).iter().enumerate().take(fit) {
         draw_styled(text, t.body.x, t.body.y + i as f32 * line, TextStyle::Small, c(pal.text_muted));
     }
-    let enabled = !p.draft_waiting;
+    // A running take locks the page: nothing here may leave it or change the mode.
+    let enabled = !p.draft_waiting && p.take.is_none();
     out.transcribe |= button(id("transcribe"), t.button, &props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, enabled)).clicked;
     if let (Some(minutes), Some((x, y))) = (p.balance, t.balance) {
         let w = draw_styled("Balance: ", x, y, TextStyle::Small, c(pal.text_muted));
@@ -676,7 +677,7 @@ fn roll_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     draw_styled_ellipsized(ROLL_TITLE, inner.x, inner.y, inner.w, TextStyle::H2, c(pal.text));
     draw_styled_ellipsized(ROLL_BODY, inner.x, inner.y + TX_HEAD_H + space::S12, inner.w, TextStyle::Small, c(pal.text_muted));
     let r = roll_button(lay.empty_roll);
-    out.empty_roll |= button(id("empty-roll"), r, &props(ROLL_BUTTON, ButtonKind::Secondary, ButtonSize::Large, !p.draft_waiting)).clicked;
+    out.empty_roll |= button(id("empty-roll"), r, &props(ROLL_BUTTON, ButtonKind::Secondary, ButtonSize::Large, !p.draft_waiting && p.take.is_none())).clicked;
 }
 
 fn count_label(n: usize) -> String {
@@ -698,7 +699,7 @@ fn recordings_card(ui: &mut CreateUi, lay: &Landing, p: &Props, out: &mut Outcom
     let room = (link.x - space::S16 - count_x).max(0.0);
     let line = TextStyle::Small.spec().line_height;
     draw_styled_ellipsized(&count_label(p.recordings.len()), count_x, inner.y + (REC_HEAD_H - line) / 2.0 + 2.0, room, TextStyle::Small, c(pal.text_muted));
-    out.library |= button(id("library"), link, &props(LIBRARY_LINK, ButtonKind::Link, ButtonSize::Medium, true)).clicked;
+    out.library |= button(id("library"), link, &props(LIBRARY_LINK, ButtonKind::Link, ButtonSize::Medium, p.take.is_none())).clicked;
     for (i, rect) in row_rects(lay).into_iter().enumerate() {
         recording_row(ui, &p.recordings[i], i, rect, lay.wide, p, out);
     }
@@ -748,10 +749,10 @@ fn recording_row(ui: &mut CreateUi, row: &RecordingRowView, index: usize, rect: 
         cell(r, &row.edited, c(pal.text_muted));
     }
     let edit_id = id("edit").with(index);
-    if button(edit_id, parts.edit, &props("Edit", ButtonKind::Secondary, ButtonSize::Small, !p.draft_waiting)).clicked {
+    if button(edit_id, parts.edit, &props("Edit", ButtonKind::Secondary, ButtonSize::Small, !p.draft_waiting && p.take.is_none())).clicked {
         out.edit = Some(row.path.clone());
     }
-    if icon_button(id("more").with(index), parts.more, Icon::More, "More actions", ButtonKind::Ghost, true).clicked {
+    if icon_button(id("more").with(index), parts.more, Icon::More, "More actions", ButtonKind::Ghost, p.take.is_none()).clicked {
         let mut items = Vec::new();
         if p.server {
             items.push(MenuItem::new("Share to Community"));

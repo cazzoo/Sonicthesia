@@ -115,6 +115,27 @@ fn note_message(pitch: u8, vel: u8, on: bool) -> MidiMessage {
     }
 }
 
+/// The event a landing link asks for. A running take never leaves the page: the sidebar is
+/// locked, and so are these.
+fn leave_event(
+    take_running: bool,
+    open_settings: bool,
+    share: Option<PathBuf>,
+    library: bool,
+    pending: &mut Option<Source>,
+) -> Option<NeothesiaEvent> {
+    if take_running {
+        return None;
+    }
+    if open_settings {
+        return Some(NeothesiaEvent::ShowSettings);
+    }
+    if let Some(path) = share {
+        return Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Song(path)));
+    }
+    library.then(|| library_event(pending))
+}
+
 /// "Open in Library": the Library opens on Recordings (it reads the pending source once).
 fn library_event(pending: &mut Option<Source>) -> NeothesiaEvent {
     *pending = Some(Source::Recordings);
@@ -680,13 +701,7 @@ impl CreateScene {
                 self.open_file(ctx, path);
             }
         }
-        if out.open_settings {
-            return Some(NeothesiaEvent::ShowSettings);
-        }
-        if let Some(path) = out.share {
-            return Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Song(path)));
-        }
-        out.library.then(|| library_event(&mut ctx.pending_library_source))
+        leave_event(self.take.is_some(), out.open_settings, out.share, out.library, &mut ctx.pending_library_source)
     }
 
     fn render_record(&mut self, ctx: &mut Context, content: Rect) -> view::Outcome {
@@ -1027,6 +1042,47 @@ mod tests {
         assert!(matches!(library_event(&mut pending), NeothesiaEvent::ShowSongLibrary(None)));
         assert_eq!(crate::scene::library::query::take_pending_source(&mut pending), Some(Source::Recordings));
         assert_eq!(crate::scene::library::query::take_pending_source(&mut pending), None);
+    }
+
+    #[test]
+    fn a_running_take_locks_the_landing_links_and_modes() {
+        let pending_source = |take: bool, share: bool, settings: bool, library: bool| {
+            let mut pending = None;
+            let path = share.then(|| PathBuf::from("a.mid"));
+            (leave_event(take, settings, path, library, &mut pending), pending)
+        };
+        for (share, settings, library) in [(false, false, true), (true, false, false), (false, true, false)] {
+            let (event, pending) = pending_source(true, share, settings, library);
+            assert!(event.is_none() && pending.is_none(), "{share} {settings} {library}: nothing leaves mid-take");
+            assert!(pending_source(false, share, settings, library).0.is_some(), "and it does once the take is over");
+        }
+
+        // The cards draw off while a take runs, so a click on a row or a link is not even reported.
+        let dir = tempfile::tempdir().unwrap();
+        let mut scene = scene_in(dir.path(), None, None);
+        scene.recordings = view::tests::rows(2);
+        scene.begin_take(Instant::now());
+        crate::ui::kit::reset();
+        let content = Rect::new(300.0, 0.0, 1620.0, crate::gfx::VIRTUAL_H);
+        let l = view::landing_layout(content, false, 2);
+        let click = |scene: &mut CreateScene, r: Rect| {
+            use crate::ui::kit::testing::{frame, press, release};
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let inputs = Inputs { keyboard: true, microphone: true };
+            let mut out = view::Outcome::default();
+            for input in [press(x, y), release(x, y)] {
+                frame(input, || out = scene.draw_record(inputs, 0.0, true, Instant::now(), content));
+            }
+            out
+        };
+        let row = view::row_parts(view::row_rects(&l)[0], true);
+        for r in [view::library_link_rect(&l), row.edit, view::tx_parts(l.transcribe, Some(1)).button, view::roll_button(l.empty_roll)] {
+            assert_eq!(click(&mut scene, r), view::Outcome::default());
+        }
+        let out = click(&mut scene, row.more);
+        assert_eq!(out, view::Outcome::default());
+        assert!(!scene.ui.overlays.is_open() && scene.mode == Mode::Record);
+        crate::ui::kit::reset();
     }
 
     #[test]
