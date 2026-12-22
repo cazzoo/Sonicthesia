@@ -35,26 +35,33 @@ impl ProfileStore {
                 .map_err(|e| format!("cannot initialise profile registry: {e}"))?;
         }
 
-        let contents = match std::fs::read_to_string(&registry) {
-            Ok(contents) => contents,
-            Err(error) => {
-                return Err(format!("cannot read profile registry: {error}"));
+        let contents = std::fs::read_to_string(&registry);
+        let mut profiles = contents
+            .as_deref()
+            .ok()
+            .and_then(|text| parse_registry(text, &root).ok())
+            .unwrap_or_default();
+
+        if profiles.is_empty() {
+            // Preserve a damaged registry for diagnosis/recovery; profile directories and
+            // all user data remain untouched. Recreate only the registry with Default.
+            let mut backup = root.join("profiles.tsv.corrupt");
+            let mut suffix = 1;
+            while backup.exists() {
+                backup = root.join(format!("profiles.tsv.corrupt.{suffix}"));
+                suffix += 1;
             }
-        };
-        let mut profiles = Vec::new();
-        for (line_no, line) in contents.lines().enumerate() {
-            if line.trim().is_empty() { continue; }
-            let Some((id, name)) = line.split_once('\t') else {
-                return Err(format!("invalid profile registry entry on line {}", line_no + 1));
-            };
-            if !valid_id(id) || name.trim().is_empty() {
-                return Err(format!("invalid profile registry entry on line {}", line_no + 1));
+            if registry.exists() {
+                std::fs::rename(&registry, &backup)
+                    .map_err(|e| format!("cannot back up corrupt profile registry: {e}"))?;
             }
-            if profiles.iter().any(|p: &Profile| p.id == id) {
-                return Err(format!("duplicate profile id: {id}"));
-            }
-            let data_dir = if id == "default" { root.clone() } else { root.join("profiles").join(id) };
-            profiles.push(Profile { id: id.to_string(), name: name.to_string(), data_dir });
+            profiles.push(Profile {
+                id: "default".to_string(),
+                name: "Default".to_string(),
+                data_dir: root.clone(),
+            });
+            std::fs::write(&registry, "default\\tDefault\\n")
+                .map_err(|e| format!("cannot restore profile registry: {e}"))?;
         }
         // Default is the compatibility anchor for pre-profile installations. Never
         // silently promote another profile when a registry is incomplete.
@@ -150,6 +157,45 @@ impl ProfileStore {
     }
 }
 
+fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>, String> {
+    let mut profiles = Vec::new();
+    for (line_no, line) in contents.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((id, name)) = line.split_once('\\t') else {
+            return Err(format!("invalid profile registry entry on line {}", line_no + 1));
+        };
+        validate_name(name.trim()).map_err(|_| {
+            format!("invalid profile name on line {}", line_no + 1)
+        })?;
+        if !valid_id(id) {
+            return Err(format!("invalid profile id on line {}", line_no + 1));
+        }
+        if profiles.iter().any(|p: &Profile| p.id == id) {
+            return Err(format!("duplicate profile id: {id}"));
+        }
+        let data_dir = if id == "default" {
+            root.to_path_buf()
+        } else {
+            root.join("profiles").join(id)
+        };
+        profiles.push(Profile {
+            id: id.to_string(),
+            name: name.to_string(),
+            data_dir,
+        });
+    }
+    if !profiles.iter().any(|p| p.id == "default") {
+        profiles.insert(0, Profile {
+            id: "default".to_string(),
+            name: "Default".to_string(),
+            data_dir: root.to_path_buf(),
+        });
+    }
+    Ok(profiles)
+}
+
 fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.chars().count() > 40 {
         return Err("profile name must contain 1 to 40 characters".into());
@@ -214,6 +260,21 @@ mod tests {
         assert_eq!(store.active().id, "default");
         assert_eq!(store.profiles()[0].data_dir, dir.path());
         assert!(dir.path().join("profiles/alice").exists());
+    }
+
+    #[test]
+    fn corrupt_registry_is_backed_up_and_default_is_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join(REGISTRY_FILE);
+        std::fs::write(&registry, "not-a-valid-registry").unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles/alice")).unwrap();
+
+        let store = ProfileStore::open(dir.path()).unwrap();
+
+        assert_eq!(store.active().id, "default");
+        assert!(dir.path().join("profiles.tsv.corrupt").is_file());
+        assert!(dir.path().join("profiles/alice").is_dir());
+        assert_eq!(std::fs::read_to_string(&registry).unwrap(), "default\\tDefault\\n");
     }
 
     #[test]
