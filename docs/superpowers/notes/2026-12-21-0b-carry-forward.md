@@ -222,4 +222,21 @@ Open, parked or deferred:
 - Out of scope, still open: glow, note labels, guidelines and separate channels do nothing (Q7); a latency compensation setting, an audio device picker, sample rate and buffer settings, and a metronome volume; text scale in the play view and Free Play (batch 6); a Studio Stage piano theme and the Theme Creator; a bundled sound bank credit until the user supplies one (Q5), update checks, and opening folders in the file manager; showing the computer keyboard in the sidebar device card.
 - Kit index: batch 2 items are still missing from `design/STUDIO_STAGE.md` (`progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons). The gap stays open.
 
-Review findings (Minor) from the whole-branch review go below this line.
+Final-review rulings (fixed in the fix wave):
+
+- Settings → Audio shows Main volume and Song only. "Your playing" is hidden: `keyboard_gain` drives a keyboard connection that never receives notes (player notes go through the main connection). Re-add the row once player notes use the keyboard connection.
+- Back and Resume from Settings keep the main volume; the song volume is applied only when a song actually resumes (`gain_on_leave` in `app.rs`).
+- The computer keyboard follows QWERTY key positions (egui `physical_key`, falling back to the logical key), so QWERTZ and AZERTY keyboards get the same piano layout.
+- Mic calibration counts only microphone onsets, so a computer-keyboard or MIDI C4 can no longer save a wrong delay.
+- First-run joins the 130 % sweep with a containment test. At 1440 and 130 % its step strip shows only the current step's name.
+
+Review findings (Minor), open:
+
+- After a scene change, the new scene draws one frame at the previous text scale and theme (prefs are applied before `update` swaps the scene). Apply the prefs again after `update`.
+- If the microphone becomes unavailable during calibration, the clicks keep firing until Cancel. Drop the run and send the click NoteOff.
+- A key released and pressed again within one frame is skipped and then released (presses are handled before releases in `computer_keyboard.rs`).
+- With the computer keyboard on, the kit gallery's T (theme) key is consumed (dev only).
+- `with_text_scale` leaks its override if the closure panics (tests only; use a drop guard).
+- The Song volume also scales the player's own notes during a song, and a song start overrides the main volume (shared connection; pre-existing).
+- Leaving a song through the sidebar does not restore the main volume (pre-existing).
+- `cargo fmt --check` fails across the workspace (pre-existing drift, not enforced).
