@@ -1974,6 +1974,72 @@ pub(crate) mod tests {
         assert_no_problems("Settings", problems);
     }
 
+    /// Every section at both page widths, in the states that change its content, at every text
+    /// size: no text is cut and none overlaps another. (The snapshot shots above are mostly 1920 wide.)
+    #[test]
+    fn no_section_text_is_cut_at_either_width_and_any_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping};
+        let empty = Values { folders: Vec::new(), built_in: Vec::new(), scan: ScanView::Idle { songs: None }, ..sample_values() };
+        let scanning = Values { scan: ScanView::Running { done: 312, total: 1040, folder: "Practice pieces".into() }, ..sample_values() };
+        let computer = Values {
+            computer_choice: ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty),
+            use_computer_keyboard: true,
+            detected_layout: Some(ComputerKeyboardLayout::Qwertz),
+            ..sample_values()
+        };
+        let community = |view| Values { community: view, ..sample_values() };
+        let states: Vec<(SettingsSection, Values)> = vec![
+            (SettingsSection::General, sample_values()),
+            (SettingsSection::Appearance, sample_values()),
+            (SettingsSection::Devices, sample_values()),
+            (SettingsSection::Devices, computer),
+            (SettingsSection::Devices, Values { devices: Vec::new(), ..sample_values() }),
+            (SettingsSection::Midi, sample_values()),
+            (SettingsSection::Audio, sample_values()),
+            (SettingsSection::PianoSound, sample_values()),
+            (SettingsSection::SongFolders, sample_values()),
+            (SettingsSection::SongFolders, empty),
+            (SettingsSection::SongFolders, scanning),
+            (SettingsSection::Community, community(CommunityView::Unavailable)),
+            (SettingsSection::Community, community(CommunityView::Available(AccountView::default()))),
+            (SettingsSection::Community, sample_values()),
+            (SettingsSection::Community, code_values()),
+            (SettingsSection::Accessibility, sample_values()),
+            (SettingsSection::About, sample_values()),
+        ];
+        let mut problems = Vec::new();
+        for window in [1440.0, 1920.0] {
+            for pct in [100, 115, 130] {
+                for (section, values) in &states {
+                    let mut ui = SettingsUi::default();
+                    if *section == SettingsSection::PianoSound {
+                        ui.piano = piano_sound::tests::sample();
+                    }
+                    let props = Props { values: Values { text_scale: pct, ..values.clone() }, ..props(*section, window) };
+                    let texts = drawn_at_scale(pct, || {
+                        draw(&mut ui, &props, content(window));
+                    });
+                    for p in texts_cut(&texts, &[]).into_iter().chain(texts_overlapping(&texts)) {
+                        problems.push(format!("{section:?} at {window} / {pct}%: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Settings sections", problems);
+    }
+
+    #[test]
+    fn the_text_preview_wraps_its_detail_and_the_row_grows_with_it() {
+        let height = |window: f32, pct: u16| {
+            let mut v = sample_values();
+            v.text_scale = pct;
+            let body = section_body(SettingsSection::Accessibility, window);
+            neothesia_core::design::studio::with_text_scale(pct, || appearance::access_layout(&v, body).preview.h)
+        };
+        let line = neothesia_core::design::studio::with_text_scale(130, || TextStyle::Body.spec().line_height);
+        assert!(height(1440.0, 130) >= height(1920.0, 130) + line, "the narrow preview needs a second line of detail");
+    }
+
     /// The page in the shell, drawn offscreen.
     fn render_png(shot: &Shot) -> image::RgbaImage {
         use crate::gfx;
@@ -2036,17 +2102,19 @@ pub(crate) mod tests {
     pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
         let dark = sample_values();
         let contrast = Values { theme: ThemeKind::HighContrast, reduce_motion: true, text_scale: 130, ..sample_values() };
-        let rail = |section| Shot {
-            props: Props { rail: true, values: dark.clone(), ..props(section, 1440.0) },
+        let rail = |section, values: &Values| Shot {
+            props: Props { rail: true, values: values.clone(), ..props(section, 1440.0) },
             window: 1440.0,
             ..shot("", section, ThemeKind::Dark, dark.clone())
         };
         let mut shots = vec![
             ("settings-general-130-dark.png", render_png(&shot("", SettingsSection::General, ThemeKind::Dark, dark.clone()))),
-            ("settings-general-130-rail-dark.png", render_png(&rail(SettingsSection::General))),
+            ("settings-general-130-rail-dark.png", render_png(&rail(SettingsSection::General, &dark))),
             ("settings-devices-130-dark.png", render_png(&shot("", SettingsSection::Devices, ThemeKind::Dark, dark.clone()))),
-            ("settings-devices-130-rail-dark.png", render_png(&rail(SettingsSection::Devices))),
+            ("settings-devices-130-rail-dark.png", render_png(&rail(SettingsSection::Devices, &dark))),
             ("settings-accessibility-130-high_contrast.png", render_png(&shot("", SettingsSection::Accessibility, ThemeKind::HighContrast, contrast))),
+            ("settings-appearance-130-rail-dark.png", render_png(&rail(SettingsSection::Appearance, &dark))),
+            ("settings-accessibility-130-rail-dark.png", render_png(&rail(SettingsSection::Accessibility, &Values { text_scale: 130, ..dark.clone() }))),
         ];
         // The other pages, to look at: the committed mockup shots at 130 %.
         for shot in settings_shots() {
