@@ -95,7 +95,7 @@ For tasks 3 to 6: extend the page's existing "text stays inside its boxes at eve
 - [ ] Song details: "Learn · both hands · 75% · b…"; at 1440 "Play · right hand · who…", "Full speed, scored and…", "…scores are fair. Use…", "Sign in to Community to see ran…", "Accomp…".
 - [ ] First run: Songs folder rows are as tall as their two lines need; the Done headline clears its sub line. Test: a click on the moved row's button at 130 % works.
 - [ ] Settings: "This file is gone; the bundled bank play…" wraps; at 1440 on Devices the name `LUMI Keys` moves its pill to the next line instead of being cut.
-- [ ] Mic calibration: the two "warm-up" labels do not touch. When two would be closer than `S8`, draw one label centred under both circles.
+- [ ] Mic calibration: the two "warm-up" labels do not touch. The distance between circles becomes `max(current, label width + S8)`.
 - [ ] Commit: `fix(ui): Library, Song details, setup and Settings fit at 130 % text`.
 
 ### Task 5: Profile and Score at 130 %
