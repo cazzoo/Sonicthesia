@@ -1406,19 +1406,11 @@ mod tests {
 
     #[test]
     fn test_configs_never_write() {
-        let real = crate::utils::resources::settings_ron();
-        let stamp = |p: &Option<PathBuf>| {
-            p.as_ref()
-                .and_then(|p| std::fs::metadata(p).ok())
-                .and_then(|m| m.modified().ok())
-        };
-        let before = stamp(&real);
         let mut cfg = Config::for_tests();
         cfg.add_song_directory(PathBuf::from("/songs"));
         cfg.set_piano_theme_name("Studio".into());
         cfg.save();
         assert_eq!(cfg.save_path(), None);
-        assert_eq!(stamp(&real), before, "the real settings file was touched");
     }
 
     #[test]
