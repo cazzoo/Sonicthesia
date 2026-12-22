@@ -94,6 +94,8 @@ pub struct PlyPlayingScene {
     hand_selection: crate::common::HandSelection,
     /// The song has two hand tracks, so the subtitle can name the hand in play.
     has_hand_tracks: bool,
+    /// The HUD's title: the song's name without the composer.
+    title: String,
     /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
     subtitle: String,
 }
@@ -192,6 +194,7 @@ impl PlyPlayingScene {
             mode: session.mode,
             hand_selection: crate::common::HandSelection::Both,
             has_hand_tracks: false,
+            title: String::new(),
             subtitle: String::new(),
         };
         scene.refresh_subtitle();
@@ -200,7 +203,8 @@ impl PlyPlayingScene {
 
     fn refresh_subtitle(&mut self) {
         let stem = crate::scoring::run_summary::song_title(&self.song.file.name);
-        let (_, composer) = crate::song_library::models::split_title_composer(stem);
+        let (title, composer) = crate::song_library::models::split_title_composer(stem);
+        self.title = title;
         let hands = self.has_hand_tracks.then(|| hands_label(self.hand_selection));
         self.subtitle = play_subtitle(composer.as_deref(), self.mode.label(), hands);
     }
@@ -385,7 +389,7 @@ impl PlyPlayingScene {
             wait_mode: self.wait_mode,
             looper: self.looper_active.then_some((self.looper_start, self.looper_end)),
             locked: self.lesson.is_some(),
-            title: crate::scoring::run_summary::song_title(&self.song.file.name),
+            title: &self.title,
             subtitle: self.lesson.as_ref().map_or(self.subtitle.as_str(), |l| l.play.label.as_str()),
             mode_label: self.mode.label(),
             hands_label: self
@@ -1227,6 +1231,20 @@ mod behaviour_tests {
 
         let learn = SessionConfig { mode: crate::common::PlayMode::Learn, ..SessionConfig::default() };
         assert!(self::scene(&learn).hud_view().wait_mode, "Learn waits");
+    }
+
+    #[test]
+    fn the_title_leaves_the_composer_to_the_subtitle() {
+        let mut scene = scene(&SessionConfig::default());
+        scene.song.file.name = "Erik Satie - Gymnop\u{e9}die No. 1.mid".to_string();
+        scene.refresh_subtitle();
+        let hud = scene.hud_view();
+        assert_eq!(hud.title, "Gymnop\u{e9}die No. 1");
+        assert_eq!(hud.subtitle, "Erik Satie \u{b7} Practice");
+
+        scene.song.file.name = "Ode to Joy.mid".to_string();
+        scene.refresh_subtitle();
+        assert_eq!(scene.hud_view().title, "Ode to Joy");
     }
 
     #[test]
