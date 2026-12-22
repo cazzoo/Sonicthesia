@@ -451,7 +451,7 @@ Theme and text scale
 
 Computer keyboard
 
-- "Use the computer keyboard as a piano" is a Devices row and a first-run card. It plays through the MIDI routing like any device: A to K are the white keys from middle C, W E T Y U the sharps, and Z and X shift the octave (up to three either way).
+- "Use the computer keyboard as a piano" is a Devices row and a first-run card. It plays through the MIDI routing like any device, by key positions (QWERTY layout), so QWERTZ and AZERTY keyboards get the same physical layout: A to K are the white keys from middle C, W E T Y U the sharps, and Z and X shift the octave (up to three either way).
 - The keys play notes only while no text field has focus. The sidebar device card does not show the computer keyboard (out of scope).
 
 Mic calibration

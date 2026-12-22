@@ -79,11 +79,18 @@ struct Input {
     buttons_down: Vec<PointerButton>,
     /// Legacy pointer getters report no buttons this frame (see `suppress_pointer`).
     pointer_suppressed: bool,
+    /// The key position (physical key, or the logical one when the platform gives none) of
+    /// each entry of `pressed`, in the same order.
+    pressed_pos: Vec<Key>,
     /// Keys that went up this frame.
     released: Vec<Key>,
+    /// Key positions that went up this frame.
+    released_pos: Vec<Key>,
     /// Keys currently held.
     keys_down: Vec<Key>,
-    /// The piano keys held when `piano_keys` last ran, for the release diff.
+    /// Key positions currently held; cleared when the window loses focus.
+    pos_down: Vec<Key>,
+    /// The piano key positions held when `piano_keys` last ran, for the release diff.
     prev_piano_down: Vec<Key>,
     pointer: egui::Pos2,
     /// Wheel movement in notches (+y is away from the user).
@@ -109,7 +116,9 @@ pub(super) fn capture(ctx: &egui::Context) {
     ctx.input(|i| {
         INPUT.with_borrow_mut(|s| {
             s.pressed.clear();
+            s.pressed_pos.clear();
             s.released.clear();
+            s.released_pos.clear();
             s.pointer_suppressed = false;
             s.buttons_pressed.clear();
             s.wheel = egui::Vec2::ZERO;
@@ -124,15 +133,30 @@ pub(super) fn capture(ctx: &egui::Context) {
                     } => s.backspaces += 1,
                     Event::Key {
                         key,
+                        physical_key,
                         pressed: true,
                         repeat: false,
                         ..
-                    } => s.pressed.push(*key),
+                    } => {
+                        let pos = physical_key.unwrap_or(*key);
+                        s.pressed.push(*key);
+                        s.pressed_pos.push(pos);
+                        if !s.pos_down.contains(&pos) {
+                            s.pos_down.push(pos);
+                        }
+                    }
                     Event::Key {
                         key,
+                        physical_key,
                         pressed: false,
                         ..
-                    } => s.released.push(*key),
+                    } => {
+                        let pos = physical_key.unwrap_or(*key);
+                        s.released.push(*key);
+                        s.released_pos.push(pos);
+                        s.pos_down.retain(|k| *k != pos);
+                    }
+                    Event::WindowFocused(false) => s.pos_down.clear(),
                     Event::Text(t) | Event::Paste(t) => {
                         s.typed.extend(t.chars().filter(|c| !c.is_control()));
                     }
@@ -182,23 +206,30 @@ pub fn is_key_pressed(key: KeyCode) -> bool {
     INPUT.with_borrow(|s| s.pressed.contains(&key.to_egui()))
 }
 
-/// The computer-keyboard piano keys (letters, Z and X) pressed and released this frame.
-/// Releases also come from the held-keys diff, so a key let go while another window had the
-/// focus is not missed. With `consume`, the pressed keys are hidden from [`is_key_pressed`].
-/// Call it once per frame, before the scene reads keys.
+/// The computer-keyboard piano keys (the QWERTY letters A W S E D F T G Y H U J K, and Z and
+/// X) pressed and released this frame, by key position: a QWERTZ or AZERTY keyboard has the
+/// same physical layout. Releases also come from the held-keys diff, so a key let go while
+/// another window had the focus is not missed. With `consume`, the pressed keys are hidden
+/// from [`is_key_pressed`]. Call it once per frame, before the scene reads keys.
 pub fn piano_keys(consume: bool) -> (Vec<Key>, Vec<Key>) {
     INPUT.with_borrow_mut(|s| {
         let is_piano = |k: &Key| crate::computer_keyboard::is_piano_key(*k);
-        let pressed: Vec<Key> = s.pressed.iter().copied().filter(is_piano).collect();
-        let mut released: Vec<Key> = s.released.iter().copied().filter(is_piano).collect();
+        let pressed: Vec<Key> = s.pressed_pos.iter().copied().filter(is_piano).collect();
+        let mut released: Vec<Key> = s.released_pos.iter().copied().filter(is_piano).collect();
         for k in &s.prev_piano_down {
-            if !s.keys_down.contains(k) && !released.contains(k) {
+            if !s.pos_down.contains(k) && !released.contains(k) {
                 released.push(*k);
             }
         }
-        s.prev_piano_down = s.keys_down.iter().copied().filter(is_piano).collect();
+        s.prev_piano_down = s.pos_down.iter().copied().filter(is_piano).collect();
         if consume {
-            s.pressed.retain(|k| !is_piano(k));
+            let hidden: Vec<bool> = s.pressed_pos.iter().map(is_piano).collect();
+            let mut i = 0;
+            s.pressed.retain(|_| {
+                i += 1;
+                !hidden[i - 1]
+            });
+            s.pressed_pos.retain(|k| !is_piano(k));
         }
         (pressed, released)
     })
@@ -297,17 +328,32 @@ pub fn get_fps() -> i32 {
 mod piano_tests {
     use super::*;
 
-    fn set(pressed: &[Key], released: &[Key], down: &[Key]) {
-        INPUT.with_borrow_mut(|s| {
-            s.pressed = pressed.to_vec();
-            s.released = released.to_vec();
-            s.keys_down = down.to_vec();
-        });
+    /// One egui pass with these key events, read through `capture` like the app does. A key is
+    /// `(logical, physical, pressed)`; `Context::run_ui` returns after the pass, so the input
+    /// is the pass that saw the events.
+    fn feed(keys: &[(Key, Option<Key>, bool)]) {
+        let events = keys
+            .iter()
+            .map(|&(key, physical_key, pressed)| Event::Key {
+                key,
+                physical_key,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        out.textures_delta.clear();
+    }
+
+    fn down(key: Key) -> (Key, Option<Key>, bool) {
+        (key, Some(key), true)
     }
 
     #[test]
     fn consuming_hides_piano_letters_from_is_key_pressed() {
-        set(&[Key::W, Key::Escape, Key::Z], &[], &[Key::W, Key::Z]);
+        feed(&[down(Key::W), down(Key::Escape), down(Key::Z)]);
         let (pressed, _) = piano_keys(true);
         assert_eq!(pressed, [Key::W, Key::Z]);
         assert!(!is_key_pressed(KeyCode::W));
@@ -317,7 +363,7 @@ mod piano_tests {
 
     #[test]
     fn not_consuming_leaves_shortcuts_alone() {
-        set(&[Key::W], &[], &[Key::W]);
+        feed(&[down(Key::W)]);
         let (pressed, _) = piano_keys(false);
         assert_eq!(pressed, [Key::W]);
         assert!(is_key_pressed(KeyCode::W));
@@ -325,14 +371,45 @@ mod piano_tests {
 
     #[test]
     fn releases_come_from_the_down_diff_and_release_events_once() {
-        set(&[Key::A, Key::D], &[], &[Key::A, Key::D, Key::Escape]);
+        feed(&[down(Key::A), down(Key::D), down(Key::Escape)]);
         piano_keys(true);
-        // A let go (diff), D let go and re-pressed-and-let-go inside the frame (event only).
-        set(&[], &[Key::D], &[Key::Escape]);
+        // A let go while another window had the focus (the diff), D let go by an event.
+        INPUT.with_borrow_mut(|s| s.pos_down.retain(|k| *k != Key::A));
+        feed(&[(Key::D, Some(Key::D), false)]);
         let (_, released) = piano_keys(true);
         assert_eq!(released, [Key::D, Key::A]);
-        set(&[], &[], &[]);
+        feed(&[]);
         assert!(piano_keys(true).1.is_empty());
+    }
+
+    #[test]
+    fn a_qwertz_keyboard_plays_by_position_so_its_z_is_not_an_octave_key() {
+        // The key where QWERTY has Y types Z on QWERTZ.
+        feed(&[(Key::Z, Some(Key::Y), true)]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(pressed, [Key::Y]);
+        assert_eq!(crate::computer_keyboard::key_note(pressed[0], 0), Some(68));
+        assert!(!is_key_pressed(KeyCode::Z), "the letter it types is hidden too");
+    }
+
+    #[test]
+    fn an_azerty_keyboard_plays_c4_from_the_key_in_the_a_position() {
+        feed(&[(Key::Q, Some(Key::A), true)]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(crate::computer_keyboard::key_note(pressed[0], 0), Some(60));
+        // The key that types W on a non-QWERTY layout but sits where QWERTY has Q: not a piano
+        // key, so its letter stays visible to the shortcuts.
+        feed(&[(Key::W, Some(Key::Q), true)]);
+        assert!(piano_keys(true).0.is_empty());
+        assert!(is_key_pressed(KeyCode::W));
+    }
+
+    #[test]
+    fn a_key_without_a_physical_key_falls_back_to_the_logical_one() {
+        feed(&[(Key::G, None, true)]);
+        assert_eq!(piano_keys(true).0, [Key::G]);
+        feed(&[(Key::G, None, false)]);
+        assert_eq!(piano_keys(true).1, [Key::G]);
     }
 }
 
