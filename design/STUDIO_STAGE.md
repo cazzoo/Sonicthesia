@@ -5,7 +5,7 @@ The visual language and component kit of Sonicthesia. It replaces the old "Sonic
 Approved mockups: `design/studio-stage/` (`0a` foundation, `0b` kit, `home.dc.html`).
 
 All values are virtual px on a 1920x1080 canvas. The virtual height is always 1080; the width follows
-the window aspect (1440 to 2560). The play view keeps its 16:9 letterbox.
+the window aspect (1440 to 2560). The play view and Free Play use the Stage layout (window fill, dark stage in Light).
 
 ## Colour
 
@@ -105,10 +105,11 @@ Code: `neothesia/src/ui/shell/` (`mod.rs`, `sidebar.rs`, `transition.rs`), `app.
 
 - A scene opts in with `PlyScene::layout()`, returning a `SceneLayout`:
   `Letterbox` (default, fixed 1920×1080 letterbox, no shell), `Shell(SidebarItem)` (sidebar plus
-  content rect), or `FullFlex` (full screen, flexible width, no sidebar, e.g. first-run).
+  content rect), `FullFlex` (full screen, flexible width, no sidebar, e.g. first-run), or `Stage`
+  (the play view and Free Play: full screen, flexible width, no sidebar; see "Play view and Free Play").
 - Flexible width (`gfx::virtual_width_for`): the virtual height stays 1080 and
-  `virtual_w = clamp(1080 × window_aspect, 1440, 2560)`. Only `Shell` and `FullFlex` use it; every
-  other scene and the play view keep 1920.
+  `virtual_w = clamp(1080 × window_aspect, 1440, 2560)`. Only `Shell`, `FullFlex` and `Stage` use it; every
+  other scene keeps 1920.
 - `shell::shell_layout(virtual_w)` gives a `ShellLayout { sidebar, content, rail }`. The sidebar is
   300 wide, or a 104 rail when `virtual_w < 1600`.
 - `app.rs` sets the content rect before the scene renders (`set_content_rect`).
@@ -121,14 +122,14 @@ Code: `neothesia/src/ui/shell/` (`mod.rs`, `sidebar.rs`, `transition.rs`), `app.
 - `shell::set_nav_locked(true)` greys out the sidebar and ignores its clicks (a take is running);
   `app.rs` clears it on every scene change.
 - Page change: `Transition` (220 ms, ease-out cubic). The content slides 16 px in the direction of
-  travel and fades in from `bg`. The sidebar never moves. Only changes between two non-`Letterbox`
-  layouts animate. Under reduce motion the offset and veil are zero from the first frame.
+  travel and fades in from `bg`. The sidebar never moves. Only changes between two layouts that are neither `Letterbox` nor `Stage`
+  animate; `Stage` cuts in and out. Under reduce motion the offset and veil are zero from the first frame.
   `app.rs` clips the sliding scene to the content rect.
 - Back and Escape:
   - Home is the history root. A sidebar click navigates without clearing history.
   - Escape on a `Shell` scene is handled in this order: kit overlay, then a focused widget that
-    claimed the key, then Back (`escape_goes_back`). `FullFlex` and `Letterbox` scenes handle
-    Escape themselves.
+    claimed the key, then Back (`escape_goes_back`). `FullFlex`, `Letterbox` and `Stage` scenes
+    handle Escape themselves.
 - Moving a scene into the shell (a later batch): return `SceneLayout::Shell(item)` from `layout()`,
   draw inside `shell::content_rect()`, and delete its legacy `Header`.
 
@@ -184,6 +185,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger, DangerOutline (a Secondary with a danger-tone label: the entry point of a destructive flow that then asks to confirm); sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
+| Painters | `paint_button(rect, &props, visual)`, `paint_icon_button(rect, icon, kind, visual)`, `paint_play_button(cx, cy, diameter, playing, visual)` | Drawing only, for a caller that does its own hit testing (the play HUD). The immediate widgets call the same painters, so there is one look. `Visual` carries hover, press, focus and enabled state |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
@@ -192,6 +194,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
 | Segmented, maybe unset | `segmented_fit_pick(id, rect, &["Left hand", "Right hand"], Option<usize>, compact, enabled) -> Option<usize>` | A choice that can be empty or mixed (no pill); returns the segment picked this frame, even the one already shown |
 | Slider | `slider(id, rect, &mut f32, range, step, label, format, enabled)` | Continuous values |
+| Slider painters | `paint_slider(rect, t, visual)`, `paint_slider_row(rect, visual, fraction, label, shown)` | Drawing only, like the button painters. `slider_bare(..)` is the slider without a label, for a row that draws its own caption (the Free Play volume popover) |
 | Stepper | `stepper(id, rect, &mut i32, range, step, format, enabled)` | Small integer values |
 
 Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
@@ -239,6 +242,8 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | Form modal | `form_modal(id, &FormModal{title, width, dismissable}, body_h, \|body\| ...) -> FormModalResponse{body, dismissed}` | A dialog with a form (text fields, steppers, buttons). Call it every frame while the dialog is open, after the page and before toasts. It draws the scrim and a raised panel centred in `shell::content_rect()`, traps focus and blocks the page; `dismissed` is Escape or a scrim click, only when `dismissable` |
 | Select | `select(id, rect, &options, selected, &mut overlays, enabled) -> Option<usize>` | A dropdown of choices |
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
+| Tooltip painters | `paint_tooltip(anchor, text, key)`, `paint_tooltip_below(anchor, text, key)`, `tooltip_below(id, anchor, text)` | Above the anchor (below when there is no room), or always below, kept on the canvas. `key` is the shortcut hint |
+| Dialog painters | `paint_dialog_panel(rect)`, `paint_scrim()` | The dialog surface and the scrim, for a card whose input is not the kit's (the pause card) |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
 
 Containers and navigation (`containers.rs`)
@@ -251,16 +256,25 @@ Containers and navigation (`containers.rs`)
 | Sidebar panel | `paint_sidebar_panel(rect)` | The sidebar background |
 | Page header | `page_header(id, rect, title, subtitle, back, &[("Add", ButtonKind::Primary)]) -> PageHeaderResponse` | Title row with back and action buttons |
 
+Play stage (`stage.rs`)
+
+| Component | Call | Use for |
+|---|---|---|
+| Toggle chip | `toggle_chip(id, rect, Icon, label, on, locked) -> Response`, `toggle_chip_width(label)`, `paint_toggle_chip(rect, icon, label, on, locked, visual)` | The Wait and Looped chips. A locked chip is dimmed and shows `paint_lock_badge(cx, cy)`; it has no focus ring |
+| Floating panel | `paint_floating_panel(rect, radius)` | Panels over the stage (score card, HUD pill). Uses the `shadow::FLOATING` token |
+| Popover panel | `paint_popover_panel(rect)` | The HUD and Free Play popovers |
+| Opacity | `gfx::with_opacity(alpha, \|\| ...)` | Scales the alpha of everything drawn inside. The HUD fade uses it, so one value fades text, icons and panels together |
+
 Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`) delegates to
 `kit::toast::Toasts`, so existing callers show the Studio Stage style without changes.
 
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage; the Stage page shows the toggle chips, transport, panels and tooltip). PageUp and PageDown change page, T
   changes theme, Esc goes back.
 - `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
-- Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
+- Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Batch 6 adds `PLAY_PNG_DIR` (`write_play_pngs`) and `FREEPLAY_PNG_DIR` (`write_free_play_pngs`), written to `design/studio-stage/6/`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
   `design/studio-stage/0b/gallery-<page>-<theme>.png` (6 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
@@ -452,7 +466,7 @@ Theme and text scale
 
 - The theme, reduce motion and text scale are read from the config and the start overrides into `UiPrefs`, and resolved every frame by `frame_prefs` (`ui/theme.rs`). Changing them in Settings shows at once, with no restart.
 - Follow system picks Dark or Light from the system theme, but High contrast is never replaced. Turning High contrast off brings back the theme it replaced.
-- Text scale is 100, 115 or 130 %. Shell and full-flex scenes use it through `with_text_scale`; letterbox scenes (the play view and Free Play) stay at 100 % until batch 6. Layouts must hold at 130 %: the text-scale snapshots in `design/studio-stage/5/` are the check, and the shell scenes have containment tests.
+- Text scale is 100, 115 or 130 %. Shell and full-flex scenes use it through `with_text_scale`; the play view and Free Play (`Stage`) use it too, on the HUD only (see "Play view and Free Play"). Layouts must hold at 130 %: the text-scale snapshots in `design/studio-stage/5/` are the check, and the shell scenes have containment tests.
 
 Computer keyboard
 
@@ -464,3 +478,38 @@ Mic calibration
 - Four steps on the kit `step_strip`: Get ready, Quiet, Timing and Result. Get ready shows Find C4 and Microphone cards, and warns when the sound output plays nothing ("No Output"), because the clicks must be heard.
 - Starting opens the microphone. If it cannot open, the Unavailable page shows the reason, Retry and "Open MIDI settings". Quiet measures about two seconds of silence for the noise floor, and Timing plays clicks that the player plays along with, to measure the latency.
 - Result shows the latency and noise floor. Accept saves them to the config. Cancel, Escape and "Back to Devices" go back and save nothing; an Accept queued when Escape arrives is dropped.
+
+## Play view and Free Play
+
+Both scenes use `SceneLayout::Stage`. Mockups: `design/studio-stage/6/` (`Play`, `PlayPaused`, `PlayLesson`, `FreePlay` and the variants). The play view is `neothesia/src/scene/playing/` (`mod.rs`, `score.rs`, `snapshots.rs`) with the HUD in `neothesia/src/scene/play_hud/`. Free Play is `neothesia/src/scene/free_play/` (`mod.rs`, `view.rs`, `data.rs`, `snapshots.rs`). The old `widgets.rs` and `ui/components/` are gone.
+
+Stage theme and layout
+
+- `ui::theme::stage_theme` draws Light as Dark: the song lights up a dark stage. Dark and High contrast stay as they are. `frame_prefs` applies it for `Stage` scenes.
+- `Stage` has a flexible width (1440 to 2560) like `FullFlex`, and cuts in and out with no page transition.
+
+The HUD's input model
+
+- The HUD keeps its own pointer model (`play_hud/pointer.rs`): it hit-tests its layout rectangles itself and paints with the kit's `paint_*` functions. The kit's immediate widgets are not used there, because the HUD fades, and a faded control must still answer the pointer. The pause card is painted with `paint_dialog_panel` and `paint_button` for the same reason, and keeps `pause_layout` and `pause_action_at`.
+- Every clickable rect is at least 44 px. The timeline stays 40 px wide, and its handles grab within 14 px.
+- Shortcuts, modal rules and Escape are unchanged: Escape resumes from the pause card, and the scene handles it itself.
+
+Text scale
+
+- Text scale applies to the HUD only (`hud_layout` and the Free Play layout take `text_scale()`). The waterfall, the keyboard and the count-in digit do not scale. The count-in digit keeps its fixed 220 px Sora 800.
+- At 130 % the pill drops below the score card when the two would overlap (1440 px wide).
+
+Fade and motion
+
+- The HUD fades after 3 s idle to 30 %, and returns in 0.25 s. It fades through `gfx::with_opacity`, so the tooltip follows the fade too.
+- Reduce motion snaps the tweens. In the play effects it also skips the screen shake, the streak pulse and the hit-label rise, dims the flash, and holds the count-in and the paused pulse still. The fade stays, without its movement.
+
+Free Play
+
+- The sound pill holds the previous and next preset buttons, the preset name and the volume button. The name is the bundled bank's real preset name ("Piano" when there is none). The volume popover has one value row (`slider_bare`).
+- A press has to start on the keys to play; a release always reaches the keyboard. The volume is saved when the popover closes or the scene is left.
+- Device toasts use the kit: Success for connected and Warning for disconnected.
+
+Snapshots
+
+- `PLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_play_pngs -- --ignored` and `FREEPLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_free_play_pngs -- --ignored`. Free Play files are named `free-play-<theme>[-<w>].png`. Look at every PNG before committing it.
