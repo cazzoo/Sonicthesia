@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{SettingsSection, Values, section_description};
-use super::{about, appearance, audio, devices, general, midi, piano_sound};
+use super::{about, appearance, audio, community, devices, folders, general, midi, piano_sound};
 use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::containers::{nav_item, page_header, scroll_area_on};
@@ -84,6 +84,11 @@ pub enum Confirm {
     Reset,
     /// Removing an imported sound bank, by its file.
     RemoveBank(PathBuf),
+    /// Removing the song folder at this index of the player's folders.
+    RemoveFolder(usize),
+    /// Forgetting the account on this computer.
+    Forget,
+    DeleteAccount,
 }
 
 /// State the page keeps between frames.
@@ -96,6 +101,8 @@ pub struct SettingsUi {
     pub sensitivity_dragging: bool,
     /// The Piano sound section's banks, instruments and preview state.
     pub piano: piano_sound::PianoSound,
+    /// The Community section's restore field.
+    pub community: community::CommunityUi,
 }
 
 impl SettingsUi {
@@ -111,6 +118,51 @@ impl SettingsUi {
             danger: true,
             icon: Some(Icon::Retry),
         });
+    }
+
+    fn ask(&mut self, confirm: Confirm, title: String, body: &str, primary: &str, icon: Icon) {
+        self.confirm = Some(confirm);
+        self.overlays.open_confirm(ConfirmSpec {
+            title,
+            body: body.into(),
+            primary: primary.into(),
+            secondary: Some("Cancel".into()),
+            danger: true,
+            icon: Some(icon),
+        });
+    }
+
+    /// Asks before a song folder leaves the library; the files stay.
+    pub fn ask_remove_folder(&mut self, index: usize, name: &str) {
+        self.ask(
+            Confirm::RemoveFolder(index),
+            format!("Remove \u{201c}{name}\u{201d}?"),
+            "Its songs leave your library. The files stay on your computer.",
+            "Remove",
+            Icon::Folder,
+        );
+    }
+
+    /// Asks before this computer forgets the account.
+    pub fn ask_forget(&mut self) {
+        self.ask(
+            Confirm::Forget,
+            "Forget this account?".into(),
+            "This computer signs out. Your account stays on the server; restore it with your recovery code.",
+            "Forget",
+            Icon::Logout,
+        );
+    }
+
+    /// Asks before the account is deleted from the server.
+    pub fn ask_delete_account(&mut self, nickname: &str) {
+        self.ask(
+            Confirm::DeleteAccount,
+            "Delete your account?".into(),
+            &format!("{nickname} and its scores are deleted from the server. This cannot be undone."),
+            "Delete account",
+            Icon::Trash,
+        );
     }
 
     /// Whether a confirm dialog is open.
@@ -199,11 +251,12 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
         SettingsSection::Midi => midi::height(w),
         SettingsSection::Audio => audio::height(values, w),
         SettingsSection::PianoSound => piano_sound::height(&ui.piano, values, w),
-        _ => 0.0,
+        SettingsSection::SongFolders => folders::height(values, w),
+        SettingsSection::Community => community::height(values, w),
     }
 }
 
-/// Draw the section's cards into `rect`. A section whose cards are not built yet draws nothing.
+/// Draw the section's cards into `rect`.
 fn draw_body(section: SettingsSection, ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
     match section {
         SettingsSection::General => general::draw(ui, values, rect, out),
@@ -214,7 +267,8 @@ fn draw_body(section: SettingsSection, ui: &mut SettingsUi, values: &Values, rec
         SettingsSection::Midi => midi::draw(ui, values, rect, out),
         SettingsSection::Audio => audio::draw(values, rect, out),
         SettingsSection::PianoSound => piano_sound::draw(ui, values, rect, out),
-        _ => {}
+        SettingsSection::SongFolders => folders::draw(ui, values, rect, out),
+        SettingsSection::Community => community::draw(ui, values, rect, out),
     }
 }
 
@@ -265,6 +319,9 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
             match ui.confirm.take() {
                 Some(Confirm::Reset) => out.interactions.push(SettingsInteraction::ResetSettings),
                 Some(Confirm::RemoveBank(path)) => out.interactions.push(SettingsInteraction::PianoSoundRemove(path)),
+                Some(Confirm::RemoveFolder(i)) => out.interactions.push(SettingsInteraction::RemoveSongDirectory(i)),
+                Some(Confirm::Forget) => out.interactions.push(SettingsInteraction::ForgetAccount),
+                Some(Confirm::DeleteAccount) => out.interactions.push(SettingsInteraction::DeleteAccount),
                 None => {}
             }
         }
@@ -292,6 +349,7 @@ pub(crate) mod tests {
     use neothesia_core::config::{ColourModeV1, LumiSettingsV1, MicSettingsV1};
     use neothesia_core::design::studio::{ThemeKind, size};
 
+    use super::super::data::{AccountView, BuiltIn, CommunityView, FolderRowView, ScanView};
     use super::*;
     use crate::ui::kit::input::FrameInput;
     use crate::ui::kit::testing::{at, frame, keys, press, release};
@@ -349,7 +407,25 @@ pub(crate) mod tests {
                 tone: neothesia_core::config::ToneV1 { room: neothesia_core::config::RoomV1::Hall, ..Default::default() },
                 show_all: false,
             },
+            folders: vec![
+                FolderRowView { name: "Piano".into(), path: "~/Music/Piano".into() },
+                FolderRowView { name: "Practice pieces".into(), path: "~/Documents/Practice pieces".into() },
+            ],
+            built_in: vec![BuiltIn::Downloads, BuiltIn::Recordings],
+            scan: ScanView::Idle { songs: Some(148) },
+            community: CommunityView::Available(account()),
             ..Values::default()
+        }
+    }
+
+    /// An account with a nickname, a key and 42 minutes of transcription.
+    fn account() -> AccountView {
+        AccountView {
+            nickname: Some("moonlit_keys".into()),
+            minutes: Some(42),
+            share_scores: true,
+            has_key: true,
+            ..AccountView::default()
         }
     }
 
@@ -1315,14 +1391,267 @@ pub(crate) mod tests {
         }
     }
 
-    /// One snapshot of the page: its file name, what it shows, the theme, and whether the reset
-    /// confirm is open over it. Later sections add their cases here.
+    /// A click at the centre of `r`, scrolling the page to it first, keeping the kit's state
+    /// afterwards so a dialog the click opened stays focused for the keys that follow.
+    fn click_kept(ui: &mut SettingsUi, p: &Props, r: Rect, window: f32) -> Outcome {
+        let off = scroll_for(ui, p, window, r);
+        crate::ui::kit::reset();
+        crate::ui::kit::containers::scroll_start_at(scroll_id(p.section), off);
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - off);
+        let mut last = Outcome::default();
+        for input in [at(x, y), press(x, y), release(x, y)] {
+            last = run(ui, p, input, window);
+        }
+        last
+    }
+
+    /// A dialog's Cancel has the focus: Enter closes it and sends nothing; asking again and
+    /// choosing the other button (Tab moves to it) sends `what`.
+    fn assert_confirms(ui: &mut SettingsUi, p: &Props, r: Rect, asked: Confirm, what: impl Fn(&SettingsInteraction) -> bool) {
+        let out = click_kept(ui, p, r, 1920.0);
+        assert!(out.interactions.is_empty(), "the click only asks");
+        assert_eq!(ui.confirming(), Some(asked.clone()));
+        let out = run(ui, p, keys(&[KeyCode::Enter]), 1920.0);
+        assert!(out.interactions.is_empty(), "Cancel sends nothing");
+        assert_eq!(ui.confirming(), None);
+
+        click_kept(ui, p, r, 1920.0);
+        assert_eq!(ui.confirming(), Some(asked));
+        let none = run(ui, p, keys(&[KeyCode::Tab]), 1920.0);
+        assert!(none.interactions.is_empty());
+        let out = run(ui, p, keys(&[KeyCode::Enter]), 1920.0);
+        assert!(what(&only(out)));
+        assert_eq!(ui.confirming(), None);
+    }
+
+    #[test]
+    fn removing_a_song_folder_asks_first_and_cancel_keeps_it() {
+        crate::ui::kit::reset();
+        let p = props(SettingsSection::SongFolders, 1920.0);
+        let l = folders::layout(&p.values, section_body(SettingsSection::SongFolders, 1920.0));
+        assert_eq!(l.rows.len(), 2);
+        let remove = piano_sound::remove_rect(l.rows[1]);
+        assert!(remove.w >= size::HIT_MIN && remove.h >= size::HIT_MIN);
+        assert_confirms(&mut SettingsUi::default(), &p, remove, Confirm::RemoveFolder(1), |i| {
+            matches!(i, SettingsInteraction::RemoveSongDirectory(1))
+        });
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn add_folder_and_scan_now_send_their_choice_and_scan_now_waits_for_a_running_scan() {
+        let p = props(SettingsSection::SongFolders, 1920.0);
+        let body = section_body(SettingsSection::SongFolders, 1920.0);
+        let l = folders::layout(&p.values, body);
+        assert!(matches!(only(click(&p, l.add, 1920.0)), SettingsInteraction::AddSongDirectory));
+        let folders::ScanLayout::Idle { button, .. } = l.scan_body else { panic!("idle") };
+        assert!(button.h >= size::HIT_MIN);
+        assert!(matches!(only(click(&p, button, 1920.0)), SettingsInteraction::RescanLibrary));
+
+        let running = Values { scan: ScanView::Running { done: 312, total: 1040, folder: "Practice pieces".into() }, ..sample_values() };
+        let l = folders::layout(&running, body);
+        let folders::ScanLayout::Running { button, .. } = l.scan_body else { panic!("running") };
+        let p = Props { values: running, ..p };
+        assert!(click(&p, button, 1920.0).interactions.is_empty(), "Scan now is off while a scan runs");
+    }
+
+    fn community_layout(values: &Values, window: f32) -> Box<community::Account> {
+        match community::layout(values, section_body(SettingsSection::Community, window)) {
+            community::Layout::Account(a) => a,
+            community::Layout::Unavailable { .. } => panic!("the account is shown"),
+        }
+    }
+
+    #[test]
+    fn forget_and_delete_ask_first_and_send_nothing_until_confirmed() {
+        crate::ui::kit::reset();
+        let p = props(SettingsSection::Community, 1920.0);
+        let l = community_layout(&p.values, 1920.0);
+        assert!(l.forget.control.h >= size::HIT_MIN && l.delete.control.h >= size::HIT_MIN);
+        assert_confirms(&mut SettingsUi::default(), &p, l.forget.control, Confirm::Forget, |i| {
+            matches!(i, SettingsInteraction::ForgetAccount)
+        });
+        assert_confirms(&mut SettingsUi::default(), &p, l.delete.control, Confirm::DeleteAccount, |i| {
+            matches!(i, SettingsInteraction::DeleteAccount)
+        });
+        crate::ui::kit::reset();
+
+        // Without an account only the key can be forgotten, and nothing can be deleted.
+        let key_only = Values { community: CommunityView::Available(AccountView { nickname: None, ..account() }), ..sample_values() };
+        let p = Props { values: key_only, ..p };
+        let l = community_layout(&p.values, 1920.0);
+        let mut ui = SettingsUi::default();
+        assert!(click_kept(&mut ui, &p, l.delete.control, 1920.0).interactions.is_empty());
+        assert_eq!(ui.confirming(), None);
+        crate::ui::kit::reset();
+        let none = Values { community: CommunityView::Available(AccountView::default()), ..sample_values() };
+        let p = Props { values: none, ..p };
+        let l = community_layout(&p.values, 1920.0);
+        assert!(click_kept(&mut ui, &p, l.forget.control, 1920.0).interactions.is_empty());
+        assert_eq!(ui.confirming(), None);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn typing_a_recovery_code_has_the_keyboard_and_plays_no_notes() {
+        use crate::computer_keyboard::ComputerKeyboard;
+        use crate::ui::kit::focus;
+        use midly::MidiMessage;
+        crate::ui::kit::reset();
+        let p = props(SettingsSection::Community, 1920.0);
+        let l = community_layout(&p.values, 1920.0);
+        let (field, button) = community::restore_parts(l.restore.control);
+        assert!(field.h >= size::HIT_MIN && button.h >= size::HIT_MIN);
+        let mut ui = SettingsUi::default();
+
+        // With nothing typed Restore does nothing.
+        assert!(click_kept(&mut ui, &p, button, 1920.0).interactions.is_empty());
+        assert!(!focus::text_focused());
+
+        // A click focuses the field: the app now blocks the computer keyboard.
+        click_kept(&mut ui, &p, field, 1920.0);
+        assert!(focus::text_focused());
+        run(&mut ui, &p, FrameInput { typed: " AWSED-kjh ".into(), ..FrameInput::default() }, 1920.0);
+        assert_eq!(ui.community.restore.text, " AWSED-kjh ");
+        let blocked = focus::text_focused();
+        assert!(blocked);
+        let mut keyboard = ComputerKeyboard::default();
+        let played = keyboard.frame(&[egui::Key::A], &[], false, true);
+        assert!(matches!(played.as_slice(), [MidiMessage::NoteOn { .. }]), "unblocked, a letter plays");
+        let out = keyboard.frame(&[egui::Key::W, egui::Key::S], &[], blocked, true);
+        assert!(out.iter().all(|m| matches!(m, MidiMessage::NoteOff { .. })), "a focused field releases and plays nothing");
+        assert!(keyboard.frame(&[egui::Key::D], &[], blocked, true).is_empty());
+
+        // Enter sends the trimmed code once and empties the field.
+        let out = run(&mut ui, &p, keys(&[KeyCode::Enter]), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::RestoreAccount(code) if code == "AWSED-kjh"));
+        assert_eq!(ui.community.restore.text, "");
+        // Restore sends it too.
+        run(&mut ui, &p, FrameInput { typed: "KJH".into(), ..FrameInput::default() }, 1920.0);
+        let out = click_kept(&mut ui, &p, button, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::RestoreAccount(code) if code == "KJH"));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn share_and_show_code_send_their_choice() {
+        let p = props(SettingsSection::Community, 1920.0);
+        let l = community_layout(&p.values, 1920.0);
+        let switch = controls::toggle_rect(l.sharing.control);
+        assert!(matches!(only(click(&p, switch, 1920.0)), SettingsInteraction::ShareScores(false)));
+        assert!(matches!(only(click(&p, l.code.control, 1920.0)), SettingsInteraction::ToggleRecoveryCode));
+        // Without a key the code cannot be shown.
+        let no_key = Values { community: CommunityView::Available(AccountView { has_key: false, ..account() }), ..sample_values() };
+        let p = Props { values: no_key, ..p };
+        let l = community_layout(&p.values, 1920.0);
+        assert!(click(&p, l.code.control, 1920.0).interactions.is_empty());
+    }
+
+    fn code_values() -> Values {
+        let code = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567-ABCD-EFGH-IJKL-MNOP-QRST";
+        let view = AccountView { code: Some(code.into()), local_server: Some("http://localhost:8080".into()), ..account() };
+        Values { community: CommunityView::Available(view), ..sample_values() }
+    }
+
+    #[test]
+    fn song_folders_and_community_draw_in_every_state_theme_width_and_text_size() {
+        use neothesia_core::design::studio::with_text_scale;
+        let empty = Values { folders: Vec::new(), built_in: Vec::new(), scan: ScanView::Idle { songs: None }, ..sample_values() };
+        let scanning = |done, total, folder: &str| Values {
+            scan: ScanView::Running { done, total, folder: folder.into() },
+            ..sample_values()
+        };
+        let folder_states = [sample_values(), empty, scanning(312, 1040, "Practice pieces"), scanning(0, 0, "")];
+        let community = |view| Values { community: view, ..sample_values() };
+        let community_states = [
+            community(CommunityView::Unavailable),
+            community(CommunityView::Available(AccountView::default())),
+            community(CommunityView::Available(account())),
+            code_values(),
+        ];
+        for pct in [100, 115, 130] {
+            for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+                for window in [1920.0, 1440.0] {
+                    for (section, states) in [(SettingsSection::SongFolders, &folder_states), (SettingsSection::Community, &community_states)] {
+                        for values in states {
+                            let p = Props { values: values.clone(), ..props(section, window) };
+                            let shapes = with_text_scale(pct, || draw_headless(&p, kind, window));
+                            assert!(shapes > 30, "{section:?} {kind:?} {window} {pct}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rows_of_both_sections_stay_inside_their_cards_with_44px_controls() {
+        use neothesia_core::design::studio::with_text_scale;
+        let inside = |inner: Rect, card: Rect, what: &str| {
+            assert!(
+                inner.x >= card.x && inner.right() <= card.right() && inner.y >= card.y && inner.bottom() <= card.bottom(),
+                "{what}: {inner:?} in {card:?}"
+            );
+        };
+        for pct in [100, 130] {
+            for window in [1920.0, 1440.0] {
+                with_text_scale(pct, || {
+                    let body = section_body(SettingsSection::SongFolders, window);
+                    let v = sample_values();
+                    let l = folders::layout(&v, body);
+                    for row in &l.rows {
+                        inside(piano_sound::remove_rect(*row), l.yours, "remove");
+                        assert!(row.h >= 72.0);
+                    }
+                    inside(l.add, l.yours, "add");
+                    for row in &l.also_rows {
+                        inside(*row, l.also.unwrap(), "built in");
+                    }
+                    for scan in [v.scan.clone(), ScanView::Running { done: 1, total: 2, folder: "A".into() }] {
+                        let l = folders::layout(&Values { scan, ..sample_values() }, body);
+                        match l.scan_body {
+                            folders::ScanLayout::Idle { row, button } => {
+                                inside(row, l.scan, "scan row");
+                                inside(button, l.scan, "scan now");
+                                assert!(button.h >= size::HIT_MIN);
+                            }
+                            folders::ScanLayout::Running { title, bar, caption, button } => {
+                                for r in [title, bar, caption, button] {
+                                    inside(r, l.scan, "scan progress");
+                                }
+                            }
+                        }
+                    }
+                    let end = folders::layout(&v, body).scan.bottom() - body.y;
+                    assert!((folders::height(&v, body.w) - end).abs() < 0.01);
+
+                    let v = code_values();
+                    let a = community_layout(&v, window);
+                    for (placed, card) in [(&a.account, 0), (&a.sharing, 1), (&a.code, 2), (&a.restore, 2), (&a.forget, 3), (&a.delete, 3)] {
+                        inside(placed.row, a.cards[card], "row");
+                        inside(placed.control, placed.row, "control");
+                        assert!(placed.control.h >= size::HIT_MIN);
+                    }
+                    inside(a.code_box.expect("the code is shown"), a.code.row, "code box");
+                    let (field, button) = community::restore_parts(a.restore.control);
+                    inside(field, a.restore.row, "field");
+                    inside(button, a.restore.row, "restore");
+                    assert!(field.right() <= button.x);
+                    let body = section_body(SettingsSection::Community, window);
+                    assert!((community::height(&v, body.w) - (a.cards[3].bottom() - body.y)).abs() < 0.01);
+                });
+            }
+        }
+    }
+
+    /// One snapshot of the page: its file name, what it shows, the theme, and the confirm dialog
+    /// open over it, if any.
     struct Shot {
         name: &'static str,
         props: Props,
         kind: ThemeKind,
         window: f32,
-        confirm: bool,
+        confirm: Option<fn(&mut SettingsUi)>,
         /// How far the page is scrolled.
         scroll: f32,
         /// The Piano sound banks to draw, for the shots of that section.
@@ -1330,7 +1659,7 @@ pub(crate) mod tests {
     }
 
     fn shot(name: &'static str, section: SettingsSection, kind: ThemeKind, values: Values) -> Shot {
-        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: false, scroll: 0.0, piano: None }
+        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: None, scroll: 0.0, piano: None }
     }
 
     /// Devices at 1440 wide, scrolled so the computer keyboard and the microphone fill the page.
@@ -1342,7 +1671,7 @@ pub(crate) mod tests {
             props: Props { rail: true, values, ..props(SettingsSection::Devices, 1440.0) },
             kind: ThemeKind::Light,
             window: 1440.0,
-            confirm: false,
+            confirm: None,
             scroll: computer.y - body.y - 80.0,
             piano: None,
         }
@@ -1357,7 +1686,7 @@ pub(crate) mod tests {
             shot("settings-appearance-light.png", SettingsSection::Appearance, ThemeKind::Light, light.clone()),
             shot("settings-accessibility-high_contrast.png", SettingsSection::Accessibility, ThemeKind::HighContrast, contrast),
             shot("settings-about-light.png", SettingsSection::About, ThemeKind::Light, light.clone()),
-            Shot { confirm: true, ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()) },
+            Shot { confirm: Some(SettingsUi::ask_reset), ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()) },
             shot("settings-devices-dark.png", SettingsSection::Devices, ThemeKind::Dark, dark.clone()),
             devices_rail_shot(Values { theme: ThemeKind::Light, ..sample_values() }),
             shot("settings-midi-light.png", SettingsSection::Midi, ThemeKind::Light, light),
@@ -1373,7 +1702,32 @@ pub(crate) mod tests {
                 piano: Some(piano_sound::tests::sample),
                 ..shot("", SettingsSection::PianoSound, ThemeKind::Dark, dark.clone())
             },
-            shot("settings-no-keyboards-dark.png", SettingsSection::Devices, ThemeKind::Dark, Values { devices: Vec::new(), ..dark }),
+            shot("settings-no-keyboards-dark.png", SettingsSection::Devices, ThemeKind::Dark, Values { devices: Vec::new(), ..dark.clone() }),
+            shot("settings-folders-light.png", SettingsSection::SongFolders, ThemeKind::Light, Values { theme: ThemeKind::Light, ..sample_values() }),
+            Shot {
+                scroll: 140.0,
+                ..shot(
+                    "settings-folders-scanning-dark.png",
+                    SettingsSection::SongFolders,
+                    ThemeKind::Dark,
+                    Values { scan: ScanView::Running { done: 312, total: 1040, folder: "Practice pieces".into() }, ..sample_values() },
+                )
+            },
+            Shot {
+                confirm: Some(|ui| ui.ask_remove_folder(1, "Practice pieces")),
+                ..shot("settings-folders-remove-confirm-dark.png", SettingsSection::SongFolders, ThemeKind::Dark, dark.clone())
+            },
+            shot("settings-community-dark.png", SettingsSection::Community, ThemeKind::Dark, dark.clone()),
+            Shot {
+                confirm: Some(|ui| ui.ask_delete_account("moonlit_keys")),
+                ..shot("settings-community-delete-confirm-dark.png", SettingsSection::Community, ThemeKind::Dark, dark.clone())
+            },
+            shot(
+                "settings-community-unavailable-dark.png",
+                SettingsSection::Community,
+                ThemeKind::Dark,
+                Values { community: CommunityView::Unavailable, ..dark },
+            ),
         ]
     }
 
@@ -1391,8 +1745,8 @@ pub(crate) mod tests {
         if let Some(piano) = shot.piano {
             ui.piano = piano();
         }
-        if shot.confirm {
-            ui.ask_reset();
+        if let Some(ask) = shot.confirm {
+            ask(&mut ui);
         }
         crate::ui::kit::containers::scroll_start_at(scroll_id(shot.props.section), shot.scroll);
         let image = crate::ui::theme::with_theme(shot.kind, || {

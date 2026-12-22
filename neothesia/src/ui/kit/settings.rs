@@ -27,11 +27,25 @@ const LEAD_GAP: f32 = 16.0;
 const LEAD_ICON: f32 = 24.0;
 const HELP_GAP: f32 = 2.0;
 
+/// How a row's leading box is painted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeadStyle {
+    /// An accent tile with the icon in the accent tone.
+    #[default]
+    Accent,
+    /// A raised grey tile with the icon in the muted tone, for things that are not the player's.
+    Neutral,
+    /// The room of the box and nothing painted: the caller paints something there (an avatar,
+    /// see [`setting_row_lead`]). `leading` must be set, with any icon.
+    Reserved,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SettingRow<'a> {
     pub title: &'a str,
     pub help: Option<&'a str>,
     pub leading: Option<Icon>,
+    pub lead: LeadStyle,
     /// The width of the control slot on the right; 0 for a row without a control.
     pub control_w: f32,
     /// The first row of a card has no hairline above it.
@@ -44,7 +58,7 @@ pub struct SettingRow<'a> {
 
 impl Default for SettingRow<'_> {
     fn default() -> Self {
-        SettingRow { title: "", help: None, leading: None, control_w: 0.0, first: false, enabled: true, extra_h: 0.0 }
+        SettingRow { title: "", help: None, leading: None, lead: LeadStyle::Accent, control_w: 0.0, first: false, enabled: true, extra_h: 0.0 }
     }
 }
 
@@ -90,6 +104,11 @@ pub fn setting_row_height(props: &SettingRow, w: f32) -> f32 {
     (content + 2.0 * ROW_PAD_Y).max(ROW_MIN_H)
 }
 
+/// The leading box of a row drawn in `rect`: where a [`LeadStyle::Reserved`] row's caller paints.
+pub fn setting_row_lead(rect: Rect) -> Rect {
+    Rect::new(rect.x, rect.y + (rect.h - LEAD_BOX) / 2.0, LEAD_BOX, LEAD_BOX)
+}
+
 /// The control slot of a row: right-aligned, `control_w` wide, 44 px high, vertically centred.
 pub fn setting_row_control(rect: Rect, props: &SettingRow) -> Rect {
     Rect::new(
@@ -111,8 +130,15 @@ pub fn setting_row(_id: WidgetId, rect: Rect, props: &SettingRow) -> Rect {
     let mut x = rect.x;
     if let Some(icon) = props.leading {
         let by = rect.y + (rect.h - LEAD_BOX) / 2.0;
-        draw_rounded_rectangle(x, by, LEAD_BOX, LEAD_BOX, radius::CONTROL, with_alpha(c(p.accent_soft), alpha));
-        draw_icon(icon, x + LEAD_BOX / 2.0, by + LEAD_BOX / 2.0, LEAD_ICON, with_alpha(c(p.accent_text), alpha));
+        let (tile, tint) = match props.lead {
+            LeadStyle::Accent => (Some(p.accent_soft), p.accent_text),
+            LeadStyle::Neutral => (Some(p.surface_raised), p.text_muted),
+            LeadStyle::Reserved => (None, p.text),
+        };
+        if let Some(tile) = tile {
+            draw_rounded_rectangle(x, by, LEAD_BOX, LEAD_BOX, radius::CONTROL, with_alpha(c(tile), alpha));
+            draw_icon(icon, x + LEAD_BOX / 2.0, by + LEAD_BOX / 2.0, LEAD_ICON, with_alpha(c(tint), alpha));
+        }
         x += LEAD_BOX + LEAD_GAP;
     }
     let text_w = text_width_of(props, rect.w);
@@ -332,6 +358,20 @@ mod tests {
         assert_eq!(extra.right(), rect.right() - 200.0 - ROW_GAP);
         // No extra: the row is as before.
         assert_eq!(setting_row_height(&base, 900.0), setting_row_height(&SettingRow { extra_h: 0.0, ..base }, 900.0));
+    }
+
+    #[test]
+    fn a_reserved_lead_keeps_the_room_of_the_icon_box() {
+        let base = props(Some("Hint"), Some(Icon::Profile), 200.0);
+        let reserved = SettingRow { lead: LeadStyle::Reserved, ..base };
+        assert_eq!(setting_row_height(&reserved, 900.0), setting_row_height(&base, 900.0));
+        let rect = Rect::new(100.0, 40.0, 900.0, 80.0);
+        let lead = setting_row_lead(rect);
+        assert_eq!((lead.x, lead.w, lead.h), (rect.x, LEAD_BOX, LEAD_BOX));
+        assert_eq!(lead.y + lead.h / 2.0, rect.y + rect.h / 2.0);
+        for style in [LeadStyle::Accent, LeadStyle::Neutral, LeadStyle::Reserved] {
+            setting_row(WidgetId::new("r"), rect, &SettingRow { lead: style, ..base });
+        }
     }
 
     #[test]

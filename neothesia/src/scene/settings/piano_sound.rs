@@ -493,7 +493,7 @@ pub fn height(p: &PianoSound, values: &Values, w: f32) -> f32 {
 }
 
 /// The header of a card, where its action or switch goes.
-fn header_rect(card: Rect) -> Rect {
+pub(super) fn header_rect(card: Rect) -> Rect {
     let content = settings_card_content(card);
     Rect::new(content.x, content.y - HEADER_GAP - HEADER_H, content.w, HEADER_H)
 }

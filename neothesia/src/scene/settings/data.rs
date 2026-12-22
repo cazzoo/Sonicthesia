@@ -150,6 +150,112 @@ pub fn home_relative(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// One of the player's song folders: its name, and its path with `~` for the home folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderRowView {
+    pub name: String,
+    pub path: String,
+}
+
+impl FolderRowView {
+    pub fn new(path: &Path, home: Option<&Path>) -> Self {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        Self { name, path: home_relative(path, home) }
+    }
+}
+
+/// A folder the library always scans besides the player's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltIn {
+    Downloads,
+    Recordings,
+}
+
+/// The built-in folders that are scanned but not among the player's `configured` ones, in the
+/// order of [`BuiltIn`]. `scanned` is everything the scan covers.
+pub fn built_in_folders(
+    scanned: &[PathBuf],
+    configured: &[PathBuf],
+    downloads: Option<&Path>,
+    recordings: Option<&Path>,
+) -> Vec<BuiltIn> {
+    let extra = |dir: Option<&Path>| dir.is_some_and(|d| scanned.iter().any(|s| s == d) && !configured.iter().any(|c| c == d));
+    [(BuiltIn::Downloads, downloads), (BuiltIn::Recordings, recordings)]
+        .into_iter()
+        .filter(|(_, dir)| extra(*dir))
+        .map(|(kind, _)| kind)
+        .collect()
+}
+
+/// What the Library scan card shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScanView {
+    Idle { songs: Option<usize> },
+    Running { done: usize, total: usize, folder: String },
+}
+
+impl Default for ScanView {
+    fn default() -> Self {
+        ScanView::Idle { songs: None }
+    }
+}
+
+/// The scan card's state: running when a scan is (it may not have reported yet), otherwise the
+/// song count.
+pub fn scan_view(progress: Option<&crate::song_library::ScanProgress>, running: bool, songs: Option<usize>) -> ScanView {
+    match progress {
+        Some(p) => ScanView::Running { done: p.done, total: p.total, folder: p.folder.clone() },
+        None if running => ScanView::Running { done: 0, total: 0, folder: String::new() },
+        None => ScanView::Idle { songs },
+    }
+}
+
+/// "148 songs in your library"; "Your library" while the count is unknown.
+pub fn songs_title(songs: Option<usize>) -> String {
+    match songs {
+        Some(1) => "1 song in your library".to_string(),
+        Some(n) => format!("{} songs in your library", crate::scoring::run_summary::group_thousands(n as u64)),
+        None => "Your library".to_string(),
+    }
+}
+
+/// "312 of 1,040 files · Practice pieces"; before the first report, "Looking for songs…".
+pub fn scan_caption(done: usize, total: usize, folder: &str) -> String {
+    use crate::scoring::run_summary::group_thousands;
+    if total == 0 {
+        return "Looking for songs\u{2026}".to_string();
+    }
+    let files = format!("{} of {} files", group_thousands(done as u64), group_thousands(total as u64));
+    if folder.is_empty() { files } else { format!("{files} \u{b7} {folder}") }
+}
+
+/// How far the scan is, from 0 to 1.
+pub fn scan_fraction(done: usize, total: usize) -> f32 {
+    if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) }
+}
+
+/// What Settings > Community shows: no server in this build, or this computer's account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CommunityView {
+    #[default]
+    Unavailable,
+    Available(AccountView),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountView {
+    /// The address of the local development server, when the game runs against one.
+    pub local_server: Option<String>,
+    pub nickname: Option<String>,
+    /// Minutes left for audio transcription, once the server has said.
+    pub minutes: Option<i64>,
+    pub share_scores: bool,
+    /// There is a key on this computer, so its recovery code can be shown and forgotten.
+    pub has_key: bool,
+    /// The recovery code while it is shown.
+    pub code: Option<String>,
+}
+
 /// One row of General's "At a glance" card: a setting's current value, opening its section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlanceRow {
@@ -435,6 +541,11 @@ pub struct Live {
     pub outputs: Vec<String>,
     /// The LUMI whose options the page shows, if any.
     pub lumi_open: Option<DeviceId>,
+    /// The home folder, shown as `~` in paths.
+    pub home: Option<PathBuf>,
+    pub built_in: Vec<BuiltIn>,
+    pub scan: ScanView,
+    pub community: CommunityView,
 }
 
 impl Default for Live {
@@ -446,6 +557,10 @@ impl Default for Live {
             mic_inputs: Vec::new(),
             outputs: Vec::new(),
             lumi_open: None,
+            home: None,
+            built_in: Vec::new(),
+            scan: ScanView::default(),
+            community: CommunityView::default(),
         }
     }
 }
@@ -497,6 +612,10 @@ pub struct Values {
     /// The lowest and highest note of the piano range.
     pub piano_range: (u8, u8),
     pub piano: PianoValues,
+    pub folders: Vec<FolderRowView>,
+    pub built_in: Vec<BuiltIn>,
+    pub scan: ScanView,
+    pub community: CommunityView,
 }
 
 impl Values {
@@ -539,6 +658,10 @@ impl Values {
             pressure_sensitivity: config.pressure_sensitivity(),
             piano_range: (*range.start(), *range.end()),
             piano: PianoValues::read(config),
+            folders: config.song_directories().iter().map(|d| FolderRowView::new(d, live.home.as_deref())).collect(),
+            built_in: live.built_in,
+            scan: live.scan,
+            community: live.community,
         }
     }
 }
@@ -903,6 +1026,7 @@ mod tests {
             mic_inputs: vec!["Built-in".into()],
             outputs: vec!["Buildin Synth".into(), "No Output".into()],
             lumi_open: Some(DeviceId("LUMI Keys".into())),
+            ..Live::default()
         };
         let v = Values::read(&config, Vec::new(), String::new(), live);
         assert_eq!(v.devices.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["LUMI Keys", "Stage Piano"]);
@@ -994,5 +1118,72 @@ mod tests {
         assert!(config.use_computer_keyboard());
         assert!(apply(&mut config, &mut none, &SettingsInteraction::KeyboardGainChanged(0.5)));
         assert_eq!(config.keyboard_gain(), 0.5);
+    }
+
+    #[test]
+    fn a_folder_row_has_the_last_component_as_its_name_and_a_home_relative_path() {
+        let home = Path::new("/Users/adam");
+        let row = FolderRowView::new(Path::new("/Users/adam/Documents/Practice pieces"), Some(home));
+        assert_eq!(row, FolderRowView { name: "Practice pieces".into(), path: "~/Documents/Practice pieces".into() });
+        let outside = FolderRowView::new(Path::new("/Volumes/Scores/Piano"), Some(home));
+        assert_eq!((outside.name.as_str(), outside.path.as_str()), ("Piano", "/Volumes/Scores/Piano"));
+        assert_eq!(FolderRowView::new(Path::new("/"), None).name, "/");
+    }
+
+    #[test]
+    fn the_scan_card_shows_progress_while_a_scan_runs_and_the_count_otherwise() {
+        use crate::song_library::ScanProgress;
+        let progress = ScanProgress { done: 312, total: 1040, folder: "Practice pieces".into() };
+        assert_eq!(
+            scan_view(Some(&progress), true, Some(148)),
+            ScanView::Running { done: 312, total: 1040, folder: "Practice pieces".into() }
+        );
+        // A scan that has not reported yet is still running.
+        assert_eq!(scan_view(None, true, Some(148)), ScanView::Running { done: 0, total: 0, folder: String::new() });
+        assert_eq!(scan_view(None, false, Some(148)), ScanView::Idle { songs: Some(148) });
+        assert_eq!(scan_view(None, false, None), ScanView::Idle { songs: None });
+    }
+
+    #[test]
+    fn the_scan_texts_count_songs_and_files() {
+        assert_eq!(songs_title(Some(148)), "148 songs in your library");
+        assert_eq!(songs_title(Some(1)), "1 song in your library");
+        assert_eq!(songs_title(Some(0)), "0 songs in your library");
+        assert_eq!(songs_title(Some(1204)), "1,204 songs in your library");
+        assert_eq!(songs_title(None), "Your library");
+        assert_eq!(scan_caption(312, 1040, "Practice pieces"), "312 of 1,040 files \u{b7} Practice pieces");
+        assert_eq!(scan_caption(5, 20, ""), "5 of 20 files");
+        assert_eq!(scan_caption(0, 0, ""), "Looking for songs\u{2026}");
+        assert_eq!((scan_fraction(0, 0), scan_fraction(312, 1040), scan_fraction(9, 4)), (0.0, 0.3, 1.0));
+    }
+
+    #[test]
+    fn built_in_folders_are_the_scanned_ones_the_player_did_not_add() {
+        let (downloads, recordings) = (PathBuf::from("/cfg/community/songs"), PathBuf::from("/cfg/recordings"));
+        let mine = vec![PathBuf::from("/Users/adam/Piano")];
+        let scanned = vec![mine[0].clone(), downloads.clone(), recordings.clone()];
+        let rows = |scanned: &[PathBuf], configured: &[PathBuf]| built_in_folders(scanned, configured, Some(&downloads), Some(&recordings));
+        assert_eq!(rows(&scanned, &mine), [BuiltIn::Downloads, BuiltIn::Recordings]);
+        // A folder the player added themselves is in "Your folders", not here.
+        let added = vec![mine[0].clone(), recordings.clone()];
+        assert_eq!(rows(&scanned, &added), [BuiltIn::Downloads]);
+        // No config folder: nothing extra is scanned.
+        assert_eq!(built_in_folders(&mine, &mine, None, None), []);
+    }
+
+    #[test]
+    fn the_values_list_the_players_folders_with_the_live_scan_and_account() {
+        let mut config = Config::for_tests();
+        config.add_song_directory(PathBuf::from("/Users/adam/Music/Piano"));
+        let live = Live {
+            home: Some(PathBuf::from("/Users/adam")),
+            built_in: vec![BuiltIn::Downloads],
+            scan: ScanView::Idle { songs: Some(3) },
+            ..Live::default()
+        };
+        let v = Values::read(&config, Vec::new(), String::new(), live);
+        let names: Vec<_> = v.folders.iter().map(|f| (f.name.as_str(), f.path.as_str())).collect();
+        assert_eq!(names, [("Piano", "~/Music/Piano")]);
+        assert_eq!((v.built_in, v.scan, v.community), (vec![BuiltIn::Downloads], ScanView::Idle { songs: Some(3) }, CommunityView::Unavailable));
     }
 }

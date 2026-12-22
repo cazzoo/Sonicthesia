@@ -16,7 +16,7 @@ use super::display::{
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::{Icon, draw_icon};
-use super::settings::{SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, settings_card, step_strip};
+use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, settings_card, step_strip};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
     paint_select, paint_tooltip, tooltip_rect,
@@ -276,11 +276,11 @@ fn setting_rows_section(card: Rect) {
     let p = theme();
     let body = settings_card(card, "Settings card \u{b7} rows and notices");
     let rows = [
-        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Metronome click", help: None, leading: None, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
-        SettingRow { title: "Text size", help: Some("Content under the help is painted by the caller."), leading: Some(Icon::TextSize), control_w: 240.0, first: false, enabled: true, extra_h: 48.0 },
+        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), lead: LeadStyle::Accent, control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Metronome click", help: None, leading: None, lead: LeadStyle::Accent, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
+        SettingRow { title: "Text size", help: Some("Content under the help is painted by the caller."), leading: Some(Icon::TextSize), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 48.0 },
     ];
     let mut y = body.y;
     for (i, props) in rows.iter().enumerate() {

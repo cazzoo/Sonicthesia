@@ -6,9 +6,11 @@
 mod about;
 mod appearance;
 mod audio;
+mod community;
 mod controls;
 pub mod data;
 mod devices;
+mod folders;
 mod general;
 mod midi;
 mod piano_sound;
@@ -58,6 +60,12 @@ pub struct SettingsScene {
     /// The number of songs in the library, read when the scene is built and when it changes.
     songs: Option<usize>,
     bank: Option<BankLabel>,
+    /// The Community section's memory and the worker's answers it takes in.
+    community: community::CommunityPage,
+    /// The home folder, shown as `~` in paths.
+    home: Option<PathBuf>,
+    /// The folders scanned besides the player's own; they change only with the player's folders.
+    built_in: Vec<data::BuiltIn>,
     /// Where the settings are kept, with `~` for the home folder.
     settings_file: String,
     /// Chosen in `render`, applied in `update`.
@@ -84,6 +92,9 @@ impl SettingsScene {
             replaced_theme: None,
             songs: None,
             bank: None,
+            community: community::CommunityPage::default(),
+            home,
+            built_in: Vec::new(),
             settings_file,
             pending_section: None,
             pending: Vec::new(),
@@ -92,6 +103,7 @@ impl SettingsScene {
             import_rx: None,
         };
         scene.read_song_count(ctx);
+        scene.read_built_in(ctx);
         scene.refresh_values(ctx);
         scene
     }
@@ -99,6 +111,16 @@ impl SettingsScene {
     fn read_song_count(&mut self, ctx: &Context) {
         use crate::song_library::SongRepository;
         self.songs = ctx.song_library_db.song_count().ok();
+    }
+
+    fn read_built_in(&mut self, ctx: &Context) {
+        let configured = ctx.config.song_directories();
+        self.built_in = data::built_in_folders(
+            &crate::community::scan_directories(configured.clone()),
+            &configured,
+            crate::community::download::community_songs_dir().as_deref(),
+            crate::create::store::recordings_dir().as_deref(),
+        );
     }
 
     /// The name of the chosen instrument; the soundfont is read again only when the choice changes.
@@ -134,6 +156,10 @@ impl SettingsScene {
             mic_inputs: self.enumerated.mic_inputs.clone(),
             outputs: self.enumerated.outputs.clone(),
             lumi_open: self.lumi_open.clone(),
+            home: self.home.clone(),
+            built_in: self.built_in.clone(),
+            scan: data::scan_view(ctx.library_scan_progress().as_ref(), ctx.library_scan.is_some(), self.songs),
+            community: self.community.view(ctx),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
         // A LUMI that was switched off or unplugged takes its options with it.
@@ -162,6 +188,9 @@ impl SettingsScene {
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
         }
+        if section == SettingsSection::Community {
+            self.community.start(ctx);
+        }
         if section == SettingsSection::PianoSound {
             // Files may have changed since it was last shown.
             self.ui.piano.needs_refresh = true;
@@ -183,6 +212,16 @@ impl SettingsScene {
         // Preview stays off while a song is playing or paused.
         let can_preview = ctx.resume_song.is_none() && ctx.output_manager.is_synth_output();
         piano.sync(status, previewing, can_preview, self.import_rx.is_some());
+    }
+
+    /// Community's per-frame work: the account's answers are taken in, and each says what it did.
+    fn update_community(&mut self, ctx: &mut Context) {
+        self.community.start(ctx);
+        for response in ctx.community.poll_where(crate::community::Response::is_account_page) {
+            if let Some(message) = self.community.apply(&response) {
+                ctx.toast.show(message);
+            }
+        }
     }
 
     fn handle_interaction(&mut self, ctx: &mut Context, interaction: SettingsInteraction) {
@@ -209,7 +248,20 @@ impl SettingsScene {
             SettingsInteraction::RemoveSongDirectory(idx) => {
                 ctx.config.remove_song_directory(idx);
                 ctx.config.save();
+                self.read_built_in(ctx);
+                ctx.rescan_library();
             }
+            SettingsInteraction::RescanLibrary => ctx.rescan_library(),
+            SettingsInteraction::ShareScores(on) => {
+                ctx.config.set_share_scores(on);
+                ctx.config.save();
+            }
+            SettingsInteraction::ToggleRecoveryCode => {
+                self.community.toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
+            }
+            SettingsInteraction::RestoreAccount(code) => ctx.community.submit(crate::community::Request::Restore(code)),
+            SettingsInteraction::ForgetAccount => ctx.community.submit(crate::community::Request::Forget),
+            SettingsInteraction::DeleteAccount => ctx.community.submit(crate::community::Request::DeleteAccount),
             SettingsInteraction::AddSoundFontFolder => self.pick_soundfont_folder(ctx),
             SettingsInteraction::RemoveSoundFontFolder(idx) => {
                 ctx.config.synth_config.remove_soundfont_folder(idx);
@@ -335,6 +387,8 @@ impl SettingsScene {
             log::info!("Selected song directory: {:?}", folder);
             ctx.config.add_song_directory(folder);
             ctx.config.save();
+            self.read_built_in(ctx);
+            ctx.rescan_library();
         }
     }
 
@@ -425,6 +479,9 @@ impl PlyScene for SettingsScene {
         self.poll_import(ctx);
         if self.section == SettingsSection::PianoSound {
             self.update_piano_sound(ctx);
+        }
+        if self.section == SettingsSection::Community {
+            self.update_community(ctx);
         }
 
         let mut event = None;

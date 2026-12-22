@@ -182,7 +182,6 @@ Open, parked or deferred:
 - Accepted judgment calls: a "Choose a nickname" button on the NeedAccount card; Cancel on "Checking…" with a job id; checkout and recording messages as toasts; a refused board reduced to a danger row; Quantize on `filter_select`.
 - `level_meter` lights its top segments in Danger above 70 % (ruling: the mockup showed unlit segments only).
 - `scene/create/piano_roll.rs` still imports `courses::ui::hit`. It is geometry, not a colour, and the kit has no replacement. Move it when `courses` retires.
-- The legacy `TextField` type stays, because `settings/pages/community.rs` uses it (Settings → Community is batch 5).
 - `gfx::set_clip` is `#[cfg(test)]` (ruling). A legacy caller would need the gate removed.
 - Kit index: batch 2 items are still missing from `design/STUDIO_STAGE.md` (`progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons). The gap stays open.
 
