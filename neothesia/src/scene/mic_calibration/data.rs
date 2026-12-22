@@ -1,7 +1,8 @@
 //! Mic calibration's pure state: which step to show, what the buttons are, and what Escape does.
 
 use crate::NeothesiaEvent;
-use crate::mic_calibration::{Calibration, CalibrationResult, Phase};
+use crate::mic_calibration::{Calibration, CalibrationResult, Phase, is_calibration_onset};
+use midi_file::midly::MidiMessage;
 use crate::ui::kit::button::ButtonKind;
 use crate::ui::kit::icon::Icon;
 use devices::mic::MicStatus;
@@ -130,6 +131,14 @@ impl State {
         self.started_at = now;
         self.onsets.clear();
     }
+
+    /// A note arrived at `now`. Only a C4 from the microphone is an onset: the same note from
+    /// a MIDI key or the computer keyboard has no delay to measure.
+    pub fn on_note(&mut self, message: &MidiMessage, from_mic: bool, now: f64) {
+        if from_mic && is_calibration_onset(message) {
+            self.onsets.push(now);
+        }
+    }
 }
 
 /// Escape and Cancel: back, saving nothing. A queued Accept is dropped.
@@ -243,6 +252,22 @@ mod tests {
         state.start(9.0);
         assert!(state.onsets.is_empty());
         assert_eq!(state.started_at, 9.0);
+    }
+
+    #[test]
+    fn only_a_microphone_c4_counts_as_an_onset() {
+        use midi_file::midly::num::u7;
+        let note_on = |key: u8, vel: u8| MidiMessage::NoteOn { key: u7::new(key), vel: u7::new(vel) };
+        let mut state = State::default();
+        // A MIDI key or the computer keyboard playing C4 has no delay to measure.
+        state.on_note(&note_on(60, 100), false, 1.0);
+        assert!(state.onsets.is_empty());
+        state.on_note(&note_on(60, 90), true, 2.0);
+        assert_eq!(state.onsets, [2.0]);
+        // From the microphone, only C4 sounding counts.
+        state.on_note(&note_on(62, 90), true, 3.0);
+        state.on_note(&note_on(60, 0), true, 4.0);
+        assert_eq!(state.onsets, [2.0]);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use super::PlyScene;
 use super::ply_scene::SceneLayout;
 use crate::NeothesiaEvent;
 use crate::context::Context;
-use crate::mic_calibration::{CLICK_NOTE, is_calibration_onset};
+use crate::mic_calibration::CLICK_NOTE;
 use crate::mic_filter::now_secs;
 use crate::scene::settings::SettingsSection;
 use crate::ui::shell::content_rect;
@@ -120,16 +120,17 @@ impl PlyScene for MicCalibrationScene {
         }
     }
 
-    fn handle_midi_event(&mut self, _channel: u8, message: &MidiMessage) {
-        // Only C4 counts: the click, harmonics and subharmonics must not.
-        if is_calibration_onset(message) {
-            self.state.onsets.push(now_secs());
-        }
-    }
-
-    fn handle_midi_event_at(&mut self, channel: u8, message: &MidiMessage, _offset: f64) {
-        // Calibration measures the raw delay: no latency compensation here.
-        self.handle_midi_event(channel, message);
+    // The microphone's notes only: a MIDI key or the computer keyboard has no delay to measure.
+    // Calibration measures the raw delay, so no latency compensation (`_offset`) is applied.
+    fn handle_midi_event_stamped(
+        &mut self,
+        _channel: u8,
+        message: &MidiMessage,
+        _at: std::time::Instant,
+        _offset: f64,
+        from_mic: bool,
+    ) {
+        self.state.on_note(message, from_mic, now_secs());
     }
 
     fn render(&mut self, _ctx: &mut Context) {
