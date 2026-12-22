@@ -1,7 +1,6 @@
 //! The overlays of the play screen: the pause card, the 3-2-1 countdown and the Wait cue.
 
-use crate::gfx::{Color, draw_circle, draw_styled, draw_styled_ellipsized, text_width};
-use crate::scene::ply_fonts::draw_headline_centered;
+use crate::gfx::{Color, Font, TextParams, draw_circle, draw_styled, draw_styled_ellipsized, draw_text_ex, font_for, measure, text_width};
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, paint_button, with_alpha};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
@@ -93,17 +92,32 @@ pub(crate) fn pause_subtitle(mode_label: &str, hands: Option<&str>, elapsed: f32
     [Some(mode_label), hands, Some(time.as_str())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
 }
 
-/// The big 3-2-1 over the waterfall during the lead-in. It keeps its fixed 220 px size.
+/// The count-in numeral's fixed size, in virtual px. It is not text-scaled.
+const COUNTDOWN_SIZE: f32 = 220.0;
+
+/// The count-in numeral's font: the Display style's family and weight.
+fn countdown_font() -> Font {
+    let spec = TextStyle::Display.spec();
+    font_for(spec.family, spec.weight)
+}
+
+/// The big 3-2-1 over the waterfall during the lead-in, in the Display weight. It keeps its
+/// fixed 220 px size (times the pop-in `scale`) whatever the text scale is.
 pub fn render_countdown(view: &HudView, canvas: (f32, f32)) {
     let Some((digit, scale, alpha)) = countdown_pose(view.playback_time, view.lead_in, reduce_motion()) else {
         return;
     };
     let pal = theme();
-    let size = 220.0 * scale;
+    let size = COUNTDOWN_SIZE * scale;
     let cy = canvas.1 * 0.42 + size * 0.35;
     let faded = |t: Rgba, k: f32| Color::new(c(t).r, c(t).g, c(t).b, k * alpha);
-    draw_headline_centered(&digit.to_string(), canvas.0 / 2.0, cy + 6.0, size, faded(pal.bg, 0.35));
-    draw_headline_centered(&digit.to_string(), canvas.0 / 2.0, cy, size, faded(pal.accent, 1.0));
+    let (text, font) = (digit.to_string(), countdown_font());
+    let x = canvas.0 / 2.0 - measure(&text, font, size).width / 2.0;
+    let mut draw = |dy: f32, color: Color| {
+        draw_text_ex(&text, x, cy + dy, TextParams { font: Some(&font), font_size: size as u16, color, ..Default::default() });
+    };
+    draw(6.0, faded(pal.bg, 0.35));
+    draw(0.0, faded(pal.accent, 1.0));
 }
 
 const CHIP_H: f32 = 44.0;
@@ -195,6 +209,19 @@ mod tests {
         let (_, scale, alpha) = countdown_pose(-3.0, 3.0, true).unwrap();
         assert_eq!(scale, 1.0, "no pop under reduce motion");
         assert!(alpha > 0.99);
+    }
+
+    #[test]
+    fn countdown_digit_uses_the_display_font_at_a_fixed_size() {
+        use neothesia_core::design::studio::with_text_scale;
+        let display = TextStyle::Display.spec();
+        assert_eq!(countdown_font(), font_for(display.family, display.weight));
+        assert_eq!(countdown_font(), Font::Sora800, "Display is Sora 800");
+        let at = |pct| with_text_scale(pct, || (countdown_font(), COUNTDOWN_SIZE));
+        assert_eq!(at(130), at(100), "text scale changes neither the font nor the size");
+        assert_eq!(at(130).1, 220.0);
+        let display_at = |pct| with_text_scale(pct, || TextStyle::Display.spec().size);
+        assert!(display_at(130) > display_at(100), "the Display style itself scales, the count-in does not");
     }
 
     #[test]
