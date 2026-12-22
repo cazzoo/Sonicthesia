@@ -309,8 +309,4 @@ impl Header {
 
         clicked_nav
     }
-
-    pub fn contains_point(&self, x: f32, y: f32) -> bool {
-        y <= self.height
-    }
 }

@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use ::devices::{DeviceId, DeviceSettings};
 
 pub enum SettingsInteraction {
-    None,
     AddSongDirectory,
     RemoveSongDirectory(usize),
     /// Scan the song folders again ("Scan now").

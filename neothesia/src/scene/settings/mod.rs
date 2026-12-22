@@ -228,7 +228,6 @@ impl SettingsScene {
 
     fn handle_interaction(&mut self, ctx: &mut Context, interaction: SettingsInteraction) {
         match interaction {
-            SettingsInteraction::None => {}
             SettingsInteraction::UiThemeSelected(_)
             | SettingsInteraction::FollowSystemTheme(_)
             | SettingsInteraction::HighContrast(_)
