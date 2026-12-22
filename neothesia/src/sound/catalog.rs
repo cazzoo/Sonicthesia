@@ -66,6 +66,12 @@ impl PresetCache {
     pub fn get(&self, path: &Path) -> Option<&PresetResult> {
         self.map.get(path).and_then(|r| r.as_ref())
     }
+
+    /// Stores a result as if the worker had finished, for tests that must not read files.
+    #[cfg(test)]
+    pub fn insert(&mut self, path: &Path, result: PresetResult) {
+        self.map.insert(path.to_path_buf(), Some(result));
+    }
 }
 
 /// One (bank, first piano preset) pair per readable bank, in list order.

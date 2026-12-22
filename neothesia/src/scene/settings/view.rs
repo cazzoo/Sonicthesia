@@ -2,10 +2,12 @@
 //! chosen section in a scroll area. Pure of `Context`: it says what the player chose, so tests
 //! can drive it headless.
 
+use std::path::PathBuf;
+
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{SettingsSection, Values, section_description};
-use super::{about, appearance, audio, devices, general, midi};
+use super::{about, appearance, audio, devices, general, midi, piano_sound};
 use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::containers::{nav_item, page_header, scroll_area_on};
@@ -23,6 +25,8 @@ const LIST_PAD: f32 = 12.0;
 const ITEM_H: f32 = 52.0;
 const ITEM_GAP: f32 = 4.0;
 const BODY_MAX_W: f32 = 1080.0;
+/// Piano sound's two columns of cards are wider than the other sections' single column.
+const PIANO_BODY_MAX_W: f32 = 1160.0;
 /// Room for the scroll bar to the right of the cards.
 const SCROLL_GUTTER: f32 = 20.0;
 const TITLE_GAP: f32 = 6.0;
@@ -75,9 +79,11 @@ pub struct Outcome {
 }
 
 /// The question an open confirm dialog asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Reset,
+    /// Removing an imported sound bank, by its file.
+    RemoveBank(PathBuf),
 }
 
 /// State the page keeps between frames.
@@ -88,6 +94,8 @@ pub struct SettingsUi {
     pub confirm: Option<Confirm>,
     /// The microphone sensitivity slider moved and has not been released: its release saves.
     pub sensitivity_dragging: bool,
+    /// The Piano sound section's banks, instruments and preview state.
+    pub piano: piano_sound::PianoSound,
 }
 
 impl SettingsUi {
@@ -108,7 +116,7 @@ impl SettingsUi {
     /// Whether a confirm dialog is open.
     #[cfg(test)]
     pub fn confirming(&self) -> Option<Confirm> {
-        self.confirm.filter(|_| self.overlays.is_open())
+        self.confirm.clone().filter(|_| self.overlays.is_open())
     }
 }
 
@@ -165,8 +173,9 @@ pub fn item_rect(list: Rect, section: SettingsSection) -> Rect {
 }
 
 /// The width the cards of the section get in a scroll area `view_w` wide.
-fn body_width(view_w: f32) -> f32 {
-    (view_w - SCROLL_GUTTER).clamp(0.0, BODY_MAX_W)
+fn body_width(section: SettingsSection, view_w: f32) -> f32 {
+    let max = if section == SettingsSection::PianoSound { PIANO_BODY_MAX_W } else { BODY_MAX_W };
+    (view_w - SCROLL_GUTTER).clamp(0.0, max)
 }
 
 fn description_lines(section: SettingsSection, w: f32) -> Vec<String> {
@@ -180,7 +189,7 @@ fn title_height(section: SettingsSection, w: f32) -> f32 {
 }
 
 /// The height of the section's cards at width `w`.
-fn body_height(section: SettingsSection, values: &Values, w: f32) -> f32 {
+fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f32) -> f32 {
     match section {
         SettingsSection::General => general::height(values, w),
         SettingsSection::Appearance => appearance::height(values, w),
@@ -189,6 +198,7 @@ fn body_height(section: SettingsSection, values: &Values, w: f32) -> f32 {
         SettingsSection::Devices => devices::height(values, w),
         SettingsSection::Midi => midi::height(w),
         SettingsSection::Audio => audio::height(values, w),
+        SettingsSection::PianoSound => piano_sound::height(&ui.piano, values, w),
         _ => 0.0,
     }
 }
@@ -203,6 +213,7 @@ fn draw_body(section: SettingsSection, ui: &mut SettingsUi, values: &Values, rec
         SettingsSection::Devices => devices::draw(ui, values, rect, out),
         SettingsSection::Midi => midi::draw(ui, values, rect, out),
         SettingsSection::Audio => audio::draw(values, rect, out),
+        SettingsSection::PianoSound => piano_sound::draw(ui, values, rect, out),
         _ => {}
     }
 }
@@ -229,9 +240,9 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
         }
     }
 
-    let w = body_width(lay.body.w);
+    let w = body_width(p.section, lay.body.w);
     let title_h = title_height(p.section, w);
-    let body_h = body_height(p.section, &p.values, w);
+    let body_h = body_height(p.section, ui, &p.values, w);
     let content_h = title_h + BODY_GAP + body_h + END_PAD;
     scroll_area_on(scroll_id(p.section), lay.body, content_h, pal.bg, |origin| {
         let h2 = TextStyle::H2.spec().line_height;
@@ -251,8 +262,10 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
 
     match ui.overlays.draw() {
         Some(OverlayResult::DialogPrimary) => {
-            if let Some(Confirm::Reset) = ui.confirm.take() {
-                out.interactions.push(SettingsInteraction::ResetSettings);
+            match ui.confirm.take() {
+                Some(Confirm::Reset) => out.interactions.push(SettingsInteraction::ResetSettings),
+                Some(Confirm::RemoveBank(path)) => out.interactions.push(SettingsInteraction::PianoSoundRemove(path)),
+                None => {}
             }
         }
         Some(OverlayResult::DialogSecondary | OverlayResult::DialogDismissed) => ui.confirm = None,
@@ -331,6 +344,11 @@ pub(crate) mod tests {
             velocity_min: 0.8,
             pressure_sensitivity: 1.0,
             piano_range: (21, 108),
+            piano: super::super::data::PianoValues {
+                selection: Some((std::path::PathBuf::from("/banks/Concert Grand.sf2"), 0, 0)),
+                tone: neothesia_core::config::ToneV1 { room: neothesia_core::config::RoomV1::Hall, ..Default::default() },
+                show_all: false,
+            },
             ..Values::default()
         }
     }
@@ -367,22 +385,26 @@ pub(crate) mod tests {
     }
 
     /// How far the page must scroll to bring the bottom of `r` (laid out unscrolled) into view.
-    fn scroll_for(p: &Props, window: f32, r: Rect) -> f32 {
+    fn scroll_for(ui: &SettingsUi, p: &Props, window: f32, r: Rect) -> f32 {
         let lay = layout(content(window), p.rail);
-        let w = body_width(lay.body.w);
-        let content_h = title_height(p.section, w) + BODY_GAP + body_height(p.section, &p.values, w) + END_PAD;
+        let w = body_width(p.section, lay.body.w);
+        let content_h = title_height(p.section, w) + BODY_GAP + body_height(p.section, ui, &p.values, w) + END_PAD;
         (r.bottom() + 20.0 - lay.body.bottom()).clamp(0.0, (content_h - lay.body.h).max(0.0))
     }
 
     /// The outcomes of the hover, press and release frames of a click at the centre of `r`,
     /// scrolling the page first when `r` is below the fold.
     fn click_frames(p: &Props, r: Rect, window: f32) -> [Outcome; 3] {
-        let off = scroll_for(p, window, r);
+        click_frames_with(&mut SettingsUi::default(), p, r, window)
+    }
+
+    /// [`click_frames`] on a page that already holds state (the Piano sound banks).
+    pub(crate) fn click_frames_with(ui: &mut SettingsUi, p: &Props, r: Rect, window: f32) -> [Outcome; 3] {
+        let off = scroll_for(ui, p, window, r);
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - off);
         crate::ui::kit::reset();
         crate::ui::kit::containers::scroll_start_at(scroll_id(p.section), off);
-        let mut ui = SettingsUi::default();
-        let outs = [at(x, y), press(x, y), release(x, y)].map(|input| run(&mut ui, p, input, window));
+        let outs = [at(x, y), press(x, y), release(x, y)].map(|input| run(ui, p, input, window));
         crate::ui::kit::reset();
         outs
     }
@@ -400,11 +422,14 @@ pub(crate) mod tests {
     }
 
     fn draw_headless(p: &Props, kind: ThemeKind, window: f32) -> usize {
+        draw_headless_with(&mut SettingsUi::default(), p, kind, window)
+    }
+
+    fn draw_headless_with(ui: &mut SettingsUi, p: &Props, kind: ThemeKind, window: f32) -> usize {
         use crate::gfx;
         crate::ui::kit::reset();
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
-        let mut ui = SettingsUi::default();
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
@@ -416,7 +441,7 @@ pub(crate) mod tests {
                     gfx::begin_frame(egui_ui.ctx());
                     gfx::set_virtual_camera(window);
                     crate::ui::kit::begin_frame_with(FrameInput::default());
-                    draw(&mut ui, p, content(window));
+                    draw(ui, p, content(window));
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 })
@@ -450,11 +475,13 @@ pub(crate) mod tests {
 
     #[test]
     fn the_cards_are_one_column_up_to_1080_wide() {
-        assert_eq!(body_width(1500.0), 1080.0);
-        assert_eq!(body_width(900.0), 880.0);
+        let general = SettingsSection::General;
+        assert_eq!(body_width(general, 1500.0), 1080.0);
+        assert_eq!(body_width(general, 900.0), 880.0);
+        assert_eq!(body_width(SettingsSection::PianoSound, 1500.0), 1160.0);
         assert!(layout(content(1920.0), false).body.w > 1080.0);
         // The wide layout fills the 1080 column; the rail one is narrower.
-        assert!(body_width(layout(content(1440.0), true).body.w) < 1080.0);
+        assert!(body_width(general, layout(content(1440.0), true).body.w) < 1080.0);
     }
 
     #[test]
@@ -528,7 +555,7 @@ pub(crate) mod tests {
     /// The top-left of a section's cards when the page is not scrolled.
     fn section_body(section: SettingsSection, window: f32) -> Rect {
         let lay = layout(content(window), window < 1600.0);
-        let w = body_width(lay.body.w);
+        let w = body_width(section, lay.body.w);
         Rect::new(lay.body.x, lay.body.y + title_height(section, w) + BODY_GAP, w, 0.0)
     }
 
@@ -872,7 +899,7 @@ pub(crate) mod tests {
         let p = props(SettingsSection::Devices, 1920.0);
         let l = devices_layout(&p.values, 1920.0);
         let track = devices::sensitivity_track(l.mic.sensitivity.unwrap());
-        let off = scroll_for(&p, 1920.0, track);
+        let off = scroll_for(&SettingsUi::default(), &p, 1920.0, track);
         let (x, y) = (track.x + 12.0 + (track.w - 24.0) * 0.8, track.y + track.h / 2.0 - off);
         crate::ui::kit::reset();
         crate::ui::kit::containers::scroll_start_at(scroll_id(SettingsSection::Devices), off);
@@ -1064,6 +1091,230 @@ pub(crate) mod tests {
         assert!(audio::height(&p.values, body.w) > audio::height(&sample_values(), body.w));
     }
 
+    /// The Piano sound page with the board's banks, drawn at `window`.
+    fn piano_page(window: f32) -> (SettingsUi, Props) {
+        let ui = SettingsUi { piano: piano_sound::tests::sample(), ..SettingsUi::default() };
+        (ui, props(SettingsSection::PianoSound, window))
+    }
+
+    fn piano_layout(ui: &SettingsUi, p: &Props, window: f32) -> piano_sound::Layout {
+        piano_sound::layout(&ui.piano, &p.values, section_body(SettingsSection::PianoSound, window))
+    }
+
+    /// What a click on `r` chose on the Piano sound page (the page scrolls to it first).
+    fn piano_click(ui: &mut SettingsUi, p: &Props, r: Rect, window: f32) -> Outcome {
+        let [_, _, release] = click_frames_with(ui, p, r, window);
+        release
+    }
+
+    #[test]
+    fn piano_sound_has_two_columns_at_1920_and_one_at_1440() {
+        let (ui, p) = piano_page(1920.0);
+        let wide = piano_layout(&ui, &p, 1920.0);
+        assert!(piano_sound::two_columns(section_body(SettingsSection::PianoSound, 1920.0).w));
+        assert!(wide.bank.right() < wide.instrument.x && wide.folders.x == wide.bank.x && wide.tone.x == wide.instrument.x);
+        assert!(wide.folders.y >= wide.bank.bottom() && wide.tone.y >= wide.instrument.bottom());
+        assert_eq!(wide.bank.w, wide.instrument.w);
+        // The board's two 568 px columns.
+        assert_eq!(wide.bank.w, 568.0);
+        assert_eq!(wide.instrument.x - wide.bank.right(), 24.0);
+
+        let (ui, p) = piano_page(1440.0);
+        let narrow = piano_layout(&ui, &p, 1440.0);
+        assert!(!piano_sound::two_columns(section_body(SettingsSection::PianoSound, 1440.0).w));
+        let order = [narrow.bank, narrow.instrument, narrow.tone, narrow.folders];
+        for pair in order.windows(2) {
+            assert_eq!(pair[0].x, pair[1].x);
+            assert_eq!(pair[0].w, pair[1].w);
+            assert_eq!(pair[1].y - pair[0].bottom(), 24.0, "one column, the card gap between");
+        }
+        assert_eq!(content(1440.0).w, 1440.0 - size::SIDEBAR_RAIL);
+        assert_eq!(layout(content(1440.0), true).list.w, 232.0);
+    }
+
+    #[test]
+    fn the_height_is_the_bottom_of_the_lower_column() {
+        for window in [1920.0, 1440.0] {
+            let (ui, p) = piano_page(window);
+            let body = section_body(SettingsSection::PianoSound, window);
+            let l = piano_layout(&ui, &p, window);
+            let bottom = [l.bank, l.folders, l.instrument, l.tone].iter().map(|r| r.bottom()).fold(0.0, f32::max);
+            assert_eq!(piano_sound::height(&ui.piano, &p.values, body.w), bottom - body.y, "{window}");
+        }
+    }
+
+    #[test]
+    fn drawing_never_lists_the_banks() {
+        crate::ui::kit::reset();
+        let (mut ui, p) = piano_page(1920.0);
+        ui.piano.needs_refresh = true;
+        let before: Vec<_> = ui.piano.banks.iter().map(|b| b.entry.path.clone()).collect();
+        for _ in 0..30 {
+            run(&mut ui, &p, FrameInput::default(), 1920.0);
+        }
+        // Only `update` reads the list; a page that was never refreshed stays empty.
+        assert!(ui.piano.needs_refresh);
+        assert_eq!(ui.piano.banks.iter().map(|b| b.entry.path.clone()).collect::<Vec<_>>(), before);
+        let mut empty = SettingsUi::default();
+        run(&mut empty, &p, FrameInput::default(), 1920.0);
+        assert!(empty.piano.banks.is_empty() && empty.piano.needs_refresh);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn removing_an_imported_bank_asks_first_and_cancel_keeps_it() {
+        crate::ui::kit::reset();
+        let (mut ui, p) = piano_page(1920.0);
+        let l = piano_layout(&ui, &p, 1920.0);
+        let rows = piano_sound::bank_rows(&ui.piano, l.bank);
+        let concert = ui.piano.banks[0].entry.path.clone();
+        // Only the imported bank offers Remove.
+        let remove = piano_sound::remove_rect(rows[0].0);
+        assert!(remove.w >= size::HIT_MIN && remove.h >= size::HIT_MIN);
+        let out = click_on(&mut ui, &p, remove, 1920.0);
+        assert!(out.interactions.is_empty(), "the click only asks");
+        assert_eq!(ui.confirming(), Some(Confirm::RemoveBank(concert.clone())));
+
+        // Cancel has the focus: Enter closes the dialog and nothing is sent.
+        let out = run(&mut ui, &p, keys(&[KeyCode::Enter]), 1920.0);
+        assert!(out.interactions.is_empty());
+        assert_eq!(ui.confirming(), None);
+
+        // Choosing Remove (Tab moves to it) sends the removal of that file.
+        click_on(&mut ui, &p, remove, 1920.0);
+        run(&mut ui, &p, keys(&[KeyCode::Tab]), 1920.0);
+        let out = run(&mut ui, &p, keys(&[KeyCode::Enter]), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PianoSoundRemove(path) if path == concert));
+        assert_eq!(ui.confirming(), None);
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn room_and_touch_send_the_tone_with_the_other_values_kept() {
+        use crate::ui::kit::segmented::segmented_fit_rects;
+        use neothesia_core::config::{RoomV1, TouchV1};
+        let (mut ui, p) = piano_page(1920.0);
+        let l = piano_layout(&ui, &p, 1920.0);
+        let rows = piano_sound::tone_rows(&ui.piano, l.tone);
+        let tone = p.values.piano.tone;
+
+        let slot = piano_sound::segment_slot(rows[1], true, false);
+        let segments = segmented_fit_rects(slot, &["Dry", "Small room", "Hall"], false);
+        for (i, room) in [(0, RoomV1::Dry), (1, RoomV1::SmallRoom)] {
+            let out = piano_click(&mut ui, &p, segments[i], 1920.0);
+            assert!(matches!(only(out), SettingsInteraction::PianoSoundTone(t) if t == neothesia_core::config::ToneV1 { room, ..tone }), "{room:?}");
+        }
+        // The room already chosen sends nothing.
+        let out = piano_click(&mut ui, &p, segments[2], 1920.0);
+        assert!(out.interactions.is_empty());
+
+        let slot = piano_sound::segment_slot(rows[2], false, false);
+        let segments = segmented_fit_rects(slot, &["Soft", "Normal", "Hard", "Fixed"], false);
+        for (i, touch) in [(0, TouchV1::Soft), (2, TouchV1::Hard), (3, TouchV1::Fixed)] {
+            let out = piano_click(&mut ui, &p, segments[i], 1920.0);
+            assert!(matches!(only(out), SettingsInteraction::PianoSoundTone(t) if t == neothesia_core::config::ToneV1 { touch, ..tone }), "{touch:?}");
+        }
+    }
+
+    #[test]
+    fn tuning_and_volume_slide_within_their_ranges() {
+        let (mut ui, p) = piano_page(1920.0);
+        let l = piano_layout(&ui, &p, 1920.0);
+        let rows = piano_sound::tone_rows(&ui.piano, l.tone);
+        let point = |row: Rect, f: f32| {
+            let (track, _) = controls::slider_parts(slot(row, piano_sound::SLIDER_SLOT_W));
+            Rect::new(track.x + 12.0 + (track.w - 24.0) * f - 1.0, track.y, 2.0, track.h)
+        };
+        let [_, press, _] = click_frames_with(&mut ui, &p, point(rows[3], 1.0), 1920.0);
+        assert!(matches!(only(press), SettingsInteraction::PianoSoundTone(t) if (t.a4_hz - 450.0).abs() < 0.6));
+        let [_, press, _] = click_frames_with(&mut ui, &p, point(rows[3], 0.0), 1920.0);
+        assert!(matches!(only(press), SettingsInteraction::PianoSoundTone(t) if (t.a4_hz - 430.0).abs() < 0.6));
+        let [_, press, _] = click_frames_with(&mut ui, &p, point(rows[4], 1.0), 1920.0);
+        assert!(matches!(only(press), SettingsInteraction::PianoSoundTone(t) if (t.trim_db - 6.0).abs() < 0.3));
+    }
+
+    #[test]
+    fn the_buttons_switch_and_rows_of_piano_sound_send_their_choice() {
+        let (mut ui, p) = piano_page(1920.0);
+        let l = piano_layout(&ui, &p, 1920.0);
+        let concert = ui.piano.banks[0].entry.path.clone();
+
+        let header = |card: Rect, from_right: f32| Rect::new(card.right() - 28.0 - from_right, card.y + 20.0, from_right, 44.0);
+        let out = piano_click(&mut ui, &p, header(l.bank, 100.0), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PianoSoundImport));
+        let out = piano_click(&mut ui, &p, header(l.folders, 100.0), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::AddSoundFontFolder));
+        let out = piano_click(&mut ui, &p, header(l.instrument, 40.0), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PianoSoundShowAll(true)));
+
+        let folder = piano_sound::folder_rows(&ui.piano, l.folders)[0];
+        let out = piano_click(&mut ui, &p, piano_sound::remove_rect(folder), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::RemoveSoundFontFolder(0)));
+
+        let geo = piano_sound::list_geometry(&ui.piano, &p.values, l.instrument).expect("a list");
+        let second = Rect::new(geo.view.x, geo.view.y + piano_sound::preset_row_h(), geo.view.w, piano_sound::preset_row_h());
+        let out = piano_click(&mut ui, &p, second, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PianoSoundSelect { path, bank: 0, program: 1 } if path == concert));
+
+        // Preview plays the chosen instrument of the highlighted bank.
+        let preview = piano_sound::tone_rows(&ui.piano, l.tone)[0];
+        let out = piano_click(&mut ui, &p, Rect::new(preview.right() - 60.0, preview.y, 40.0, preview.h), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PianoSoundPreview { path, preset: (0, 0) } if path == concert));
+        ui.piano.can_preview = false;
+        let out = piano_click(&mut ui, &p, Rect::new(preview.right() - 60.0, preview.y, 40.0, preview.h), 1920.0);
+        assert!(out.interactions.is_empty(), "preview is off while a song is playing");
+    }
+
+    #[test]
+    fn importing_dims_import_and_a_bank_row_takes_the_highlight() {
+        let (mut ui, p) = piano_page(1920.0);
+        let l = piano_layout(&ui, &p, 1920.0);
+        ui.piano.importing = true;
+        let out = piano_click(&mut ui, &p, Rect::new(l.bank.right() - 28.0 - 100.0, l.bank.y + 20.0, 100.0, 44.0), 1920.0);
+        assert!(out.interactions.is_empty(), "Importing… ignores clicks");
+
+        let rows = piano_sound::bank_rows(&ui.piano, l.bank);
+        let felt = ui.piano.banks[2].entry.path.clone();
+        let out = piano_click(&mut ui, &p, Rect::new(rows[2].0.x, rows[2].0.y, 300.0, rows[2].0.h), 1920.0);
+        assert!(out.interactions.is_empty());
+        assert_eq!(ui.piano.highlighted, Some(felt));
+        // A bank whose file is gone cannot be picked.
+        piano_click(&mut ui, &p, Rect::new(rows[3].0.x, rows[3].0.y, 300.0, rows[3].0.h), 1920.0);
+        assert_ne!(ui.piano.highlighted, Some(ui.piano.banks[3].entry.path.clone()));
+    }
+
+    #[test]
+    fn piano_sound_rows_stay_inside_their_cards_with_44_px_hit_areas() {
+        for window in [1920.0, 1440.0] {
+            let (ui, p) = piano_page(window);
+            let l = piano_layout(&ui, &p, window);
+            for (row, _) in piano_sound::bank_rows(&ui.piano, l.bank) {
+                assert!(row.h >= size::HIT_MIN && row.bottom() <= l.bank.bottom(), "{window}");
+            }
+            for row in piano_sound::folder_rows(&ui.piano, l.folders) {
+                assert!(row.h >= size::HIT_MIN && row.bottom() <= l.folders.bottom(), "{window}");
+            }
+            for row in piano_sound::tone_rows(&ui.piano, l.tone) {
+                assert!(row.h >= size::HIT_MIN && row.bottom() <= l.tone.bottom(), "{window}");
+            }
+            let geo = piano_sound::list_geometry(&ui.piano, &p.values, l.instrument).expect("a list");
+            assert!(geo.footer.bottom() <= l.instrument.bottom() && piano_sound::preset_row_h() >= size::HIT_MIN, "{window}");
+        }
+    }
+
+    #[test]
+    fn piano_sound_draws_with_banks_in_every_theme_at_both_widths() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for w in [1920.0, 1440.0] {
+                let (mut ui, p) = piano_page(w);
+                assert!(draw_headless_with(&mut ui, &p, kind, w) > 60, "{kind:?} {w}");
+                let mut scrolling = SettingsUi { piano: piano_sound::tests::with_presets(40), ..SettingsUi::default() };
+                let p = Props { values: Values { piano: super::super::data::PianoValues { show_all: true, ..p.values.piano.clone() }, ..p.values.clone() }, ..p };
+                assert!(draw_headless_with(&mut scrolling, &p, kind, w) > 60, "{kind:?} {w} scrolling");
+            }
+        }
+    }
+
     /// One snapshot of the page: its file name, what it shows, the theme, and whether the reset
     /// confirm is open over it. Later sections add their cases here.
     struct Shot {
@@ -1074,10 +1325,12 @@ pub(crate) mod tests {
         confirm: bool,
         /// How far the page is scrolled.
         scroll: f32,
+        /// The Piano sound banks to draw, for the shots of that section.
+        piano: Option<fn() -> piano_sound::PianoSound>,
     }
 
     fn shot(name: &'static str, section: SettingsSection, kind: ThemeKind, values: Values) -> Shot {
-        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: false, scroll: 0.0 }
+        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: false, scroll: 0.0, piano: None }
     }
 
     /// Devices at 1440 wide, scrolled so the computer keyboard and the microphone fill the page.
@@ -1091,6 +1344,7 @@ pub(crate) mod tests {
             window: 1440.0,
             confirm: false,
             scroll: computer.y - body.y - 80.0,
+            piano: None,
         }
     }
 
@@ -1108,6 +1362,17 @@ pub(crate) mod tests {
             devices_rail_shot(Values { theme: ThemeKind::Light, ..sample_values() }),
             shot("settings-midi-light.png", SettingsSection::Midi, ThemeKind::Light, light),
             shot("settings-audio-dark.png", SettingsSection::Audio, ThemeKind::Dark, dark.clone()),
+            Shot {
+                piano: Some(piano_sound::tests::sample),
+                ..shot("settings-piano-sound-dark.png", SettingsSection::PianoSound, ThemeKind::Dark, dark.clone())
+            },
+            Shot {
+                name: "settings-piano-sound-rail-dark.png",
+                props: Props { rail: true, values: dark.clone(), ..props(SettingsSection::PianoSound, 1440.0) },
+                window: 1440.0,
+                piano: Some(piano_sound::tests::sample),
+                ..shot("", SettingsSection::PianoSound, ThemeKind::Dark, dark.clone())
+            },
             shot("settings-no-keyboards-dark.png", SettingsSection::Devices, ThemeKind::Dark, Values { devices: Vec::new(), ..dark }),
         ]
     }
@@ -1123,6 +1388,9 @@ pub(crate) mod tests {
         let shell = shell_layout(window);
         let device = DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
         let mut ui = SettingsUi::default();
+        if let Some(piano) = shot.piano {
+            ui.piano = piano();
+        }
         if shot.confirm {
             ui.ask_reset();
         }

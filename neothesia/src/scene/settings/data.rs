@@ -1,11 +1,11 @@
 //! The Settings page's pure state: the sections, their copy, and which interactions leave the page.
 
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
-use neothesia_core::config::{ColourModeV1, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1};
+use neothesia_core::config::{ColourModeV1, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -450,6 +450,24 @@ impl Default for Live {
     }
 }
 
+/// What Piano sound shows of the config: the chosen instrument and its bank's tone.
+#[derive(Clone, Debug, Default)]
+pub struct PianoValues {
+    /// The chosen bank file, its bank number and its program.
+    pub selection: Option<(PathBuf, u16, u16)>,
+    /// The tone saved for the chosen bank (the default one without a choice).
+    pub tone: ToneV1,
+    pub show_all: bool,
+}
+
+impl PianoValues {
+    pub fn read(config: &Config) -> Self {
+        let selection = config.bank_selection().map(|s| (s.path.clone(), s.bank, s.program));
+        let tone = selection.as_ref().map(|(path, ..)| config.tone_for(path)).unwrap_or_default();
+        Self { selection, tone, show_all: config.sound().show_all_instruments }
+    }
+}
+
 /// What the sections show, read from the config and the devices outside `render`.
 #[derive(Clone, Debug, Default)]
 pub struct Values {
@@ -478,6 +496,7 @@ pub struct Values {
     pub pressure_sensitivity: f32,
     /// The lowest and highest note of the piano range.
     pub piano_range: (u8, u8),
+    pub piano: PianoValues,
 }
 
 impl Values {
@@ -519,6 +538,7 @@ impl Values {
             velocity_min: config.velocity_min(),
             pressure_sensitivity: config.pressure_sensitivity(),
             piano_range: (*range.start(), *range.end()),
+            piano: PianoValues::read(config),
         }
     }
 }

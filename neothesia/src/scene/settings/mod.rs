@@ -11,6 +11,7 @@ pub mod data;
 mod devices;
 mod general;
 mod midi;
+mod piano_sound;
 pub mod view;
 
 use std::path::PathBuf;
@@ -161,6 +162,27 @@ impl SettingsScene {
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
         }
+        if section == SettingsSection::PianoSound {
+            // Files may have changed since it was last shown.
+            self.ui.piano.needs_refresh = true;
+        }
+    }
+
+    /// Piano sound's per-frame work: the banks are listed again when something changed, the
+    /// presets the workers read are taken in, and the output's status is handed over.
+    fn update_piano_sound(&mut self, ctx: &Context) {
+        let piano = &mut self.ui.piano;
+        piano.poll();
+        if piano.needs_refresh {
+            piano.refresh(&ctx.config);
+        }
+        #[cfg(feature = "synth")]
+        let (status, previewing) = (ctx.output_manager.bank_status().clone(), ctx.output_manager.is_previewing());
+        #[cfg(not(feature = "synth"))]
+        let (status, previewing) = (crate::output_manager::BankStatus::Idle, false);
+        // Preview stays off while a song is playing or paused.
+        let can_preview = ctx.resume_song.is_none() && ctx.output_manager.is_synth_output();
+        piano.sync(status, previewing, can_preview, self.import_rx.is_some());
     }
 
     fn handle_interaction(&mut self, ctx: &mut Context, interaction: SettingsInteraction) {
@@ -192,6 +214,7 @@ impl SettingsScene {
             SettingsInteraction::RemoveSoundFontFolder(idx) => {
                 ctx.config.synth_config.remove_soundfont_folder(idx);
                 ctx.config.save();
+                self.ui.piano.needs_refresh = true;
             }
             SettingsInteraction::PianoSoundSelect { path, bank, program } => {
                 ctx.config.set_bank_selection(neothesia_core::config::BankSelectionV1 { path, bank, program });
@@ -226,6 +249,7 @@ impl SettingsScene {
                     ctx.toast.show(format!("Could not remove: {e}"));
                 }
                 ctx.output_manager.sync_from_config(&ctx.config);
+                self.ui.piano.needs_refresh = true;
             }
             SettingsInteraction::DeviceSettingsChanged(id, settings) => {
                 if id.0 == ::devices::MIC_ID && settings.enabled && ctx.config.mic_settings(&id.0).is_none() {
@@ -319,6 +343,7 @@ impl SettingsScene {
             log::info!("Selected soundfont folder: {:?}", folder);
             ctx.config.synth_config.add_soundfont_folder(folder);
             ctx.config.save();
+            self.ui.piano.needs_refresh = true;
         }
     }
 
@@ -364,6 +389,7 @@ impl SettingsScene {
                     feature: crate::progress::events::Feature::ImportedBank,
                     secs: 0.0,
                 });
+                self.ui.piano.needs_refresh = true;
                 self.import_rx = None;
             }
             Ok(Err(e)) => {
@@ -397,6 +423,9 @@ impl PlyScene for SettingsScene {
             self.select(ctx, ctx.settings_section);
         }
         self.poll_import(ctx);
+        if self.section == SettingsSection::PianoSound {
+            self.update_piano_sound(ctx);
+        }
 
         let mut event = None;
         for interaction in std::mem::take(&mut self.pending) {
