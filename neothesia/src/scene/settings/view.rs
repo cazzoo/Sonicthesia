@@ -404,7 +404,6 @@ pub(crate) mod tests {
             outputs: vec!["Buildin Synth".into(), "IAC Bus 1".into(), "No Output".into()],
             audio_gain: 0.2,
             playback_gain: 1.0,
-            keyboard_gain: 1.0,
             velocity_enabled: true,
             velocity_min: 0.8,
             pressure_sensitivity: 1.0,
@@ -1174,7 +1173,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_three_volumes_send_their_own_choice() {
+    fn the_two_volumes_send_their_own_choice() {
         let p = props(SettingsSection::Audio, 1920.0);
         let l = audio::layout(&p.values, section_body(SettingsSection::Audio, 1920.0));
         assert!(l.notice.is_none() && l.link.is_none());
@@ -1182,8 +1181,6 @@ pub(crate) mod tests {
         assert!(matches!(only(out), SettingsInteraction::AudioGainChanged(v) if (v - 0.5).abs() < 0.03));
         let out = press_on(&p, track_point(l.rows[1], 0.5), 1920.0);
         assert!(matches!(only(out), SettingsInteraction::PlaybackGainChanged(v) if (v - 0.5).abs() < 0.03));
-        let out = press_on(&p, track_point(l.rows[2], 0.5), 1920.0);
-        assert!(matches!(only(out), SettingsInteraction::KeyboardGainChanged(v) if (v - 0.5).abs() < 0.03));
     }
 
     #[test]
@@ -1197,7 +1194,7 @@ pub(crate) mod tests {
             assert!(press_on(&p, track_point(row, 0.5), 1920.0).interactions.is_empty(), "the volumes are disabled");
         }
         let link = l.link.expect("the link to MIDI");
-        assert!(link.h >= size::HIT_MIN && link.y >= l.rows[2].bottom());
+        assert!(link.h >= size::HIT_MIN && link.y >= l.rows[1].bottom());
         assert!(matches!(only(click(&p, link, 1920.0)), SettingsInteraction::ShowSection(SettingsSection::Midi)));
         assert_eq!(audio::height(&p.values, body.w), l.cards[1].bottom() - body.y);
         assert!(audio::height(&p.values, body.w) > audio::height(&sample_values(), body.w));

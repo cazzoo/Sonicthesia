@@ -21,7 +21,6 @@ fn volume_row(field: Field, enabled: bool) -> SettingRow<'static> {
     let (title, help, leading) = match field {
         Field::Main => ("Main volume", "Everything the built-in synth plays.", Icon::Speaker),
         Field::Song => ("Song", "Notes the app plays for you, such as the other hand.", Icon::Music),
-        Field::Playing => ("Your playing", "Notes from your keyboard.", Icon::Keys),
     };
     SettingRow { title, help: Some(help), leading: Some(leading), control_w: SLIDER_W, first: field == Field::Main, enabled, ..Default::default() }
 }
@@ -40,10 +39,9 @@ fn device_row() -> SettingRow<'static> {
 enum Field {
     Main,
     Song,
-    Playing,
 }
 
-const FIELDS: [Field; 3] = [Field::Main, Field::Song, Field::Playing];
+const FIELDS: [Field; 2] = [Field::Main, Field::Song];
 
 fn link_button() -> ButtonProps<'static> {
     ButtonProps { label: "Change sound output in MIDI", kind: ButtonKind::Link, size: ButtonSize::Medium, ..Default::default() }
@@ -62,7 +60,7 @@ pub(super) struct Layout {
     pub cards: [Rect; 2],
     /// The MIDI-output note, when the sound goes to a MIDI port.
     pub notice: Option<Rect>,
-    pub rows: [Rect; 3],
+    pub rows: [Rect; 2],
     pub link: Option<Rect>,
     pub device: Rect,
 }
@@ -85,13 +83,13 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let rows_top = Rect::new(body.x, body.y + notice_h.unwrap_or(0.0), body.w, 0.0);
     let rows = stack_rows(rows_top, &row_hs);
     let link = link_h.map(|h| {
-        let top = rows[2].bottom();
+        let top = rows[1].bottom();
         Rect::new(body.x, top + LINK_PAD_Y, button_width(&link_button()), h - 2.0 * LINK_PAD_Y)
     });
     Layout {
         cards: [volume, device],
         notice: notice_h.map(|h| Rect::new(body.x, body.y, body.w, h - NOTICE_GAP)),
-        rows: [rows[0], rows[1], rows[2]],
+        rows: [rows[0], rows[1]],
         link,
         device: Rect::new(device_body.x, device_body.y, device_body.w, device_h),
     }
@@ -116,14 +114,13 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
         notice(r, &notice_props(body));
     }
     let enabled = midi.is_none();
-    let gains = [values.audio_gain, values.playback_gain, values.keyboard_gain];
+    let gains = [values.audio_gain, values.playback_gain];
     for ((field, row), gain) in FIELDS.into_iter().zip(l.rows).zip(gains) {
         let res = slider_row(id("volume").with(field as u8), row, &volume_row(field, enabled), gain, 0.0..=1.0, 0.05, percent);
         if let Some(v) = res.changed {
             out.interactions.push(match field {
                 Field::Main => SettingsInteraction::AudioGainChanged(v),
                 Field::Song => SettingsInteraction::PlaybackGainChanged(v),
-                Field::Playing => SettingsInteraction::KeyboardGainChanged(v),
             });
         }
     }

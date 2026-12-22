@@ -605,7 +605,6 @@ pub struct Values {
     pub outputs: Vec<String>,
     pub audio_gain: f32,
     pub playback_gain: f32,
-    pub keyboard_gain: f32,
     pub velocity_enabled: bool,
     pub velocity_min: f32,
     pub pressure_sensitivity: f32,
@@ -652,7 +651,6 @@ impl Values {
             outputs: live.outputs,
             audio_gain: config.audio_gain(),
             playback_gain: config.playback_gain(),
-            keyboard_gain: config.keyboard_gain(),
             velocity_enabled: config.velocity_enabled(),
             velocity_min: config.velocity_min(),
             pressure_sensitivity: config.pressure_sensitivity(),
@@ -697,7 +695,6 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
             config.set_piano_range_end(*hi);
         }
         SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
-        SettingsInteraction::KeyboardGainChanged(gain) => config.set_keyboard_gain(*gain),
         SettingsInteraction::AudioGainChanged(gain) => config.set_audio_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
@@ -1013,7 +1010,6 @@ mod tests {
     fn the_values_read_the_devices_the_gains_and_the_open_lumi() {
         let mut config = Config::for_tests();
         config.set_use_computer_keyboard(true);
-        config.set_keyboard_gain(0.5);
         config.set_lumi_settings("LUMI Keys", LumiSettingsV1 { hint_lead_ms: 1500, ..Default::default() });
         let live = Live {
             devices: vec![
@@ -1033,7 +1029,7 @@ mod tests {
         assert!(v.mic.device.enabled && v.mic.status == MicStatus::Running);
         assert_eq!(v.mic.level_db, -18.0);
         assert!(v.use_computer_keyboard);
-        assert_eq!((v.keyboard_gain, v.audio_gain, v.playback_gain), (0.5, config.audio_gain(), config.playback_gain()));
+        assert_eq!((v.audio_gain, v.playback_gain), (config.audio_gain(), config.playback_gain()));
         assert_eq!(v.piano_range, (*config.piano_range().start(), *config.piano_range().end()));
         let open = v.lumi.expect("an enabled LUMI is open");
         assert_eq!((open.name.as_str(), open.settings.hint_lead_ms), ("LUMI Keys", 1500));
@@ -1103,9 +1099,8 @@ mod tests {
         let below = SettingsInteraction::AudioGainChanged(-0.3);
         apply(&mut config, &mut none, &below);
         assert_eq!(live_audio_gain(&below, &config), Some(0.0));
-        for other in [SettingsInteraction::PlaybackGainChanged(0.5), SettingsInteraction::KeyboardGainChanged(0.5)] {
-            assert_eq!(live_audio_gain(&other, &config), None);
-        }
+        let other = SettingsInteraction::PlaybackGainChanged(0.5);
+        assert_eq!(live_audio_gain(&other, &config), None);
     }
 
     #[test]
@@ -1116,8 +1111,6 @@ mod tests {
         assert_eq!(config.piano_range(), 36..=96);
         assert!(apply(&mut config, &mut none, &SettingsInteraction::UseComputerKeyboard(true)));
         assert!(config.use_computer_keyboard());
-        assert!(apply(&mut config, &mut none, &SettingsInteraction::KeyboardGainChanged(0.5)));
-        assert_eq!(config.keyboard_gain(), 0.5);
     }
 
     #[test]

@@ -36,8 +36,6 @@ pub enum SettingsInteraction {
     PlaybackGainChanged(f32),
     /// The lowest and highest note of the piano range.
     PianoRangeChanged(u8, u8),
-    /// The "Your playing" volume.
-    KeyboardGainChanged(f32),
     UseComputerKeyboard(bool),
     /// Open the options of a LUMI, or go back to the list (`None`).
     ShowLumiOptions(Option<DeviceId>),

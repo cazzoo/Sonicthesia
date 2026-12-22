@@ -432,6 +432,7 @@ Sections and deep links
 
 - The inner list has ten sections: General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility and About. General is a glance at the setup, and each row opens its section.
 - `NeothesiaEvent::ShowSettingsSection(section)` is the deep link. `app.rs` stores the section in `Context::settings_section` before the scene is built, and the scene opens on the section last shown this session. Create and the mic calibration page use it to open Devices and MIDI.
+- Audio shows Main volume and Song. "Your playing" stays hidden until player notes use the keyboard connection. Leaving Settings keeps the main volume; the song volume applies only when a paused song resumes.
 - Devices and MIDI list the audio and MIDI hardware when the scene is built and when the section is shown, never in `render`. Bank import runs on a worker thread.
 - Escape closes an open dialog or select first, then the LUMI options, then goes Back. Back shows only when a song was paused into Settings, and it resumes the song.
 - Reset all settings asks first, in a confirm dialog. Destructive actions (remove a folder, delete the account) use `open_confirm` too.

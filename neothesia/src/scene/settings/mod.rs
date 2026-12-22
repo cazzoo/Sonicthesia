@@ -358,11 +358,6 @@ impl SettingsScene {
                     ctx.config.save();
                 }
             }
-            SettingsInteraction::KeyboardGainChanged(gain) => {
-                data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction);
-                ctx.output_manager.set_keyboard_gain(gain);
-                ctx.config.save();
-            }
             SettingsInteraction::ShowLumiOptions(device) => {
                 self.lumi_open = device;
                 crate::ui::kit::containers::scroll_to(view::scroll_id(SettingsSection::Devices), 0.0);

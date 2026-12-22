@@ -83,6 +83,12 @@ fn back_is_noop(current: Option<&RouteKey>) -> bool {
     matches!(current, Some(RouteKey::Home))
 }
 
+/// The output gain when leaving a page: the song volume only when a song resumes, else the
+/// main volume the user set.
+fn gain_on_leave(resuming: bool, audio: f32, playback: f32) -> f32 {
+    if resuming { playback } else { audio }
+}
+
 /// Whether a page shows a Back arrow: never on Home, nor when there is nothing to go back to.
 // Used by the shell's page header (a later 0c task).
 #[allow(dead_code)]
@@ -519,9 +525,9 @@ impl Sonicthesia {
             }
             NeothesiaEvent::Back if back_is_noop(self.current_scene.route().map(|r| r.key()).as_ref()) => {}
             NeothesiaEvent::Back => {
-                // Back from a song or lesson: the song's own MIDI gain no longer applies.
-                let playback_gain = self.context.config.playback_gain();
-                self.context.output_manager.connection().set_gain(playback_gain);
+                // Back from a song or lesson: the song's own gain no longer applies.
+                let gain = gain_on_leave(false, self.context.config.audio_gain(), self.context.config.playback_gain());
+                self.context.output_manager.connection().set_gain(gain);
                 let current = self.current_scene.route().map(|r| r.key());
                 let route = back_target(&mut self.history, current.as_ref());
                 log::debug!("nav: back from {:?} to {:?}", current, route.key());
@@ -599,11 +605,10 @@ impl Sonicthesia {
             NeothesiaEvent::ResumeFromSettings => {
                 record_resume(&mut self.history, self.current_scene.route());
                 // Return directly to playing scene with resume state
-                let playback_gain = self.context.config.playback_gain();
-                self.context.output_manager.connection().set_gain(playback_gain);
-                
                 if let (Some(song), Some(resume_time)) = 
                     (self.context.resume_song.take(), self.context.resume_playback_time.take()) {
+                    let gain = gain_on_leave(true, self.context.config.audio_gain(), self.context.config.playback_gain());
+                    self.context.output_manager.connection().set_gain(gain);
                     log::info!("🎯 EVENT: ResumeFromSettings to play at {:.1}s", resume_time);
                     let hand_tracks = midi_file::hand_tracks(&song.file);
                     let mut scene = PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
@@ -853,6 +858,12 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn leaving_keeps_the_main_volume_unless_a_song_resumes() {
+        assert_eq!(super::gain_on_leave(false, 0.4, 1.0), 0.4);
+        assert_eq!(super::gain_on_leave(true, 0.4, 0.8), 0.8);
+    }
+
     #[test]
     fn update_and_render_use_the_same_virtual_mapping() {
         use crate::gfx::{Transform, virtual_width_for};
