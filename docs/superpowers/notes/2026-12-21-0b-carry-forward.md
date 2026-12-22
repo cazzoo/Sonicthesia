@@ -157,3 +157,30 @@ Rulings (summaries):
 - T5: `Context.practice_size` records the Today run length for the session pill. `ButtonProps` gains `sub_label`. `Ladder` gains `fails()`.
 - T5: after any offer, including Keep trying, the Instruction card for the new step is shown.
 - The Today session pill can read "Session 3 of 3 done · +0 XP": the engine awards the 50 XP only the first time each day, but `finish_practice_if_last` returns the pill data for every earned run. Fix: omit "· +N XP" when the XP is 0 (`lesson_data.rs`, result card pill).
+
+## Batch 4 (Create and Community): deferred items and rulings
+
+Changed by batch 4 (earlier screenshots were regenerated, see `design/studio-stage/`):
+
+- `kit::avatar` initials now scale with the diameter.
+- Kit text fields have a 1 px border.
+- Kit additions: `form_modal`, `star_picker`, `level_meter`, `nickname_avatar`, `kbd`, `spinner`, and `filter_select` (used by the Quantize control). Icons Download, Key, Undo and Redo are new (Retry and Flame came in batch 2).
+- Removed: `TextField::with_text` (no callers left). `TextField::allowing` is `#[cfg(test)]`, and no `allow(dead_code)` remains in `scene/create`, `scene/community` or `ui/kit`.
+
+Open, parked or deferred:
+
+- Raw pixel literals in `scene/create/view.rs`, `editor.rs` and `piano_roll.rs` should become tokens.
+- Delete and ⌘Z read the previous frame's `text_focused`, so one frame can act on a key typed into a field.
+- Community rows draw avatars at 44 px; the mockup shows about 28 px. Check on review.
+- Community: the selected tab is solid accent, and the search has no Enter hint or spinner (mockup differences).
+- Community: the feed line is not bold.
+- Community: Following and Feed failures share `Op::Players` with the profile load, so one error message can cover both.
+- Transcribe: the nickname-cancel path is untested because no hermetic Context exists yet (see the Carry-forward gap in batch 2).
+- Transcribe: with a draft waiting on the landing, the transcription poll stops following a running job. The job resumes when Transcribe opens (minor).
+- Accepted judgment calls: a "Choose a nickname" button on the NeedAccount card; Cancel on "Checking…" with a job id; checkout and recording messages as toasts; a refused board reduced to a danger row; Quantize on `filter_select`.
+- `level_meter` lights its top segments in Danger above 70 % (ruling: the mockup showed unlit segments only).
+- `scene/create/piano_roll.rs` still imports `courses::ui::hit`. It is geometry, not a colour, and the kit has no replacement. Move it when `courses` retires.
+- The legacy `TextField` type stays, because `settings/pages/community.rs` uses it (Settings → Community is batch 5).
+- `gfx::set_clip` is `#[cfg(test)]` (ruling). A legacy caller would need the gate removed.
+- Kit index: batch 2 items are still missing from `design/STUDIO_STAGE.md` (`progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons). The gap stays open.
+

@@ -24,15 +24,9 @@ impl TextField {
     }
 
     /// Only characters for which `allow` is true are accepted.
-    #[allow(dead_code)] // the Community dialogs moved to the kit field; the legacy type goes with the last legacy form
+    #[cfg(test)]
     pub fn allowing(mut self, allow: fn(char) -> bool) -> Self {
         self.allow = allow;
-        self
-    }
-
-    #[allow(dead_code)] // the Create save form moved to the kit field; the legacy type goes with the last legacy form
-    pub fn with_text(mut self, text: &str) -> Self {
-        self.text = text.chars().filter(|c| (self.allow)(*c)).take(self.max_chars).collect();
         self
     }
 

@@ -375,3 +375,40 @@ Lesson cards (`courses/lesson_data.rs`, `lesson_view.rs`)
 - 3-star lesson scale (`course/ladder.rs`, `lesson_stars`): 1 star at the lesson goal, 2 at 90 %, 3 at 97 %, all
   measured at the target speed. Below the goal is 0 stars, "Not passed yet".
 - A Today run shows the session pill ("Session n of n done · +50 XP") only on the last result.
+
+## Create and Community
+
+Create is `neothesia/src/scene/create/` and Community is `neothesia/src/scene/community/`. Both sit in the shell
+(`SceneLayout::Shell(SidebarItem::Create)` and `SidebarItem::Community`) and follow the `mod.rs` / `data.rs` / `view.rs` split.
+Their dialogs use `form_modal` (share, nickname, recovery code and report). Discard uses `open_confirm`.
+
+Create landing
+
+- The landing has Record, Empty roll, Transcribe audio and My recordings. The My recordings list reads the files in
+  `store::recordings_dir()` that pass `store::is_recording`, newest first. It shows 3 rows, or 2 below 1600 px.
+- The "Unsaved recording waiting" banner blocks Record, Empty roll, Edit and Transcribe until Resume or Discard is chosen.
+- The balance ("Balance: {n} min", "Buy minutes") appears once the server has answered. "Buy minutes" opens Transcribe with the packs open.
+- Escape order: dialog, then the editor or Transcribe back to the landing, then Back. Escape does nothing during a take.
+
+Editor and dark-stage roll
+
+- The piano roll draws inside `with_theme(ThemeKind::Dark)`, or `HighContrast` in high-contrast mode. The page chrome follows the app theme.
+- The right hand uses the note palette amber, the left hand blue. The start marker uses `success` and the end marker `danger`, each with a Start or End chip on the ruler. Velocity is shown as opacity.
+- The editor top bar overline reads "Create · not saved yet", "Create · draft saved {n} s ago" or "Create". Undo and Redo are disabled when there is nothing to undo or redo.
+
+Nav lock
+
+- `set_nav_locked(true)` draws the sidebar disabled and ignores its clicks from the count-in until Stop. The lock clears when the scene is dropped.
+
+Community
+
+- Tabs: Songs, Courses and Players. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
+- States: four `skeleton_row`s with "Loading...", "Nothing here yet." for an empty list, and an inline danger banner for other errors.
+- "Can't reach the server" is an `empty_state` with Retry. With no server URL in the build, the page shows "Community isn't available in this build" with no tabs.
+- The Players tab reloads Following and Feed after every Follow or Unfollow. Escape closes the open dialog or menu first, then the profile, then Back.
+- The recovery-code dialog closes only with "I saved it", not with Escape or the scrim.
+
+Nickname avatars
+
+- Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
+- Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.

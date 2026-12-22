@@ -68,9 +68,9 @@ Never skip the user's approval of the mockups, or their approval before merging 
 - Lint with `cargo clippy -p neothesia`. The neothesia binary must stay at or below **178** warnings, and a change must add no new warnings.
 - Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
   `SCORE_PNG_DIR=design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
-  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`. Look at every PNG you commit and compare it with the mockup.
+  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Look at every PNG you commit and compare it with the mockup.
 
-## Current state (2026-12-21)
+## Current state (2026-12-22)
 
 The UI redesign ("Studio Stage") is split into batches:
 
@@ -81,8 +81,8 @@ The UI redesign ("Studio Stage") is split into batches:
 | 0c | Shell, Home, first-run | Merged |
 | 1 | Library and Song details | Merged |
 | 2 | Score and Profile | Merged (master `0bc88a8`) |
-| 3 | Learn: Today, Courses, course page, lesson cards | Mockups approved and committed; plan committed; **build not started** |
-| 4 | Create and Community | Not started |
+| 3 | Learn: Today, Courses, course page, lesson cards | Merged (`3bc147f`) |
+| 4 | Create and Community | Built on branch, awaiting review and merge |
 | 5 | Settings and mic calibration | Not started |
 | 6 | Play view and Free Play on the kit | Not started |
 
@@ -90,11 +90,10 @@ A settings fix is also merged. On macOS, settings now live in `~/Library/Applica
 
 ## Next steps
 
-1. **Build batch 3** from `docs/superpowers/plans/2026-12-21-ui-redesign-3-learn.md`. It has six tasks, run in order, each followed by a review. Then do the final review, re-render the screenshots, and ask the user before merging.
-   - Task 1 (light): the seven approved mockups are already in `design/studio-stage/3/`. Skip the copy step and do the spec notes.
-   - Tasks 2–5 (standard): data, the Learn page, the course page, then the lesson cards.
-   - Task 6 (light): docs, screenshots and cleanup.
-2. **Then batches 4, 5 and 6**, each starting with mockups for the user to approve (spec section "Screens and batches").
+1. **Review and merge batch 4** (Create and Community, plan `docs/superpowers/plans/2026-12-22-ui-redesign-4-create-community.md`, branch `casimir-bonnet-bltech-batch-4-mockups`). Ask the user before merging to `master`. The parked and deferred items are in the carry-forward note, "Batch 4".
+2. **Then batches 5 and 6**, each starting with mockups for the user to approve (spec section "Screens and batches").
+   - Batch 5 is Settings and mic calibration. It includes Settings → Community, which still uses the legacy `TextField`.
+   - Batch 6 is the Play view and Free Play on the kit.
 3. **Open questions waiting on the user** (also in the carry-forward note):
    - On Profile, the empty-challenges copy "No challenges yet. Play a song to get started." is not in the mockups.
    - Watch mode (autoplay) and favourites are still not built.
