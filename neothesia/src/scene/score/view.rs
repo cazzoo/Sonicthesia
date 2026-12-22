@@ -13,7 +13,7 @@ use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button
 use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating, tone_color, tone_fill};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::{Icon, draw_icon};
-use crate::ui::kit::progress::{bar_series, hero_ring_diameter, progress_bar, progress_ring_sized};
+use crate::ui::kit::progress::{HeroNumber, bar_series, hero_ring_diameter, progress_bar, progress_ring_sized};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
 use neothesia_core::design::studio::ThemeKind;
@@ -22,8 +22,6 @@ const HEADER_H: f32 = 48.0;
 const PAGE_GAP: f32 = 26.0;
 const PAGE_BOTTOM: f32 = 40.0;
 const RING_THICKNESS: f32 = 20.0;
-/// The widest number the ring can show; its text style is chosen from it.
-const WIDEST_ACCURACY: &str = "100%";
 const HIST_H: f32 = 150.0;
 const HIST_MIN_H: f32 = 80.0;
 const TIMELINE_H: f32 = 44.0;
@@ -56,6 +54,9 @@ pub struct Layout {
     pub header: Rect,
     pub hero: Rect,
     pub ring_d: f32,
+    /// How the ring makes room for its number: the wide page's ring grows, the narrow page's keeps
+    /// its size and the number takes a smaller style.
+    pub ring_number: HeroNumber,
     /// The hero's centre column: badge, grade, stars and the stats.
     pub summary: Rect,
     pub actions: Rect,
@@ -65,13 +66,13 @@ pub struct Layout {
 
 /// The page layout for `content` with the accuracy text the ring shows; below the rail width the
 /// hero is smaller.
-pub fn layout(content: Rect) -> Layout {
+pub fn layout(content: Rect, accuracy: &str) -> Layout {
     let rail = content.w < size::RAIL_BELOW_WIDTH;
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let (hero_h, ring_d, actions_w, hero_gap): (f32, f32, f32, f32) = if rail { (240.0, 200.0, 260.0, 36.0) } else { (300.0, 260.0, 300.0, 56.0) };
-    // The ring grows with the text size only until its caption clears the stroke.
-    let ring_d = hero_ring_diameter(ring_d, RING_THICKNESS, WIDEST_ACCURACY, "Accuracy");
+    let ring_number = if rail { HeroNumber::Shrink } else { HeroNumber::Grow };
+    let ring_d = hero_ring_diameter(ring_d, RING_THICKNESS, accuracy, "Accuracy", ring_number);
     let hero_h = hero_h.max(actions_h(caption_lines(actions_w).len()) - CAPTION_OVERHANG).max(ring_d + 2.0 * 12.0);
     let header = Rect::new(x, content.y + PAGE_GAP + 10.0, w, HEADER_H);
     let hero = Rect::new(x, header.bottom() + PAGE_GAP, w, hero_h);
@@ -82,7 +83,7 @@ pub fn layout(content: Rect) -> Layout {
     let grid_y = hero.bottom() + PAGE_GAP;
     let grid = Rect::new(x, grid_y, w, (content.bottom() - PAGE_BOTTOM - grid_y).max(0.0));
     let cols = grid.columns(&[1.0; 3], space::CARD_GAP);
-    Layout { header, hero, ring_d, summary, actions, cards: [cols[0], cols[1], cols[2]] }
+    Layout { header, hero, ring_d, ring_number, summary, actions, cards: [cols[0], cols[1], cols[2]] }
 }
 
 /// The lines of the key caption in a column `w` wide: whole keys, never cut.
@@ -112,7 +113,7 @@ fn wrap_text(text: &str, style: TextStyle, w: f32, max_lines: usize) -> Vec<Stri
 
 /// Draw the page inside `content` and say what the player chose.
 pub fn draw(view: &ScoreView, cards: &SideCards, title: &str, composer: Option<&str>, content: Rect) -> Outcome {
-    let l = layout(content);
+    let l = layout(content, &view.accuracy_text());
     let mut out = Outcome::default();
     hero(view, &l, &mut out);
     header(view, title, composer, &l, &mut out);
@@ -199,7 +200,7 @@ fn hero(view: &ScoreView, l: &Layout, out: &mut Outcome) {
         ChipTone::Accent,
         RING_THICKNESS,
         &view.accuracy_text(),
-        Some(WIDEST_ACCURACY),
+        l.ring_number,
         Some("Accuracy"),
     );
     actions(l.actions, out);
@@ -429,7 +430,7 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     let tip_lines = view.tip.as_ref().map(|t| wrap_lines(&t.text, TextStyle::Small, tip_text_w, Some(3)));
     let link = view.tip.as_ref().and_then(|t| t.lesson.as_ref()).map(|(_, _, title)| lesson_link(title, inner.x, inner.w));
     let tip_h = tip_lines.as_ref().map_or(0.0, |lines| {
-        16.0 * 2.0 + lines.len().max(1) as f32 * small_h + link.as_ref().map_or(0.0, |l| space::S4 + l.rect.h)
+        16.0 * 2.0 + lines.len().max(1) as f32 * small_h + link.as_ref().map_or(0.0, |l| l.gap() + l.rect.h)
     });
     // The rows share one height. A reason wraps to two lines while the rows and the tip still fit
     // the card; otherwise it keeps its first parts on one line, and then the last rows that do not
@@ -489,8 +490,18 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
             draw_styled(line, tx, r.y + 16.0 + i as f32 * small_h, TextStyle::Small, c(p.text));
         }
         if let (Some((course, lesson, _)), Some(link)) = (&tip.lesson, &link) {
-            let lr = Rect::new(link.rect.x, r.bottom() - 16.0 - link.rect.h, link.rect.w, link.rect.h);
-            if link_lines(id("lesson"), lr, ButtonKind::InfoLink, &link.lines).clicked {
+            let clicked = if link.one_line {
+                // A link of one line is a plain link button, where it has always been.
+                let label = &link.lines[0];
+                let props = ButtonProps { label, kind: ButtonKind::InfoLink, size: ButtonSize::Small, ..ButtonProps::default() };
+                let lw = button_width(&props).min((r.right() - tx - 8.0).max(0.0));
+                let lr = Rect::new(tx - 14.0, r.bottom() - 16.0 - size::CONTROL_COMPACT + 4.0, lw, size::CONTROL_COMPACT);
+                button(id("lesson"), lr, &props).clicked
+            } else {
+                let lr = Rect::new(link.rect.x, r.bottom() - 16.0 - link.rect.h, link.rect.w, link.rect.h);
+                link_lines(id("lesson"), lr, ButtonKind::InfoLink, &link.lines).clicked
+            };
+            if clicked {
                 out.lesson = Some((course.clone(), lesson.clone()));
             }
         }
@@ -501,6 +512,15 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
 struct LessonLink {
     lines: Vec<String>,
     rect: Rect,
+    /// One line under the tip's text: drawn as a link button, with the gap it always had.
+    one_line: bool,
+}
+
+impl LessonLink {
+    /// The space between the tip's text and the link: a wrapped link already has padding of its own.
+    fn gap(&self) -> f32 {
+        if self.one_line { 8.0 } else { space::S4 }
+    }
 }
 
 /// The link "Lesson: <title> →" for a tip in a card `inner_w` wide starting at `inner_x`. It
@@ -516,9 +536,11 @@ fn lesson_link(title: &str, inner_x: f32, inner_w: f32) -> LessonLink {
     };
     let under_text = at(inner_x + 16.0 + 24.0 + 14.0);
     let under_icon = at(inner_x + 16.0);
+    let mut under_the_text = true;
     let (mut rect, mut lines) = match wrap_whole(&text, TextStyle::Small, under_text.1, 2) {
         Some(lines) => (under_text.0, lines),
         None => {
+            under_the_text = false;
             let lines = wrap_whole(&text, TextStyle::Small, under_icon.1, 2)
                 .unwrap_or_else(|| wrap_lines(&text, TextStyle::Small, under_icon.1, Some(2)));
             (under_icon.0, lines)
@@ -528,7 +550,8 @@ fn lesson_link(title: &str, inner_x: f32, inner_w: f32) -> LessonLink {
         last.push_str(arrow);
     }
     rect.h = link_lines_height(lines.len());
-    LessonLink { lines, rect }
+    let one_line = under_the_text && lines.len() == 1;
+    LessonLink { lines, rect, one_line }
 }
 
 // ---------------------------------------------------------------- XP, ranking, streak
@@ -678,6 +701,10 @@ pub(crate) mod tests {
         score_view(&full_run(), &VsBest::Delta(4))
     }
 
+    fn acc() -> String {
+        view().accuracy_text()
+    }
+
     fn weak(a: u32, b: u32, rate: f32, tag: &'static str) -> crate::coach::analysis::WeakSection {
         crate::coach::analysis::WeakSection { first_bar: a, last_bar: b, error_rate: rate, main_tags: vec![tag], mostly_hand: None }
     }
@@ -718,7 +745,7 @@ pub(crate) mod tests {
     #[test]
     fn practice_these_bars_reports_the_row_s_bars() {
         let cards = full_cards();
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let inner = l.cards[1].inset(space::CARD_PAD);
         let y0 = inner.y + TextStyle::H2.spec().line_height + SECTION_GAP;
         for (i, want) in [(12, 16), (24, 24), (31, 34)].into_iter().enumerate() {
@@ -735,7 +762,7 @@ pub(crate) mod tests {
     #[test]
     fn the_lesson_link_reports_the_lesson() {
         let cards = full_cards();
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let inner = l.cards[1].inset(space::CARD_PAD);
         // The link sits at the bottom of the tip, inside the card's padding.
         let link = lesson_link("Leaps across the keyboard", inner.x, inner.w);
@@ -764,10 +791,54 @@ pub(crate) mod tests {
             assert!(bars >= least, "{w} at {pct}%: {bars} bars, wanted {least}");
         }
         neothesia_core::design::studio::with_text_scale(100, || {
-            let (rail, wide) = (layout(content(1440.0)), layout(content(1920.0)));
+            let (rail, wide) = (layout(content(1440.0), &acc()), layout(content(1920.0), &acc()));
             assert_eq!((rail.ring_d, rail.hero.h), (200.0, 240.0));
             assert_eq!((wide.ring_d, wide.hero.h), (260.0, 300.0));
         });
+    }
+
+    /// The wide page's ring is the approved one and its number stays Display; the narrow page's
+    /// number takes H1. No number ("100%", "92%", "7%") touches the stroke in either layout.
+    #[test]
+    fn the_ring_keeps_its_look_on_the_wide_page_and_its_number_clears_the_stroke() {
+        use crate::ui::kit::progress::{clears_stroke, hero_number_style, ring_text_layout};
+        for pct in [100, 115, 130] {
+            for w in [1440.0, 1920.0] {
+                for text in ["100%", "92%", "7%"] {
+                    neothesia_core::design::studio::with_text_scale(pct, || {
+                        let l = layout(content(w), text);
+                        let style = hero_number_style(text, l.ring_d, RING_THICKNESS, l.ring_number);
+                        let top = ring_text_layout(0.0, l.ring_d, style, true).text_top;
+                        assert!(clears_stroke(text, l.ring_d, RING_THICKNESS, top, style), "{w} at {pct}%: {text} in {style:?} on {}", l.ring_d);
+                    });
+                }
+            }
+        }
+        for (w, pct, ring, style) in [(1920.0, 100, 260.0, TextStyle::Display), (1440.0, 100, 200.0, TextStyle::H1), (1440.0, 130, 218.0, TextStyle::H1), (1920.0, 130, 294.0, TextStyle::Display)] {
+            neothesia_core::design::studio::with_text_scale(pct, || {
+                let l = layout(content(w), &acc());
+                assert_eq!(l.ring_d, ring, "{w} at {pct}%");
+                assert_eq!(crate::ui::kit::progress::hero_number_style(&acc(), l.ring_d, RING_THICKNESS, l.ring_number), style, "{w} at {pct}%");
+            });
+        }
+        neothesia_core::design::studio::with_text_scale(130, || {
+            let l = layout(content(1920.0), &acc());
+            assert_eq!(crate::ui::kit::progress::hero_number_style(&acc(), l.ring_d, RING_THICKNESS, l.ring_number), TextStyle::Display);
+            assert!(l.ring_d <= 300.0, "{}", l.ring_d);
+        });
+    }
+
+    /// A link of one line keeps the gap and the box it had before the link could wrap.
+    #[test]
+    fn a_link_of_one_line_keeps_its_old_gap() {
+        for w in [1920.0] {
+            let one = lesson_link("Leaps", 0.0, w);
+            assert!(one.one_line);
+            assert_eq!((one.gap(), one.rect.h), (8.0, size::CONTROL_COMPACT));
+        }
+        let two = lesson_link("A long lesson title about leaps and stretches across the whole keyboard", 0.0, 420.0);
+        assert!(!two.one_line);
+        assert_eq!(two.gap(), space::S4);
     }
 
     /// The tip's link sits right under the tip's text, starts where that text starts and is a 44 px hit area.
@@ -779,6 +850,10 @@ pub(crate) mod tests {
                 let tip = technique_text_start();
                 let first = texts.iter().find(|t| t.text.len() > 12 && tip.starts_with(t.text.as_str())).expect("tip text");
                 let link = texts.iter().find(|t| t.text.starts_with("Lesson: ")).expect("lesson link");
+                // A link of one line keeps the place it always had.
+                if link.text.ends_with('\u{2192}') && link.text.contains("keyboard") && !texts.iter().any(|t| t.text.starts_with("the keyboard")) {
+                    continue;
+                }
                 assert!((first.x - link.x).abs() < 0.6, "{w} at {pct}%: tip x {} link x {}", first.x, link.x);
                 let tip_bottom = texts
                     .iter()
@@ -787,8 +862,7 @@ pub(crate) mod tests {
                     .fold(0.0, f32::max);
                 let gap = link.y - tip_bottom;
                 // The gap between the boxes and the link's own padding (more for a one-line link, which is 44 px tall).
-                let lines = if link.text.ends_with('\u{2192}') { 1 } else { 2 };
-                let pad = (crate::ui::kit::button::link_lines_height(lines) - lines as f32 * TextStyle::Small.spec().line_height) / 2.0;
+                let pad = (crate::ui::kit::button::link_lines_height(2) - 2.0 * TextStyle::Small.spec().line_height) / 2.0;
                 assert!(gap <= space::S4 + pad + 1.0, "{w} at {pct}%: {gap} px between the tip text and the link");
             }
         }
@@ -840,7 +914,7 @@ pub(crate) mod tests {
     #[test]
     fn the_side_cards_never_overlap_and_stay_in_the_column() {
         for w in [1920.0, 1440.0] {
-            let slot = layout(content(w)).cards[2];
+            let slot = layout(content(w), &acc()).cards[2];
             for rows in 0..=2 {
                 let (xp, rest) = side_layout(slot, &vec![ICON_BOX; rows]);
                 assert!(xp.y >= slot.y - 0.01 && xp.bottom() <= slot.bottom() + 0.01);
@@ -926,7 +1000,7 @@ pub(crate) mod tests {
                 for w in [1920.0, 1440.0] {
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
-                        let l = layout(content(w));
+                        let l = layout(content(w), &v.accuracy_text());
                         let ring = Rect::new(l.hero.x + 12.0, l.hero.y + (l.hero.h - l.ring_d) / 2.0, l.ring_d, l.ring_d);
                         // The key caption closes the actions column and may use the gap above the cards.
                         let actions = Rect::new(l.actions.x, l.actions.y, l.actions.w, l.cards[0].y - l.actions.y);
@@ -966,7 +1040,7 @@ pub(crate) mod tests {
     fn the_layout_fits_in_both_widths_with_three_equal_columns() {
         for w in [1920.0, 1600.0, 1440.0] {
             let c = content(w);
-            let l = layout(c);
+            let l = layout(c, &acc());
             for r in [l.header, l.hero, l.actions, l.summary, l.cards[0], l.cards[1], l.cards[2]] {
                 assert!(r.x >= 0.0 && r.right() <= c.right() + 0.01, "w {w}: {r:?}");
                 assert!(r.y >= 0.0 && r.bottom() <= c.bottom() + 0.01, "w {w}: {r:?}");
@@ -975,15 +1049,15 @@ pub(crate) mod tests {
             assert!(l.summary.w > 400.0, "w {w}: summary {}", l.summary.w);
             assert!(l.cards[0].h > 400.0, "w {w}: card {}", l.cards[0].h);
         }
-        let wide = layout(content(1920.0));
+        let wide = layout(content(1920.0), &acc());
         assert_eq!((wide.ring_d, wide.actions.w), (260.0, 300.0));
-        let rail = layout(content(1440.0));
+        let rail = layout(content(1440.0), &acc());
         assert_eq!((rail.ring_d, rail.actions.w), (200.0, 260.0));
     }
 
     #[test]
     fn the_buttons_say_what_the_player_chose() {
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let btn = |i: usize| {
             // Retry, Back to song and Library stack in the actions column.
             let gap = 14.0;
