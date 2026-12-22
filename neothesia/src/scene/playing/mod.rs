@@ -1,0 +1,1182 @@
+//! The playing scene: the song, the keyboard, the HUD and the run bookkeeping.
+
+use crate::{
+    context::Context,
+    effects::{EffectsManager, ScreenFlash, ScreenShake},
+    scoring::{LiveScoreTracker, StreakMilestone, TimingQuality},
+    song::Song,
+    NeothesiaEvent,
+};
+use std::time::Duration;
+
+use crate::render::ply::PianoKeyboardRenderer;
+use crate::scene::play_hud::logic::{self, Modal};
+use crate::scene::play_hud::feedback::Feedback;
+use crate::scene::play_hud::{Hud, HudAction, HudView};
+use crate::virtual_resolution::{vh, vmouse, vw};
+use crate::gfx::prelude::*;
+use neothesia_core::config::Config;
+use neothesia_core::design::colors;
+use piano_layout::KeyboardLayout;
+use crate::scene::ply_scene::PlyScene;
+
+mod score;
+
+/// PLY Playing Scene — full top bar with playback controls
+/// How long a LUMI key flashes after a press, in real seconds.
+const LUMI_FLASH_SECS: f32 = 0.15;
+
+pub struct PlyPlayingScene {
+    song: Song,
+    paused: bool,
+    piano_keyboard: PianoKeyboardRenderer,
+    mouse_was_pressed: bool,
+    waterfall: Option<crate::render::ply::waterfall::PlyWaterfallRenderer>,
+    playback_time: f32,
+
+    // Top bar state
+    speed_multiplier: f32,
+    runtime_gain: f32,
+    /// The waterfall's fall speed, as in the config.
+    fall_speed: f32,
+    /// A popover changed the config and it has not been written to disk yet.
+    settings_dirty: bool,
+    looper_active: bool,
+    looper_start: f32,
+    looper_end: f32,
+    wait_mode: bool,
+    /// Wait mode: notes the song is waiting for (pitch -> start).
+    waiting_for_notes: std::collections::HashMap<u8, u64>,
+    /// Wait mode: notes the player already hit that are still sounding.
+    wait_satisfied: std::collections::HashMap<u8, u64>,
+
+    // Cached song duration
+    song_length: f32,
+    lead_in: f32,
+
+    // Waterfall audio tracking
+    active_waterfall_notes: std::collections::HashSet<u8>,
+
+    live_score: LiveScoreTracker,
+    /// Waterfall notes already hit: each expected note scores at most once.
+    consumed_notes: std::collections::HashSet<usize>,
+    effects: EffectsManager,
+    feedback: Feedback,
+
+    // LUMI hints: key flashes `(note, correct, until)` in song time, the LUMI's key range
+    // when out-of-range notes are excused, and what the range overlay shows.
+    lumi_flashes: Vec<(u8, bool, f32)>,
+    lumi_excuse_range: Option<(u8, u8)>,
+    lumi_overlay: (Option<(u8, u8)>, Option<i8>, Option<i8>),
+
+    /// Set when this scene plays one rung of a lesson; `None` for ordinary song play.
+    lesson: Option<LessonRun>,
+    /// One hand chosen on the song's page: only its track is scored and waited for.
+    hands: Option<crate::scene::courses::HandFocus>,
+    /// (pitch, song time) of every key press, for run recording; saved when the song ends.
+    presses: Vec<(u8, f32)>,
+    /// Set when the player seeks, loops, changes speed or toggles wait mode mid-run: the
+    /// recorded run is then saved untimed and ignored by the analysis.
+    run_disturbed: bool,
+    /// Real seconds spent actually playing (key pressed in the last 5 s), for progression.
+    activity: crate::progress::events::ActivityTracker,
+    /// The run was already reported to progression (it played to its end).
+    run_reported: bool,
+
+    /// The play controls (shortcuts now; drawn controls in later tasks).
+    hud: Hud,
+    /// What is on screen over the song: the pause card or a popover.
+    modal: Modal,
+    /// Whether the song was paused before a popover opened, to restore on close.
+    paused_before_modal: bool,
+    muted: bool,
+}
+
+/// Lesson rung state: which hand is scored and the presses recorded so far.
+struct LessonRun {
+    play: crate::scene::courses::LessonPlay,
+    /// (pitch, song time in seconds) of every key press.
+    hits: Vec<(u8, f32)>,
+}
+
+impl PlyPlayingScene {
+    pub fn new(song: Song, session: &crate::common::SessionConfig) -> Self {
+        Self::with_config(song, session, &Config::new())
+    }
+
+    /// Like `new`, with the config given: tests use it so they never read `settings.ron`.
+    pub(crate) fn with_config(song: Song, session: &crate::common::SessionConfig, config: &Config) -> Self {
+        let range = config.piano_range();
+        let keyboard_range = piano_layout::KeyboardRange::new(range.clone());
+        let sizing = piano_layout::Sizing::new(40.0, 120.0);
+        let layout = KeyboardLayout::from_range(sizing, keyboard_range);
+
+        let piano_keyboard = PianoKeyboardRenderer::new(layout, config);
+
+        // Compute song duration from tracks and count total notes
+        let lead_in = 3.0f32;
+        let mut last_note_end = 0.0f32;
+        let mut total_notes_in_song = 0u32;
+        for track in song.file.tracks.iter() {
+            total_notes_in_song += track.notes.len() as u32;
+            if let Some(note) = track.notes.last() {
+                let end = note.start.as_secs_f32() + note.duration.as_secs_f32();
+                last_note_end = last_note_end.max(end);
+            }
+        }
+        let song_length = last_note_end + lead_in;
+
+        let playback = crate::common::PlaybackSettings::from(session);
+        let mut song = song;
+        song.config.wait_mode = playback.wait_mode;
+
+        // Initialize gain from config
+        let runtime_gain = logic::step_gain(config.playback_gain(), 0);
+
+        Self {
+            song,
+            paused: false,
+            piano_keyboard,
+            mouse_was_pressed: false,
+            waterfall: None,
+            playback_time: -lead_in,
+            speed_multiplier: logic::clamp_speed(playback.speed),
+            runtime_gain,
+            fall_speed: config.animation_speed().abs(),
+            settings_dirty: false,
+            looper_active: false,
+            looper_start: 0.0,
+            looper_end: 0.0,
+            wait_mode: playback.wait_mode,
+            waiting_for_notes: std::collections::HashMap::new(),
+            wait_satisfied: std::collections::HashMap::new(),
+            song_length,
+            lead_in,
+            active_waterfall_notes: std::collections::HashSet::new(),
+            live_score: LiveScoreTracker::new().with_total_notes(total_notes_in_song),
+            effects: EffectsManager::new(),
+            feedback: Feedback::default(),
+            lumi_flashes: Vec::new(),
+            lumi_excuse_range: None,
+            lumi_overlay: (None, None, None),
+            lesson: None,
+            hands: None,
+            presses: Vec::new(),
+            consumed_notes: Default::default(),
+            run_disturbed: false,
+            activity: Default::default(),
+            run_reported: false,
+            hud: Hud::new(),
+            modal: Modal::None,
+            paused_before_modal: false,
+            muted: false,
+        }
+    }
+
+    /// Play one rung of a lesson: only the active hand's track is scored and waited for;
+    /// the other track is played by the game and drawn dimmed.
+    pub fn new_lesson(song: Song, play: crate::scene::courses::LessonPlay) -> Self {
+        Self::new_lesson_with_config(song, play, &Config::new())
+    }
+
+    pub(crate) fn new_lesson_with_config(
+        song: Song,
+        play: crate::scene::courses::LessonPlay,
+        config: &Config,
+    ) -> Self {
+        let session = crate::common::SessionConfig::default();
+        let mut scene = Self::with_config(song, &session, config);
+        scene.speed_multiplier = logic::clamp_speed(play.speed);
+        scene.wait_mode = play.learn_mode;
+        scene.song.config.wait_mode = play.learn_mode;
+        let scored: u32 = scene
+            .song
+            .file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter())
+            .filter(|n| play.is_scored(n))
+            .count() as u32;
+        scene.live_score = LiveScoreTracker::new().with_total_notes(scored);
+        scene.lesson = Some(LessonRun { play, hits: Vec::new() });
+        scene
+    }
+
+    /// Play with one hand: with Left or Right chosen and a song that has two hand tracks, only
+    /// the chosen hand's track is scored and waited for, and the game plays the other one.
+    pub fn set_hands(&mut self, selection: crate::common::HandSelection, tracks: Option<(usize, usize)>) {
+        self.hands = crate::scene::courses::HandFocus::for_selection(selection, tracks);
+        let scored = self
+            .song
+            .file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter())
+            .filter(|n| self.is_scored(n))
+            .count() as u32;
+        self.live_score = LiveScoreTracker::new().with_total_notes(scored);
+    }
+
+    /// The hand focus in force: the lesson rung's, else the one chosen for the song.
+    fn focus(&self) -> Option<crate::scene::courses::HandFocus> {
+        self.lesson.as_ref().map(|l| l.play.focus()).or(self.hands)
+    }
+
+    /// Does this note count (scored, waited for, lit)? Everything does unless one hand is chosen.
+    fn is_scored(&self, note: &midi_file::MidiNote) -> bool {
+        self.focus().is_none_or(|f| f.is_scored(note))
+    }
+
+    /// Active waterfall notes of the hand the player is not playing (the game plays these).
+    fn auto_hand_active_notes(&self, focus: crate::scene::courses::HandFocus) -> Vec<(u8, u8)> {
+        self.waterfall
+            .as_ref()
+            .map(|w| w.get_active_notes_where(|n| !focus.is_scored(n)))
+            .unwrap_or_default()
+    }
+
+    /// Song time on the LUMI driver's clock: real seconds at the current speed.
+    fn lumi_clock(&self) -> f32 {
+        self.playback_time / crate::lumi_driver::clamp_speed(self.speed_multiplier)
+    }
+
+    /// Hand the driver this frame's song state and refresh the overlay.
+    fn feed_lumi(&mut self, ctx: &mut Context) {
+        self.lumi_excuse_range = if ctx.lumi_excuse { ctx.lumi.range() } else { None };
+        self.lumi_overlay = (ctx.lumi.range(), ctx.lumi.pending_shift(), ctx.lumi.out_of_range_hint());
+        let now = self.lumi_clock();
+        self.lumi_flashes.retain(|f| f.2 > now);
+        if !ctx.lumi.is_driving() {
+            return;
+        }
+        // The driver works in real seconds: lead, windows and gaps are "at current speed".
+        let speed = crate::lumi_driver::clamp_speed(self.speed_multiplier);
+        let lead = ctx.lumi.lead();
+        let window = lead.max(4.0);
+        // In a lesson rung only the active hand's notes are lit.
+        let notes = self
+            .waterfall
+            .as_ref()
+            .map(|w| {
+                w.lumi_notes_where(self.playback_time, self.playback_time + window * speed, |n| {
+                    self.is_scored(n)
+                })
+            })
+            .unwrap_or_default();
+        ctx.lumi_view = Some(crate::lumi_driver::SongView {
+            now,
+            lead,
+            notes: crate::lumi_driver::notes_to_real_time(notes, speed),
+            waiting: self.waiting_for_notes.keys().copied().collect(),
+            flashes: self.lumi_flashes.clone(),
+        });
+    }
+
+    pub fn new_resumed(song: Song, resume_time: f32, session: &crate::common::SessionConfig) -> Self {
+        let wait_mode = song.config.wait_mode;
+        let mut scene = Self::new(song, session);
+        scene.wait_mode = wait_mode;
+        scene.song.config.wait_mode = wait_mode;
+        scene.playback_time = resume_time;
+        scene.run_disturbed = resume_time > 0.0;
+        scene.paused = true; // Start paused, user can unpause when ready
+        scene
+    }
+
+    /// Loop `start..end` (seconds) from the first note: the loop is on and playback begins at
+    /// `start`. A section picked on the song's page comes in here.
+    pub fn set_loop(&mut self, start: f32, end: f32) {
+        self.looper_active = true;
+        self.looper_start = start.max(0.0);
+        self.looper_end = end.max(self.looper_start);
+        self.playback_time = self.looper_start;
+        self.run_disturbed = true;
+    }
+
+    fn initialize_waterfall(&mut self, ctx: &mut Context) {
+        use crate::render::ply::waterfall::PlyWaterfallRenderer;
+        use neothesia_core::waterfall::TrackChannelConfig;
+
+        let mut waterfall = PlyWaterfallRenderer::new();
+        let tracks: &[midi_file::MidiTrack] = &self.song.file.tracks;
+        let hidden_tracks: Vec<usize> = Vec::new();
+        let track_channel_configs: Vec<TrackChannelConfig> = Vec::new();
+
+        let range = ctx.config.piano_range();
+        let keyboard_range = piano_layout::KeyboardRange::new(range);
+        let sizing = piano_layout::Sizing::new(40.0, 120.0);
+        let layout = KeyboardLayout::from_range(sizing, keyboard_range);
+
+        waterfall.initialize(
+            tracks,
+            &hidden_tracks,
+            &track_channel_configs,
+            &ctx.config,
+            &layout,
+        );
+        if let Some(focus) = self.focus() {
+            let dimmed: Vec<usize> = tracks
+                .iter()
+                .map(|t| t.track_id)
+                .filter(|id| !focus.plays(*id))
+                .collect();
+            waterfall.set_dimmed_tracks(Some(dimmed));
+        }
+        // Tracks the player turned off on the song's page are not drawn.
+        let hidden: Vec<usize> = self
+            .song
+            .config
+            .tracks
+            .iter()
+            .filter(|t| !t.visible)
+            .map(|t| t.track_id)
+            .collect();
+        waterfall.set_hidden_tracks(hidden);
+        self.waterfall = Some(waterfall);
+    }
+
+    /// What the HUD needs to know this frame.
+    fn hud_view(&self) -> HudView<'_> {
+        let mut waiting: Vec<u8> = self.waiting_for_notes.keys().copied().collect();
+        waiting.sort_unstable();
+        HudView {
+            paused: self.paused,
+            playback_time: self.playback_time,
+            song_length: self.song_length,
+            lead_in: self.lead_in,
+            speed: self.speed_multiplier,
+            gain: self.runtime_gain,
+            muted: self.muted,
+            wait_mode: self.wait_mode,
+            looper: self.looper_active.then_some((self.looper_start, self.looper_end)),
+            locked: self.lesson.is_some(),
+            title: crate::scoring::run_summary::song_title(&self.song.file.name),
+            subtitle: self
+                .lesson
+                .as_ref()
+                .map_or("MIDI Performance", |l| l.play.label.as_str()),
+            score: self.live_score.score(),
+            streak: self.live_score.streak().current(),
+            streak_scale: self.feedback.streak_scale(),
+            accuracy: self.live_score.accuracy() as f32,
+            measures: &self.song.file.measures,
+            waiting_notes: waiting,
+            modal: self.modal,
+            fall_speed: self.fall_speed,
+            keyboard_top: self.piano_keyboard.position().1,
+        }
+    }
+
+    /// NoteOff for every note the game is playing (never the keys the player holds).
+    fn release_notes(
+        active: &mut std::collections::HashSet<u8>,
+        keyboard: &mut PianoKeyboardRenderer,
+        ctx: &mut Context,
+    ) {
+        use midi_file::midly::{num::u7, MidiMessage};
+        for note in logic::release_game_notes(active) {
+            keyboard.handle_note_event(note, 0);
+            ctx.output_manager.connection().midi_event(
+                0u8.into(),
+                MidiMessage::NoteOff { key: u7::new(note), vel: u7::new(0) },
+            );
+        }
+    }
+
+    /// The volume that is actually sent: zero while muted.
+    fn apply_gain(&self, ctx: &mut Context) {
+        ctx.output_manager
+            .connection()
+            .set_gain(logic::output_gain(self.muted, self.runtime_gain));
+    }
+
+    /// Begin the run again: same speed and mode, fresh score, back to the lead-in.
+    fn restart(&mut self, ctx: &mut Context) {
+        // What was played so far still counts for progression.
+        self.report_early_exit(ctx);
+        Self::release_notes(&mut self.active_waterfall_notes, &mut self.piano_keyboard, ctx);
+        self.playback_time = -self.lead_in;
+        self.paused = false;
+        self.modal = Modal::None;
+        self.looper_active = false;
+        self.live_score = LiveScoreTracker::new().with_total_notes(self.live_score.total_song_notes());
+        self.presses.clear();
+        self.consumed_notes.clear();
+        if let Some(l) = &mut self.lesson {
+            l.hits.clear();
+        }
+        self.run_disturbed = false;
+        self.run_reported = false;
+        self.activity = Default::default();
+        self.feedback = Feedback::default();
+        self.waiting_for_notes.clear();
+        self.wait_satisfied.clear();
+        self.lumi_flashes.clear();
+        self.effects = EffectsManager::new();
+    }
+
+    /// Carry out what the player asked for. Returns an event when the scene is left.
+    fn apply_action(&mut self, ctx: &mut Context, action: HudAction) -> Option<NeothesiaEvent> {
+        let event = self.apply_action_inner(ctx, action);
+        // Fall speed is written once the popover is done (or the scene is left), not per frame.
+        if self.settings_dirty && (self.modal != Modal::Settings || event.is_some()) {
+            ctx.config.save();
+            self.settings_dirty = false;
+        }
+        event
+    }
+
+    fn apply_action_inner(&mut self, ctx: &mut Context, action: HudAction) -> Option<NeothesiaEvent> {
+        let locked = self.lesson.is_some();
+        match action {
+            HudAction::TogglePause => self.paused = !self.paused,
+            HudAction::Resume => {
+                self.modal = Modal::None;
+                self.paused = false;
+            }
+            HudAction::Restart => self.restart(ctx),
+            HudAction::Leave => {
+                self.paused = true;
+                self.save_resume_on_leave(ctx);
+                return Some(if locked { self.lesson_exit() } else { NeothesiaEvent::Back });
+            }
+            HudAction::SpeedSteps(n) if !locked => {
+                self.run_disturbed = true;
+                self.speed_multiplier = logic::step_speed(self.speed_multiplier, n);
+            }
+            HudAction::SetGain(g) => {
+                self.runtime_gain = logic::step_gain(g, 0);
+                self.muted = false;
+                self.apply_gain(ctx);
+            }
+            HudAction::SetFallSpeed(v) => {
+                self.fall_speed = v;
+                ctx.config.set_animation_speed(v);
+                self.settings_dirty = true;
+                if let Some(waterfall) = &mut self.waterfall {
+                    waterfall.set_animation_speed(v);
+                }
+            }
+            HudAction::ToggleMute => {
+                self.muted = !self.muted;
+                self.apply_gain(ctx);
+            }
+            HudAction::ToggleWait if !locked => {
+                self.run_disturbed = true;
+                self.wait_mode = !self.wait_mode;
+                self.song.config.wait_mode = self.wait_mode;
+                if !self.wait_mode {
+                    self.waiting_for_notes.clear();
+                    self.wait_satisfied.clear();
+                }
+            }
+            HudAction::ToggleLoop if !locked => {
+                self.run_disturbed = true;
+                self.looper_active = !self.looper_active;
+                if self.looper_active {
+                    let (start, end) =
+                        logic::default_loop(&self.song.file.measures, self.playback_time, self.song_length);
+                    self.looper_start = start;
+                    self.looper_end = end;
+                }
+            }
+            HudAction::SetLoop(start, end) if !locked => {
+                self.run_disturbed = true;
+                self.looper_start = start;
+                self.looper_end = end;
+            }
+            HudAction::Seek(t) if !locked => {
+                self.run_disturbed = true;
+                self.playback_time = t.clamp(0.0, self.song_length);
+                if let Some(waterfall) = &mut self.waterfall {
+                    waterfall.update(self.playback_time);
+                }
+                Self::release_notes(&mut self.active_waterfall_notes, &mut self.piano_keyboard, ctx);
+            }
+            HudAction::SetModal(next) => match (self.modal, next) {
+                (Modal::None, Modal::None) => {}
+                (Modal::None, opened) => {
+                    self.paused_before_modal = self.paused;
+                    self.paused = true;
+                    self.modal = opened;
+                }
+                (_, Modal::None) => {
+                    self.paused = self.paused_before_modal;
+                    self.modal = Modal::None;
+                }
+                (_, other) => self.modal = other,
+            },
+            HudAction::AllSettings if !locked => {
+                self.paused = true;
+                ctx.resume_playback_time = Some(self.playback_time);
+                // Persist scene-local speed so new_resumed restores it (wait mode
+                // travels in the song config clone below).
+                ctx.session.speed = self.speed_multiplier;
+                self.song.config.wait_mode = self.wait_mode;
+                ctx.resume_song = Some(self.song.clone());
+                return Some(NeothesiaEvent::ShowSettings);
+            }
+            // Locked in a lesson rung: speed, Wait, Loop, seeking and the Settings link.
+            _ => {}
+        }
+        None
+    }
+
+    // ─── Top Bar Layout Constants ───
+
+    // ─── Design System Colors (Sonic Obsidian) ───
+    const COLOR_BACKGROUND: Color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255);
+
+    fn speed_multiplier(&self) -> f32 {
+        self.speed_multiplier
+    }
+
+    /// The not yet hit note this press matches (its index and distance in time).
+    fn find_matching_note(
+        &self,
+        pressed_note: u8,
+        time_offset_secs: f64,
+    ) -> Option<(usize, std::time::Duration)> {
+        let waterfall = self.waterfall.as_ref()?;
+
+        // The offset is in real seconds; song time runs at the playback speed.
+        let current_time_secs =
+            self.playback_time + (time_offset_secs * self.speed_multiplier() as f64) as f32;
+        let window = crate::coach::recorder::hit_window_song_secs(self.speed_multiplier());
+        first_unhit_match(
+            waterfall
+                .notes()
+                .inner()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, n)| {
+                    // In a lesson only the active hand's notes can be hit.
+                    let scored = self.is_scored(n);
+                    scored.then_some((i, n.note, n.start.as_secs_f32()))
+                }),
+            pressed_note,
+            current_time_secs,
+            window,
+            &self.consumed_notes,
+        )
+    }
+
+    fn process_note_hit(&mut self, pressed_note: u8, time_offset_secs: f64) {
+        logic::wait_note_hit(&mut self.waiting_for_notes, &mut self.wait_satisfied, pressed_note);
+        let t = self.playback_time + (time_offset_secs * self.speed_multiplier() as f64) as f32;
+        self.presses.push((pressed_note, t));
+        self.activity.note_on();
+        if self.lesson.is_some() {
+            if let Some(l) = &mut self.lesson {
+                l.hits.push((pressed_note, t));
+            }
+        }
+
+        // Key lights flash for 150 ms of real time: green for a hit, red for a key that
+        // matches no song note.
+        let until = self.lumi_clock() + LUMI_FLASH_SECS;
+        if let Some((idx, delta)) = self.find_matching_note(pressed_note, time_offset_secs) {
+            self.consumed_notes.insert(idx);
+            let quality = TimingQuality::from_delta(delta);
+            self.lumi_flashes.push((pressed_note, quality != TimingQuality::Miss, until));
+            let (_, milestone) = self.live_score.on_note_hit(quality);
+            if let Some(anchor) = self.piano_keyboard.key_anchor(pressed_note) {
+                self.feedback.push_hit(quality, anchor);
+            }
+
+            match quality {
+                TimingQuality::Miss => {
+                    self.effects.trigger_shake(ScreenShake::small());
+                }
+                _ => {}
+            }
+
+            if let Some(m) = milestone {
+                match m {
+                    StreakMilestone::Multiplier8x => {
+                        self.effects.trigger_flash(ScreenFlash::gold(0.3));
+                    }
+                    StreakMilestone::OnFire => {
+                        self.effects.trigger_shake(ScreenShake::medium());
+                        self.effects.trigger_flash(ScreenFlash::gold(0.5));
+                    }
+                    StreakMilestone::Legendary => {
+                        self.effects.trigger_shake(ScreenShake::large());
+                        self.effects.trigger_flash(ScreenFlash::gold(0.8));
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            self.lumi_flashes.push((pressed_note, false, until));
+        }
+    }
+}
+
+impl PlyPlayingScene {
+    fn update_inner(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
+        use midi_file::midly::{num::u7, MidiMessage};
+
+        let dt = delta.as_secs_f32();
+        let (mouse_x, mouse_y) = vmouse();
+        let mouse_down = is_mouse_button_down(MouseButton::Left);
+
+        if self.waterfall.is_none() {
+            self.initialize_waterfall(ctx);
+            // A new scene starts unmuted at its own volume, whatever the last one left the
+            // output at (a mute from the previous song, a corrupt config volume).
+            self.apply_gain(ctx);
+        }
+
+        // ── Keyboard shortcuts and HUD actions ──
+        let mut hud = std::mem::take(&mut self.hud);
+        let actions = hud.update(dt, &self.hud_view());
+        self.hud = hud;
+        for action in actions {
+            if let Some(event) = self.apply_action(ctx, action) {
+                return Some(event);
+            }
+        }
+
+        // ── Playback advancement ──
+        self.lumi_excuse_range = if ctx.lumi_excuse { ctx.lumi.range() } else { None };
+        let excuse_range = self.lumi_excuse_range;
+        let excused_range = move |n: u8| excuse_range.is_some_and(|(lo, hi)| n < lo || n > hi);
+        // Notes that became out of range after a shift no longer block wait mode.
+        self.waiting_for_notes.retain(|n, _| !excused_range(*n));
+        if !self.paused && !self.hud.is_scrubbing() {
+            let speed = self.speed_multiplier;
+
+            // Wait mode: don't advance if we're waiting for notes
+            let blocked_by_wait = if self.wait_mode {
+                if let Some(waterfall) = &self.waterfall {
+                    // Only the active hand's notes hold the song back.
+                    let focus = self.focus();
+                    let due = waterfall.get_due_notes_where(|n| focus.is_none_or(|f| f.is_scored(n)));
+                    let due: Vec<logic::DueNote> =
+                        due.into_iter().filter(|(note, _)| !excused_range(*note)).collect();
+                    logic::wait_blocked(&mut self.waiting_for_notes, &mut self.wait_satisfied, &due)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if !blocked_by_wait {
+                let effective_dt = dt * speed;
+                self.playback_time += effective_dt;
+            }
+
+            // Looper: wrap around
+            let wrapped = wrap_loop(self.playback_time, self.looper_active, self.looper_start, self.looper_end);
+            if wrapped != self.playback_time {
+                self.run_disturbed = true;
+                self.playback_time = wrapped;
+            }
+        }
+
+
+        let lesson_auto_notes = self.focus().map(|f| self.auto_hand_active_notes(f));
+        if let Some(waterfall) = &mut self.waterfall {
+            waterfall.update(self.playback_time);
+
+            // Waterfall audio and learn mode
+            if !self.paused && !self.hud.is_scrubbing() {
+                // In a lesson the game plays only the hand the player is not playing.
+                let active_notes = match lesson_auto_notes {
+                    Some(auto) => auto,
+                    None => waterfall.get_active_notes(),
+                };
+                let mut current_notes = std::collections::HashSet::new();
+
+                // Trigger NoteOn for new active notes
+                for (note, velocity) in &active_notes {
+                    current_notes.insert(*note);
+                    if !self.active_waterfall_notes.contains(note) {
+                        self.piano_keyboard.handle_note_event(*note, *velocity);
+                        let message = MidiMessage::NoteOn {
+                            key: u7::new(*note),
+                            vel: u7::new(*velocity),
+                        };
+                        ctx.output_manager
+                            .connection()
+                            .midi_event(0u8.into(), message);
+                    }
+                }
+
+                for note in self.active_waterfall_notes.drain() {
+                    if !current_notes.contains(&note) {
+                        self.piano_keyboard.handle_note_event(note, 0);
+                        let message = MidiMessage::NoteOff {
+                            key: u7::new(note),
+                            vel: u7::new(0),
+                        };
+                        ctx.output_manager
+                            .connection()
+                            .midi_event(0u8.into(), message);
+                    }
+                }
+
+                self.active_waterfall_notes = current_notes;
+
+                // Learn mode: highlight upcoming notes
+                let upcoming_notes = waterfall.get_upcoming_notes(0.5);
+                for note in upcoming_notes {
+                    self.piano_keyboard.highlight_key(note, true);
+                }
+            } else {
+                // Paused or seeking: the notes the game was playing must not ring on.
+                Self::release_notes(&mut self.active_waterfall_notes, &mut self.piano_keyboard, ctx);
+            }
+        }
+
+        self.piano_keyboard
+            .set_pressure_sensitive(ctx.config.velocity_enabled());
+        self.piano_keyboard.update(dt);
+
+        // ── Piano keyboard mouse input ──
+        let keyboard_y_start = vh() - 150.0;
+        let is_over_keyboard = mouse_y >= keyboard_y_start;
+
+        if is_over_keyboard {
+            if mouse_down && !self.mouse_was_pressed {
+                if let Some(notes) = self.piano_keyboard.handle_mouse_input(
+                    Vec2::new(mouse_x, mouse_y),
+                    MouseButton::Left,
+                    true,
+                ) {
+                    for note in notes {
+                        self.process_note_hit(note, 0.0);
+                        let message = MidiMessage::NoteOn {
+                            key: u7::new(note),
+                            vel: u7::new(100),
+                        };
+                        ctx.output_manager
+                            .play_player_note(ctx.config.touch(), 0, message);
+                    }
+                }
+            } else if !mouse_down && self.mouse_was_pressed {
+                if let Some(notes) = self.piano_keyboard.handle_mouse_input(
+                    Vec2::new(mouse_x, mouse_y),
+                    MouseButton::Left,
+                    false,
+                ) {
+                    for note in notes {
+                        let message = MidiMessage::NoteOff {
+                            key: u7::new(note),
+                            vel: u7::new(0),
+                        };
+                        ctx.output_manager
+                            .play_player_note(ctx.config.touch(), 0, message);
+                    }
+                }
+            } else if mouse_down && self.mouse_was_pressed {
+                if let Some(notes) = self
+                    .piano_keyboard
+                    .handle_mouse_drag(Vec2::new(mouse_x, mouse_y))
+                {
+                    for note in notes {
+                        let message = MidiMessage::NoteOn {
+                            key: u7::new(note),
+                            vel: u7::new(100),
+                        };
+                        ctx.output_manager
+                            .play_player_note(ctx.config.touch(), 0, message);
+                    }
+                }
+            }
+        }
+
+        self.mouse_was_pressed = mouse_down;
+
+        self.effects.update(delta);
+        self.feedback.update(dt);
+        self.feedback.note_streak(self.live_score.streak().current());
+        self.feed_lumi(ctx);
+
+        if !self.paused && !self.looper_active && self.playback_time >= self.song_length {
+            if logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, true)
+                == logic::ResumeAction::Clear
+            {
+                ctx.progress_clear_resume();
+            }
+            let run = self.save_run(ctx);
+            if let Some(lesson) = &self.lesson {
+                let all: Vec<midi_file::MidiNote> = self
+                    .song
+                    .file
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.notes.iter().cloned())
+                    .collect();
+                let expected = crate::scene::courses::scored_notes(
+                    &all,
+                    lesson.play.active,
+                    lesson.play.rh_track,
+                    lesson.play.lh_track,
+                );
+                let accuracy = crate::scene::courses::rung_accuracy(&expected, &lesson.hits, lesson.play.speed);
+                return Some(NeothesiaEvent::LessonRungDone { accuracy });
+            }
+            let mut score_data = self.create_score_data();
+            if let Some(run) = &run {
+                score_data.summary = crate::scoring::run_summary::RunSummary::from_run(
+                    run,
+                    self.song_length,
+                    self.activity.active_secs(),
+                    self.settings_label(&ctx.session),
+                );
+            }
+            score_data.ranked = self.submit_ranked(ctx, run.as_ref(), &score_data);
+            return Some(NeothesiaEvent::ShowScore {
+                song: self.song.clone(),
+                score_data,
+            });
+        }
+
+        None
+    }
+}
+
+impl PlyScene for PlyPlayingScene {
+    fn update(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
+        // A long stall (window drag, debugger) is not play time.
+        self.activity.tick(delta.as_secs_f32().min(0.5), self.paused);
+        let event = self.update_inner(ctx, delta);
+        if matches!(&event, Some(e) if !matches!(e, NeothesiaEvent::MidiInput { .. })) {
+            self.report_early_exit(ctx);
+        }
+        event
+    }
+
+    fn handle_midi_event(&mut self, channel: u8, message: &midi_file::midly::MidiMessage) {
+        self.handle_midi_event_at(channel, message, 0.0);
+    }
+
+    fn handle_midi_event_at(
+        &mut self,
+        _channel: u8,
+        message: &midi_file::midly::MidiMessage,
+        time_offset_secs: f64,
+    ) {
+        use midi_file::midly::MidiMessage;
+
+        log::debug!("[SCENE-MIDI] PlayingScene got: {:?}", message);
+
+        match message {
+            MidiMessage::NoteOn { key, vel } => {
+                let note = key.as_int();
+                self.process_note_hit(note, time_offset_secs);
+                self.piano_keyboard.handle_note_event(note, vel.as_int());
+            }
+            MidiMessage::NoteOff { key, .. } => {
+                self.piano_keyboard.handle_note_event(key.as_int(), 0);
+            }
+            MidiMessage::ChannelAftertouch { vel } => {
+                let pressure = vel.as_int() as f32 / 127.0;
+                self.piano_keyboard.set_all_keys_pressure(pressure);
+            }
+            MidiMessage::Aftertouch { key, vel } => {
+                let pressure = vel.as_int() as f32 / 127.0;
+                self.piano_keyboard.set_key_pressure(key.as_int(), pressure);
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&mut self, _ctx: &mut Context) {
+        clear_background(Self::COLOR_BACKGROUND);
+
+        // A few pixels of shake on the song only; the HUD stays steady and so does the pointer.
+        let (shake_x, shake_y) = self.effects.shake().offset();
+        crate::gfx::set_shake(shake_x * 5.0, shake_y * 5.0);
+
+        if let Some(waterfall) = &mut self.waterfall {
+            let sw = vw();
+            let sh = vh();
+            waterfall.render_ply(0.0, 0.0, sw, sh);
+        }
+        self.piano_keyboard.render();
+        let (range, shift, hint) = self.lumi_overlay;
+        self.piano_keyboard.render_lumi_range(range, shift, hint);
+        self.feedback.render();
+
+        // Milestone flash: a tint over the song.
+        let (r, g, b, a) = self.effects.flash().color();
+        if a > 0.0 {
+            draw_rectangle(0.0, 0.0, vw(), vh(), Color::new(r, g, b, a * 0.3));
+        }
+
+        crate::gfx::set_shake(0.0, 0.0);
+        let view = self.hud_view();
+        self.hud.render(&view);
+    }
+}
+
+/// First note `(index, pitch, start secs)` of this pitch inside the hit window that was not
+/// hit before: a repeated press on a note that already scored finds nothing.
+fn first_unhit_match(
+    notes: impl Iterator<Item = (usize, u8, f32)>,
+    pressed: u8,
+    now_secs: f32,
+    window_secs: f32,
+    consumed: &std::collections::HashSet<usize>,
+) -> Option<(usize, std::time::Duration)> {
+    for (i, pitch, start) in notes {
+        if pitch != pressed || consumed.contains(&i) {
+            continue;
+        }
+        let delta = (now_secs - start).abs();
+        if delta <= window_secs {
+            return Some((i, std::time::Duration::from_secs_f32(delta)));
+        }
+    }
+    None
+}
+
+/// Where playback goes after `time`: back to `start` once it passes the end of an active loop.
+fn wrap_loop(time: f32, active: bool, start: f32, end: f32) -> f32 {
+    if active && time > end && end > start { start } else { time }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+    use crate::scene::song_details::data::tests::song;
+
+    #[test]
+    fn wrap_loop_returns_to_start_past_the_end() {
+        assert_eq!(wrap_loop(6.1, true, 2.0, 6.0), 2.0);
+        assert_eq!(wrap_loop(5.9, true, 2.0, 6.0), 5.9);
+        assert_eq!(wrap_loop(6.1, false, 2.0, 6.0), 6.1);
+        assert_eq!(wrap_loop(6.1, true, 2.0, 2.0), 6.1, "an empty loop never wraps");
+    }
+
+    #[test]
+    fn set_loop_starts_playback_at_the_loop_and_it_wraps() {
+        let mut scene = PlyPlayingScene::with_config(song(), &crate::common::SessionConfig::default(), &Config::for_tests());
+        assert!(scene.playback_time < 0.0, "a normal start has a lead-in");
+        scene.set_loop(2.0, 6.0);
+        assert!(scene.looper_active);
+        assert_eq!((scene.looper_start, scene.looper_end), (2.0, 6.0));
+        assert_eq!(scene.playback_time, 2.0);
+        scene.playback_time = 6.5;
+        let t = wrap_loop(scene.playback_time, scene.looper_active, scene.looper_start, scene.looper_end);
+        assert_eq!(t, 2.0);
+    }
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::*;
+
+    /// Two tracks: a right hand of three high notes and a left hand of two low ones.
+    pub fn two_hand_song() -> Song {
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0]);
+        for pitches in [&[72u8, 74, 76][..], &[40, 43][..]] {
+            let mut t: Vec<u8> = Vec::new();
+            for p in pitches {
+                t.extend([0, 0x90, *p, 80, 0x60, 0x80, *p, 0]);
+            }
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        Song::new(midi_file::MidiFile::from_bytes("Hands", &bytes).unwrap())
+    }
+}
+
+#[cfg(test)]
+mod hands_tests {
+    use super::*;
+    use super::test_support::two_hand_song;
+    use crate::common::{HandSelection, SessionConfig};
+
+    #[test]
+    fn the_other_hands_notes_are_not_misses() {
+        let song = two_hand_song();
+        let tracks = midi_file::hand_tracks(&song.file);
+        assert_eq!(tracks, Some((0, 1)));
+        let mut scene = PlyPlayingScene::with_config(song.clone(), &SessionConfig::default(), &Config::for_tests());
+        assert_eq!(scene.live_score.total_song_notes(), 5, "both hands: every note counts");
+
+        scene.set_hands(HandSelection::Right, tracks);
+        assert_eq!(scene.live_score.total_song_notes(), 3, "only the right hand can be missed");
+        let notes: Vec<&midi_file::MidiNote> = song.file.tracks.iter().flat_map(|t| t.notes.iter()).collect();
+        assert!(notes.iter().filter(|n| n.track_id == 0).all(|n| scene.is_scored(n)));
+        assert!(notes.iter().filter(|n| n.track_id == 1).all(|n| !scene.is_scored(n)));
+
+        scene.set_hands(HandSelection::Left, tracks);
+        assert_eq!(scene.live_score.total_song_notes(), 2);
+        assert!(notes.iter().filter(|n| n.track_id == 0).all(|n| !scene.is_scored(n)));
+
+        // Back to both hands, or a song without two hand tracks: everything counts again.
+        scene.set_hands(HandSelection::Both, tracks);
+        assert_eq!(scene.live_score.total_song_notes(), 5);
+        scene.set_hands(HandSelection::Right, None);
+        assert_eq!(scene.live_score.total_song_notes(), 5);
+        assert!(scene.focus().is_none());
+    }
+
+    #[test]
+    fn the_recorded_run_expects_only_the_chosen_hand() {
+        let song = two_hand_song();
+        let tracks = midi_file::hand_tracks(&song.file);
+        let mut scene = PlyPlayingScene::with_config(song.clone(), &SessionConfig::default(), &Config::for_tests());
+        scene.set_hands(HandSelection::Right, tracks);
+        let expected = crate::coach::recorder::expected_notes(
+            &song.file.tracks,
+            &song.config,
+            &(21..=108),
+            |n| scene.is_scored(n),
+            None,
+            0.0,
+        );
+        assert_eq!(expected.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod hit_once_tests {
+    use super::first_unhit_match;
+    use std::collections::HashSet;
+
+    #[test]
+    fn repeated_presses_on_one_note_score_once() {
+        let notes = [(0usize, 60u8, 1.0f32), (1, 62, 5.0)];
+        let mut consumed = HashSet::new();
+        let mut scored = 0;
+        for k in 0..20 {
+            let now = 1.0 + k as f32 * 0.001;
+            if let Some((i, _)) = first_unhit_match(notes.iter().copied(), 60, now, 0.2, &consumed)
+            {
+                consumed.insert(i);
+                scored += 1;
+            }
+        }
+        assert_eq!(scored, 1);
+    }
+}
+
+#[cfg(test)]
+mod behaviour_tests {
+    use super::test_support::two_hand_song;
+    use super::*;
+    use crate::common::SessionConfig;
+    use crate::render::ply::waterfall::PlyWaterfallRenderer;
+
+    fn scene(session: &SessionConfig) -> PlyPlayingScene {
+        PlyPlayingScene::with_config(two_hand_song(), session, &Config::for_tests())
+    }
+
+    /// The scene with its waterfall built from the test config, as the first frame does.
+    fn scene_with_notes() -> PlyPlayingScene {
+        let config = Config::for_tests();
+        let mut scene = scene(&SessionConfig::default());
+        let layout = KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(config.piano_range()),
+        );
+        let mut waterfall = PlyWaterfallRenderer::new();
+        waterfall.initialize(&scene.song.file.tracks, &[], &[], &config, &layout);
+        scene.waterfall = Some(waterfall);
+        scene
+    }
+
+    fn first_note(scene: &PlyPlayingScene) -> (u8, f32) {
+        let n = &scene.waterfall.as_ref().unwrap().notes().inner()[0];
+        (n.note, n.start.as_secs_f32())
+    }
+
+    #[test]
+    fn a_hit_on_time_scores_and_builds_the_streak() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        assert_eq!(scene.hud_view().score, 0);
+        scene.playback_time = start;
+        scene.process_note_hit(pitch, 0.0);
+        let hud = scene.hud_view();
+        assert!(hud.score > 0, "an on-time hit scores");
+        assert_eq!(hud.score, 50, "a Perfect hit is 50 points at x1");
+        assert_eq!(hud.streak, 1);
+        assert_eq!(hud.accuracy, 20.0, "one of the five notes");
+        assert_eq!(scene.consumed_notes.len(), 1);
+        assert_eq!(scene.presses, vec![(pitch, start)]);
+        assert!(scene.lumi_flashes[0].1, "a hit flashes green");
+    }
+
+    #[test]
+    fn a_wrong_key_scores_nothing_and_leaves_the_streak() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        scene.playback_time = start;
+        scene.process_note_hit(pitch, 0.0);
+        let (score, streak) = (scene.hud_view().score, scene.hud_view().streak);
+        assert_eq!(streak, 1);
+
+        // 100 matches no note: it is recorded and flashes red, but today it does not score
+        // and does not break the streak.
+        scene.process_note_hit(100, 0.0);
+        let hud = scene.hud_view();
+        assert_eq!(hud.score, score);
+        assert_eq!(hud.streak, 1);
+        assert_eq!(scene.consumed_notes.len(), 1);
+        assert_eq!(scene.presses.len(), 2);
+        assert!(!scene.lumi_flashes[1].1, "a wrong key flashes red");
+    }
+
+    #[test]
+    fn speed_from_the_session_is_clamped() {
+        let speed_for = |speed: f32| {
+            let session = SessionConfig { speed, ..SessionConfig::default() };
+            scene(&session).hud_view().speed
+        };
+        assert_eq!(speed_for(0.0), 0.25);
+        assert_eq!(speed_for(f32::NAN), 1.0);
+        assert_eq!(speed_for(3.0), 2.0);
+        assert_eq!(speed_for(1.0), 1.0);
+    }
+
+    #[test]
+    fn hud_view_reflects_the_scene() {
+        let mut scene = scene(&SessionConfig::default());
+        let hud = scene.hud_view();
+        assert!(!hud.paused);
+        assert_eq!(hud.looper, None);
+        assert!(!hud.locked);
+        assert!(!hud.wait_mode, "Practice does not wait");
+        assert_eq!(hud.lead_in, 3.0);
+        assert_eq!(hud.playback_time, -3.0);
+        assert_eq!(hud.subtitle, "MIDI Performance");
+
+        scene.set_loop(1.0, 2.0);
+        assert_eq!(scene.hud_view().looper, Some((1.0, 2.0)));
+
+        let learn = SessionConfig { mode: crate::common::PlayMode::Learn, ..SessionConfig::default() };
+        assert!(self::scene(&learn).hud_view().wait_mode, "Learn waits");
+    }
+
+    #[test]
+    fn lessons_lock_the_hud() {
+        let play = crate::scene::courses::LessonPlay {
+            active: crate::course::Hands::Right,
+            rh_track: 0,
+            lh_track: 1,
+            learn_mode: true,
+            speed: 0.7,
+            label: "Rung 1/3 \u{00b7} 70 % speed \u{00b7} Right hand".to_string(),
+            song_key: "lesson:test/one".to_string(),
+            time_offset: 0.0,
+        };
+        let scene = PlyPlayingScene::new_lesson_with_config(two_hand_song(), play, &Config::for_tests());
+        let hud = scene.hud_view();
+        assert!(hud.locked);
+        assert!(hud.wait_mode);
+        assert_eq!(hud.speed, 0.7);
+        assert_eq!(hud.subtitle, "Rung 1/3 \u{00b7} 70 % speed \u{00b7} Right hand");
+        assert_eq!(scene.live_score.total_song_notes(), 3, "only the active hand is scored");
+    }
+}
