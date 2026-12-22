@@ -113,18 +113,23 @@ fn page_rects(content: Rect, hero_h: f32) -> (Rect, Vec<Rect>) {
 /// text needs.
 fn hero_height(data: &HomeData, content: Rect, rail: bool) -> f32 {
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
-    let need = match &data.hero {
+    // `need` keeps the hero's padding; `least` is what its text needs with the padding squeezed.
+    let (need, least) = match &data.hero {
         Hero::Continue { title, .. } => {
-            let lines = continue_title_lines(title, continue_text_w(w, rail)).len();
-            continue_end(lines) + CONTINUE_TOP
+            let (style, lines) = continue_title(title, continue_text_w(w, rail));
+            let content = continue_end(lines.len(), style) - CONTINUE_TOP;
+            (content + 2.0 * CONTINUE_TOP, content + 2.0 * CONTINUE_PAD_LEAST)
         }
-        Hero::PickFirst(songs) => pick_layout(songs.len(), data.first_visit, w, rail).block + 2.0 * space::S16,
-        Hero::Empty => HERO_H,
+        Hero::PickFirst(songs) => {
+            let need = pick_layout(songs.len(), data.first_visit, w, rail).block + 2.0 * space::S16;
+            (need, need)
+        }
+        Hero::Empty => (HERO_H, HERO_H),
     };
     let nominal = HERO_H.max(need);
     let today = page_rects(content, nominal).1[0];
     let short = today_card_height(&data.today, today.w) - today.h;
-    if short > 0.0 { (nominal - short).max(need) } else { nominal }
+    if short > 0.0 { (nominal - short).max(least) } else { nominal }
 }
 
 /// Draw Home inside `content` and return the player's choice, if any.
@@ -399,6 +404,14 @@ fn paint_hero_art(seed: &str, hero: Rect, rail: bool) {
 }
 
 const CONTINUE_TOP: f32 = 52.0;
+/// The least padding above and below the resume hero's text, when the cards below need its height.
+const CONTINUE_PAD_LEAST: f32 = space::S24;
+
+/// Where the resume hero's text starts, for a hero `hero_h` high holding `content_h` of text: 52 px
+/// down, or less when the hero is squeezed (the padding is then even above and below).
+fn continue_top(hero_h: f32, content_h: f32) -> f32 {
+    CONTINUE_TOP.min(((hero_h - content_h) / 2.0).max(CONTINUE_PAD_LEAST))
+}
 
 fn continue_pad(rail: bool) -> f32 {
     if rail { 48.0 } else { 56.0 }
@@ -408,18 +421,29 @@ fn continue_text_w(hero_w: f32, rail: bool) -> f32 {
     (if rail { 564.0 } else { 668.0_f32 }).min(hero_w - 2.0 * continue_pad(rail))
 }
 
-/// The title on one line, or two when it needs them; ellipsized only when two are not enough.
-fn continue_title_lines(title: &str, text_w: f32) -> Vec<String> {
-    crate::gfx::wrap_whole(title, TextStyle::Display, text_w, 2)
-        .unwrap_or_else(|| vec![ellipsize(title, TextStyle::Display, text_w).into_owned()])
+/// The hero title's style and lines. At 100 % text size: Display, on one line or two, ellipsized
+/// only when two are not enough. Above it, Display when the title fits one line, else the next
+/// smaller style (H1) on one line, else two lines of that one.
+fn continue_title(title: &str, text_w: f32) -> (TextStyle, Vec<String>) {
+    use crate::gfx::wrap_whole;
+    let two = |style| {
+        wrap_whole(title, style, text_w, 2).unwrap_or_else(|| vec![ellipsize(title, style, text_w).into_owned()])
+    };
+    if neothesia_core::design::studio::text_scale() <= 1.0 {
+        return (TextStyle::Display, two(TextStyle::Display));
+    }
+    [TextStyle::Display, TextStyle::H1]
+        .into_iter()
+        .find_map(|style| wrap_whole(title, style, text_w, 1).map(|lines| (style, lines)))
+        .unwrap_or_else(|| (TextStyle::H1, two(TextStyle::H1)))
 }
 
-/// Where the Resume row ends, for a title of `title_lines` lines.
-fn continue_end(title_lines: usize) -> f32 {
+/// Where the Resume row ends, for a title of `title_lines` lines in `style`.
+fn continue_end(title_lines: usize, style: TextStyle) -> f32 {
     CONTINUE_TOP
         + TextStyle::Overline.spec().line_height
         + space::S16
-        + title_lines as f32 * TextStyle::Display.spec().line_height
+        + title_lines as f32 * style.spec().line_height
         + space::S16
         + TextStyle::Small.spec().line_height
         + space::S16
@@ -450,7 +474,9 @@ fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction>
     paint_hero_art(title, hero, rail);
     let text_w = continue_text_w(hero.w, rail);
     let x = hero.x + continue_pad(rail);
-    let mut y = hero.y + CONTINUE_TOP;
+    let (title_style, title_lines) = continue_title(title, text_w);
+    let content_h = continue_end(title_lines.len(), title_style) - CONTINUE_TOP;
+    let mut y = hero.y + continue_top(hero.h, content_h);
     draw_styled_ellipsized(
         overline,
         x,
@@ -460,9 +486,9 @@ fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction>
         c(p.accent_text),
     );
     y += TextStyle::Overline.spec().line_height + space::S16;
-    for line in continue_title_lines(title, text_w) {
-        draw_styled(&line, x, y, TextStyle::Display, c(p.text));
-        y += TextStyle::Display.spec().line_height;
+    for line in title_lines {
+        draw_styled(&line, x, y, title_style, c(p.text));
+        y += title_style.spec().line_height;
     }
     y += space::S16;
     let line = match (composer, meta.is_empty()) {
@@ -1265,6 +1291,100 @@ mod tests {
                 let todo_hidden = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Todo && !s);
                 let done_shown = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Done && *s);
                 assert!(!(todo_hidden && done_shown), "{pct}% and {w}: a finished step stays over an upcoming one");
+            }
+        }
+    }
+
+    /// The page's returning state at `pct` % and width `w`: what is drawn, and the card rects.
+    fn drawn_returning(data: &HomeData, pct: u16, w: f32) -> (Vec<crate::gfx::record::Drawn>, Rect, Vec<Rect>) {
+        let layout = shell_layout(w);
+        let mut ui = HomeUi::new();
+        let mut rects = None;
+        let texts = drawn_at_scale(pct, || {
+            rects = Some(page_rects(layout.content, hero_height(data, layout.content, layout.rail)));
+            draw(data, &mut ui, layout.content, layout.rail);
+        });
+        let (hero, cards) = rects.unwrap();
+        (texts, hero, cards)
+    }
+
+    fn drawn_steps(data: &HomeData, texts: &[crate::gfx::record::Drawn]) -> Vec<usize> {
+        let first = |label: &str| label.split(' ').next().unwrap().to_string();
+        (0..data.today.rows.len())
+            .filter(|&i| texts.iter().any(|t| t.text.contains(&first(&data.today.rows[i].label))))
+            .collect()
+    }
+
+    fn drawn_songs(data: &HomeData, texts: &[crate::gfx::record::Drawn], recent: Rect) -> usize {
+        data.recent
+            .iter()
+            .filter(|r| texts.iter().any(|t| t.x >= recent.x && t.text.starts_with(&r.title) && t.y > recent.y + 40.0))
+            .count()
+    }
+
+    /// The title takes Display, then the next smaller style on one line, then two lines of that one.
+    /// At 100 % it is as it was.
+    #[test]
+    fn the_hero_title_steps_down_a_style_before_it_wraps() {
+        use neothesia_core::design::studio::with_text_scale;
+        let w = continue_text_w(1440.0 - 2.0 * space::PAGE_X, true);
+        with_text_scale(100, || {
+            assert_eq!(continue_title("Clair de Lune", w).0, TextStyle::Display);
+            let (style, lines) = continue_title("Moonlight Sonata Adagio", w);
+            assert_eq!((style, lines.len()), (TextStyle::Display, 2));
+        });
+        with_text_scale(130, || {
+            let (style, lines) = continue_title("Nocturne", w);
+            assert_eq!((style, lines.len()), (TextStyle::Display, 1));
+            let (style, lines) = continue_title("Clair de Lune", w);
+            assert_eq!((style, lines.len()), (TextStyle::H1, 1), "{lines:?}");
+            let (style, lines) = continue_title("Moonlight Sonata Adagio", w);
+            assert_eq!((style, lines.len()), (TextStyle::H1, 2), "{lines:?}");
+            assert!(continue_end(1, TextStyle::H1) < continue_end(1, TextStyle::Display));
+        });
+    }
+
+    /// At 1440 and 130 % the hero's title stays on one line, so Today's practice shows all
+    /// its steps, in their order, and Recently played shows at least three songs.
+    #[test]
+    fn home_at_1440_and_130_percent_shows_all_the_steps_and_three_songs() {
+        let (_, data) = page_states().remove(0);
+        let (texts, _, cards) = drawn_returning(&data, 130, 1440.0);
+        assert_eq!(drawn_steps(&data, &texts), vec![0, 1, 2]);
+        let ys: Vec<f32> = data
+            .today
+            .rows
+            .iter()
+            .map(|r| texts.iter().find(|t| t.text.contains(r.label.split(' ').next().unwrap()) && t.x >= cards[0].x && t.x < cards[1].x).unwrap().y)
+            .collect();
+        assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
+        let songs = drawn_songs(&data, &texts, cards[2]);
+        assert!(songs >= 3, "{songs} songs");
+    }
+
+    /// A title that needs two lines costs the lower cards height, but the current step stays and
+    /// every step that still fits is drawn.
+    #[test]
+    fn a_two_line_hero_title_keeps_the_current_step_and_every_step_that_fits() {
+        let (_, mut data) = page_states().remove(0);
+        if let Hero::Continue { title, .. } = &mut data.hero {
+            *title = "Moonlight Sonata Adagio".into();
+        }
+        for w in [1440.0, 1920.0] {
+            let (texts, hero, cards) = drawn_returning(&data, 130, w);
+            let shown = drawn_steps(&data, &texts);
+            let current = data.today.rows.iter().position(|r| r.state == RowState::Current).unwrap();
+            assert!(shown.contains(&current), "{w}: {shown:?}");
+            let expected = neothesia_core::design::studio::with_text_scale(130, || {
+                let body = cards[0].inset(space::CARD_PAD);
+                let (lines, _) = card_head_layout(body.w, data.today.title, &data.today.summary, 0.0);
+                let room = body.h - card_head_used(lines.len()) - BUTTON_H - space::S12;
+                let heights: Vec<(RowState, f32)> = data.today.rows.iter().map(|r| (r.state, today_row_layout(r, body.w).2)).collect();
+                today_rows_to_show(&heights, room)
+            });
+            assert_eq!(shown, expected, "{w}: hero {}", hero.h);
+            if w == 1440.0 {
+                assert!(shown.len() >= 2, "{w}: {shown:?}");
             }
         }
     }
