@@ -404,19 +404,18 @@ pub fn avatar(cx: f32, cy: f32, d: f32, initials: &str, palette_index: usize, ri
 const INITIALS_FILL: f32 = 0.8;
 
 /// The style and text drawn for `initials` in a circle of diameter `d`: the style of
-/// [`initials_style`], one step smaller while the letters are too wide, and ellipsized as the
-/// last resort.
+/// [`initials_style`], one step smaller while the letters are too wide, then the first letter
+/// alone when not even Caption fits both. Never ellipsized unless a single letter is too wide.
 pub fn fit_initials(initials: &str, d: f32) -> (TextStyle, Cow<'_, str>) {
     const STEPS: [TextStyle; 4] = [TextStyle::Caption, TextStyle::BodyStrong, TextStyle::H2, TextStyle::Display];
     let room = d * INITIALS_FILL;
     let first = STEPS.iter().position(|s| *s == initials_style(d)).unwrap_or(0);
-    let style = STEPS[..=first]
-        .iter()
-        .rev()
-        .copied()
-        .find(|s| text_width(initials, *s) <= room)
-        .unwrap_or(TextStyle::Caption);
-    (style, ellipsize(initials, style, room))
+    let stepped = STEPS[..=first].iter().rev().copied().find(|s| text_width(initials, *s) <= room);
+    if let Some(style) = stepped {
+        return (style, Cow::Borrowed(initials));
+    }
+    let end = initials.chars().next().map_or(0, char::len_utf8);
+    (TextStyle::Caption, ellipsize(&initials[..end], TextStyle::Caption, room))
 }
 
 /// The text style of the initials for a diameter: it grows with the avatar and is never
@@ -590,6 +589,16 @@ const EMPTY_ICON_TILE: f32 = 72.0;
 const BODY_MAX_W: f32 = 420.0;
 const BTN_GAP: f32 = 12.0;
 
+/// The title's height and the body's line pitch: the fixed values, or the line height of the
+/// text size in force when that is larger.
+fn empty_title_h() -> f32 {
+    32.0f32.max(TextStyle::H2.spec().line_height)
+}
+
+fn empty_body_pitch() -> f32 {
+    28.0f32.max(TextStyle::Body.spec().line_height)
+}
+
 struct EmptyLayout {
     tile_y: f32,
     title_y: f32,
@@ -607,12 +616,12 @@ fn empty_layout(rect: Rect, title: &str, body: &str, primary: Option<&str>, seco
     let has_btn = ws.iter().any(Option::is_some);
     let btn_h = ButtonSize::Medium.height();
     let total = EMPTY_ICON_TILE
-        + 20.0 + 32.0
-        + 14.0 + lines.len() as f32 * 28.0
+        + 20.0 + empty_title_h()
+        + 14.0 + lines.len() as f32 * empty_body_pitch()
         + if has_btn { 20.0 + btn_h } else { 0.0 };
     let top = rect.y + ((rect.h - total) / 2.0).max(0.0);
-    let body_y = top + EMPTY_ICON_TILE + 20.0 + 32.0 + 14.0;
-    let by = body_y + lines.len() as f32 * 28.0 + 20.0;
+    let body_y = top + EMPTY_ICON_TILE + 20.0 + empty_title_h() + 14.0;
+    let by = body_y + lines.len() as f32 * empty_body_pitch() + 20.0;
     let row_w: f32 = ws.iter().flatten().sum::<f32>() + if ws.iter().all(Option::is_some) { BTN_GAP } else { 0.0 };
     let mut x = rect.x + (rect.w - row_w) / 2.0;
     let mut place = |w: Option<f32>| {
@@ -637,8 +646,8 @@ fn empty_layout(rect: Rect, title: &str, body: &str, primary: Option<&str>, seco
 pub fn empty_state_height(width: f32, body: &str, has_buttons: bool) -> f32 {
     let lines = wrap_lines(body, TextStyle::Body, BODY_MAX_W.min(width), None);
     EMPTY_ICON_TILE
-        + 20.0 + 32.0
-        + 14.0 + lines.len() as f32 * 28.0
+        + 20.0 + empty_title_h()
+        + 14.0 + lines.len() as f32 * empty_body_pitch()
         + if has_buttons { 20.0 + ButtonSize::Medium.height() } else { 0.0 }
 }
 
@@ -677,7 +686,7 @@ pub fn empty_state(
     draw_styled(&t, cx - text_width(&t, TextStyle::H2) / 2.0, l.title_y, TextStyle::H2, c(p.text));
     for (i, line) in l.body.iter().enumerate() {
         let w = text_width(line, TextStyle::Body);
-        draw_styled(line, cx - w / 2.0, l.body_y + i as f32 * 28.0, TextStyle::Body, c(p.text_muted));
+        draw_styled(line, cx - w / 2.0, l.body_y + i as f32 * empty_body_pitch(), TextStyle::Body, c(p.text_muted));
     }
     let mut out = EmptyStateResponse::default();
     if let (Some(label), Some(r)) = (primary, l.primary) {
@@ -1048,6 +1057,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_state_text_does_not_overlap_at_any_text_size() {
+        let r = Rect::new(0.0, 0.0, 700.0, 520.0);
+        let body = "Add a folder with MIDI files, or use the songs that come with the app, and they will show up here.";
+        for pct in [100, 115, 130] {
+            let texts = drawn_at_scale(pct, || {
+                empty_state(WidgetId::new("e"), r, Icon::Folder, "No songs yet", body, Some("Add folder"), Some("Use included songs"));
+            });
+            assert_no_problems(&format!("{pct}%"), texts_overlapping(&texts));
+            assert_no_problems(&format!("{pct}%"), texts_cut(&texts, &[]));
+            let title = texts.iter().find(|t| t.text == "No songs yet").unwrap();
+            let first = texts.iter().find(|t| body.starts_with(t.text.as_str())).unwrap();
+            assert!(first.y >= title.y + title.h - 0.6, "{pct}%: body starts inside the title");
+            assert_no_problems(&format!("{pct}%"), texts_crossing(&texts, &[("empty state", r)]));
+        }
+    }
+
+    #[test]
     fn card_shadow_only_on_light() {
         assert_eq!(card_shadow(ThemeKind::Light), Some(shadow::CARD_LIGHT));
         assert_eq!(card_shadow(ThemeKind::Dark), None);
@@ -1140,8 +1166,24 @@ mod tests {
         // The nominal style is used when it fits.
         assert_eq!(fit_initials("VE", 144.0).0, TextStyle::Display);
         assert_eq!(fit_initials("VE", 40.0).0, TextStyle::Caption);
-        // Too narrow even for Caption: ellipsized.
-        assert_ne!(fit_initials("WWWW", 32.0).1, "WWWW");
+        // Too narrow even for Caption: the first letter alone, never "…".
+        assert_eq!(fit_initials("WWWW", 32.0), (TextStyle::Caption, Cow::Borrowed("W")));
+    }
+
+    #[test]
+    fn initials_never_show_an_ellipsis_at_any_text_size() {
+        use neothesia_core::design::studio::with_text_scale;
+        for pct in [100, 115, 130] {
+            with_text_scale(pct, || {
+                for d in [28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 84.0, 104.0, 144.0] {
+                    for text in ["WM", "MW", "VE", "MK"] {
+                        let (_, shown) = fit_initials(text, d);
+                        assert!(!shown.contains('\u{2026}'), "{pct}% d={d}: {text} shows {shown}");
+                        assert!(text.starts_with(&*shown), "{pct}% d={d}: {shown} is not the start of {text}");
+                    }
+                }
+            });
+        }
     }
 
     #[test]
