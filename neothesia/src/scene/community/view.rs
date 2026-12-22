@@ -741,7 +741,7 @@ fn players_page(players: &PlayersState, props: &Props, lay: &PageLayout, out: &m
     let following = players.following.as_deref().unwrap_or(&[]);
     paint_card(pl.following.card, true);
     card_head(&pl.following, "Following", players.following.as_ref().map(|f| players_count(f.len())).as_deref());
-    let state = card_body(players.following.is_some(), following.len(), failed);
+    let state = card_body(players.following.is_some(), following.len(), failed || players.following_failed);
     people_body("following", &pl.following, state, following, EMPTY_FOLLOWING, None, signed_in, out);
 
     let results = &players.results[..players.results.len().min(MAX_RESULTS)];
@@ -754,7 +754,7 @@ fn players_page(players: &PlayersState, props: &Props, lay: &PageLayout, out: &m
     card_head(&pl.feed, "From people you follow", None);
     let feed = players.feed.as_deref().unwrap_or(&[]);
     let rows = feed_rows(feed, props.now);
-    match card_body(players.feed.is_some(), rows.len(), failed) {
+    match card_body(players.feed.is_some(), rows.len(), failed || players.feed_failed) {
         CardBody::Loading => loading(pl.feed.body),
         CardBody::Empty => card_note(EMPTY_FEED, pl.feed.body),
         CardBody::Rows => feed_list(&rows, pl.feed.body),

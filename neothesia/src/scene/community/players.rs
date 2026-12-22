@@ -1,6 +1,7 @@
 //! The Players tab's state: search, following, the feed and the open profile. Pure, so the
 //! tab's steps can be tested without a `Context`; the drawing is in `view.rs`.
 
+use crate::community::Request;
 use crate::ui::kit::text_input::TextInput;
 use community_proto::api::{FeedItem, PlayerProfile, PlayerSummary};
 
@@ -28,6 +29,9 @@ pub struct PlayersState {
     pub following: Option<Vec<PlayerSummary>>,
     pub feed: Option<Vec<FeedItem>>,
     pub error: Option<String>,
+    /// The last Following or Feed request failed (a list that holds data keeps showing it).
+    pub following_failed: bool,
+    pub feed_failed: bool,
 }
 
 impl PlayersState {
@@ -40,6 +44,8 @@ impl PlayersState {
             following: None,
             feed: None,
             error: None,
+            following_failed: false,
+            feed_failed: false,
         }
     }
 
@@ -52,10 +58,21 @@ impl PlayersState {
 
     pub fn apply_following(&mut self, players: Vec<PlayerSummary>) {
         self.following = Some(players);
+        self.following_failed = false;
     }
 
     pub fn apply_feed(&mut self, items: Vec<FeedItem>) {
         self.feed = Some(items);
+        self.feed_failed = false;
+    }
+
+    /// A request is about to go out: a list that is asked for again is loading, not failed.
+    pub fn requested(&mut self, request: &Request) {
+        match request {
+            Request::Following => self.following_failed = false,
+            Request::Feed => self.feed_failed = false,
+            _ => {}
+        }
     }
 
     /// A follow or unfollow went through: update the rows (the lists are asked for again).

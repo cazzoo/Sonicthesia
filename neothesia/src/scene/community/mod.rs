@@ -395,6 +395,11 @@ impl CommunityScene {
         false
     }
 
+    fn submit(&mut self, ctx: &mut Context, request: Request) {
+        self.players.requested(&request);
+        ctx.community.submit(request);
+    }
+
     fn request_account_then(&mut self, ctx: &mut Context, next: Next) {
         if self.dlg.ask(ctx.community.account.is_some(), ctx.community.has_key, next) {
             ctx.community.submit(Request::LoadAccount);
@@ -434,7 +439,7 @@ impl CommunityScene {
             Response::FeedItems(items) => self.players.apply_feed(items),
             Response::Followed { nickname, followed } => {
                 for r in self.on_followed(&nickname, followed) {
-                    ctx.community.submit(r);
+                    self.submit(ctx, r);
                 }
             }
             Response::Failed { op, error } => self.apply_failure(ctx, op, &error),
@@ -454,7 +459,14 @@ impl CommunityScene {
         match (op, &self.dlg.open) {
             (Op::Players, _) if self.tab == Tab::Players => toast = self.players_failed(user_message(error)),
             // The two lists load beside the search results; a failure there must not replace the page.
-            (Op::Following | Op::Feed, _) => toast = Some(user_message(error)),
+            (Op::Following | Op::Feed, _) => {
+                if op == Op::Following {
+                    self.players.following_failed = true;
+                } else {
+                    self.players.feed_failed = true;
+                }
+                toast = Some(user_message(error));
+            }
             (Op::Players | Op::Submit | Op::Stats, _) => {}
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
             (Op::Share, Some(CommunityDialog::Share)) => self.dlg.share_failed(error),
@@ -495,7 +507,7 @@ impl CommunityScene {
                 self.error = None;
             }
             for r in requests {
-                ctx.community.submit(r);
+                self.submit(ctx, r);
             }
         }
         if let Some(action) = out.list {
@@ -503,7 +515,7 @@ impl CommunityScene {
         }
         if let Some(action) = out.players {
             for r in self.players_step(action) {
-                ctx.community.submit(r);
+                self.submit(ctx, r);
             }
         }
         if out.sign_in {
@@ -792,6 +804,53 @@ mod tests {
         scene.profile.apply(profile("ann"));
         assert_eq!(scene.players_failed("Too many requests, try again in a minute".into()).as_deref(), Some("Too many requests, try again in a minute"));
         assert!(scene.profile.data.is_some() && scene.players.error.is_none());
+    }
+
+    fn card_states(p: &PlayersState) -> (view::CardBody, view::CardBody) {
+        let failed = p.error.is_some();
+        (
+            view::card_body(p.following.is_some(), 0, failed || p.following_failed),
+            view::card_body(p.feed.is_some(), 0, failed || p.feed_failed),
+        )
+    }
+
+    #[test]
+    fn a_failed_list_shows_its_own_card_as_unknown_and_nothing_else() {
+        use view::CardBody::{Loading, Unknown};
+        for (op, expect) in [(Op::Feed, (Loading, Unknown)), (Op::Following, (Unknown, Loading))] {
+            let mut scene = CommunityScene::blank();
+            scene.tab = Tab::Players;
+            assert_eq!(card_states(&scene.players), (Loading, Loading));
+            scene.profile.open("ann".into());
+            scene.failure_line(op, &ClientError::Unreachable, true);
+            assert_eq!(card_states(&scene.players), expect);
+            assert!(scene.profile.is_open() && scene.players.error.is_none() && scene.error.is_none());
+        }
+    }
+
+    #[test]
+    fn asking_again_loads_and_an_answer_clears_the_failure() {
+        use view::CardBody::{Loading, Unknown};
+        let mut scene = CommunityScene::blank();
+        scene.failure_line(Op::Feed, &ClientError::Unreachable, true);
+        scene.failure_line(Op::Following, &ClientError::Unreachable, true);
+        assert_eq!(card_states(&scene.players), (Unknown, Unknown));
+        scene.players.requested(&Request::Feed);
+        assert_eq!(card_states(&scene.players), (Unknown, Loading));
+        scene.players.requested(&Request::Following);
+        assert_eq!(card_states(&scene.players), (Loading, Loading));
+        scene.failure_line(Op::Feed, &ClientError::Unreachable, true);
+        scene.players.apply_feed(Vec::new());
+        assert!(!scene.players.feed_failed);
+    }
+
+    #[test]
+    fn a_list_that_holds_data_keeps_it_when_a_refresh_fails() {
+        let mut scene = CommunityScene::blank();
+        scene.players.apply_following(vec![community_proto::api::PlayerSummary { nickname: "bob".into(), followed: true }]);
+        scene.failure_line(Op::Following, &ClientError::Unreachable, true);
+        let rows = scene.players.following.as_ref().map_or(0, Vec::len);
+        assert_eq!(view::card_body(true, rows, scene.players.following_failed), view::CardBody::Rows);
     }
 
     #[test]
