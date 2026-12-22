@@ -15,6 +15,7 @@ use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::virtual_resolution::{vh, vmouse, vw};
 use crate::gfx::prelude::*;
+use crate::ui::theme::reduce_motion;
 use neothesia_core::config::Config;
 use piano_layout::KeyboardLayout;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
@@ -607,6 +608,13 @@ impl PlyPlayingScene {
         )
     }
 
+    /// Reduce motion drops the screen shake.
+    fn shake(&mut self, shake: ScreenShake) {
+        if !reduce_motion() {
+            self.effects.trigger_shake(shake);
+        }
+    }
+
     fn process_note_hit(&mut self, pressed_note: u8, time_offset_secs: f64) {
         logic::wait_note_hit(&mut self.waiting_for_notes, &mut self.wait_satisfied, pressed_note);
         let t = self.playback_time + (time_offset_secs * self.speed_multiplier() as f64) as f32;
@@ -632,7 +640,7 @@ impl PlyPlayingScene {
 
             match quality {
                 TimingQuality::Miss => {
-                    self.effects.trigger_shake(ScreenShake::small());
+                    self.shake(ScreenShake::small());
                 }
                 _ => {}
             }
@@ -643,11 +651,11 @@ impl PlyPlayingScene {
                         self.effects.trigger_flash(ScreenFlash::gold(0.3));
                     }
                     StreakMilestone::OnFire => {
-                        self.effects.trigger_shake(ScreenShake::medium());
+                        self.shake(ScreenShake::medium());
                         self.effects.trigger_flash(ScreenFlash::gold(0.5));
                     }
                     StreakMilestone::Legendary => {
-                        self.effects.trigger_shake(ScreenShake::large());
+                        self.shake(ScreenShake::large());
                         self.effects.trigger_flash(ScreenFlash::gold(0.8));
                     }
                     _ => {}
@@ -957,7 +965,7 @@ impl PlyScene for PlyPlayingScene {
         // Milestone flash: a tint over the song.
         let (r, g, b, a) = self.effects.flash().color();
         if a > 0.0 {
-            draw_rectangle(0.0, 0.0, vw(), vh(), Color::new(r, g, b, a * 0.3));
+            draw_rectangle(0.0, 0.0, vw(), vh(), Color::new(r, g, b, flash_alpha(a, reduce_motion())));
         }
 
         crate::gfx::set_shake(0.0, 0.0);
@@ -990,6 +998,11 @@ fn first_unhit_match(
 /// Where playback goes after `time`: back to `start` once it passes the end of an active loop.
 fn wrap_loop(time: f32, active: bool, start: f32, end: f32) -> f32 {
     if active && time > end && end > start { start } else { time }
+}
+
+/// Opacity of the milestone tint; reduce motion keeps 40 % of it.
+fn flash_alpha(a: f32, reduce: bool) -> f32 {
+    if reduce { a * 0.3 * 0.4 } else { a * 0.3 }
 }
 
 #[cfg(test)]
@@ -1147,6 +1160,17 @@ mod behaviour_tests {
         // The pointer hits the keys from the keyboard's top, not a fixed 150 px band.
         assert!(!scene.is_over_keyboard(843.9));
         assert!(scene.is_over_keyboard(844.0));
+    }
+
+    #[test]
+    fn reduce_motion_skips_the_shake_and_dims_the_flash() {
+        let mut scene = scene(&SessionConfig::default());
+        crate::ui::theme::with_reduce_motion(true, || scene.shake(ScreenShake::large()));
+        assert!(!scene.effects.shake().is_active(), "no shake under reduce motion");
+        crate::ui::theme::with_reduce_motion(false, || scene.shake(ScreenShake::large()));
+        assert_eq!(scene.effects.shake().intensity, 0.8);
+        assert!((flash_alpha(0.5, true) - 0.5 * 0.3 * 0.4).abs() < 1e-6);
+        assert!((flash_alpha(0.5, false) - 0.15).abs() < 1e-6);
     }
 
     #[test]

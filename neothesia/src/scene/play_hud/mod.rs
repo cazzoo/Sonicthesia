@@ -149,7 +149,7 @@ impl Hud {
         let force_full = view.paused || view.playback_time < 0.0 || view.modal != Modal::None;
         // A shortcut also wakes it, so a keyboard-only player sees what the key changed.
         let key_used = SHORTCUT_KEYS.iter().any(|k| is_key_pressed(*k));
-        self.fade.update(dt, moved || p.down || key_used, force_full);
+        self.fade.update(dt, moved || p.down || key_used, force_full, crate::ui::theme::reduce_motion());
 
         // Tooltip hover.
         self.hover = match (control_at(&layout, p.x, p.y), self.hover) {

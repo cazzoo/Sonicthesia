@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crate::gfx::{draw_styled, text_width, with_opacity};
 use crate::scoring::TimingQuality;
-use crate::ui::theme::{c, theme};
+use crate::ui::theme::{c, reduce_motion, theme};
 use neothesia_core::design::studio::{Rgba, TextStyle};
 
 use super::logic::{LABEL_LIFE_SECS, label_pose, streak_pulse};
@@ -72,7 +72,7 @@ impl Feedback {
 
     /// Scale of the streak number right now (1.0 at rest).
     pub fn streak_scale(&self) -> f32 {
-        streak_pulse(self.streak_since)
+        streak_pulse(self.streak_since, reduce_motion())
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -86,7 +86,7 @@ impl Feedback {
     pub fn render(&self) {
         for l in &self.labels {
             // The token styles have fixed sizes, so the pose's pop-in scale is not used.
-            let (rise, alpha, _) = label_pose(l.age);
+            let (rise, alpha, _) = label_pose(l.age, reduce_motion());
             let (text, color) = style_for(l.quality);
             let (x, bottom) = (l.anchor.0, l.anchor.1 - 28.0 - rise);
             let top = bottom - TextStyle::H2.spec().line_height;

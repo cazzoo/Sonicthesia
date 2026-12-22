@@ -10,6 +10,7 @@ use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
 use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
+use crate::ui::toast::ToastKind;
 
 struct Sonicthesia {
     context: Context,
@@ -304,6 +305,12 @@ impl Sonicthesia {
         }));
         if !events.is_empty() {
             let mic_latency_ms = self.context.midi_input.mic_latency_ms();
+            let names: std::collections::HashMap<devices::DeviceId, String> =
+                if events.iter().any(|e| matches!(e, devices::DeviceEvent::Disconnected(_))) {
+                    self.context.midi_input.devices().into_iter().map(|(info, ..)| (info.id, info.name)).collect()
+                } else {
+                    Default::default()
+                };
             for event in &events {
                 if matches!(event, devices::DeviceEvent::Disconnected(id) if id.0 == devices::MIC_ID)
                 {
@@ -312,6 +319,7 @@ impl Sonicthesia {
                 let routed = crate::device_routing::route(
                     event,
                     self.context.midi_input.settings(),
+                    &names,
                     mic_latency_ms,
                 );
                 // Feedback guard: the microphone must not score what the game itself sounds.
@@ -356,8 +364,11 @@ impl Sonicthesia {
                         conn.midi_event(channel.into(), message);
                     }
                 }
-                if let Some(toast) = routed.toast {
-                    self.context.toast.show(toast);
+                match routed.toast {
+                    Some((ToastKind::Success, text)) => self.context.toast.success(text),
+                    Some((ToastKind::Warning, text)) => self.context.toast.warning(text),
+                    Some((_, text)) => self.context.toast.show(text),
+                    None => {}
                 }
                 if routed.to_lumi {
                     self.context.lumi.on_device_event(event);

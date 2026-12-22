@@ -33,12 +33,12 @@ pub fn note_names(notes: &[u8]) -> String {
 
 /// The countdown numeral and how it is drawn right now: `(digit, scale, alpha)`. Each digit
 /// pops in large and settles, then fades a little before the next one.
-pub fn countdown_pose(playback_time: f32, lead_in: f32) -> Option<(u8, f32, f32)> {
+pub fn countdown_pose(playback_time: f32, lead_in: f32, reduce: bool) -> Option<(u8, f32, f32)> {
     let digit = countdown_digit(playback_time, lead_in)?;
     let into_digit = digit as f32 - (-playback_time / lead_in * 3.0); // 0 at its start, 1 at its end
     let f = into_digit.clamp(0.0, 1.0);
     let settle = (f / 0.35).min(1.0);
-    let scale = 1.0 + 0.35 * (1.0 - settle) * (1.0 - settle);
+    let scale = if reduce { 1.0 } else { 1.0 + 0.35 * (1.0 - settle) * (1.0 - settle) };
     let alpha = if f > 0.8 { 1.0 - (f - 0.8) / 0.2 * 0.6 } else { 1.0 };
     Some((digit, scale, alpha))
 }
@@ -95,7 +95,7 @@ pub(crate) fn pause_subtitle(mode_label: &str, hands: Option<&str>, elapsed: f32
 
 /// The big 3-2-1 over the waterfall during the lead-in. It keeps its fixed 220 px size.
 pub fn render_countdown(view: &HudView, canvas: (f32, f32)) {
-    let Some((digit, scale, alpha)) = countdown_pose(view.playback_time, view.lead_in) else {
+    let Some((digit, scale, alpha)) = countdown_pose(view.playback_time, view.lead_in, reduce_motion()) else {
         return;
     };
     let pal = theme();
@@ -182,16 +182,19 @@ mod tests {
 
     #[test]
     fn countdown_pose_scales_in_each_digit() {
-        let (digit, scale, alpha) = countdown_pose(-3.0, 3.0).unwrap();
+        let (digit, scale, alpha) = countdown_pose(-3.0, 3.0, false).unwrap();
         assert_eq!(digit, 3);
         assert!(scale > 1.3 && alpha > 0.99, "a digit pops in large and solid: {scale} {alpha}");
-        let (digit, scale, _) = countdown_pose(-2.5, 3.0).unwrap();
+        let (digit, scale, _) = countdown_pose(-2.5, 3.0, false).unwrap();
         assert_eq!((digit, scale), (3, 1.0), "settled by mid-digit");
-        let (digit, _, alpha) = countdown_pose(-0.05, 3.0).unwrap();
+        let (digit, _, alpha) = countdown_pose(-0.05, 3.0, false).unwrap();
         assert_eq!(digit, 1);
         assert!(alpha < 1.0, "the last moments of a digit fade");
-        assert!(countdown_pose(0.0, 3.0).is_none());
-        assert!(countdown_pose(-1.0, 0.0).is_none());
+        assert!(countdown_pose(0.0, 3.0, false).is_none());
+        assert!(countdown_pose(-1.0, 0.0, false).is_none());
+        let (_, scale, alpha) = countdown_pose(-3.0, 3.0, true).unwrap();
+        assert_eq!(scale, 1.0, "no pop under reduce motion");
+        assert!(alpha > 0.99);
     }
 
     #[test]
