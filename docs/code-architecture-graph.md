@@ -33,6 +33,7 @@ Install the same version and build the graph from the repository root:
 ```sh
 uv tool install --python 3.13 "graphifyy==0.9.132"
 GRAPHIFY_BACKEND=none graphify extract . --code-only
+graphify cluster-only .
 ```
 
 Useful queries against the generated graph:
