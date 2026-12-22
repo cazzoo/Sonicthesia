@@ -31,12 +31,10 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub fn user_config_dir() -> Option<PathBuf> {
+/// Installation-wide writable data root, shared by every local profile.
+pub fn installation_data_dir() -> Option<PathBuf> {
     if let Some(root) = test_root() {
         return Some(root.to_path_buf());
-    }
-    if let Some(root) = profile_config_dir() {
-        return Some(root);
     }
 
     #[cfg(target_os = "windows")]
@@ -52,6 +50,14 @@ pub fn user_config_dir() -> Option<PathBuf> {
         .or_else(|| home().map(|h| h.join(".config").join("neothesia")));
 }
 
+/// Active profile's writable data root.
+pub fn user_config_dir() -> Option<PathBuf> {
+    if let Some(root) = test_root() {
+        return Some(root.to_path_buf());
+    }
+    profile_config_dir().or_else(installation_data_dir)
+}
+
 fn profile_config_dir() -> Option<PathBuf> {
     env::var_os("SONICTHESIA_PROFILE_DIR")
         .and_then(|p| if p.is_empty() { None } else { Some(PathBuf::from(p)) })
@@ -64,7 +70,7 @@ fn xdg_config() -> Option<PathBuf> {
 pub fn default_sf2() -> Option<PathBuf> {
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
     {
-        if let Some(path) = xdg_config().map(|p| p.join("default.sf2"))
+        if let Some(path) = installation_data_dir().map(|p| p.join("default.sf2"))
             && path.exists()
         {
             return Some(path);
