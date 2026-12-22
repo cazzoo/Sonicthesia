@@ -89,7 +89,9 @@ impl ProfileStore {
         let base = slug(name);
         let mut id = base.clone();
         let mut suffix = 2;
-        while self.profiles.iter().any(|p| p.id == id) {
+        while self.profiles.iter().any(|p| p.id == id)
+            || self.root.join("profiles").join(&id).exists()
+        {
             id = format!("{base}-{suffix}");
             suffix += 1;
         }
