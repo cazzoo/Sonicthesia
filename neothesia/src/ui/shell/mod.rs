@@ -299,7 +299,7 @@ mod tests {
     fn device_card_click_is_reported_as_the_card() {
         let layout = shell_layout(1920.0);
         let device = DeviceStatus::none();
-        let r = sidebar::device_rect(&layout);
+        let r = sidebar::device_rect(&layout, &device);
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let mut click = None;
         frame(FrameInput::default(), || {
@@ -322,11 +322,113 @@ mod tests {
         assert_eq!(r.x + r.w / 2.0, layout.sidebar.w / 2.0);
     }
 
+    fn status(name: &str, detail: &str) -> DeviceStatus {
+        DeviceStatus { name: name.into(), detail: detail.into(), connected: true }
+    }
+
+    fn drawn_sidebar(pct: u16, layout: &ShellLayout, device: &DeviceStatus) -> Vec<crate::gfx::record::Drawn> {
+        drawn_at_scale(pct, || {
+            sidebar(layout, SidebarItem::Home, device);
+        })
+    }
+
+    fn tall_layout(h: f32) -> ShellLayout {
+        ShellLayout { sidebar: Rect::new(0.0, 0.0, 300.0, h), content: Rect::new(300.0, 0.0, 1620.0, h), rail: false }
+    }
+
     #[test]
-    fn long_device_name_ends_in_an_ellipsis() {
-        let shown =
-            sidebar::fit_device_name("A Very Long Digital Piano Name That Cannot Fit", 120.0);
-        assert!(shown.ends_with('\u{2026}'));
-        assert_eq!(sidebar::fit_device_name("Piano", 120.0), "Piano");
+    fn device_card_shows_a_short_name_and_detail_in_full_at_every_size() {
+        let layout = shell_layout(1920.0);
+        let device = status("Digital Piano", "USB MIDI \u{b7} ready");
+        for pct in [100, 115, 130] {
+            let texts = drawn_sidebar(pct, &layout, &device);
+            let card = texts.iter().filter(|t| t.y > 600.0 && t.x > 40.0).collect::<Vec<_>>();
+            let shown: String = card.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+            assert!(!shown.contains('\u{2026}'), "{pct}%: {shown}");
+            for word in ["Digital", "Piano", "USB", "MIDI", "ready"] {
+                assert!(shown.contains(word), "{pct}%: {word} missing in {shown}");
+            }
+            assert!(texts_cut(&texts, &[]).is_empty(), "{pct}%: {:?}", texts_cut(&texts, &[]));
+        }
+    }
+
+    #[test]
+    fn a_long_device_name_takes_two_lines_and_ends_in_an_ellipsis() {
+        let layout = shell_layout(1920.0);
+        let name = "Generic Professional Stage Keyboard Workstation Model 8800 MK2";
+        assert_eq!(name.len(), 62);
+        let device = status(name, "MIDI \u{b7} ready");
+        let (lines, _) = sidebar::device_lines(&device, 154.0);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].ends_with('\u{2026}'), "{lines:?}");
+        let rect = |pct| neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(&layout, &device));
+        assert!(rect(130).h > rect(100).h);
+        for pct in [100, 115, 130] {
+            let texts = drawn_sidebar(pct, &layout, &device);
+            let r = neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(&layout, &device));
+            let inside: Vec<_> = texts.iter().filter(|t| t.x > r.x + 40.0 && t.y >= r.y && t.y < r.bottom()).collect();
+            assert!(inside.iter().any(|t| t.text.ends_with('\u{2026}')), "{pct}%");
+            assert_no_problems("device card", texts_crossing(&texts, &[("card", r)]));
+        }
+    }
+
+    #[test]
+    fn the_card_keeps_its_bottom_and_never_reaches_the_nav_at_130() {
+        let tall = tall_layout(900.0);
+        let layout = shell_layout(1920.0);
+        let name = "Generic Professional Stage Keyboard Workstation Model 8800 MK2";
+        let device = status(name, "A very long detail line that has no break at all in it");
+        let at = |pct, l: &ShellLayout, d: &DeviceStatus| neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(l, d));
+        for l in [&layout, &tall] {
+            let before = at(100, l, &device);
+            let after = at(130, l, &device);
+            assert_eq!(before.bottom(), after.bottom(), "the card grows upward");
+            let community = neothesia_core::design::studio::with_text_scale(130, || sidebar::item_rect(l, SidebarItem::Community));
+            assert!(after.y > community.bottom(), "card {after:?} reaches Community {community:?}");
+        }
+    }
+
+    #[test]
+    fn the_device_card_is_unchanged_at_100() {
+        let layout = shell_layout(1920.0);
+        let r = sidebar::device_rect(&layout, &status("Digital Piano", "USB MIDI \u{b7} ready"));
+        assert_eq!(r.h, 76.0);
+        let none = sidebar::device_rect(&layout, &DeviceStatus::none());
+        assert_eq!(none.h, 76.0);
+    }
+
+    #[test]
+    fn a_click_on_a_grown_device_card_hits_it_at_130() {
+        let layout = shell_layout(1920.0);
+        let device = status("Generic Professional Stage Keyboard Workstation Model 8800 MK2", "MIDI \u{b7} ready");
+        neothesia_core::design::studio::with_text_scale(130, || {
+            crate::ui::kit::reset();
+            let r = sidebar::device_rect(&layout, &device);
+            assert!(r.h > 76.0);
+            // The top edge of the grown card, which the old fixed rect did not cover.
+            let (x, y) = (r.x + r.w / 2.0, r.y + 4.0);
+            let mut click = None;
+            frame(FrameInput::default(), || { sidebar(&layout, SidebarItem::Home, &device); });
+            frame(press(x, y), || { sidebar(&layout, SidebarItem::Home, &device); });
+            frame(release(x, y), || click = sidebar(&layout, SidebarItem::Home, &device));
+            assert_eq!(click, Some(SidebarHit::DeviceCard));
+        });
+    }
+
+    #[test]
+    fn the_wordmark_clears_the_sidebar_edge_at_every_size() {
+        for pct in [100, 115, 130] {
+            neothesia_core::design::studio::with_text_scale(pct, || {
+                let layout = shell_layout(1920.0);
+                let right = sidebar::logo_right(&layout);
+                assert!(right <= layout.sidebar.w - 20.0 + 0.01, "{pct}%: ends at {right}");
+                let texts = drawn_sidebar(pct, &layout, &DeviceStatus::none());
+                let word = texts.iter().find(|t| t.text == "Sonicthesia").unwrap();
+                assert!(word.x + word.w <= layout.sidebar.w - 20.0 + 0.01, "{pct}%: drawn to {}", word.x + word.w);
+            });
+        }
+        // At 100 % nothing moves: the mark sits 16 px in and the word 14 px after it.
+        let texts = drawn_sidebar(100, &shell_layout(1920.0), &DeviceStatus::none());
+        assert_eq!(texts.iter().find(|t| t.text == "Sonicthesia").unwrap().x, 20.0 + 16.0 + 32.0 + 14.0);
     }
 }

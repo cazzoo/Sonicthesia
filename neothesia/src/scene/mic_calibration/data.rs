@@ -10,6 +10,9 @@ use devices::mic::MicStatus;
 /// The name the config stores for the output that plays nothing.
 const NO_OUTPUT: &str = "No Output";
 
+/// How long a click note sounds, in seconds.
+pub const CLICK_LENGTH_SECS: f64 = 0.15;
+
 /// The names of the four steps of the strip.
 pub const STEP_NAMES: [&str; 4] = ["Get ready", "Quiet", "Timing", "Result"];
 
@@ -124,12 +127,45 @@ pub struct State {
     pub pending: Option<Action>,
 }
 
+/// The click notes to send after a [`State::tick`].
+#[derive(Debug, Default, PartialEq)]
+pub struct ClickEvents {
+    pub on: bool,
+    pub off: bool,
+}
+
 impl State {
     /// Begin a measurement at `now`: Quiet, then the clicks.
     pub fn start(&mut self, now: f64) {
         self.calibration = Some(Calibration::new(now));
         self.started_at = now;
         self.onsets.clear();
+    }
+
+    /// Advance the run at `now`. The measurement stops when the microphone is gone, with the
+    /// sounding click released and no later click played.
+    pub fn tick(&mut self, now: f64, level_db: f32, mic_unavailable: bool) -> ClickEvents {
+        let mut events = ClickEvents::default();
+        if mic_unavailable {
+            self.calibration = None;
+            self.onsets.clear();
+            events.off = self.click_off_at.take().is_some();
+            return events;
+        }
+        if let Some(cal) = &mut self.calibration {
+            let onsets = std::mem::take(&mut self.onsets);
+            if cal.update(now, level_db, &onsets) {
+                events.on = true;
+                self.click_off_at = Some(now + CLICK_LENGTH_SECS);
+            }
+        }
+        if let Some(t) = self.click_off_at
+            && now >= t
+        {
+            self.click_off_at = None;
+            events.off = true;
+        }
+        events
     }
 
     /// A note arrived at `now`. Only a C4 from the microphone is an onset: the same note from
@@ -252,6 +288,31 @@ mod tests {
         state.start(9.0);
         assert!(state.onsets.is_empty());
         assert_eq!(state.started_at, 9.0);
+    }
+
+    #[test]
+    fn losing_the_microphone_stops_the_run_and_releases_the_click() {
+        let mut state = State::default();
+        state.start(0.0);
+        // Long after the quiet part: the first click is due.
+        let first = state.tick(1000.0, -60.0, false);
+        assert_eq!(first, ClickEvents { on: true, off: false });
+        assert!(state.click_off_at.is_some());
+        let gone = state.tick(1000.05, -60.0, true);
+        assert_eq!(gone, ClickEvents { on: false, off: true });
+        assert!(state.calibration.is_none() && state.click_off_at.is_none());
+        // No later click, also when the microphone comes back.
+        assert_eq!(state.tick(1001.0, -60.0, true), ClickEvents::default());
+        assert_eq!(state.tick(1002.0, -60.0, false), ClickEvents::default());
+    }
+
+    #[test]
+    fn a_click_note_ends_after_its_length() {
+        let mut state = State::default();
+        state.start(0.0);
+        assert!(state.tick(1000.0, -60.0, false).on);
+        assert_eq!(state.tick(1000.0 + CLICK_LENGTH_SECS / 2.0, -60.0, false), ClickEvents::default());
+        assert!(state.tick(1000.0 + CLICK_LENGTH_SECS, -60.0, false).off);
     }
 
     #[test]

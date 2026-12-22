@@ -1041,6 +1041,28 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_tooltip_is_painted_before_what_is_drawn_after_it() {
+        let rail = Rect::new(0.0, 100.0, 104.0, 52.0);
+        let id = WidgetId::new("rail");
+        let mut order = Vec::new();
+        for t in [1.0, 1.2, 1.4, 1.6] {
+            order = crate::gfx::record::capture(|| {
+                frame(FrameInput { now: t, ..at(50.0, 120.0) }, || {
+                    nav_item(id, rail, Icon::Folder, "Library", false, None);
+                    crate::ui::kit::draw_deferred_tooltips();
+                    crate::gfx::draw_styled("Toast", 0.0, 0.0, TextStyle::Body, crate::gfx::WHITE);
+                });
+            })
+            .into_iter()
+            .map(|d| d.text)
+            .collect();
+        }
+        let tip = order.iter().rposition(|t| t == "Library").expect("tooltip painted");
+        let toast = order.iter().position(|t| t == "Toast").expect("toast painted");
+        assert!(tip < toast, "{order:?}");
+    }
+
+    #[test]
     fn disabled_tabs_ignore_click_and_focus() {
         with_reduce_motion(true, || {
             let r = Rect::new(100.0, 100.0, 600.0, 48.0);

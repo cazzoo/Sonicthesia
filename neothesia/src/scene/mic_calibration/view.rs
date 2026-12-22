@@ -417,12 +417,20 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
     }
 }
 
+const WARM_UP_LABEL: &str = "warm-up";
+
+/// The gap between beats: the label under each warm-up beat keeps S8 from its neighbour.
+fn beat_gap() -> f32 {
+    BEAT_GAP.max(text_width(WARM_UP_LABEL, TextStyle::Caption) + space::S8 - BEAT)
+}
+
 /// The eight beats with their count at `y`; returns the y under them.
 fn beats(col: Rect, y: f32, fired: usize) -> f32 {
     let p = theme();
     let cap_h = TextStyle::Caption.spec().line_height;
+    let gap = beat_gap();
     for i in 0..CLICK_COUNT {
-        let cx = col.x + BEAT / 2.0 + i as f32 * (BEAT + BEAT_GAP);
+        let cx = col.x + BEAT / 2.0 + i as f32 * (BEAT + gap);
         let cy = y + BEAT / 2.0;
         if i < fired {
             let (fill, ink) = if i < WARM_UP { (p.surface_raised, p.text_muted) } else { (p.accent, p.on_accent) };
@@ -443,12 +451,12 @@ fn beats(col: Rect, y: f32, fired: usize) -> f32 {
             draw_styled(&n, cx - text_width(&n, style) / 2.0, cy - style.spec().line_height / 2.0, style, c(p.text_muted));
         }
         if i < WARM_UP {
-            let label = "warm-up";
+            let label = WARM_UP_LABEL;
             draw_styled(label, cx - text_width(label, TextStyle::Caption) / 2.0, y + BEAT + space::S8 + 2.0, TextStyle::Caption, c(p.text_muted));
         }
     }
     // The count: "5 / 8 clicks".
-    let x = col.x + CLICK_COUNT as f32 * BEAT + (CLICK_COUNT - 1) as f32 * BEAT_GAP + space::S40;
+    let x = col.x + CLICK_COUNT as f32 * BEAT + (CLICK_COUNT - 1) as f32 * gap + space::S40;
     let count = fired.min(CLICK_COUNT).to_string();
     let (big, small) = (TextStyle::Display.spec(), TextStyle::H1.spec());
     draw_styled(&count, x, y - 4.0, TextStyle::Display, c(p.text));
@@ -583,6 +591,34 @@ mod tests {
         assert_eq!(click(&CalStep::Unavailable("x".into()), &Action::Cancel), Some(Action::Cancel));
     }
     /// The page drawn offscreen at 1920 wide, with the full-screen page colour behind it.
+    /// At every text size the two "warm-up" labels keep a gap apart, and no text is cut or overlaps.
+    #[test]
+    fn beat_labels_keep_apart_and_no_text_is_cut_at_any_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping};
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for step in every_step() {
+                    let vm = ViewModel { step: &step, input: "System default", level_db: -14.0 };
+                    let texts = drawn_at_scale(pct, || {
+                        draw(&vm, Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H));
+                    });
+                    let state = format!("{step:?} at {pct}% and {w}");
+                    for p in texts_cut(&texts, &[]).into_iter().chain(texts_overlapping(&texts)) {
+                        problems.push(format!("{state}: {p}"));
+                    }
+                    let labels: Vec<_> = texts.iter().filter(|t| t.text == "warm-up").collect();
+                    if let [a, b] = labels[..] {
+                        if b.x - (a.x + a.w) < space::S8 - 0.5 {
+                            problems.push(format!("{state}: the warm-up labels are {:.1} apart", b.x - (a.x + a.w)));
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Mic calibration", problems);
+    }
+
     fn render_png(step: &CalStep, level_db: f32, kind: ThemeKind) -> image::RgbaImage {
         kit::reset();
         crate::ui::theme::set_reduce_motion(true);

@@ -9,7 +9,7 @@ use super::data::{Hero, HomeData, RecentRow, RowState, TodayCard, TodayRow, Week
 use crate::gfx::{
     Color, draw_circle, draw_circle_lines, draw_line, draw_rectangle, draw_rounded_rectangle,
     draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
-    draw_styled_ellipsized, draw_wrapped, ellipsize, pop_clip, push_clip, text_width,
+    draw_styled_ellipsized, ellipsize, pop_clip, push_clip, text_width,
 };
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, lerp, with_alpha,
@@ -87,13 +87,17 @@ fn btn(label: &str, kind: ButtonKind, size: ButtonSize, icon: Option<Icon>) -> B
     }
 }
 
-/// Draw Home inside `content` and return the player's choice, if any.
+/// The header row: the date line over the greeting, or taller when the text is larger.
+fn header_h() -> f32 {
+    HEADER_H.max(TextStyle::Small.spec().line_height + TextStyle::H1.spec().line_height)
+}
+
 /// The hero and the three cards below it.
-fn page_rects(content: Rect) -> (Rect, Vec<Rect>) {
+fn page_rects(content: Rect, hero_h: f32) -> (Rect, Vec<Rect>) {
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
-    let hero = Rect::new(x, top + HEADER_H + PAGE_GAP, w, HERO_H);
+    let hero = Rect::new(x, top + header_h() + PAGE_GAP, w, hero_h);
     let cards_y = hero.bottom() + PAGE_GAP;
     let cards = Rect::new(
         x,
@@ -104,14 +108,39 @@ fn page_rects(content: Rect) -> (Rect, Vec<Rect>) {
     (hero, cards.columns(&[1.1, 0.9, 1.0], space::CARD_GAP))
 }
 
+/// The hero's height: 420, or taller when its text needs more room at the current text size.
+/// When Today's practice cannot show all its rows below, the hero gives up height down to what its
+/// text needs.
+fn hero_height(data: &HomeData, content: Rect, rail: bool) -> f32 {
+    let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
+    // `need` keeps the hero's padding; `least` is what its text needs with the padding squeezed.
+    let (need, least) = match &data.hero {
+        Hero::Continue { title, .. } => {
+            let (style, lines) = continue_title(title, continue_text_w(w, rail));
+            let content = continue_end(lines.len(), style) - CONTINUE_TOP;
+            (content + 2.0 * CONTINUE_TOP, content + 2.0 * CONTINUE_PAD_LEAST)
+        }
+        Hero::PickFirst(songs) => {
+            let need = pick_layout(songs.len(), data.first_visit, w, rail).block + 2.0 * space::S16;
+            (need, need)
+        }
+        Hero::Empty => (HERO_H, HERO_H),
+    };
+    let nominal = HERO_H.max(need);
+    let today = page_rects(content, nominal).1[0];
+    let short = today_card_height(&data.today, today.w) - today.h;
+    if short > 0.0 { (nominal - short).max(least) } else { nominal }
+}
+
+/// Draw Home inside `content` and return the player's choice, if any.
 pub fn draw(data: &HomeData, ui: &mut HomeUi, content: Rect, rail: bool) -> Option<HomeAction> {
     // Nothing outside the content area gets the pointer (the sidebar owns its own).
     push_pointer_clip(content);
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
-    let mut action = header(data, ui, Rect::new(x, top, w, HEADER_H), rail);
-    let (hero, cols) = page_rects(content);
+    let mut action = header(data, ui, Rect::new(x, top, w, header_h()), rail);
+    let (hero, cols) = page_rects(content, hero_height(data, content, rail));
     action = hero_section(data, hero, rail).or(action);
     action = today_card(&data.today, cols[0], rail).or(action);
     week_card(&data.week, cols[1], rail);
@@ -134,7 +163,7 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
         free_w,
         BUTTON_H,
     );
-    let search_w = if rail { SEARCH_W_RAIL } else { SEARCH_W };
+    let search_w = (if rail { SEARCH_W_RAIL } else { SEARCH_W }).max(crate::ui::kit::text_input::search_field_width(SEARCH_PLACEHOLDER));
     let search_rect = Rect::new(
         free_rect.x - space::S16 - search_w,
         row.y + (row.h - BUTTON_H) / 2.0,
@@ -218,7 +247,7 @@ fn header(data: &HomeData, ui: &mut HomeUi, row: Rect, rail: bool) -> Option<Hom
     draw_styled_ellipsized(
         data.greeting.text(),
         row.x,
-        row.y + 24.0,
+        row.y + TextStyle::Small.spec().line_height,
         text_w,
         TextStyle::H1,
         c(p.text),
@@ -374,6 +403,57 @@ fn paint_hero_art(seed: &str, hero: Rect, rail: bool) {
     pop_clip();
 }
 
+const CONTINUE_TOP: f32 = 52.0;
+/// The least padding above and below the resume hero's text, when the cards below need its height.
+const CONTINUE_PAD_LEAST: f32 = space::S24;
+
+/// Where the resume hero's text starts, for a hero `hero_h` high holding `content_h` of text: 52 px
+/// down, or less when the hero is squeezed (the padding is then even above and below).
+fn continue_top(hero_h: f32, content_h: f32) -> f32 {
+    CONTINUE_TOP.min(((hero_h - content_h) / 2.0).max(CONTINUE_PAD_LEAST))
+}
+
+fn continue_pad(rail: bool) -> f32 {
+    if rail { 48.0 } else { 56.0 }
+}
+
+fn continue_text_w(hero_w: f32, rail: bool) -> f32 {
+    (if rail { 564.0 } else { 668.0_f32 }).min(hero_w - 2.0 * continue_pad(rail))
+}
+
+/// The hero title's style and lines. At 100 % text size: Display, on one line or two, ellipsized
+/// only when two are not enough. Above it, Display when the title fits one line, else the next
+/// smaller style (H1) on one line, else two lines of that one.
+fn continue_title(title: &str, text_w: f32) -> (TextStyle, Vec<String>) {
+    use crate::gfx::wrap_whole;
+    let two = |style| {
+        wrap_whole(title, style, text_w, 2).unwrap_or_else(|| vec![ellipsize(title, style, text_w).into_owned()])
+    };
+    if neothesia_core::design::studio::text_scale() <= 1.0 {
+        return (TextStyle::Display, two(TextStyle::Display));
+    }
+    [TextStyle::Display, TextStyle::H1]
+        .into_iter()
+        .find_map(|style| wrap_whole(title, style, text_w, 1).map(|lines| (style, lines)))
+        .unwrap_or_else(|| (TextStyle::H1, two(TextStyle::H1)))
+}
+
+/// Where the Resume row ends, for a title of `title_lines` lines in `style`.
+fn continue_end(title_lines: usize, style: TextStyle) -> f32 {
+    CONTINUE_TOP
+        + TextStyle::Overline.spec().line_height
+        + space::S16
+        + title_lines as f32 * style.spec().line_height
+        + space::S16
+        + TextStyle::Small.spec().line_height
+        + space::S16
+        + space::S12
+        + 6.0
+        + space::S16
+        + space::S20
+        + 56.0
+}
+
 fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction> {
     let Hero::Continue {
         title,
@@ -392,10 +472,11 @@ fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction>
     };
     let p = theme();
     paint_hero_art(title, hero, rail);
-    let pad = if rail { 48.0 } else { 56.0 };
-    let text_w = (if rail { 564.0 } else { 668.0_f32 }).min(hero.w - 2.0 * pad);
-    let x = hero.x + pad;
-    let mut y = hero.y + 52.0;
+    let text_w = continue_text_w(hero.w, rail);
+    let x = hero.x + continue_pad(rail);
+    let (title_style, title_lines) = continue_title(title, text_w);
+    let content_h = continue_end(title_lines.len(), title_style) - CONTINUE_TOP;
+    let mut y = hero.y + continue_top(hero.h, content_h);
     draw_styled_ellipsized(
         overline,
         x,
@@ -404,16 +485,20 @@ fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction>
         TextStyle::Overline,
         c(p.accent_text),
     );
-    y += 20.0 + space::S16;
-    draw_styled_ellipsized(title, x, y, text_w, TextStyle::Display, c(p.text));
-    y += 74.0 + space::S16;
+    y += TextStyle::Overline.spec().line_height + space::S16;
+    for line in title_lines {
+        draw_styled(&line, x, y, title_style, c(p.text));
+        y += title_style.spec().line_height;
+    }
+    y += space::S16;
     let line = match (composer, meta.is_empty()) {
         (Some(comp), false) => format!("{comp} \u{b7} {meta}"),
         (Some(comp), true) => comp.clone(),
         (None, _) => meta.clone(),
     };
+    let line = crate::gfx::drop_parts(&line, |l| text_width(l, TextStyle::Small) <= text_w);
     draw_styled_ellipsized(&line, x, y, text_w, TextStyle::Small, c(p.text_muted));
-    y += 24.0 + space::S16 + space::S12;
+    y += TextStyle::Small.spec().line_height + space::S16 + space::S12;
     let bar_w = (if rail { 440.0 } else { 520.0_f32 }).min(text_w);
     progress_bar(
         Rect::new(x, y, bar_w, 6.0),
@@ -459,6 +544,69 @@ fn continue_hero(hero_data: &Hero, hero: Rect, rail: bool) -> Option<HomeAction>
     action
 }
 
+const PICK_PAD_GAP: f32 = 44.0;
+
+fn pick_copy(first_visit: bool) -> (&'static str, &'static str) {
+    if first_visit {
+        (
+            "Pick your first song",
+            "Three short pieces to get your hands moving. Each one waits for you, so you can play at your own pace.",
+        )
+    } else {
+        (
+            "Pick a song to play",
+            "A few short pieces to get your hands moving again.",
+        )
+    }
+}
+
+/// How the "pick a song" hero divides its width: how many song cards it shows, how wide they
+/// are, and the text column beside them. Cards are given up, last first, until the title and
+/// the body fit whole (the title in two lines, the body in four).
+struct PickLayout {
+    cards: usize,
+    card_w: f32,
+    col_w: f32,
+    title: Vec<String>,
+    body: Vec<String>,
+    /// Overline, title, body and button, with their gaps.
+    block: f32,
+}
+
+fn pick_layout(songs: usize, first_visit: bool, hero_w: f32, rail: bool) -> PickLayout {
+    use crate::gfx::{wrap_lines, wrap_whole};
+    let (title, body) = pick_copy(first_visit);
+    let pad = continue_pad(rail);
+    let gap = PICK_PAD_GAP;
+    let card_w = ((hero_w - pad - gap - 360.0 - 3.0 * gap) / 3.0).clamp(180.0, 264.0);
+    let measure = |n: usize| {
+        let cards_w = n as f32 * card_w + n.saturating_sub(1) as f32 * gap;
+        let col_w = (hero_w - gap - cards_w - gap - pad).max(0.0);
+        (col_w, wrap_whole(title, TextStyle::Display, col_w, 2), wrap_whole(body, TextStyle::Body, col_w.min(520.0), 4))
+    };
+    let n_max = songs.min(3);
+    let mut chosen = (1..=n_max).rev().find_map(|n| {
+        let (col_w, t, b) = measure(n);
+        Some((n, col_w, t?, b?))
+    });
+    if chosen.is_none() {
+        let n = n_max.min(1);
+        let (col_w, _, _) = measure(n);
+        let t = wrap_lines(title, TextStyle::Display, col_w, Some(2));
+        let b = wrap_lines(body, TextStyle::Body, col_w.min(520.0), Some(4));
+        chosen = Some((n, col_w, t, b));
+    }
+    let (cards, col_w, title, body) = chosen.unwrap_or_default();
+    let block = TextStyle::Overline.spec().line_height
+        + space::S16
+        + title.len() as f32 * TextStyle::Display.spec().line_height
+        + space::S16
+        + body.len() as f32 * TextStyle::Body.spec().line_height
+        + 28.0
+        + BUTTON_H;
+    PickLayout { cards, card_w, col_w, title, body, block }
+}
+
 fn pick_hero(
     songs: &[crate::song_library::models::SongRef],
     first_visit: bool,
@@ -466,15 +614,15 @@ fn pick_hero(
     rail: bool,
 ) -> Option<HomeAction> {
     let p = theme();
-    let pad = if rail { 48.0 } else { 56.0 };
-    let gap = 44.0;
-    let card_w = ((hero.w - pad - gap - 360.0 - 3.0 * gap) / 3.0).clamp(180.0, 264.0);
-    let n = songs.len().min(3);
+    let pad = continue_pad(rail);
+    let gap = PICK_PAD_GAP;
+    let lay = pick_layout(songs.len(), first_visit, hero.w, rail);
+    let (card_w, n, col_w) = (lay.card_w, lay.cards, lay.col_w);
     let cards_w = n as f32 * card_w + n.saturating_sub(1) as f32 * gap;
     let cards_x = hero.right() - gap - cards_w;
     let mut action = None;
 
-    for (i, song) in songs.iter().take(3).enumerate() {
+    for (i, song) in songs.iter().take(n).enumerate() {
         let length = super::data::clock(song.duration_secs as f32);
         let meta = [(length.as_str(), ChipTone::Neutral)];
         let props = MediaCardProps {
@@ -497,45 +645,7 @@ fn pick_hero(
     }
 
     let x = hero.x + pad;
-    let col_w = (cards_x - gap - x).max(0.0);
-    let (title, body) = if first_visit {
-        (
-            "Pick your first song",
-            "Three short pieces to get your hands moving. Each one waits for you, so you can play at your own pace.",
-        )
-    } else {
-        (
-            "Pick a song to play",
-            "A few short pieces to get your hands moving again.",
-        )
-    };
-    // The text block must fit the hero: at larger text sizes the body, then the title, give up
-    // lines (ellipsized) before the button leaves the card.
-    let overline_h = TextStyle::Overline.spec().line_height;
-    let title_lh = TextStyle::Display.spec().line_height;
-    let body_lh = TextStyle::Body.spec().line_height;
-    let (mut title_max, mut body_max) = (3, 4);
-    let block = loop {
-        let title_lines = crate::gfx::wrap_lines(title, TextStyle::Display, col_w, Some(title_max));
-        let body_lines =
-            crate::gfx::wrap_lines(body, TextStyle::Body, col_w.min(520.0), Some(body_max));
-        let block = overline_h
-            + space::S16
-            + title_lines.len() as f32 * title_lh
-            + space::S16
-            + body_lines.len() as f32 * body_lh
-            + 28.0
-            + BUTTON_H;
-        if block <= hero.h - 2.0 * space::S16 || (title_max == 1 && body_max == 1) {
-            break block;
-        }
-        if body_max > 1 {
-            body_max -= 1;
-        } else {
-            title_max -= 1;
-        }
-    };
-    let mut y = hero.y + ((hero.h - block) / 2.0).max(space::S16);
+    let mut y = hero.y + ((hero.h - lay.block) / 2.0).max(space::S16);
     draw_styled_ellipsized(
         "Start here",
         x,
@@ -544,25 +654,17 @@ fn pick_hero(
         TextStyle::Overline,
         c(p.accent_text),
     );
-    y += overline_h + space::S16;
-    y += draw_wrapped(
-        title,
-        x,
-        y,
-        col_w,
-        TextStyle::Display,
-        c(p.text),
-        Some(title_max),
-    ) + space::S16;
-    y += draw_wrapped(
-        body,
-        x,
-        y,
-        col_w.min(520.0),
-        TextStyle::Body,
-        c(p.text_muted),
-        Some(body_max),
-    ) + 28.0;
+    y += TextStyle::Overline.spec().line_height + space::S16;
+    for line in &lay.title {
+        draw_styled(line, x, y, TextStyle::Display, c(p.text));
+        y += TextStyle::Display.spec().line_height;
+    }
+    y += space::S16;
+    for line in &lay.body {
+        draw_styled(line, x, y, TextStyle::Body, c(p.text_muted));
+        y += TextStyle::Body.spec().line_height;
+    }
+    y += 28.0;
     let browse = btn(
         "Browse the library",
         ButtonKind::Secondary,
@@ -584,30 +686,103 @@ fn card_with_header(rect: Rect, title: &str, right: &str) -> Rect {
 }
 
 /// [`card_with_header`], keeping `reserved` px at the right free for a link drawn by the caller.
+/// A title that does not fit beside the right-hand text wraps to a second line; only when it
+/// still does not fit are parts of the right-hand text dropped from the end.
 fn card_with_header_reserving(rect: Rect, title: &str, right: &str, reserved: f32) -> Rect {
     let p = theme();
     paint_card(rect, true);
     let inner = rect.inset(space::CARD_PAD);
-    let right_w = text_width(right, TextStyle::Small);
-    let title_w = (inner.w
-        - if right.is_empty() {
-            reserved + if reserved > 0.0 { space::S12 } else { 0.0 }
-        } else {
-            right_w + space::S12
-        })
-    .max(0.0);
-    draw_styled_ellipsized(title, inner.x, inner.y, title_w, TextStyle::H2, c(p.text));
+    let (lines, right) = card_head_layout(inner.w, title, right, reserved);
+    let line_h = TextStyle::H2.spec().line_height;
+    for (i, line) in lines.iter().enumerate() {
+        draw_styled(line, inner.x, inner.y + i as f32 * line_h, TextStyle::H2, c(p.text));
+    }
     if !right.is_empty() {
+        let right_w = text_width(&right, TextStyle::Small);
         draw_styled(
-            right,
+            &right,
             inner.right() - right_w,
             inner.y + 6.0,
             TextStyle::Small,
             c(p.text_muted),
         );
     }
-    let used = 32.0 + 6.0 + space::S12;
+    let used = card_head_used(lines.len());
     Rect::new(inner.x, inner.y + used, inner.w, (inner.h - used).max(0.0))
+}
+
+/// The lines of a card title and the right-hand text that stays, for a card `inner_w` wide
+/// inside its padding.
+fn card_head_layout(inner_w: f32, title: &str, right: &str, reserved: f32) -> (Vec<String>, String) {
+    use crate::gfx::{drop_parts, wrap_lines, wrap_whole};
+    let room = |right: &str| {
+        let side = if right.is_empty() { reserved } else { text_width(right, TextStyle::Small) };
+        (inner_w - side - if side > 0.0 { space::S12 } else { 0.0 }).max(0.0)
+    };
+    let right = if wrap_whole(title, TextStyle::H2, room(right), 2).is_some() {
+        right.to_string()
+    } else {
+        drop_parts(right, |r| wrap_whole(title, TextStyle::H2, room(r), 2).is_some())
+    };
+    (wrap_lines(title, TextStyle::H2, room(&right), Some(2)), right)
+}
+
+/// How far the body of a card starts below its padding, for a title of `lines` lines.
+fn card_head_used(lines: usize) -> f32 {
+    (lines as f32 * TextStyle::H2.spec().line_height).max(32.0) + 6.0 + space::S12
+}
+
+/// The height Today's practice needs to show every row, for a card `w` wide.
+fn today_card_height(card: &TodayCard, w: f32) -> f32 {
+    let inner_w = (w - 2.0 * space::CARD_PAD).max(0.0);
+    let (lines, _) = card_head_layout(inner_w, card.title, &card.summary, 0.0);
+    let rows: f32 = card.rows.iter().map(|r| today_row_layout(r, inner_w).2).sum();
+    let gaps = card.rows.len().saturating_sub(1) as f32 * ROW_GAP;
+    2.0 * space::CARD_PAD + card_head_used(lines.len()) + rows + gaps + space::S12 + BUTTON_H
+}
+
+/// Which rows of Today's practice to draw in `room` px, as indices in their own order. The
+/// current step always stays; then the steps still to do, then the finished ones, while they fit.
+fn today_rows_to_show(rows: &[(RowState, f32)], room: f32) -> Vec<usize> {
+    let rank = |s: RowState| match s {
+        RowState::Current => 0,
+        RowState::Todo => 1,
+        RowState::Done => 2,
+    };
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| rank(rows[i].0));
+    let mut shown: Vec<usize> = Vec::new();
+    let mut used = 0.0;
+    for i in order {
+        let h = rows[i].1 + if shown.is_empty() { 0.0 } else { ROW_GAP };
+        if rows[i].0 != RowState::Current && used + h > room {
+            continue;
+        }
+        used += h;
+        shown.push(i);
+    }
+    shown.sort_unstable();
+    shown
+}
+
+/// How a Today row lays out at width `w`: the label's lines, whether the minutes show, and the
+/// row's height. The label wraps to a second line before the minutes give way.
+fn today_row_layout(row: &TodayRow, w: f32) -> (Vec<String>, bool, f32) {
+    use crate::gfx::{wrap_lines, wrap_whole};
+    let style = match row.state {
+        RowState::Current => TextStyle::BodyStrong,
+        _ => TextStyle::Body,
+    };
+    let text_x = 16.0 + 26.0 + 14.0;
+    let min_w = text_width(&format!("{} min", row.minutes), TextStyle::Small);
+    let room = |show_min: bool| (w - 16.0 - if show_min { min_w + space::S12 } else { 0.0 } - text_x).max(0.0);
+    let may_show = w >= 340.0;
+    let (lines, show_min) = [may_show, false]
+        .into_iter()
+        .find_map(|show| wrap_whole(&row.label, style, room(show), 2).map(|l| (l, show)))
+        .unwrap_or_else(|| (wrap_lines(&row.label, style, room(false), Some(2)), false));
+    let h = TODAY_ROW_H.max(lines.len() as f32 * style.spec().line_height + 2.0 * space::S12);
+    (lines, show_min, h)
 }
 
 fn paint_today_row(rect: Rect, row: &TodayRow) {
@@ -636,23 +811,26 @@ fn paint_today_row(rect: Rect, row: &TodayRow) {
     let text_x = rect.x + 16.0 + 26.0 + 14.0;
     let min_label = format!("{} min", row.minutes);
     let min_w = text_width(&min_label, TextStyle::Small);
-    let show_min = rect.w >= 340.0;
-    let right = rect.right() - 16.0 - if show_min { min_w + space::S12 } else { 0.0 };
+    let (lines, show_min, _) = today_row_layout(row, rect.w);
     let (style, color) = match row.state {
         RowState::Done => (TextStyle::Body, c(p.text_muted)),
         RowState::Current => (TextStyle::BodyStrong, c(p.text)),
         RowState::Todo => (TextStyle::Body, c(p.text)),
     };
-    let label = ellipsize(&row.label, style, (right - text_x).max(0.0));
-    let w = draw_styled(&label, text_x, rect.y + (rect.h - 28.0) / 2.0, style, color);
-    if row.state == RowState::Done {
-        draw_line(text_x, cy, text_x + w, cy, 2.0, color);
+    let line_h = style.spec().line_height;
+    let top = rect.y + (rect.h - lines.len() as f32 * line_h) / 2.0;
+    for (i, line) in lines.iter().enumerate() {
+        let y = top + i as f32 * line_h;
+        let w = draw_styled(line, text_x, y, style, color);
+        if row.state == RowState::Done {
+            draw_line(text_x, y + line_h / 2.0, text_x + w, y + line_h / 2.0, 2.0, color);
+        }
     }
     if show_min {
         draw_styled(
             &min_label,
             rect.right() - 16.0 - min_w,
-            rect.y + (rect.h - 24.0) / 2.0,
+            rect.y + (rect.h - TextStyle::Small.spec().line_height) / 2.0,
             TextStyle::Small,
             c(p.text_muted),
         );
@@ -662,13 +840,12 @@ fn paint_today_row(rect: Rect, row: &TodayRow) {
 fn today_card(card: &TodayCard, rect: Rect, _rail: bool) -> Option<HomeAction> {
     let body = card_with_header(rect, card.title, &card.summary);
     let button_rect = Rect::new(body.x, body.bottom() - BUTTON_H, body.w, BUTTON_H);
+    let heights: Vec<(RowState, f32)> = card.rows.iter().map(|r| (r.state, today_row_layout(r, body.w).2)).collect();
     let mut y = body.y;
-    for row in &card.rows {
-        if y + TODAY_ROW_H > button_rect.y - space::S12 {
-            break;
-        }
-        paint_today_row(Rect::new(body.x, y, body.w, TODAY_ROW_H), row);
-        y += TODAY_ROW_H + ROW_GAP;
+    for i in today_rows_to_show(&heights, button_rect.y - space::S12 - body.y) {
+        let h = heights[i].1;
+        paint_today_row(Rect::new(body.x, y, body.w, h), &card.rows[i]);
+        y += h + ROW_GAP;
     }
     let props = btn(card.button, ButtonKind::Secondary, ButtonSize::Medium, None);
     button(id("today"), button_rect, &props).clicked.then(|| {
@@ -687,7 +864,10 @@ fn week_card(week: &WeekCard, rect: Rect, _rail: bool) {
     // The level line sits at the bottom of the card.
     let level_h = 28.0;
     let level = Rect::new(body.x, body.bottom() - level_h, body.w, level_h);
-    let note_h = if week.empty { 24.0 + space::S8 } else { 0.0 };
+    let small_h = TextStyle::Small.spec().line_height;
+    let note = "Your week fills in as you play.";
+    let note_lines = crate::gfx::wrap_lines(note, TextStyle::Small, body.w, Some(2));
+    let note_h = if week.empty { note_lines.len() as f32 * small_h + space::S8 } else { 0.0 };
     let chart = Rect::new(
         body.x,
         body.y,
@@ -696,16 +876,16 @@ fn week_card(week: &WeekCard, rect: Rect, _rail: bool) {
     );
     if week.empty {
         paint_empty_week(chart, &week.labels);
-        let msg = "Your week fills in as you play.";
-        let w = text_width(msg, TextStyle::Small).min(body.w);
-        draw_styled_ellipsized(
-            msg,
-            body.x + (body.w - w) / 2.0,
-            level.y - space::S16 - 24.0,
-            body.w,
-            TextStyle::Small,
-            c(p.text_muted),
-        );
+        for (i, line) in note_lines.iter().enumerate() {
+            let w = text_width(line, TextStyle::Small);
+            draw_styled(
+                line,
+                body.x + (body.w - w) / 2.0,
+                level.y - space::S16 - note_lines.len() as f32 * small_h + i as f32 * small_h,
+                TextStyle::Small,
+                c(p.text_muted),
+            );
+        }
     } else {
         let labels = week.labels;
         bar_chart_week(chart, week.minutes, labels, 6);
@@ -746,7 +926,7 @@ fn paint_empty_week(chart: Rect, labels: &[&str; 7]) {
     let p = theme();
     let line = TextStyle::Caption.spec().line_height;
     let base = chart.bottom() - line - space::S8;
-    for (i, col) in chart.columns(&[1.0; 7], 14.0).iter().enumerate() {
+    for (i, col) in crate::ui::kit::progress::week_columns(chart, *labels, None).iter().enumerate() {
         draw_rounded_rectangle(col.x, base - 8.0, col.w, 8.0, 4.0, c(p.track));
         let text = ellipsize(labels[i], TextStyle::Caption, col.w + 28.0);
         let w = text_width(&text, TextStyle::Caption);
@@ -1069,24 +1249,170 @@ mod tests {
         }
     }
 
+    #[test]
+    fn today_rows_drop_the_finished_ones_first_and_never_the_current_one() {
+        use RowState::{Current, Done, Todo};
+        let rows = [(Done, 56.0), (Current, 56.0), (Todo, 56.0)];
+        assert_eq!(today_rows_to_show(&rows, 1000.0), vec![0, 1, 2]);
+        assert_eq!(today_rows_to_show(&rows, 56.0 * 2.0 + ROW_GAP), vec![1, 2]);
+        assert_eq!(today_rows_to_show(&rows, 56.0), vec![1]);
+        assert_eq!(today_rows_to_show(&rows, 0.0), vec![1]);
+        // The nearest upcoming step wins over a later one.
+        let tall = [(Done, 56.0), (Todo, 56.0), (Current, 80.0), (Todo, 56.0)];
+        assert_eq!(today_rows_to_show(&tall, 80.0 + ROW_GAP + 56.0), vec![1, 2]);
+    }
+
+    /// Today's practice always shows the current step, and every step while the text is not
+    /// enlarged. When room runs out, finished steps go before the ones still to do.
+    #[test]
+    fn today_practice_shows_the_current_step_at_every_text_size() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let (_, data) = page_states().remove(0);
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                let layout = shell_layout(w);
+                let mut ui = HomeUi::new();
+                let texts = drawn_at_scale(pct, || {
+                    draw(&data, &mut ui, layout.content, layout.rail);
+                });
+                let shown: Vec<bool> = data
+                    .today
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let first = row.label.split(' ').next().unwrap();
+                        texts.iter().any(|t| t.text.contains(first))
+                    })
+                    .collect();
+                for (row, shown) in data.today.rows.iter().zip(&shown) {
+                    let ok = *shown || (row.state != RowState::Current && pct > 100);
+                    assert!(ok, "{pct}% and {w}: the step {:?} is not drawn", row.label);
+                }
+                let todo_hidden = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Todo && !s);
+                let done_shown = data.today.rows.iter().zip(&shown).any(|(r, s)| r.state == RowState::Done && *s);
+                assert!(!(todo_hidden && done_shown), "{pct}% and {w}: a finished step stays over an upcoming one");
+            }
+        }
+    }
+
+    /// The page's returning state at `pct` % and width `w`: what is drawn, and the card rects.
+    fn drawn_returning(data: &HomeData, pct: u16, w: f32) -> (Vec<crate::gfx::record::Drawn>, Rect, Vec<Rect>) {
+        let layout = shell_layout(w);
+        let mut ui = HomeUi::new();
+        let mut rects = None;
+        let texts = drawn_at_scale(pct, || {
+            rects = Some(page_rects(layout.content, hero_height(data, layout.content, layout.rail)));
+            draw(data, &mut ui, layout.content, layout.rail);
+        });
+        let (hero, cards) = rects.unwrap();
+        (texts, hero, cards)
+    }
+
+    fn drawn_steps(data: &HomeData, texts: &[crate::gfx::record::Drawn]) -> Vec<usize> {
+        let first = |label: &str| label.split(' ').next().unwrap().to_string();
+        (0..data.today.rows.len())
+            .filter(|&i| texts.iter().any(|t| t.text.contains(&first(&data.today.rows[i].label))))
+            .collect()
+    }
+
+    fn drawn_songs(data: &HomeData, texts: &[crate::gfx::record::Drawn], recent: Rect) -> usize {
+        data.recent
+            .iter()
+            .filter(|r| texts.iter().any(|t| t.x >= recent.x && t.text.starts_with(&r.title) && t.y > recent.y + 40.0))
+            .count()
+    }
+
+    /// The title takes Display, then the next smaller style on one line, then two lines of that one.
+    /// At 100 % it is as it was.
+    #[test]
+    fn the_hero_title_steps_down_a_style_before_it_wraps() {
+        use neothesia_core::design::studio::with_text_scale;
+        let w = continue_text_w(1440.0 - 2.0 * space::PAGE_X, true);
+        with_text_scale(100, || {
+            assert_eq!(continue_title("Clair de Lune", w).0, TextStyle::Display);
+            let (style, lines) = continue_title("Moonlight Sonata Adagio", w);
+            assert_eq!((style, lines.len()), (TextStyle::Display, 2));
+        });
+        with_text_scale(130, || {
+            let (style, lines) = continue_title("Nocturne", w);
+            assert_eq!((style, lines.len()), (TextStyle::Display, 1));
+            let (style, lines) = continue_title("Clair de Lune", w);
+            assert_eq!((style, lines.len()), (TextStyle::H1, 1), "{lines:?}");
+            let (style, lines) = continue_title("Moonlight Sonata Adagio", w);
+            assert_eq!((style, lines.len()), (TextStyle::H1, 2), "{lines:?}");
+            assert!(continue_end(1, TextStyle::H1) < continue_end(1, TextStyle::Display));
+        });
+    }
+
+    /// At 1440 and 130 % the hero's title stays on one line, so Today's practice shows all
+    /// its steps, in their order, and Recently played shows at least three songs.
+    #[test]
+    fn home_at_1440_and_130_percent_shows_all_the_steps_and_three_songs() {
+        let (_, data) = page_states().remove(0);
+        let (texts, _, cards) = drawn_returning(&data, 130, 1440.0);
+        assert_eq!(drawn_steps(&data, &texts), vec![0, 1, 2]);
+        let ys: Vec<f32> = data
+            .today
+            .rows
+            .iter()
+            .map(|r| texts.iter().find(|t| t.text.contains(r.label.split(' ').next().unwrap()) && t.x >= cards[0].x && t.x < cards[1].x).unwrap().y)
+            .collect();
+        assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
+        let songs = drawn_songs(&data, &texts, cards[2]);
+        assert!(songs >= 3, "{songs} songs");
+    }
+
+    /// A title that needs two lines costs the lower cards height, but the current step stays and
+    /// every step that still fits is drawn.
+    #[test]
+    fn a_two_line_hero_title_keeps_the_current_step_and_every_step_that_fits() {
+        let (_, mut data) = page_states().remove(0);
+        if let Hero::Continue { title, .. } = &mut data.hero {
+            *title = "Moonlight Sonata Adagio".into();
+        }
+        for w in [1440.0, 1920.0] {
+            let (texts, hero, cards) = drawn_returning(&data, 130, w);
+            let shown = drawn_steps(&data, &texts);
+            let current = data.today.rows.iter().position(|r| r.state == RowState::Current).unwrap();
+            assert!(shown.contains(&current), "{w}: {shown:?}");
+            let expected = neothesia_core::design::studio::with_text_scale(130, || {
+                let body = cards[0].inset(space::CARD_PAD);
+                let (lines, _) = card_head_layout(body.w, data.today.title, &data.today.summary, 0.0);
+                let room = body.h - card_head_used(lines.len()) - BUTTON_H - space::S12;
+                let heights: Vec<(RowState, f32)> = data.today.rows.iter().map(|r| (r.state, today_row_layout(r, body.w).2)).collect();
+                today_rows_to_show(&heights, room)
+            });
+            assert_eq!(shown, expected, "{w}: hero {}", hero.h);
+            if w == 1440.0 {
+                assert!(shown.len() >= 2, "{w}: {shown:?}");
+            }
+        }
+    }
+
     /// At every text size the hero's and the cards' text stays inside them and clear of its
     /// neighbours.
     #[test]
     fn home_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping};
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for w in [1920.0, 1440.0] {
                 for (name, data) in page_states() {
                     let layout = shell_layout(w);
-                    let (hero, cards) = page_rects(layout.content);
                     let mut ui = HomeUi::new();
+                    let mut rects = None;
                     let texts = drawn_at_scale(pct, || {
+                        rects = Some(page_rects(layout.content, hero_height(&data, layout.content, layout.rail)));
                         draw(&data, &mut ui, layout.content, layout.rail);
                     });
+                    let (hero, cards) = rects.unwrap();
                     let boxes = [("hero", hero), ("today", cards[0]), ("week", cards[1]), ("recent", cards[2])];
                     let state = format!("{name} at {pct}% and {w}");
-                    for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)) {
+                    for p in texts_crossing(&texts, &boxes)
+                        .into_iter()
+                        .chain(texts_overlapping(&texts))
+                        .chain(texts_cut(&texts, &[]))
+                    {
                         problems.push(format!("{state}: {p}"));
                     }
                 }

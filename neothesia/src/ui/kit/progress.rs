@@ -103,6 +103,22 @@ pub fn progress_ring_with(
     center_text: &str,
     caption: Option<&str>,
 ) {
+    progress_ring_sized(cx, cy, d, value, tone, thickness, center_text, HeroNumber::Grow, caption);
+}
+
+/// [`progress_ring_with`] with a choice of how a hero ring makes room for its number.
+#[allow(clippy::too_many_arguments)]
+pub fn progress_ring_sized(
+    cx: f32,
+    cy: f32,
+    d: f32,
+    value: f32,
+    tone: ChipTone,
+    thickness: f32,
+    center_text: &str,
+    number: HeroNumber,
+    caption: Option<&str>,
+) {
     let p = theme();
     let r = (d - thickness) / 2.0;
     // Both colours are opaque, so the round end caps of `draw_arc` do not double-paint.
@@ -110,16 +126,7 @@ pub fn progress_ring_with(
     draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), thickness, tone_color(tone));
     let inner = (d - 2.0 * thickness - 4.0).max(0.0);
     let hero = thickness > RING_STROKE;
-    let candidates: &[TextStyle] = if hero {
-        &[TextStyle::Display, TextStyle::H1, TextStyle::H3]
-    } else {
-        &[TextStyle::H3]
-    };
-    let style = candidates
-        .iter()
-        .copied()
-        .find(|s| text_width(center_text, *s) <= inner)
-        .unwrap_or(TextStyle::H3);
+    let style = if hero { hero_number_style(center_text, d, thickness, number) } else { ring_style(center_text, inner, false) };
     let text = ellipsize(center_text, style, inner);
     let w = text_width(&text, style);
     let layout = ring_text_layout(cy, d, style, caption.is_some() && hero);
@@ -131,6 +138,76 @@ pub fn progress_ring_with(
         let w = text_width(&text, cap);
         draw_styled(&text, cx - w / 2.0, layout.caption_top, cap, c(p.text_muted));
     }
+}
+
+fn ring_style(center_text: &str, inner: f32, hero: bool) -> TextStyle {
+    let candidates: &[TextStyle] = if hero {
+        &[TextStyle::Display, TextStyle::H1, TextStyle::H3]
+    } else {
+        &[TextStyle::H3]
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|s| text_width(center_text, *s) <= inner)
+        .unwrap_or(TextStyle::H3)
+}
+
+/// The room kept clear on each side of a hero ring's text, inside the stroke.
+const RING_TEXT_MARGIN: f32 = space::S8;
+
+/// How wide the opening of a ring of diameter `d` is at `offset` px from its centre line.
+fn ring_chord(d: f32, thickness: f32, offset: f32) -> f32 {
+    let r = d / 2.0 - thickness;
+    2.0 * (r * r - offset * offset).max(0.0).sqrt()
+}
+
+/// How a hero ring makes room for its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeroNumber {
+    /// The number takes the largest style that fits the opening, and the ring grows until the
+    /// number and the caption clear the stroke.
+    Grow,
+    /// The ring keeps its size for the number: the number takes the largest of Display, H1 and
+    /// H3 that clears the stroke. Only the caption can grow the ring.
+    Shrink,
+}
+
+/// The style of a hero ring's number in a ring of diameter `d`.
+pub fn hero_number_style(text: &str, d: f32, thickness: f32, number: HeroNumber) -> TextStyle {
+    match number {
+        HeroNumber::Grow => ring_style(text, d - 2.0 * thickness - 4.0, true),
+        HeroNumber::Shrink => [TextStyle::Display, TextStyle::H1, TextStyle::H3]
+            .into_iter()
+            .find(|style| clears_stroke(text, d, thickness, ring_text_layout(0.0, d, *style, true).text_top, *style))
+            .unwrap_or(TextStyle::H3),
+    }
+}
+
+/// Whether `text` in `style`, whose line starts `top` px from the ring's centre, has the opening
+/// to itself with [`RING_TEXT_MARGIN`] on both sides, at the line's farthest edge from the centre.
+pub fn clears_stroke(text: &str, d: f32, thickness: f32, top: f32, style: TextStyle) -> bool {
+    let far = top.abs().max((top + style.spec().line_height).abs());
+    ring_chord(d, thickness, far) >= text_width(text, style) + 2.0 * RING_TEXT_MARGIN
+}
+
+/// Whether the number and the caption of a hero ring of diameter `d` each have the opening to
+/// themselves. In [`HeroNumber::Shrink`] only the caption is checked: the number's style fits.
+fn hero_ring_text_fits(d: f32, thickness: f32, text: &str, caption: &str, number: HeroNumber) -> bool {
+    let style = hero_number_style(text, d, thickness, number);
+    let at = ring_text_layout(0.0, d, style, true);
+    clears_stroke(caption, d, thickness, at.caption_top, TextStyle::Overline)
+        && (number == HeroNumber::Shrink || clears_stroke(text, d, thickness, at.text_top, style))
+}
+
+/// The diameter of a hero ring: `min_d`, or larger when its number (only in
+/// [`HeroNumber::Grow`]) or caption would otherwise touch the stroke.
+pub fn hero_ring_diameter(min_d: f32, thickness: f32, text: &str, caption: &str, number: HeroNumber) -> f32 {
+    let mut d = min_d;
+    while d < 4.0 * min_d && !hero_ring_text_fits(d, thickness, text, caption, number) {
+        d += 2.0;
+    }
+    d
 }
 
 /// Where a ring's text goes: the top of the number, and the top of the caption. A hero ring
@@ -190,6 +267,27 @@ pub fn week_heights(minutes: [u32; 7], max_h: f32, today: usize) -> [f32; 7] {
     bar_heights(masked, max_h)
 }
 
+/// The seven columns of a week chart: equal, except that a label too wide for its column (the
+/// "Today" of a narrow chart at a large text size) widens it and the others give way.
+pub fn week_columns(rect: Rect, labels: [&str; 7], minutes: Option<[u32; 7]>) -> Vec<Rect> {
+    let style = TextStyle::Caption;
+    let need: Vec<f32> = (0..7)
+        .map(|i| {
+            let value = minutes.map_or(0.0, |m| text_width(&m[i].to_string(), style));
+            (text_width(labels[i], style).max(value) - 2.0 * CHART_GAP + 1.0).max(0.0)
+        })
+        .collect();
+    let avail = (rect.w - 6.0 * CHART_GAP).max(0.0);
+    let equal = avail / 7.0;
+    let wide: f32 = need.iter().filter(|n| **n > equal).map(|n| n - equal).sum();
+    let narrow = need.iter().filter(|n| **n <= equal).count().max(1) as f32;
+    let weights: Vec<f32> = need
+        .iter()
+        .map(|n| if *n > equal { *n } else { equal - wide / narrow })
+        .collect();
+    rect.columns(&weights, CHART_GAP)
+}
+
 /// Seven bars with the minutes above and the day below. Days up to `today` are `accent_soft`,
 /// today is `accent`, later days are a `track` stub (and show no value).
 pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], today: usize) {
@@ -198,7 +296,7 @@ pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], toda
     let line = style.spec().line_height;
     let max_h = (rect.h - 2.0 * (line + CHART_TEXT_GAP)).max(STUB_H);
     let heights = week_heights(minutes, max_h, today);
-    let cols = rect.columns(&[1.0; 7], CHART_GAP);
+    let cols = week_columns(rect, day_labels, Some(minutes));
     let base = rect.bottom() - line - CHART_TEXT_GAP;
     for (i, col) in cols.iter().enumerate() {
         let h = heights[i];
@@ -227,6 +325,45 @@ pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], toda
 mod tests {
     use super::*;
     use std::f32::consts::TAU;
+
+    /// A hero ring that grows for its number and caption, or one that keeps its size for the
+    /// number: the text never touches the stroke, the ring is no larger than needed, and at 100%
+    /// the base size is enough.
+    #[test]
+    fn a_hero_ring_leaves_room_for_its_text_at_every_text_size() {
+        use neothesia_core::design::studio::with_text_scale;
+        for number in [HeroNumber::Grow, HeroNumber::Shrink] {
+            for base in [200.0, 260.0] {
+                for pct in [100, 115, 130] {
+                    for text in ["7%", "92%", "100%"] {
+                        with_text_scale(pct, || {
+                            let at = format!("{number:?} {pct}% {base} {text}");
+                            let d = hero_ring_diameter(base, 20.0, text, "Accuracy", number);
+                            assert!(d >= base);
+                            assert!(hero_ring_text_fits(d, 20.0, text, "Accuracy", number), "{at}: in {d}");
+                            if d > base {
+                                assert!(!hero_ring_text_fits(d - 2.0, 20.0, text, "Accuracy", number), "{at}: {d} is larger than needed");
+                            }
+                            let style = hero_number_style(text, d, 20.0, number);
+                            let top = ring_text_layout(0.0, d, style, true).text_top;
+                            assert!(clears_stroke(text, d, 20.0, top, style), "{at}: {style:?} touches the stroke");
+                            // A growing ring's base is enough for the usual numbers; "100%" and the narrow base need more, as they always did.
+                            if pct == 100 && (number == HeroNumber::Shrink || (base == 260.0 && text != "100%")) {
+                                assert_eq!(d, base, "{at}: the ring changed at 100%");
+                            }
+                        });
+                    }
+                }
+            }
+        }
+        // A ring that keeps its size drops the number to a smaller style instead of growing for it.
+        with_text_scale(130, || {
+            let d = hero_ring_diameter(200.0, 20.0, "92%", "Accuracy", HeroNumber::Shrink);
+            assert!(d < 220.0);
+            assert_eq!(hero_number_style("92%", d, 20.0, HeroNumber::Shrink), TextStyle::H1);
+            assert_eq!(hero_number_style("92%", 296.0, 20.0, HeroNumber::Grow), TextStyle::Display);
+        });
+    }
 
     #[test]
     fn progress_clamps_out_of_range() {

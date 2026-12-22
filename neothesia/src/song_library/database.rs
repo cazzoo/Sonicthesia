@@ -105,7 +105,7 @@ impl DatabaseConnection {
             ))
         })?;
 
-        let conn = Connection::open(db_path).map_err(|e| {
+        let conn = open_connection(db_path).map_err(|e| {
             DatabaseError::InitializationFailed(format!("Failed to open database: {}", e))
         })?;
 
@@ -499,16 +499,15 @@ impl DatabaseConnection {
     }
 }
 
-/// Escape `%`, `_` and `\\` so a search matches them literally (`LIKE ... ESCAPE '\\'`).
-fn escape_like(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
+/// Opens a connection with `lower_u`, a lower-casing that covers every letter (SQLite's own
+/// `lower` only knows ASCII), so a search ignores case for accented letters too.
+fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
+    use rusqlite::functions::FunctionFlags;
+    let conn = Connection::open(path)?;
+    conn.create_scalar_function("lower_u", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+        Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase()))
+    })?;
+    Ok(conn)
 }
 
 const SONG_COLUMNS: &str = "s.id, s.file_path, s.name, s.difficulty, s.duration, s.track_count,
@@ -564,14 +563,10 @@ impl SqliteSongRepository {
         Self::new(db_path)
     }
 
-    fn default_db_path() -> Result<PathBuf> {
-        let base_dir = if let Some(config_dir) = dirs::config_dir() {
-            config_dir.join("neothesia")
-        } else {
-            return Err(DatabaseError::PathNotSet);
-        };
-
-        Ok(base_dir.join("song_library.db"))
+    pub(crate) fn default_db_path() -> Result<PathBuf> {
+        crate::utils::config_root()
+            .map(|base_dir| base_dir.join("song_library.db"))
+            .ok_or(DatabaseError::PathNotSet)
     }
 
     pub fn path(&self) -> &Path {
@@ -579,7 +574,7 @@ impl SqliteSongRepository {
     }
 
     fn get_connection(&self) -> Result<Connection> {
-        Connection::open(&self.db_path).map_err(Into::into)
+        open_connection(&self.db_path).map_err(Into::into)
     }
 
     /// Connection for sibling modules (course progress).
@@ -633,18 +628,18 @@ impl SqliteSongRepository {
             let query = query.trim();
             if !query.is_empty() {
                 conditions.push(
-                    "(s.name LIKE ? ESCAPE '\\' OR s.composer LIKE ? ESCAPE '\\')".to_string(),
+                    "(instr(lower_u(s.name), ?) > 0 OR instr(lower_u(s.composer), ?) > 0)".to_string(),
                 );
-                let pattern = format!("%{}%", escape_like(query));
-                params.push(Box::new(pattern.clone()));
-                params.push(Box::new(pattern));
+                let needle = query.to_lowercase();
+                params.push(Box::new(needle.clone()));
+                params.push(Box::new(needle));
             }
         }
 
         if let Some(genre) = &filter.genre {
             if !genre.trim().is_empty() {
-                conditions.push("(s.genre LIKE ?)".to_string());
-                params.push(Box::new(format!("%{}%", genre)));
+                conditions.push("(instr(lower_u(s.genre), ?) > 0)".to_string());
+                params.push(Box::new(genre.to_lowercase()));
             }
         }
 
@@ -1513,6 +1508,24 @@ mod tests {
         assert_eq!(names(&repo, SortPreference::NameAsc, &f("SATIE")), ["Gymnopedie"]);
         assert_eq!(names(&repo, SortPreference::NameAsc, &f("  gymn  ")), ["Gymnopedie"]);
         assert_eq!(names(&repo, SortPreference::NameAsc, &f("it's \"x\"")).len(), 0);
+    }
+
+    #[test]
+    fn search_ignores_case_for_every_letter_and_matches_genre_the_same_way() {
+        let (_dir, repo) = create_test_repo();
+        add_full(&repo, "\u{c9}l\u{e9}gie", None, 100, 10, "/s/a.mid");
+        add_full(&repo, "Humoresque", Some("Anton\u{ed}n Dvo\u{159}\u{e1}k"), 100, 10, "/s/b.mid");
+        add_full(&repo, "L'Isle joyeuse", None, 100, 10, "/s/c.mid");
+        let tagged = add_full(&repo, "Gnossienne", None, 100, 10, "/s/d.mid");
+        repo.update_genre(tagged, Some("\u{c9}tude 50%".into())).unwrap();
+        let f = |q: &str| FilterState { search_query: Some(q.to_string()), ..FilterState::default() };
+        assert_eq!(names(&repo, SortPreference::NameAsc, &f("\u{e9}l\u{e9}gie")), ["\u{c9}l\u{e9}gie"]);
+        assert_eq!(names(&repo, SortPreference::NameAsc, &f("DVO\u{158}\u{c1}K")), ["Humoresque"]);
+        assert_eq!(names(&repo, SortPreference::NameAsc, &f("l'")), ["L'Isle joyeuse"]);
+        let g = |q: &str| FilterState { genre: Some(q.to_string()), ..FilterState::default() };
+        assert_eq!(names(&repo, SortPreference::NameAsc, &g("\u{e9}tude")), ["Gnossienne"]);
+        assert_eq!(names(&repo, SortPreference::NameAsc, &g("50%")), ["Gnossienne"]);
+        assert_eq!(names(&repo, SortPreference::NameAsc, &g("%")), ["Gnossienne"]);
     }
 
     #[test]

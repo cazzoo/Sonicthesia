@@ -9,7 +9,7 @@ use super::data::{
 };
 use crate::gfx::{
     draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
-    draw_styled_ellipsized, ellipsize, text_width,
+    draw_styled_ellipsized, drop_parts, ellipsize, text_width, wrap_lines, wrap_parts,
 };
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
 use crate::ui::kit::containers::scroll_area_on;
@@ -21,6 +21,7 @@ use crate::ui::kit::interact::{interact, paint_focus_ring};
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_width};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::progress::progress_bar;
+use crate::progress::engine::AchievementView;
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
@@ -69,7 +70,7 @@ pub struct Outcome {
     pub library: bool,
 }
 
-/// What the page's size depends on.
+/// What the page's size depends on. Line counts are 0 for "not measured", which reads as one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shape {
     pub challenges: usize,
@@ -78,17 +79,143 @@ pub struct Shape {
     pub expanded: bool,
     /// Recent runs available (the page shows up to its cap).
     pub runs: usize,
+    /// Lines of the streak footer.
+    pub streak_lines: usize,
+    /// Lines of the "No challenges yet" copy.
+    pub empty_lines: usize,
+    /// The four totals tiles of the rail layout stack their label under the value.
+    pub totals_stacked: bool,
+    pub ach: AchGrid,
+    /// Lines of the longest meta line among the runs shown.
+    pub run_lines: usize,
+}
+
+/// How the Achievements card has to be laid out at this text size and width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AchGrid {
+    /// Lines of the longest tile name (up to 2) and description (up to 4).
+    pub name_lines: usize,
+    pub desc_lines: usize,
+    /// The "{u} of {n}" count sits under the title instead of beside it.
+    pub head_stacked: bool,
 }
 
 impl Shape {
-    pub fn of(view: &ProfileView, state: &PageState) -> Self {
+    /// The shape of the page for a content area `content_w` wide.
+    pub fn of(view: &ProfileView, state: &PageState, content_w: f32) -> Self {
+        let wd = widths(content_w);
+        let list = ordered_achievements(&view.achievements, state.filter());
+        let streak_lines = wrap_parts(&view.streak_line, TextStyle::Small, wd.streak - 2.0 * space::CARD_PAD, 2).len();
+        let empty_lines = if view.challenges.is_empty() {
+            wrap_lines(NO_CHALLENGES, TextStyle::Body, wd.challenges - 2.0 * space::CARD_PAD, None).len()
+        } else {
+            0
+        };
+        let totals_stacked = wd.rail
+            && view.totals.iter().any(|(value, label)| {
+                let tile_w = (wd.totals - 3.0 * space::S16) / 4.0 - 2.0 * space::S20;
+                text_width(value, TextStyle::H2) + 10.0 + text_width(label, TextStyle::Small) > tile_w
+            });
+        let run_lines = view
+            .runs
+            .iter()
+            .take(run_cap(wd.rail))
+            .map(|r| wrap_parts(&r.meta, TextStyle::Caption, run_text_w(wd.runs - 2.0 * space::CARD_PAD), 2).len())
+            .max()
+            .unwrap_or(1);
         Self {
             challenges: view.challenges.len(),
-            ach_len: ordered_achievements(&view.achievements, state.filter()).len(),
+            ach_len: list.len(),
             expanded: state.expanded,
             runs: view.runs.len(),
+            streak_lines,
+            empty_lines,
+            totals_stacked,
+            ach: ach_grid(view, &list, state.expanded, &wd),
+            run_lines,
         }
     }
+}
+
+const NO_CHALLENGES: &str = "No challenges yet. Play a song to get started.";
+
+/// The column widths of the page for a content area `content_w` wide.
+struct Widths {
+    rail: bool,
+    w: f32,
+    streak: f32,
+    challenges: f32,
+    totals: f32,
+    ach: f32,
+    runs: f32,
+}
+
+fn widths(content_w: f32) -> Widths {
+    let rail = content_w < size::RAIL_BELOW_WIDTH;
+    let w = (content_w - 2.0 * space::PAGE_X).max(0.0);
+    let streak = (CAL_W + LABEL_W + LABEL_GAP + 2.0 * space::CARD_PAD).min(w);
+    let (challenges, totals) = if rail {
+        ((w - streak - PAGE_GAP).max(0.0), w)
+    } else {
+        let rest = (w - streak - 2.0 * PAGE_GAP).max(0.0) / 2.0;
+        (rest, rest)
+    };
+    let (ratio, gap) = if rail { ([1.5, 1.0], 20.0) } else { ([1.6, 1.0], PAGE_GAP) };
+    let cols = Rect::new(0.0, 0.0, w, 1.0).columns(&ratio, gap);
+    Widths { rail, w, streak, challenges, totals, ach: cols[0].w, runs: cols[1].w }
+}
+
+/// The width of a run row's title and meta text.
+fn run_text_w(row_w: f32) -> f32 {
+    let stars_w = 5.0 * RUN_STARS + 4.0 * space::S4;
+    (row_w - 6.0 - RUN_ACC_W - 14.0 - stars_w - 14.0 - 6.0).max(0.0)
+}
+
+/// The width of an achievement tile's name and description.
+fn ach_text_w(card_w: f32, cols: usize) -> f32 {
+    let tile_w = (card_w - 2.0 * space::CARD_PAD - (cols as f32 - 1.0) * ACH_GAP) / cols as f32;
+    (tile_w - 2.0 * ACH_PAD - ACH_GLYPH - 14.0).max(0.0)
+}
+
+/// The lines of a tile's description. A trailing "n / m" progress never splits: when it does not
+/// fit after the text, it moves whole to the next line and the dot takes its place.
+fn tile_desc_lines(desc: &str, w: f32, max_lines: usize) -> Vec<String> {
+    const SEP: &str = " \u{b7} ";
+    let style = TextStyle::Caption;
+    let Some((head, progress)) = desc.rsplit_once(SEP).filter(|(_, p)| p.contains(" / ") && p.split(" / ").all(|n| n.parse::<u32>().is_ok())) else {
+        return wrap_lines(desc, style, w, Some(max_lines));
+    };
+    let mut lines = wrap_lines(head, style, w, None);
+    match lines.last_mut() {
+        Some(last) if text_width(&format!("{last}{SEP}{progress}"), style) <= w => {
+            last.push_str(SEP);
+            last.push_str(progress);
+        }
+        _ => lines.push(progress.to_string()),
+    }
+    if lines.len() > max_lines {
+        // Out of lines: the progress stays and the text before it is cut.
+        let tail = lines.pop().unwrap_or_default();
+        let kept = wrap_lines(&lines.join(" "), style, w, Some(max_lines - 1));
+        lines = kept;
+        lines.push(tail);
+    }
+    lines
+}
+
+fn ach_grid(view: &ProfileView, list: &[&AchievementView], expanded: bool, wd: &Widths) -> AchGrid {
+    let cols = ach_cols(wd.rail);
+    let tw = ach_text_w(wd.ach, cols);
+    let (mut name_lines, mut desc_lines) = (1, 1);
+    for a in list.iter().take(ach_shown(list.len(), wd.rail, expanded)) {
+        let t = AchTile::of(a);
+        name_lines = name_lines.max(wrap_lines(&t.name, TextStyle::BodyStrong, tw, Some(2)).len());
+        desc_lines = desc_lines.max(tile_desc_lines(&t.description, tw, 4).len());
+    }
+    let inner_w = wd.ach - 2.0 * space::CARD_PAD;
+    let beside = inner_w - segmented_fit_width(&AchFilter::LABELS, false) - text_width("Achievements", TextStyle::H2) - 24.0;
+    let head_stacked = text_width(&ach_count_text(&view.achievements), TextStyle::Body) > beside;
+    AchGrid { name_lines, desc_lines, head_stacked }
 }
 
 /// Where everything goes, relative to the content area's top-left.
@@ -108,6 +235,7 @@ pub struct Layout {
     pub runs: Rect,
     /// The page's height, for the scroll area.
     pub height: f32,
+    pub shape: Shape,
 }
 
 /// A card title row at the active text size.
@@ -126,9 +254,18 @@ fn tile_h() -> f32 {
     TILE_H_MIN.max(32.0 + TextStyle::H2.spec().line_height + TextStyle::Small.spec().line_height)
 }
 
-/// A Recent runs row: the title over the meta line.
-fn run_h() -> f32 {
-    RUN_H_MIN.max(TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height + 10.0)
+/// A Recent runs row: the title over the meta line, which may take `lines` lines.
+fn run_h(lines: usize) -> f32 {
+    RUN_H_MIN.max(TextStyle::BodyStrong.spec().line_height + lines.max(1) as f32 * TextStyle::Caption.spec().line_height + 10.0)
+}
+
+/// A rail totals tile: the value beside its label, or over it when `stacked`.
+fn row_tile_h(stacked: bool) -> f32 {
+    if stacked {
+        ROW_TILE_H.max(2.0 * space::S16 + TextStyle::H2.spec().line_height + TextStyle::Small.spec().line_height)
+    } else {
+        ROW_TILE_H
+    }
 }
 
 /// The header block: the name, then the XP line.
@@ -144,68 +281,76 @@ fn header_h(avatar_d: f32, rail: bool) -> f32 {
     avatar_d + (header_text_h(rail) - base).max(0.0)
 }
 
-fn challenges_h(n: usize) -> f32 {
-    let body = if n == 0 { EMPTY_CHALLENGES_H } else { n as f32 * block_h() + (n as f32 - 1.0) * BLOCK_GAP };
+fn challenges_h(n: usize, empty_lines: usize) -> f32 {
+    let body = if n == 0 { EMPTY_CHALLENGES_H.max(empty_lines.max(1) as f32 * TextStyle::Body.spec().line_height) } else { n as f32 * block_h() + (n as f32 - 1.0) * BLOCK_GAP };
     2.0 * space::CARD_PAD + title_h() + BLOCK_GAP + body
 }
 
-fn streak_h() -> f32 {
-    2.0 * space::CARD_PAD + title_h() + TITLE_GAP + CAL_H + TITLE_GAP + TextStyle::Small.spec().line_height
+fn streak_h(lines: usize) -> f32 {
+    2.0 * space::CARD_PAD + title_h() + TITLE_GAP + CAL_H + TITLE_GAP + lines.max(1) as f32 * TextStyle::Small.spec().line_height
 }
 
 fn totals_card_h() -> f32 {
     2.0 * space::CARD_PAD + title_h() + BLOCK_GAP + 2.0 * tile_h() + TILE_GAP
 }
 
-fn ach_tile_h() -> f32 {
-    2.0 * ACH_PAD + TextStyle::BodyStrong.spec().line_height + 4.0 + TextStyle::Caption.spec().line_height + 4.0 + 6.0
+fn ach_tile_h(g: AchGrid) -> f32 {
+    2.0 * ACH_PAD
+        + g.name_lines.max(1) as f32 * TextStyle::BodyStrong.spec().line_height
+        + 4.0
+        + g.desc_lines.max(1) as f32 * TextStyle::Caption.spec().line_height
+        + 4.0
+        + 6.0
+}
+
+/// The Achievements card's header: the title row, and the count under it when stacked.
+fn ach_head_h(g: AchGrid) -> f32 {
+    if g.head_stacked { HEAD_H + TextStyle::Body.spec().line_height } else { HEAD_H }
 }
 
 /// The height of the achievements grid for `shown` tiles in `cols` columns.
-fn ach_grid_h(shown: usize, cols: usize) -> f32 {
+fn ach_grid_h(shown: usize, cols: usize, g: AchGrid) -> f32 {
     if shown == 0 {
         return EMPTY_BODY_H;
     }
     let rows = shown.div_ceil(cols);
-    rows as f32 * ach_tile_h() + (rows as f32 - 1.0) * ACH_GAP
+    rows as f32 * ach_tile_h(g) + (rows as f32 - 1.0) * ACH_GAP
 }
 
 fn achievements_h(shape: Shape, rail: bool) -> f32 {
     let shown = ach_shown(shape.ach_len, rail, shape.expanded);
     let link = if ach_toggle(shape.ach_len, rail, shape.expanded).is_some() { 14.0 + HEAD_H } else { 0.0 };
-    2.0 * space::CARD_PAD + HEAD_H + 14.0 + ach_grid_h(shown, ach_cols(rail)) + link
+    2.0 * space::CARD_PAD + ach_head_h(shape.ach) + 14.0 + ach_grid_h(shown, ach_cols(rail), shape.ach) + link
 }
 
 fn runs_h(shape: Shape, rail: bool) -> f32 {
     let n = shape.runs.min(run_cap(rail));
-    let body = if n == 0 { EMPTY_BODY_H } else { n as f32 * run_h() };
+    let body = if n == 0 { EMPTY_BODY_H } else { n as f32 * run_h(shape.run_lines) };
     2.0 * space::CARD_PAD + HEAD_H + 4.0 + body
 }
 
 /// The page layout for `content`.
 pub fn layout(content: Rect, shape: Shape) -> Layout {
     let n = shape.challenges;
-    let rail = content.w < size::RAIL_BELOW_WIDTH;
+    let wd = widths(content.w);
+    let (rail, w) = (wd.rail, wd.w);
     let x = content.x + space::PAGE_X;
-    let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let avatar_d = if rail { 84.0 } else { 104.0 };
     let header = Rect::new(x, content.y + space::PAGE_TOP, w, header_h(avatar_d, rail));
     let mut y = header.bottom() + PAGE_GAP;
-    let streak_w = (CAL_W + LABEL_W + LABEL_GAP + 2.0 * space::CARD_PAD).min(w);
     let (streak, challenges, totals);
     if rail {
-        totals = Rect::new(x, y, w, ROW_TILE_H);
+        totals = Rect::new(x, y, w, row_tile_h(shape.totals_stacked));
         y = totals.bottom() + PAGE_GAP;
-        let row_h = streak_h().max(challenges_h(n));
-        streak = Rect::new(x, y, streak_w, row_h);
-        challenges = Rect::new(streak.right() + PAGE_GAP, y, (w - streak_w - PAGE_GAP).max(0.0), row_h);
+        let row_h = streak_h(shape.streak_lines).max(challenges_h(n, shape.empty_lines));
+        streak = Rect::new(x, y, wd.streak, row_h);
+        challenges = Rect::new(streak.right() + PAGE_GAP, y, wd.challenges, row_h);
         y += row_h;
     } else {
-        let row_h = streak_h().max(challenges_h(n)).max(totals_card_h());
-        let rest = (w - streak_w - 2.0 * PAGE_GAP).max(0.0) / 2.0;
-        streak = Rect::new(x, y, streak_w, row_h);
-        challenges = Rect::new(streak.right() + PAGE_GAP, y, rest, row_h);
-        totals = Rect::new(challenges.right() + PAGE_GAP, y, rest, row_h);
+        let row_h = streak_h(shape.streak_lines).max(challenges_h(n, shape.empty_lines)).max(totals_card_h());
+        streak = Rect::new(x, y, wd.streak, row_h);
+        challenges = Rect::new(streak.right() + PAGE_GAP, y, wd.challenges, row_h);
+        totals = Rect::new(challenges.right() + PAGE_GAP, y, wd.totals, row_h);
         y += row_h;
     }
     let row_h = achievements_h(shape, rail).max(runs_h(shape, rail));
@@ -215,7 +360,7 @@ pub fn layout(content: Rect, shape: Shape) -> Layout {
     let cols = bottom.columns(&[left_w, right_w], gap);
     let (achievements, runs) = (cols[0], cols[1]);
     let height = bottom.bottom() + PAGE_GAP - content.y;
-    Layout { rail, header, avatar_d, streak, challenges, totals, bottom, achievements, runs, height }
+    Layout { rail, header, avatar_d, streak, challenges, totals, bottom, achievements, runs, height, shape }
 }
 
 /// The block of challenge `i` inside the Challenges card.
@@ -240,12 +385,12 @@ fn swap_props() -> ButtonProps<'static> {
 
 /// Draw the page inside `content` (it scrolls when taller) and say what the player chose.
 pub fn draw(view: &ProfileView, content: Rect, state: &mut PageState) -> Outcome {
-    let height = layout(content, Shape::of(view, state)).height;
+    let height = layout(content, Shape::of(view, state, content.w)).height;
     let mut out = Outcome::default();
     scroll_area_on(id("scroll"), content, height, theme().bg, |origin| {
-        let l = layout(Rect::new(origin.x, origin.y, origin.w, content.h), Shape::of(view, state));
+        let l = layout(Rect::new(origin.x, origin.y, origin.w, content.h), Shape::of(view, state, origin.w));
         header(view, &l, &mut out);
-        streak_card(view, l.streak);
+        streak_card(view, &l);
         challenges_card(view, l.challenges, &mut out);
         totals(view, &l);
         achievements_card(view, &l, state);
@@ -308,13 +453,17 @@ fn header(view: &ProfileView, l: &Layout, out: &mut Outcome) {
     let avail = (right - 28.0 - left).max(0.0);
     let chip_w = text_width(&format!("Level {}", view.level), TextStyle::Caption) + 28.0;
     let name = ellipsize(&view.name, name_style, (avail - chip_w - 18.0).max(avail / 2.0));
-    let nw = draw_styled(&name, left, y, name_style, c(p.text));
+    draw_styled(&name, left, y, name_style, c(p.text));
+    let nw = text_width(&name, name_style);
     let chip_x = (left + nw + 18.0).min((left + avail - chip_w).max(left));
     chip((chip_x, y + name_h - 36.0 - 4.0), &format!("Level {}", view.level), ChipTone::Accent, false);
     y += name_h + 10.0;
 
     let bar_max = 760.0f32.min(avail);
-    let text = ellipsize(&view.xp_text, TextStyle::Small, bar_max * 0.5);
+    // The bar keeps at least 96 px; "in total" goes first when the text is too wide.
+    let xp_max = (bar_max - 16.0 - 96.0).max(bar_max * 0.5);
+    let text = drop_parts(&view.xp_text, |t| text_width(t, TextStyle::Small) <= xp_max);
+    let text = ellipsize(&text, TextStyle::Small, xp_max);
     let tw = text_width(&text, TextStyle::Small);
     let bar_w = (bar_max - tw - 16.0).max(40.0);
     progress_bar(Rect::new(left, y + (xp_h - 6.0) / 2.0, bar_w, 6.0), view.xp_fraction, ChipTone::Accent, None, None);
@@ -332,7 +481,8 @@ fn cell_color(tone: CellTone) -> crate::gfx::Color {
     }
 }
 
-fn streak_card(view: &ProfileView, card: Rect) {
+fn streak_card(view: &ProfileView, l: &Layout) {
+    let card = l.streak;
     let p = theme();
     card_chrome(card);
     let inner = card.inset(space::CARD_PAD);
@@ -354,7 +504,10 @@ fn streak_card(view: &ProfileView, card: Rect) {
         }
     }
     let y = top + CAL_H + TITLE_GAP;
-    draw_styled_ellipsized(&view.streak_line, inner.x, y, inner.w, TextStyle::Small, c(p.text_muted));
+    let lh = TextStyle::Small.spec().line_height;
+    for (k, line) in wrap_parts(&view.streak_line, TextStyle::Small, inner.w, l.shape.streak_lines.max(1)).iter().enumerate() {
+        draw_styled(line, inner.x, y + k as f32 * lh, TextStyle::Small, c(p.text_muted));
+    }
 }
 
 // ---------------------------------------------------------------- challenges
@@ -366,7 +519,10 @@ fn challenges_card(view: &ProfileView, card: Rect, out: &mut Outcome) {
     card_title(inner, "Challenges");
     if view.challenges.is_empty() {
         let y = inner.y + title_h() + BLOCK_GAP;
-        draw_styled_ellipsized("No challenges yet. Play a song to get started.", inner.x, y, inner.w, TextStyle::Body, c(p.text_muted));
+        let lh = TextStyle::Body.spec().line_height;
+        for (k, line) in wrap_lines(NO_CHALLENGES, TextStyle::Body, inner.w, None).iter().enumerate() {
+            draw_styled(line, inner.x, y + k as f32 * lh, TextStyle::Body, c(p.text_muted));
+        }
         return;
     }
     for (i, ch) in view.challenges.iter().enumerate() {
@@ -412,6 +568,13 @@ fn totals(view: &ProfileView, l: &Layout) {
         for (col, (value, label)) in cols.iter().zip(&view.totals) {
             card_chrome(*col);
             let inner = col.inset_xy(space::S20, 0.0);
+            if l.shape.totals_stacked {
+                let (vh, lh) = (TextStyle::H2.spec().line_height, TextStyle::Small.spec().line_height);
+                let top = col.y + (col.h - vh - lh) / 2.0;
+                draw_styled_ellipsized(value, inner.x, top, inner.w, TextStyle::H2, c(p.text));
+                draw_styled_ellipsized(label, inner.x, top + vh, inner.w, TextStyle::Small, c(p.text_muted));
+                continue;
+            }
             let vw = text_width(value, TextStyle::H2);
             let cy = col.y + (col.h - TextStyle::H2.spec().line_height) / 2.0;
             draw_styled(value, inner.x, cy, TextStyle::H2, c(p.text));
@@ -452,12 +615,12 @@ pub fn toggle_rect(card: Rect, label: &str) -> Rect {
 }
 
 /// Tile `i` of the grid.
-pub fn tile_rect(card: Rect, i: usize, cols: usize) -> Rect {
+pub fn tile_rect(card: Rect, i: usize, cols: usize, g: AchGrid) -> Rect {
     let inner = card.inset(space::CARD_PAD);
-    let top = inner.y + HEAD_H + 14.0;
+    let top = inner.y + ach_head_h(g) + 14.0;
     let w = (inner.w - (cols as f32 - 1.0) * ACH_GAP) / cols as f32;
     let (r, k) = (i / cols, i % cols);
-    Rect::new(inner.x + k as f32 * (w + ACH_GAP), top + r as f32 * (ach_tile_h() + ACH_GAP), w, ach_tile_h())
+    Rect::new(inner.x + k as f32 * (w + ACH_GAP), top + r as f32 * (ach_tile_h(g) + ACH_GAP), w, ach_tile_h(g))
 }
 
 fn link_props(label: &str) -> ButtonProps<'_> {
@@ -473,8 +636,13 @@ fn achievements_card(view: &ProfileView, l: &Layout, state: &mut PageState) {
     let tw = draw_styled("Achievements", inner.x, title_y, TextStyle::H2, c(p.text));
     let seg = filter_rect(card);
     let count_text = ach_count_text(&view.achievements);
-    let count = ellipsize(&count_text, TextStyle::Body, (seg.x - inner.x - tw - 24.0).max(0.0));
-    draw_styled(&count, inner.x + tw + 12.0, inner.y + (HEAD_H - TextStyle::Body.spec().line_height) / 2.0, TextStyle::Body, c(p.text_muted));
+    let count_h = TextStyle::Body.spec().line_height;
+    if l.shape.ach.head_stacked {
+        draw_styled_ellipsized(&count_text, inner.x, inner.y + HEAD_H, inner.w, TextStyle::Body, c(p.text_muted));
+    } else {
+        let count = ellipsize(&count_text, TextStyle::Body, (seg.x - inner.x - tw - 24.0).max(0.0));
+        draw_styled(&count, inner.x + tw + 12.0, inner.y + (HEAD_H - count_h) / 2.0, TextStyle::Body, c(p.text_muted));
+    }
     segmented_fit(id("filter"), seg, &AchFilter::LABELS, &mut state.filter, false, true);
 
     let list = ordered_achievements(&view.achievements, state.filter());
@@ -482,10 +650,10 @@ fn achievements_card(view: &ProfileView, l: &Layout, state: &mut PageState) {
     let shown = ach_shown(list.len(), l.rail, state.expanded);
     if list.is_empty() {
         let text = if view.achievements.is_empty() { "Achievements appear here as you play." } else { "Nothing here yet." };
-        draw_styled_ellipsized(text, inner.x, inner.y + HEAD_H + 14.0, inner.w, TextStyle::Body, c(p.text_muted));
+        draw_styled_ellipsized(text, inner.x, inner.y + ach_head_h(l.shape.ach) + 14.0, inner.w, TextStyle::Body, c(p.text_muted));
     }
     for (i, a) in list.iter().take(shown).enumerate() {
-        ach_tile(&AchTile::of(a), tile_rect(card, i, cols));
+        ach_tile(&AchTile::of(a), tile_rect(card, i, cols, l.shape.ach));
     }
     if let Some(label) = ach_toggle(list.len(), l.rail, state.expanded)
         && button(id("expand"), toggle_rect(card, &label), &link_props(&label)).clicked
@@ -507,22 +675,31 @@ fn ach_tile(t: &AchTile, r: Rect) {
     let tx = g.right() + 14.0;
     let tw = (inner.right() - tx).max(0.0);
     let (name_h, cap_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
-    let stack = name_h + 4.0 + cap_h + if t.fraction.is_some() { 4.0 + 6.0 } else { 0.0 };
+    let name = wrap_lines(&t.name, TextStyle::BodyStrong, tw, Some(2));
+    let desc = tile_desc_lines(&t.description, tw, 4);
+    let desc_h = desc.len() as f32 * cap_h;
+    let stack = name.len() as f32 * name_h + 4.0 + desc_h + if t.fraction.is_some() { 4.0 + 6.0 } else { 0.0 };
     let mut y = r.y + (r.h - stack) / 2.0;
-    draw_styled_ellipsized(&t.name, tx, y, tw, TextStyle::BodyStrong, c(p.text));
-    y += name_h + 4.0;
-    draw_styled_ellipsized(&t.description, tx, y, tw, TextStyle::Caption, c(p.text_muted));
+    for line in &name {
+        draw_styled(line, tx, y, TextStyle::BodyStrong, c(p.text));
+        y += name_h;
+    }
+    y += 4.0;
+    for line in &desc {
+        draw_styled(line, tx, y, TextStyle::Caption, c(p.text_muted));
+        y += cap_h;
+    }
     if let Some(f) = t.fraction {
-        progress_bar(Rect::new(tx, y + cap_h + 4.0, tw, 6.0), f, ChipTone::Accent, None, None);
+        progress_bar(Rect::new(tx, y + 4.0, tw, 6.0), f, ChipTone::Accent, None, None);
     }
 }
 
 // ---------------------------------------------------------------- recent runs
 
 /// Row `i` of Recent runs.
-pub fn run_rect(card: Rect, i: usize) -> Rect {
+pub fn run_rect(card: Rect, i: usize, lines: usize) -> Rect {
     let inner = card.inset(space::CARD_PAD);
-    Rect::new(inner.x, inner.y + HEAD_H + 4.0 + i as f32 * run_h(), inner.w, run_h())
+    Rect::new(inner.x, inner.y + HEAD_H + 4.0 + i as f32 * run_h(lines), inner.w, run_h(lines))
 }
 
 /// The "Library" link's rect, right-aligned on the header row.
@@ -549,7 +726,7 @@ fn runs_card(view: &ProfileView, l: &Layout, out: &mut Outcome) {
     }
     let n = view.runs.len().min(run_cap(l.rail));
     for (i, run) in view.runs.iter().take(n).enumerate() {
-        let r = run_rect(card, i);
+        let r = run_rect(card, i, l.shape.run_lines);
         let res = interact(id("run").with(i), r, true, true);
         if res.visual.hover > 0.0 {
             draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, with_alpha(c(p.surface_hover), res.visual.hover));
@@ -563,9 +740,12 @@ fn runs_card(view: &ProfileView, l: &Layout, out: &mut Outcome) {
         let text_x = r.x + 6.0;
         let text_w = (stars_x - 14.0 - text_x).max(0.0);
         let (th, mh) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
-        let top = r.y + (r.h - th - mh) / 2.0;
+        let meta = wrap_parts(&run.meta, TextStyle::Caption, text_w, l.shape.run_lines.max(1));
+        let top = r.y + (r.h - th - meta.len() as f32 * mh) / 2.0;
         draw_styled_ellipsized(&run.title, text_x, top, text_w, TextStyle::BodyStrong, c(p.text));
-        draw_styled_ellipsized(&run.meta, text_x, top + th, text_w, TextStyle::Caption, c(p.text_muted));
+        for (k, line) in meta.iter().enumerate() {
+            draw_styled(line, text_x, top + th + k as f32 * mh, TextStyle::Caption, c(p.text_muted));
+        }
         star_rating(stars_x, r.y + (r.h - RUN_STARS) / 2.0, RUN_STARS, run.stars, 5);
         let aw = text_width(&run.accuracy, TextStyle::BodyStrong);
         draw_styled(&run.accuracy, acc_x + RUN_ACC_W - aw, r.y + (r.h - th) / 2.0, TextStyle::BodyStrong, c(p.text));
@@ -626,39 +806,67 @@ pub(crate) mod tests {
         ProfileView::build(&empty_snapshot(), None, None, 0, &[], NOW)
     }
 
+    /// The progress of a locked achievement moves to the next line whole, at any text size.
+    #[test]
+    fn a_tile_progress_never_splits() {
+        use neothesia_core::design::studio::with_text_scale;
+        let desc = "Complete 10 reviews \u{b7} 0 / 10";
+        for pct in [100, 130] {
+            with_text_scale(pct, || {
+                let before = text_width("Complete 10 reviews \u{b7} 0", TextStyle::Caption);
+                // Room for everything up to "0" but not for " / 10".
+                let w = before + 2.0;
+                assert!(text_width(desc, TextStyle::Caption) > w);
+                assert_eq!(tile_desc_lines(desc, w, 4), vec!["Complete 10 reviews".to_string(), "0 / 10".to_string()]);
+                let all = text_width(desc, TextStyle::Caption) + 1.0;
+                assert_eq!(tile_desc_lines(desc, all, 4), vec![desc.to_string()]);
+                // Plain text wraps as before.
+                assert_eq!(tile_desc_lines("Play a song", 1000.0, 4), vec!["Play a song".to_string()]);
+                // A very narrow tile keeps the progress whole on the last line.
+                let narrow = tile_desc_lines("Complete 10 song reviews in a row \u{b7} 3 / 10", 90.0, 4);
+                assert_eq!(narrow.last().map(String::as_str), Some("3 / 10"));
+                assert!(narrow.len() <= 4);
+            });
+        }
+    }
+
     fn shape(challenges: usize) -> Shape {
-        Shape { challenges, ach_len: 31, expanded: false, runs: 6 }
+        Shape { challenges, ach_len: 31, expanded: false, runs: 6, ..Shape::default() }
     }
 
     /// At every text size each card's, block's, tile's and row's text stays inside it.
     #[test]
     fn profile_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping};
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for w in [1920.0, 1440.0] {
-                for (name, view) in [("full", full()), ("empty", empty())] {
+                for (name, view, expanded) in [("full", full(), false), ("full, all achievements", full(), true), ("empty", empty(), false)] {
                     let c = content(w);
-                    let mut state = PageState::default();
+                    let mut state = PageState { expanded, ..PageState::default() };
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
                         // The page scrolls when taller than the window, losing a gutter's width.
-                        let height = layout(c, Shape::of(&view, &state)).height;
+                        let height = layout(c, Shape::of(&view, &state, c.w)).height;
                         let page = if height > c.h { Rect::new(c.x, c.y, c.w - crate::ui::kit::containers::BAR_GUTTER, c.h) } else { c };
-                        let l = layout(page, Shape::of(&view, &state));
+                        let l = layout(page, Shape::of(&view, &state, page.w));
                         boxes = vec![("streak", l.streak), ("challenges", l.challenges), ("totals", l.totals), ("achievements", l.achievements), ("runs", l.runs)];
                         for i in 0..view.challenges.len() {
                             boxes.push(("challenge", block_rect(l.challenges, i)));
                         }
                         for i in 0..ach_shown(view.achievements.len(), l.rail, state.expanded) {
-                            boxes.push(("achievement", tile_rect(l.achievements, i, ach_cols(l.rail))));
+                            boxes.push(("achievement", tile_rect(l.achievements, i, ach_cols(l.rail), l.shape.ach)));
                         }
                         for i in 0..view.runs.len().min(run_cap(l.rail)) {
-                            boxes.push(("run", run_rect(l.runs, i)));
+                            boxes.push(("run", run_rect(l.runs, i, l.shape.run_lines)));
                         }
                         draw(&view, c, &mut state);
                     });
-                    for p in texts_crossing(&texts, &boxes) {
+                    // The nickname and the song titles are the player's and the files'.
+                    let mut allowed: Vec<&str> = view.runs.iter().map(|r| r.title.as_str()).collect();
+                    allowed.push(&view.name);
+                    let cut = texts_cut(&texts, &allowed);
+                    for p in texts_crossing(&texts, &boxes).into_iter().chain(cut).chain(texts_overlapping(&texts)) {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }
                 }
@@ -687,7 +895,7 @@ pub(crate) mod tests {
 
     /// The page's rects as `draw` lays them out inside the scroll area (nothing scrolled).
     fn layout_for(view: &ProfileView, window: f32, state: &PageState) -> Layout {
-        layout(content(window), Shape::of(view, state))
+        layout(content(window), Shape::of(view, state, content(window).w))
     }
 
     #[test]
@@ -802,7 +1010,7 @@ pub(crate) mod tests {
         let seg = filter_rect(l.achievements);
         click_with(&v, Rect::new(seg.right() - 20.0, seg.y, 20.0, seg.h), 1920.0, &mut state);
         assert_eq!(state.filter(), AchFilter::Locked);
-        assert_eq!(Shape::of(&v, &state).ach_len, 17);
+        assert_eq!(Shape::of(&v, &state, content(1920.0).w).ach_len, 17);
         crate::ui::kit::reset();
     }
 
@@ -810,7 +1018,7 @@ pub(crate) mod tests {
     fn a_short_filtered_list_has_no_show_all_and_a_shorter_card() {
         let v = full();
         let all = layout_for(&v, 1920.0, &PageState::default());
-        let few = layout(content(1920.0), Shape { ach_len: 3, ..Shape::of(&v, &PageState::default()) });
+        let few = layout(content(1920.0), Shape { ach_len: 3, ..Shape::of(&v, &PageState::default(), content(1920.0).w) });
         assert!(few.bottom.h < all.bottom.h);
         assert!(ach_toggle(3, false, false).is_none());
     }
@@ -819,24 +1027,24 @@ pub(crate) mod tests {
     fn a_run_row_reports_its_index() {
         let v = full();
         let l = layout_for(&v, 1920.0, &PageState::default());
-        let r = run_rect(l.runs, 2);
+        let r = run_rect(l.runs, 2, l.shape.run_lines);
         assert!(r.h >= size::HIT_MIN);
         let out = click_with(&v, r, 1920.0, &mut PageState::default());
         assert_eq!(out.open_run, Some(2));
         // Only six rows at 1920: the seventh run has no row.
-        assert_eq!(l.runs.h, runs_h(Shape::of(&v, &PageState::default()), false).max(achievements_h(Shape::of(&v, &PageState::default()), false)));
+        assert_eq!(l.runs.h, runs_h(l.shape, false).max(achievements_h(l.shape, false)));
         crate::ui::kit::reset();
     }
 
     #[test]
     fn the_rail_layout_shows_four_runs() {
         let v = full();
-        let s = Shape::of(&v, &PageState::default());
+        let s = Shape::of(&v, &PageState::default(), content(1440.0).w);
         assert_eq!(runs_h(s, true), runs_h(Shape { runs: 4, ..s }, true));
         assert!(runs_h(Shape { runs: 3, ..s }, true) < runs_h(s, true));
         assert_eq!(runs_h(s, false), runs_h(Shape { runs: 6, ..s }, false));
         let l = layout_for(&v, 1440.0, &PageState::default());
-        let r = run_rect(l.runs, 3);
+        let r = run_rect(l.runs, 3, l.shape.run_lines);
         let out = click_with(&v, r, 1440.0, &mut PageState::default());
         assert_eq!(out.open_run, Some(3));
         crate::ui::kit::reset();
@@ -851,7 +1059,7 @@ pub(crate) mod tests {
         let out = click_with(&v, r, 1920.0, &mut PageState::default());
         assert!(out.library, "{out:?}");
         // No row to press where the first one would be.
-        let out = click_with(&v, run_rect(l.runs, 0), 1920.0, &mut PageState::default());
+        let out = click_with(&v, run_rect(l.runs, 0, l.shape.run_lines), 1920.0, &mut PageState::default());
         assert_eq!(out.open_run, None);
         crate::ui::kit::reset();
     }
@@ -867,7 +1075,7 @@ pub(crate) mod tests {
             }
             assert!(toggle_rect(l.achievements, "Show all 31 \u{2192}").h >= size::HIT_MIN);
             assert!(filter_rect(l.achievements).h >= size::HIT_MIN);
-            let last = tile_rect(l.achievements, ach_shown(31, l.rail, false) - 1, ach_cols(l.rail));
+            let last = tile_rect(l.achievements, ach_shown(31, l.rail, false) - 1, ach_cols(l.rail), l.shape.ach);
             assert!(last.bottom() <= l.achievements.bottom());
         }
     }

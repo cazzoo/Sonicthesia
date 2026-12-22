@@ -136,10 +136,14 @@ pub(super) fn under_modal() -> bool {
 
 /// Run `f` with widgets belonging to `layer`.
 pub fn with_layer<R>(layer: Layer, f: impl FnOnce() -> R) -> R {
-    let prev = LAYERS.with_borrow_mut(|l| std::mem::replace(&mut l.current, layer));
-    let r = f();
-    LAYERS.with_borrow_mut(|l| l.current = prev);
-    r
+    struct Restore(Layer);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LAYERS.with_borrow_mut(|l| l.current = self.0);
+        }
+    }
+    let _restore = Restore(LAYERS.with_borrow_mut(|l| std::mem::replace(&mut l.current, layer)));
+    f()
 }
 
 /// Register a pointer-blocking rect on the current layer: from the next frame on, lower

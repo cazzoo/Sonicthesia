@@ -31,7 +31,9 @@ Never skip the user's approval of the mockups, or their approval before merging 
 
 - Fixtures, mockups and screenshots use only public-domain song titles and invented nicknames. Never use real people's data.
 - Never put model or product names of AI assistants in code, docs or design files. Commit trailers are the only exception.
-- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases. Build test configs with `Config::for_tests()` (it never saves) or a temp path; `Config::new()` reads and writes the real settings.
+- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases. Build test configs with `Config::for_tests()` (it never saves) or a temp path.
+- Test isolation: under `cargo test`, the `test-isolation` feature of `neothesia-core` (a dev-dependency of `neothesia`) is on, and `neothesia_core::utils::resources::test_root()` returns a per-process folder, `<temp dir>/neothesia-test-<pid>`. Every user path (settings, library database, courses, sound banks, community files, key) resolves into it, and `crate::utils::config_root()` returns it. In a normal build `test_root()` is `None` and `config_root()` is `<config dir>/neothesia`. So `Config::new()` is safe inside a test, but still prefer `Config::for_tests()`.
+- `cargo test` leaves a `target/*/neothesia` binary that was built with isolation: it reads and writes the temp folder, not your settings. Start the app with `cargo run` or after a fresh `cargo build`, never from a binary that a test run left behind.
 
 ### Git
 
@@ -65,7 +67,7 @@ Never skip the user's approval of the mockups, or their approval before merging 
 
 - Build with `cargo build --release --bin neothesia`, and run with `cargo run --release --bin neothesia`.
 - Run the tests with `cargo test --workspace`. It must pass.
-- Lint with `cargo clippy -p neothesia`. The neothesia binary must stay at or below **89** warnings, and a change must add no new warnings.
+- Lint with `cargo clippy -p neothesia`. The neothesia binary must stay at or below **83** warnings, and a change must add no new warnings.
 - Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
   `SCORE_PNG_DIR=$PWD/design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
   The directory must be absolute, because tests run inside `neothesia/` and a relative path would write there.
@@ -85,18 +87,18 @@ The UI redesign ("Studio Stage") is split into batches:
 | 3 | Learn: Today, Courses, course page, lesson cards | Merged (`3bc147f`) |
 | 4 | Create and Community | Merged (master `9c79f4e`) |
 | 5 | Settings and mic calibration | Merged (master `f0b3bcf`) |
-| 6 | Play view and Free Play on the kit | Built on branch, awaiting review and merge |
+| 6 | Play view and Free Play on the kit | Merged (master `fe530bf`) |
+| 7 | Cleanup: every screen readable at 130 % text, review defects, test isolation | Built on branch, awaiting review and merge |
 
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
 
 ## Next steps
 
-1. **Review and merge batch 6** (the play view and Free Play on the kit, plan `docs/superpowers/plans/2026-12-22-ui-redesign-6-play.md`, mockups in `design/studio-stage/6/`). Ask the user before merging to `master`. The parked and deferred items are in the carry-forward note, "Batch 6".
-2. **Then pick the next work with the user.** The redesign batches are done once batch 6 is merged. Candidates are the open items in the carry-forward note.
-3. **Open questions waiting on the user** (also in the carry-forward note):
-   - On Profile, the empty-challenges copy "No challenges yet. Play a song to get started." is not in the mockups.
-   - Watch mode (autoplay) and favourites are still not built.
+1. **Review and merge batch 7** (the cleanup, plan `docs/superpowers/plans/2026-12-22-ui-redesign-7-cleanup.md`, before and after shots in `design/studio-stage/7/`). Ask the user before merging to `master`. The open items are in the carry-forward note, "Still open (after batch 7)".
+2. **Then pick the next work with the user.** The redesign batches are done once batch 7 is merged. The note lists the decisions for the user, the defects left and the code-only cleanup.
+3. **Open questions waiting on the user** (the full list is in the carry-forward note):
+   - Should a wrong key break the streak? Watch mode and favourites are still not built.
+   - Copy that is not in the mockups: the Profile empty-challenges line, "Today counts", the empty XP card and "Not played yet".
 4. **Known gaps carried forward:**
-   - Add a hermetic test constructor for the app context, so app-level event handling can be tested. The `ShowSongWithLoop` handling in `neothesia/src/app.rs` is untested.
+   - Add a hermetic test constructor for the app context, so app-level event handling can be tested. The `ShowSongWithLoop` handling, the first-frame preferences re-apply and the Free Play save on window close in `neothesia/src/app.rs` are untested.
    - On Windows, `settings.ron` is read from the working directory.
-   - The kit index in `design/STUDIO_STAGE.md` does not list the kit items added in batch 2.

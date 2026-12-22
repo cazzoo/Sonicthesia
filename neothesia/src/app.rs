@@ -30,6 +30,8 @@ struct Sonicthesia {
     nav_direction: crate::ui::shell::transition::Direction,
     /// A scene was swapped since the last render: the global Escape skips that frame.
     scene_changed: bool,
+    /// The operating system's light or dark setting, as the last frame saw it.
+    system_theme: Option<egui::Theme>,
 }
 
 /// Where a navigation event leads: `Some(Some(page))` opens a page, `Some(None)` a screen
@@ -192,6 +194,7 @@ impl Sonicthesia {
             transition: None,
             nav_direction: crate::ui::shell::transition::Direction::Forward,
             scene_changed: false,
+            system_theme: None,
         };
         if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
             // Dev only: start on the Kit gallery instead of the Library or a song page.
@@ -227,6 +230,7 @@ impl Sonicthesia {
     /// Apply the player's theme, motion and text size for this frame. `system` is the
     /// operating system's light or dark setting, when the window reports one.
     fn apply_ui_prefs(&mut self, system: Option<egui::Theme>) {
+        self.system_theme = system;
         let prefs = crate::ui::theme::ui_prefs(
             &self.context.config,
             self.context.theme_env,
@@ -421,6 +425,7 @@ impl Sonicthesia {
 
     /// Leave API mode before the app exits.
     fn shutdown(&mut self) {
+        self.current_scene.on_window_close(&mut self.context);
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
         self.pump_lumi();
@@ -492,6 +497,9 @@ impl Sonicthesia {
         .then(|| crate::ui::shell::transition::Transition::new(self.nav_direction));
         self.current_scene = scene;
         self.scene_changed = true;
+        // The new scene may draw with another layout: the first frame must already use its
+        // theme and text size.
+        self.apply_ui_prefs(self.system_theme);
     }
 
     /// Remember the page being left; false when the event would reopen the current page.
@@ -747,6 +755,8 @@ impl Sonicthesia {
         }
         // A scene that returned between set_clip and clear_clip must not clip the toasts.
         crate::gfx::clear_clip();
+        // Tooltips go under the toasts.
+        crate::ui::kit::draw_deferred_tooltips();
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {

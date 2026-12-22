@@ -34,6 +34,7 @@ const MAX_DEVICE_ROWS: usize = 4;
 /// Folder rows on the Songs step, and their height (a row with a path under the title).
 const MAX_FOLDER_ROWS: usize = 3;
 const ROW_H_FOLDER: f32 = 64.0;
+const ROW_H_FOLDER_PAD: f32 = 8.0;
 const LOGO_MARK: f32 = 32.0;
 /// The least room between the wordmark, the step strip and "Skip setup".
 const HEADER_GAP: f32 = 24.0;
@@ -424,6 +425,12 @@ fn step_intro(left: Rect, overline_text: &str, title: &str, body: &str) -> f32 {
     ) + 24.0
 }
 
+/// A folder row is as tall as its two lines need, and never under `ROW_H_FOLDER`.
+fn folder_row_h() -> f32 {
+    let lines = TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height;
+    ROW_H_FOLDER.max(lines + ROW_H_FOLDER_PAD)
+}
+
 /// Songs: the folders already added, "Add folder", and a note on what happens next.
 fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
     let p = theme();
@@ -436,7 +443,7 @@ fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
         "Choose a folder that holds your MIDI files. They show up in your Library. You can skip this and add songs later.",
     );
     for (i, (title, path)) in vm.folders.iter().take(MAX_FOLDER_ROWS).enumerate() {
-        let rect = Rect::new(left.x, y, left.w, ROW_H_FOLDER);
+        let rect = Rect::new(left.x, y, left.w, folder_row_h());
         let props = ListRowProps {
             leading: Leading::Icon(Icon::Folder),
             title,
@@ -444,7 +451,7 @@ fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
             ..ListRowProps::default()
         };
         list_row(id("folder").with(i), rect, &props);
-        y += ROW_H_FOLDER + ROW_GAP;
+        y += folder_row_h() + ROW_GAP;
     }
     if vm.folders.len() > MAX_FOLDER_ROWS {
         let more = format!("and {} more", vm.folders.len() - MAX_FOLDER_ROWS);
@@ -539,7 +546,7 @@ fn done(main: Rect) -> Option<Action> {
     let title = "You're all set";
     let tw = text_width(title, TextStyle::Display);
     draw_styled(title, cx - tw / 2.0, y, TextStyle::Display, c(p.text));
-    y += 74.0 + 12.0;
+    y += TextStyle::Display.spec().line_height + 12.0;
     let body = "Pick a song or start free play from Home.";
     let bw = text_width(body, TextStyle::Body);
     draw_styled(body, cx - bw / 2.0, y, TextStyle::Body, c(p.text_muted));
@@ -866,7 +873,8 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+    use crate::ui::kit::testing::{assert_no_problems, at, drawn_at_scale, frame, press, release, texts_crossing, texts_cut, texts_overlapping};
+    use crate::ui::kit::reset;
 
     fn devices() -> Vec<DeviceRow> {
         vec![
@@ -923,7 +931,7 @@ mod tests {
         assert_eq!(first(&config), ["On \u{b7} A to K play C to C"]);
     }
 
-    /// At every text size no two texts overlap, and the header and footer keep their own text.
+    /// At every text size no text is cut or overlaps another, and the header and footer keep their own text.
     #[test]
     fn first_run_text_stays_clear_at_every_text_size() {
         let (devices, lit) = (devices(), [60u8, 64]);
@@ -954,7 +962,10 @@ mod tests {
                         let (foot, _) = rest.split_bottom(FOOTER_H);
                         let boxes = [("header", head), ("footer", foot)];
                         let state = format!("{step:?} at {pct}% and {w}");
-                        for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)) {
+                        // Folder, output and device names come from the machine.
+                        let allowed = ["/home/player/Songs/Hymns", "Hymns", "Digital Piano", "Stage 61"];
+                        let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)).chain(texts_cut(&texts, &allowed));
+                        for p in found {
                             problems.push(format!("{state}: {p}"));
                         }
                     }
@@ -962,5 +973,63 @@ mod tests {
             }
         }
         assert_no_problems("First-run", problems);
+    }
+
+    fn songs_vm<'a>(folders: &'a [(String, String)], devices: &'a [DeviceRow]) -> ViewModel<'a> {
+        ViewModel {
+            step: Step::Songs,
+            devices,
+            mic_on: false,
+            keyboard_on: false,
+            computer_layout: ComputerKeyboardLayout::Qwerty,
+            lit: &[],
+            last: None,
+            folders,
+            outputs: &[],
+            output_selected: 0,
+        }
+    }
+
+    /// The line boxes of a folder's name and path, and of the Done headline and its line, do not overlap.
+    #[test]
+    fn lines_stacked_in_a_row_or_a_headline_keep_clear_of_each_other() {
+        let (devices, folders) = (devices(), vec![("Hymns".to_string(), "/home/player/Songs/Hymns".to_string())]);
+        let canvas = Rect::new(0.0, 0.0, 1440.0, crate::gfx::VIRTUAL_H);
+        for pct in [100, 115, 130] {
+            let songs = drawn_at_scale(pct, || {
+                draw(&songs_vm(&folders, &devices), canvas, &mut Overlays::default());
+            });
+            let done = drawn_at_scale(pct, || {
+                draw(&ViewModel { step: Step::Done, ..songs_vm(&folders, &devices) }, canvas, &mut Overlays::default());
+            });
+            for (texts, upper, lower) in [(&songs, "Hymns", "/home/player/Songs/Hymns"), (&done, "You're all set", "Pick a song or start free play from Home.")] {
+                let find = |t: &str| texts.iter().find(|d| d.text == t).unwrap_or_else(|| panic!("{t:?} not drawn at {pct}%"));
+                let (a, b) = (find(upper), find(lower));
+                assert!(a.y + a.h <= b.y + 0.5, "{upper:?} ({}) runs into {lower:?} ({}) at {pct}%", a.y + a.h, b.y);
+            }
+        }
+    }
+
+    /// At 130 % the folder rows grow and "Add folder" moves down; a click on it still lands.
+    #[test]
+    fn add_folder_is_clickable_after_the_rows_grow_at_130() {
+        let (devices, folders) = (devices(), vec![("Hymns".to_string(), "/a/Hymns".to_string()), ("Folk".to_string(), "/a/Folk".to_string())]);
+        let canvas = Rect::new(0.0, 0.0, 1440.0, crate::gfx::VIRTUAL_H);
+        let vm = songs_vm(&folders, &devices);
+        neothesia_core::design::studio::with_text_scale(130, || {
+            let label = drawn_at_scale(130, || {
+                draw(&vm, canvas, &mut Overlays::default());
+            })
+            .into_iter()
+            .find(|d| d.text == "Add folder")
+            .expect("the Add folder label is drawn");
+            let (x, y) = (label.x + label.w / 2.0, label.y + label.h / 2.0);
+            let mut actions = Vec::new();
+            for input in [at(x, y), press(x, y), release(x, y)] {
+                frame(input, || actions.push(draw(&vm, canvas, &mut Overlays::default())));
+            }
+            reset();
+            assert!(actions.contains(&Some(Action::AddFolder)));
+        });
     }
 }

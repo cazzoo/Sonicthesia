@@ -313,40 +313,56 @@ impl SqliteSongRepository {
     }
 
     /// The newest `limit` song runs over all songs (lessons and drills excluded), newest first,
-    /// with accuracy from `run_notes`. Runs without notes and of songs no longer in the library
-    /// are skipped.
+    /// with accuracy and stars from `run_notes`, the stars counting the longest streak of hits as
+    /// the Score screen does. Runs without notes and of songs no longer in the library are skipped
+    /// and do not use up the limit.
     pub fn recent_runs_all(&self, limit: usize) -> Result<Vec<crate::song_library::models::RecentRun>> {
         use crate::song_library::models::RecentRun;
         let conn = self.connection()?;
         let mut stmt = conn.prepare(
-            "SELECT s.name, s.file_path, r.started_at, r.mode, r.hands, r.speed_pct,
-                    COUNT(n.idx), COALESCE(SUM(n.hit), 0)
-             FROM runs r
+            "SELECT r.id, s.name, s.file_path, r.started_at, r.mode, r.hands, r.speed_pct
+             FROM (SELECT id FROM runs
+                   WHERE song_key NOT LIKE 'lesson:%' AND song_key NOT LIKE 'drill:%'
+                     AND EXISTS (SELECT 1 FROM run_notes WHERE run_id = runs.id)
+                     AND EXISTS (SELECT 1 FROM songs WHERE file_path = runs.song_key)
+                   ORDER BY started_at DESC, id DESC
+                   LIMIT ?1) t
+             JOIN runs r ON r.id = t.id
              JOIN songs s ON s.file_path = r.song_key
-             JOIN run_notes n ON n.run_id = r.id
-             WHERE r.song_key NOT LIKE 'lesson:%' AND r.song_key NOT LIKE 'drill:%'
-             GROUP BY r.id
-             ORDER BY r.started_at DESC, r.id DESC
-             LIMIT ?1",
+             ORDER BY r.started_at DESC, r.id DESC",
         )?;
-        let rows = stmt
+        let heads = stmt
             .query_map([limit as i64], |row| {
-                let total: i64 = row.get(6)?;
-                let hits: i64 = row.get(7)?;
-                let accuracy = if total > 0 { hits as f32 / total as f32 } else { 0.0 };
-                Ok(RecentRun {
-                    title: row.get(0)?,
-                    path: std::path::PathBuf::from(row.get::<_, String>(1)?),
-                    started_at: row.get(2)?,
-                    mode: row.get(3)?,
-                    hands: row.get(4)?,
-                    speed_pct: row.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u32),
-                    accuracy,
-                    stars: crate::scoring::stars::StarRating::calculate(accuracy as f64 * 100.0, 0).count() as u8,
-                })
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    RecentRun {
+                        title: row.get(1)?,
+                        path: std::path::PathBuf::from(row.get::<_, String>(2)?),
+                        started_at: row.get(3)?,
+                        mode: row.get(4)?,
+                        hands: row.get(5)?,
+                        speed_pct: row.get::<_, Option<i64>>(6)?.map(|v| v.max(0) as u32),
+                        accuracy: 0.0,
+                        stars: 0,
+                    },
+                ))
             })?
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(rows)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut notes = conn.prepare("SELECT hit FROM run_notes WHERE run_id = ?1 ORDER BY idx")?;
+        let mut runs = Vec::with_capacity(heads.len());
+        for (id, mut run) in heads {
+            let hits = notes.query_map([id], |r| r.get::<_, i64>(0).map(|h| h != 0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            let (mut longest, mut current) = (0u32, 0u32);
+            for hit in &hits {
+                current = if *hit { current + 1 } else { 0 };
+                longest = longest.max(current);
+            }
+            let total = hits.len();
+            run.accuracy = if total > 0 { hits.iter().filter(|h| **h).count() as f32 / total as f32 } else { 0.0 };
+            run.stars = crate::scoring::stars::StarRating::calculate(run.accuracy as f64 * 100.0, longest).count() as u8;
+            runs.push(run);
+        }
+        Ok(runs)
     }
 
     /// The newest `n` timed runs over all songs and lessons (drills excluded), newest first.
@@ -697,5 +713,50 @@ mod tests {
         assert_eq!(runs[1].speed_pct, Some(80));
         assert!((runs[1].accuracy - 0.75).abs() < 1e-6);
         assert_eq!(repo.recent_runs_all(1).unwrap().len(), 1);
+    }
+
+    fn run_pattern(key: &str, at: i64, pattern: &[bool]) -> RunRecord {
+        let mut r = RunRecorder::new(key, 1.0, true);
+        for (i, hit) in pattern.iter().enumerate() {
+            r.expect(i as f32, 60, Hand::Right);
+            if *hit {
+                r.hit(60, i as f32, 0.0);
+            }
+        }
+        let mut run = r.finish();
+        run.started_at = at;
+        run
+    }
+
+    /// `first` hits, then a miss and eight hits, 100 times.
+    fn streak_then_gaps(first: usize) -> Vec<bool> {
+        let mut p = vec![true; first];
+        for _ in 0..100 {
+            p.push(false);
+            p.extend([true; 8]);
+        }
+        p
+    }
+
+    #[test]
+    fn recent_run_stars_count_the_longest_streak_like_the_score_screen() {
+        let (_d, repo) = repo_with_songs(&["/s/a.mid", "/s/b.mid"]);
+        repo.save_run(&run_pattern("/s/a.mid", 100, &streak_then_gaps(100))).unwrap();
+        repo.save_run(&run_pattern("/s/b.mid", 200, &streak_then_gaps(99))).unwrap();
+        let runs = repo.recent_runs_all(10).unwrap();
+        assert_eq!(runs[0].stars, 4, "99 in a row earns no bonus star");
+        assert_eq!(runs[1].stars, 5, "100 in a row at 90 % earns the bonus star");
+    }
+
+    #[test]
+    fn runs_that_are_skipped_do_not_use_up_the_limit() {
+        let (_d, repo) = repo_with_songs(&["/s/a.mid"]);
+        repo.save_run(&run_of("/s/a.mid", 100, 4, 4)).unwrap();
+        repo.save_run(&run_of("/s/a.mid", 200, 4, 4)).unwrap();
+        repo.save_run(&run_of("/s/a.mid", 300, 0, 0)).unwrap();
+        repo.save_run(&run_of("/s/gone.mid", 400, 4, 4)).unwrap();
+        repo.save_run(&run_of("lesson:c/l1", 500, 4, 4)).unwrap();
+        let runs = repo.recent_runs_all(2).unwrap();
+        assert_eq!(runs.iter().map(|r| r.started_at).collect::<Vec<_>>(), vec![200, 100]);
     }
 }

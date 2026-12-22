@@ -414,7 +414,8 @@ pub fn result_card(id: &Identity, done: &Finished) -> ResultCard {
         pills.push(PillModel { label: format!("{}-day streak", done.streak), kind: PillKind::Flame });
     }
     if let Some((size, xp)) = done.session {
-        pills.push(PillModel { label: format!("Session {size} of {size} done \u{b7} +{xp} XP"), kind: PillKind::Muted });
+        let label = if xp > 0 { format!("Session {size} of {size} done \u{b7} +{xp} XP") } else { format!("Session {size} of {size} done") };
+        pills.push(PillModel { label, kind: PillKind::Muted });
     }
     ResultCard {
         overline: if done.stars == 0 { "Not passed yet" } else { "Lesson complete" },
@@ -799,6 +800,9 @@ mod tests {
                 ("Session 3 of 3 done \u{b7} +50 XP".to_string(), PillKind::Muted),
             ]
         );
+        f.session = Some((3, 0));
+        let last = result_card(&id, &f).pills.pop().unwrap();
+        assert_eq!(last.label, "Session 3 of 3 done");
         f.xp = 0;
         f.streak = 0;
         f.session = None;

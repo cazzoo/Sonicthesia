@@ -45,10 +45,14 @@ pub fn opacity() -> f32 {
 /// Run `f` with every rect, shape, line and text it draws at `alpha` times its own alpha.
 /// Calls nest by multiplying; the previous value is restored on exit.
 pub fn with_opacity<R>(alpha: f32, f: impl FnOnce() -> R) -> R {
-    let prev = OPACITY.with(|o| o.replace(o.get() * alpha.clamp(0.0, 1.0)));
-    let r = f();
-    OPACITY.with(|o| o.set(prev));
-    r
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OPACITY.with(|o| o.set(self.0));
+        }
+    }
+    let _restore = Restore(OPACITY.with(|o| o.replace(o.get() * alpha.clamp(0.0, 1.0))));
+    f()
 }
 
 impl From<neothesia_core::design::studio::Rgba> for Color {

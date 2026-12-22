@@ -470,6 +470,13 @@ fn community_props() -> ButtonProps<'static> {
     }
 }
 
+const STAT_LABELS: [&str; 2] = ["lessons with 3 stars", "to polish for 3 stars"];
+
+/// The stat tiles are as wide as their longer label needs, and at least [`STAT_W`].
+fn stat_w() -> f32 {
+    STAT_LABELS.iter().map(|l| text_width(l, TextStyle::Small) + 40.0).fold(STAT_W, f32::max)
+}
+
 /// The "You finished" card, laid out at the top-left of `rect` (its height is `height`).
 pub fn finished_parts(rect: Rect, can_polish: bool) -> FinishedParts {
     let x = rect.x + FINISH_PAD;
@@ -481,7 +488,8 @@ pub fn finished_parts(rect: Rect, can_polish: bool) -> FinishedParts {
     let title = Rect::new(text_x, y, (rect.right() - FINISH_PAD - text_x).max(0.0), h1);
     let sub_y = y + h1 + 4.0;
     y = tile.bottom() + FINISH_GAP;
-    let stats = [Rect::new(x, y, STAT_W, STAT_H), Rect::new(x + STAT_W + STAT_GAP, y, STAT_W, STAT_H)];
+    let sw = stat_w();
+    let stats = [Rect::new(x, y, sw, STAT_H), Rect::new(x + sw + STAT_GAP, y, sw, STAT_H)];
     y += STAT_H + 14.0;
     let note = wrap_lines(FINISH_NOTE, TextStyle::Small, w, None);
     let note_y = y;
@@ -771,7 +779,7 @@ fn finished_card(page: &CoursePage, r: Rect, out: &mut Outcome) {
     draw_styled_ellipsized(&format!("You finished {}", page.view.title), f.title.x, f.title.y, f.title.w, TextStyle::H1, c(p.text));
     draw_styled_ellipsized(&finished_sub(page), f.title.x, f.sub_y, f.title.w, TextStyle::Small, c(p.text_muted));
     let counts = page.finish();
-    let stats = [(counts.three_stars, "lessons with 3 stars"), (counts.to_polish, "to polish for 3 stars")];
+    let stats = [(counts.three_stars, STAT_LABELS[0]), (counts.to_polish, STAT_LABELS[1])];
     for (tile, (n, label)) in f.stats.iter().zip(stats) {
         draw_rounded_rectangle(tile.x, tile.y, tile.w, tile.h, ROW_RADIUS, c(p.surface_raised));
         draw_styled(&n.to_string(), tile.x + 20.0, tile.y + 12.0, TextStyle::H2, c(p.text));
@@ -1068,7 +1076,7 @@ pub(crate) mod tests {
     /// header stays above the path.
     #[test]
     fn course_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut};
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for window in [1920.0, 1440.0] {
@@ -1093,7 +1101,7 @@ pub(crate) mod tests {
                         }
                         draw(&page, &ui, c);
                     });
-                    for p in texts_crossing(&texts, &boxes) {
+                    for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &[])) {
                         problems.push(format!("{name} at {pct}% and {window}: {p}"));
                     }
                 }

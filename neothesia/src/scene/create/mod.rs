@@ -1147,7 +1147,7 @@ mod tests {
         scene.begin_take(Instant::now());
         crate::ui::kit::reset();
         let content = Rect::new(300.0, 0.0, 1620.0, crate::gfx::VIRTUAL_H);
-        let l = view::landing_layout(content, false, 2);
+        let l = view::landing_layout(content, false, 2, Some(42));
         let click = |scene: &mut CreateScene, r: Rect| {
             use crate::ui::kit::testing::{frame, press, release};
             let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -1527,7 +1527,7 @@ mod tests {
                     scene.answer_discard();
                 };
                 // Click the banner's Discard.
-                let (discard, _) = view::banner_buttons(view::landing_layout(content, true, 0).banner.unwrap());
+                let (discard, _) = view::banner_buttons(view::landing_layout(content, true, 0, None).banner.unwrap());
                 let (x, y) = mid(discard);
                 step(&mut scene, FrameInput::default());
                 step(&mut scene, press(x, y));

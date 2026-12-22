@@ -11,7 +11,7 @@ pub fn key_path_in(dir: &Path) -> PathBuf {
 
 /// `<config dir>/neothesia/community_key`.
 pub fn key_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| key_path_in(&d.join("neothesia")))
+    crate::utils::config_root().map(|d| key_path_in(&d))
 }
 
 pub fn load_at(path: &Path) -> Option<Identity> {

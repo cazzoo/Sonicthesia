@@ -364,13 +364,28 @@ fn bank_message(state: BankRowState) -> Option<&'static str> {
     }
 }
 
-fn bank_row_h(state: BankRowState) -> f32 {
-    let msg = if bank_message(state).is_some() { LINE_GAP + small_h() } else { 0.0 };
+/// The width of the name and message column of a bank row `w` wide.
+fn bank_text_w(removable: bool, w: f32) -> f32 {
+    (w - if removable { size::HIT_MIN + space::S12 } else { 0.0 } - RADIO_W - RADIO_GAP).max(0.0)
+}
+
+/// The message lines of a bank row, wrapped to its text column.
+fn bank_message_lines(state: BankRowState, removable: bool, w: f32) -> Vec<String> {
+    bank_message(state).map(|m| wrap_lines(m, TextStyle::Small, bank_text_w(removable, w), None)).unwrap_or_default()
+}
+
+fn bank_row_h(state: BankRowState, removable: bool, w: f32) -> f32 {
+    let lines = bank_message_lines(state, removable, w).len();
+    let msg = if lines > 0 { LINE_GAP + lines as f32 * small_h() } else { 0.0 };
     2.0 * BANK_PAD_Y + CHIP_H + msg
 }
 
-fn banks_content_h(p: &PianoSound) -> f32 {
-    if p.banks.is_empty() { EMPTY_H } else { p.banks.iter().map(|b| bank_row_h(p.row_state(b))).sum() }
+fn bank_removable(bank: &BankRow) -> bool {
+    bank.entry.source == BankSource::Imported
+}
+
+fn banks_content_h(p: &PianoSound, w: f32) -> f32 {
+    if p.banks.is_empty() { EMPTY_H } else { p.banks.iter().map(|b| bank_row_h(p.row_state(b), bank_removable(b), w)).sum() }
 }
 
 fn folder_row_h() -> f32 {
@@ -484,7 +499,7 @@ pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
     let inner = settings_card_content_w(col_w);
     let help = help_text(p);
 
-    let bank_h = settings_card_height(banks_content_h(p));
+    let bank_h = settings_card_height(banks_content_h(p, inner));
     let folders_h = settings_card_height(folders_content_h(p));
     let instrument_h = settings_card_height(instrument_content_h(&p.instrument_body(values.piano.show_all), inner));
     let tone_h = settings_card_height(tone_row_heights(&help, p.previewing, inner).iter().sum());
@@ -523,7 +538,7 @@ pub(super) fn header_rect(card: Rect) -> Rect {
 pub(super) fn bank_rows(p: &PianoSound, card: Rect) -> Vec<(Rect, BankRowState)> {
     let content = settings_card_content(card);
     let states: Vec<_> = p.banks.iter().map(|b| p.row_state(b)).collect();
-    let heights: Vec<_> = states.iter().map(|s| bank_row_h(*s)).collect();
+    let heights: Vec<_> = states.iter().zip(&p.banks).map(|(s, b)| bank_row_h(*s, bank_removable(b), content.w)).collect();
     stack_rows(content, &heights).into_iter().zip(states).collect()
 }
 
@@ -636,7 +651,7 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
     for (i, ((row, state), bank)) in rows.into_iter().zip(&ui.piano.banks).enumerate() {
         let entry = &bank.entry;
         let usable = matches!(state, BankRowState::Normal | BankRowState::Loading);
-        let removable = entry.source == BankSource::Imported;
+        let removable = bank_removable(bank);
         if i > 0 {
             hairline(row);
         }
@@ -666,9 +681,8 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
         let name = ellipsize(&title, strong, (text_w - chip_width(tag, false) - TITLE_GAP).max(0.0));
         draw_styled(&name, text_x, title_y + (CHIP_H - strong.spec().line_height) / 2.0, strong, c(p.text));
         chip((text_x + text_width(&name, strong) + TITLE_GAP, title_y), tag, tone, false);
-        if let Some(msg) = bank_message(state) {
-            let line = ellipsize(msg, TextStyle::Small, text_w);
-            draw_styled(&line, text_x, title_y + CHIP_H + LINE_GAP, TextStyle::Small, c(p.danger));
+        for (n, line) in bank_message_lines(state, removable, row.w).iter().enumerate() {
+            draw_styled(line, text_x, title_y + CHIP_H + LINE_GAP + n as f32 * small_h(), TextStyle::Small, c(p.danger));
         }
 
         if removable {

@@ -20,9 +20,9 @@ use std::path::PathBuf;
 
 /// Get the default database path
 pub fn default_db_path() -> PathBuf {
-    let config_dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."));
-    config_dir.join("neothesia").join("song_library.db")
+    crate::utils::config_root()
+        .unwrap_or_else(|| PathBuf::from(".").join("neothesia"))
+        .join("song_library.db")
 }
 
 /// Initialize the song library with default settings

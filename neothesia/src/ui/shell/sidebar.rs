@@ -1,11 +1,9 @@
 //! The sidebar: logo, navigation, the keyboard card, Profile and Settings.
 
-use std::borrow::Cow;
-
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::{DeviceStatus, ShellLayout, SidebarHit, SidebarItem};
-use crate::gfx::{draw_circle, draw_rounded_rectangle, draw_styled, ellipsize};
+use crate::gfx::{draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines};
 use crate::ui::kit::button::{lerp, with_alpha};
 use crate::ui::kit::containers::{nav_item_enabled, paint_sidebar_panel};
 use crate::ui::kit::icon::{Icon, draw_icon};
@@ -102,13 +100,47 @@ pub(crate) fn item_rect(layout: &ShellLayout, item: SidebarItem) -> Rect {
     }
 }
 
-/// The keyboard card, above Profile.
-pub(super) fn device_rect(layout: &ShellLayout) -> Rect {
+/// Where the card's text starts, from the card's left edge: dot, glow and gap.
+const CARD_TEXT_LEFT: f32 = CARD_PAD + space::S4 + DOT_GLOW + DOT + DOT_GLOW + space::S4 + 14.0;
+/// The room right of the text: padding, chevron and gap.
+const CARD_TEXT_RIGHT: f32 = CARD_PAD + CHEVRON + 14.0;
+const CARD_MAX_LINES: usize = 2;
+
+/// The width the card's name and detail may take.
+fn card_text_w(layout: &ShellLayout) -> f32 {
+    (item_w(layout) - CARD_TEXT_LEFT - CARD_TEXT_RIGHT).max(0.0)
+}
+
+/// The lines the card shows: the name in Small and the detail in Caption, each on one line when
+/// it fits, else at most two. A detail made of parts breaks between its parts.
+pub(super) fn device_lines(device: &DeviceStatus, text_w: f32) -> (Vec<String>, Vec<String>) {
+    let name = wrap_lines(&device.name, TextStyle::Small, text_w, Some(CARD_MAX_LINES));
+    let detail = if text_width(&device.detail, TextStyle::Caption) <= text_w {
+        vec![device.detail.clone()]
+    } else if let Some((a, b)) = device.detail.split_once(" \u{b7} ") {
+        [a, b]
+            .map(|part| ellipsize(part, TextStyle::Caption, text_w).into_owned())
+            .to_vec()
+    } else {
+        wrap_lines(&device.detail, TextStyle::Caption, text_w, Some(CARD_MAX_LINES))
+    };
+    (name, detail)
+}
+
+/// The height of the card's text lines.
+fn card_text_h(name: &[String], detail: &[String]) -> f32 {
+    name.len() as f32 * TextStyle::Small.spec().line_height
+        + detail.len() as f32 * TextStyle::Caption.spec().line_height
+}
+
+/// The keyboard card, above Profile. It grows upward when its text needs more than `CARD_H`.
+pub(super) fn device_rect(layout: &ShellLayout, device: &DeviceStatus) -> Rect {
     let profile = bottom_item_rect(layout, 1);
     let (w, h) = if layout.rail {
         (RAIL_ITEM_W, RAIL_ITEM_H)
     } else {
-        (item_w(layout), CARD_H)
+        let (name, detail) = device_lines(device, card_text_w(layout));
+        (item_w(layout), CARD_H.max(card_text_h(&name, &detail) + 2.0 * CARD_PAD))
     };
     Rect::new(
         item_x(layout),
@@ -118,18 +150,40 @@ pub(super) fn device_rect(layout: &ShellLayout) -> Rect {
     )
 }
 
-/// A device name cut with an ellipsis to fit `max_w`.
-pub(super) fn fit_device_name(name: &str, max_w: f32) -> Cow<'_, str> {
-    ellipsize(name, TextStyle::BodyStrong, max_w)
+/// The wordmark must end `PAD_X` before the sidebar's edge. When it would not, the space
+/// before the mark and the gap after it shrink (down to `S8`), then the style steps down.
+/// Returns `(leading space, gap, style)`.
+fn logo_metrics(layout: &ShellLayout) -> (f32, f32, TextStyle) {
+    let room = layout.sidebar.w - 2.0 * PAD_X;
+    let mut last = (space::S16, LOGO_GAP, TextStyle::H3);
+    for style in [TextStyle::H2, TextStyle::H3] {
+        let need = space::S16 + LOGO_MARK + LOGO_GAP + text_width("Sonicthesia", style);
+        let deficit = (need - room).max(0.0);
+        let from_gap = deficit.min(LOGO_GAP - space::S8);
+        let from_lead = (deficit - from_gap).min(space::S16 - space::S8);
+        last = (space::S16 - from_lead, LOGO_GAP - from_gap, style);
+        if deficit - from_gap - from_lead <= 0.0 {
+            break;
+        }
+    }
+    last
+}
+
+/// The right edge of the wordmark (tests).
+#[cfg(test)]
+pub(super) fn logo_right(layout: &ShellLayout) -> f32 {
+    let (lead, gap, style) = logo_metrics(layout);
+    layout.sidebar.x + PAD_X + lead + LOGO_MARK + gap + text_width("Sonicthesia", style)
 }
 
 fn paint_logo(layout: &ShellLayout) {
     let p = theme();
+    let (lead, gap, style) = logo_metrics(layout);
     let x = layout.sidebar.x
         + if layout.rail {
             (layout.sidebar.w - LOGO_MARK) / 2.0
         } else {
-            PAD_X + space::S16
+            PAD_X + lead
         };
     let y = layout.sidebar.y + PAD_TOP;
     // Three bars of the mark, on a 26-unit grid.
@@ -141,12 +195,12 @@ fn paint_logo(layout: &ShellLayout) {
     bar(10.5, 2.0, 5.0, 22.0, c(p.text));
     bar(19.0, 10.0, 5.0, 14.0, with_alpha(c(p.text), 0.55));
     if !layout.rail {
-        let lh = TextStyle::H2.spec().line_height;
+        let lh = style.spec().line_height;
         draw_styled(
             "Sonicthesia",
-            x + LOGO_MARK + LOGO_GAP,
+            x + LOGO_MARK + gap,
             y + (LOGO_MARK - lh) / 2.0,
-            TextStyle::H2,
+            style,
             c(p.text),
         );
     }
@@ -173,7 +227,7 @@ fn paint_dot(cx: f32, cy: f32, connected: bool) {
 fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bool {
     let p = theme();
     let id = WidgetId::new("shell").with("device");
-    let rect = device_rect(layout);
+    let rect = device_rect(layout, device);
     let res = interact(id, rect, enabled, true);
     let bg = lerp(c(p.surface), c(p.surface_hover), res.visual.hover);
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, bg);
@@ -196,27 +250,21 @@ fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bo
         let dot_cx = rect.x + CARD_PAD + space::S4 + DOT_GLOW + DOT / 2.0;
         let cy = rect.y + rect.h / 2.0;
         paint_dot(dot_cx, cy, device.connected);
-        let text_x = dot_cx + DOT / 2.0 + DOT_GLOW + space::S4 + 14.0;
-        let text_right = rect.right() - CARD_PAD - CHEVRON - 14.0;
-        let name = fit_device_name(&device.name, (text_right - text_x).max(0.0));
+        let text_x = rect.x + CARD_TEXT_LEFT;
+        let (name, detail) = device_lines(device, card_text_w(layout));
         let (nh, dh) = (
             TextStyle::Small.spec().line_height,
             TextStyle::Caption.spec().line_height,
         );
-        let top = cy - (nh + dh) / 2.0;
-        draw_styled(&name, text_x, top, TextStyle::Small, c(p.text));
-        let detail = ellipsize(
-            &device.detail,
-            TextStyle::Caption,
-            (text_right - text_x).max(0.0),
-        );
-        draw_styled(
-            &detail,
-            text_x,
-            top + nh,
-            TextStyle::Caption,
-            c(p.text_muted),
-        );
+        let mut top = cy - card_text_h(&name, &detail) / 2.0;
+        for line in &name {
+            draw_styled(line, text_x, top, TextStyle::Small, c(p.text));
+            top += nh;
+        }
+        for line in &detail {
+            draw_styled(line, text_x, top, TextStyle::Caption, c(p.text_muted));
+            top += dh;
+        }
         draw_icon(
             Icon::ChevronRight,
             rect.right() - CARD_PAD - CHEVRON / 2.0,

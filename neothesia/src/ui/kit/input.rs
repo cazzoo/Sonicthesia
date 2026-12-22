@@ -21,6 +21,8 @@ pub struct FrameInput {
     pub backspaces: usize,
     /// Seconds.
     pub now: f64,
+    /// The window lost focus this frame.
+    pub focus_lost: bool,
 }
 
 /// The pointer part of the frame, `Copy` so hot paths do not clone the whole input.
@@ -106,6 +108,7 @@ pub(super) fn capture() -> FrameInput {
         typed: gfx::typed_text(),
         backspaces: gfx::backspaces(),
         now: gfx::get_time(),
+        focus_lost: gfx::window_focus_lost(),
     }
 }
 

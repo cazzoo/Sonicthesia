@@ -151,6 +151,8 @@ pub struct ImageCache {
     entries: HashMap<PathBuf, (CoverState, u64)>,
     /// Covers whose decode failed this session: never retried, even after eviction.
     failed: std::collections::HashSet<PathBuf>,
+    /// The decoder thread did not start: every cover is `Missing`, so the placeholder shows.
+    decoder_down: bool,
     tick: u64,
     max_textures: usize,
     shared: Arc<Shared>,
@@ -211,12 +213,14 @@ impl ImageCache {
                     }
                 }
             });
+        let decoder_down = spawned.is_err();
         if let Err(e) = spawned {
             log::warn!("cover decoder thread did not start: {e}");
         }
         Self {
             entries: HashMap::new(),
             failed: Default::default(),
+            decoder_down,
             tick: 0,
             max_textures: max_textures.max(1),
             shared,
@@ -232,7 +236,7 @@ impl ImageCache {
         let tick = self.tick;
         let frame = self.shared.frame.load(Ordering::Relaxed);
         if !self.entries.contains_key(path) {
-            let state = if self.failed.contains(path) {
+            let state = if self.decoder_down || self.failed.contains(path) {
                 CoverState::Missing
             } else {
                 self.queue(path, frame);
@@ -503,6 +507,16 @@ mod tests {
         let (w, h) = decode(&d.path().join("wide.jpg")).unwrap().dimensions();
         assert_eq!(w, MAX_SIDE);
         assert!((h as i32 - 213).abs() <= 1, "{h}");
+    }
+
+    #[test]
+    fn a_request_ends_as_missing_when_the_decoder_thread_did_not_start() {
+        let mut cache = ImageCache::new(8);
+        cache.decoder_down = true;
+        let path = Path::new("/covers/clair-de-lune.png");
+        assert!(matches!(cache.request(path), CoverState::Missing));
+        cache.poll_with(UPLOADS_PER_FRAME, |_, _| CoverState::Missing);
+        assert!(matches!(cache.request(path), CoverState::Missing));
     }
 
     #[test]

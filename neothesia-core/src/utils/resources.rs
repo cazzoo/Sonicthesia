@@ -3,6 +3,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A per-process folder that every user file path resolves into while testing, so a test
+/// never reads or writes the player's settings, library, courses, banks or key. `None` in a
+/// normal build.
+pub fn test_root() -> Option<&'static Path> {
+    #[cfg(any(test, feature = "test-isolation"))]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        return Some(
+            ROOT.get_or_init(|| {
+                let dir = env::temp_dir().join(format!("neothesia-test-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::create_dir_all(&dir);
+                log::warn!("test isolation: user files resolve into {}", dir.display());
+                dir
+            })
+            .as_path(),
+        );
+    }
+    #[cfg(not(any(test, feature = "test-isolation")))]
+    None
+}
+
 fn home() -> Option<PathBuf> {
     env::var_os("HOME")
         .and_then(|h| if h.is_empty() { None } else { Some(h) })
@@ -10,6 +32,9 @@ fn home() -> Option<PathBuf> {
 }
 
 fn xdg_config() -> Option<PathBuf> {
+    if let Some(root) = test_root() {
+        return Some(root.to_path_buf());
+    }
     env::var_os("XDG_CONFIG_HOME")
         .and_then(|h| if h.is_empty() { None } else { Some(h) })
         .map(PathBuf::from)
@@ -71,6 +96,10 @@ fn dev_default_sf2(
 }
 
 pub fn settings_ron() -> Option<PathBuf> {
+    if let Some(root) = test_root() {
+        return Some(root.join("settings.ron"));
+    }
+
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
     return xdg_config().map(|p| p.join("settings.ron"));
 
@@ -95,6 +124,10 @@ pub fn macos_settings_ron(home: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Settings file shipped inside the app bundle by older builds (read-only fallback).
 pub fn legacy_bundled_settings_ron() -> Option<PathBuf> {
+    if test_root().is_some() {
+        return None;
+    }
+
     #[cfg(target_os = "macos")]
     return bundled_resource_path("settings", "ron").map(PathBuf::from);
 

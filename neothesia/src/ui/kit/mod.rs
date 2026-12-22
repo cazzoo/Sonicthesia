@@ -68,6 +68,12 @@ pub fn suppress_legacy_pointer_if_blocked(pos: (f32, f32)) {
     }
 }
 
+/// Paint the tooltips queued so far. Call after the scene and before the toasts, so a toast
+/// covers a tooltip. [`end_frame`] still paints any tooltip queued after this call.
+pub fn draw_deferred_tooltips() {
+    overlay::draw_deferred();
+}
+
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
 /// layers for the next frame.
 pub fn end_frame() {
@@ -135,6 +141,54 @@ pub(crate) mod testing {
             }
         }
         found
+    }
+
+    /// Copy the app writes with a "\u{2026}" of its own (a busy state, a placeholder, a menu item
+    /// that opens a dialog). These are whole strings, not cuts.
+    const COPY_WITH_ELLIPSIS: &[&str] = &[
+        "Search songs, lessons\u{2026}",
+        "Starting the microphone\u{2026}",
+        "Looking for songs\u{2026}",
+        "Scanning your folders\u{2026}",
+        "Scanning song folders\u{2026}",
+        "Reading presets\u{2026}",
+        "Calibrate\u{2026}",
+        "Reset settings\u{2026}",
+        "Forget\u{2026}",
+        "Delete account\u{2026}",
+        "Importing\u{2026}",
+        "Import\u{2026}",
+        "Remove\u{2026}",
+        "Saving\u{2026}",
+        "Loading\u{2026}",
+        "Stay quiet\u{2026}",
+        "Uploading\u{2026}",
+        "Preparing audio\u{2026}",
+        "Reading the file\u{2026}",
+        "Checking your transcription\u{2026}",
+        "Looking for a keyboard\u{2026}",
+        "Looking for more devices\u{2026}",
+    ];
+
+    /// Drawn texts that were cut with a "\u{2026}". A text is let through when it is one of the
+    /// app's own strings that ends in "\u{2026}", or when what comes before its "\u{2026}" is the start
+    /// of a string in `allowed`. `allowed` lists text the player or another player supplied
+    /// (titles, names, folders, devices) that cannot fit; it never lists app copy.
+    pub fn texts_cut(texts: &[crate::gfx::record::Drawn], allowed: &[&str]) -> Vec<String> {
+        let lower = |s: &str| s.to_lowercase();
+        texts
+            .iter()
+            .filter(|t| t.text.contains('\u{2026}'))
+            .filter(|t| {
+                let shown = lower(&t.text);
+                if COPY_WITH_ELLIPSIS.iter().any(|c| lower(c) == shown) {
+                    return false;
+                }
+                let head = shown.split('\u{2026}').next().unwrap_or("").trim_end().to_string();
+                !(!head.is_empty() && allowed.iter().any(|a| lower(a).starts_with(&head)))
+            })
+            .map(|t| format!("{:?} ({:.0},{:.0} {:.0}x{:.0}) is cut", t.text, t.x, t.y, t.w, t.h))
+            .collect()
     }
 
     /// Pairs of texts that overlap (their glyph boxes: the line box less a margin top and bottom).

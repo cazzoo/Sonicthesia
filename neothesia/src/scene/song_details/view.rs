@@ -14,7 +14,7 @@ use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
     KeyCode, WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, text_width,
+    draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, drop_parts, text_width, wrap_lines,
 };
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
@@ -51,6 +51,7 @@ const CHIP_GAP: f32 = 10.0;
 const MORE_SIZE: f32 = 44.0;
 const LOCK_H: f32 = 24.0;
 const LOCK_GAP: f32 = 12.0;
+const LOCK_TEXT_X: f32 = 28.0;
 /// The section strip: label row, the plot, and the caption row under it.
 const STRIP_LABEL_H: f32 = 24.0;
 const STRIP_PLOT_H: f32 = 76.0;
@@ -114,10 +115,25 @@ fn label_h() -> f32 {
     LABEL_H_MIN.max(TextStyle::Overline.spec().line_height)
 }
 
-/// A mode card is tall enough for its name and two lines of copy at the active text size.
-fn mode_h() -> f32 {
-    let inside = 16.0 + TextStyle::BodyStrong.spec().line_height + 4.0 + 2.0 * TextStyle::Small.spec().line_height + 14.0;
+const MODE_PAD: f32 = 18.0;
+
+/// A mode card `w` wide is tall enough for its name and the most lines any card's copy needs
+/// at the active text size.
+fn mode_h(w: f32) -> f32 {
+    let lines = MODES
+        .iter()
+        .map(|(_, _, copy)| wrap_lines(copy, TextStyle::Small, (w - 2.0 * MODE_PAD).max(0.0), None).len())
+        .max()
+        .unwrap_or(2)
+        .max(2);
+    let inside = 16.0 + TextStyle::BodyStrong.spec().line_height + 4.0 + lines as f32 * TextStyle::Small.spec().line_height + 14.0;
     MODE_H_MIN.max(inside)
+}
+
+/// The Play-mode speed note beside its lock icon, in a row `w` wide: as tall as its lines.
+fn lock_h(w: f32) -> f32 {
+    let lines = wrap_lines(LOCK_COPY, TextStyle::Small, (w - LOCK_TEXT_X).max(0.0), None).len();
+    LOCK_H.max(lines as f32 * TextStyle::Small.spec().line_height)
 }
 
 /// The mode cards: mode, icon and the copy under the name.
@@ -158,7 +174,10 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
-    let (hero_h, hero_gap, actions_w) = if rail { (240.0, 36.0, 240.0) } else { (300.0, 44.0, 300.0) };
+    let (hero_h, hero_gap, actions_w): (f32, f32, f32) = if rail { (240.0, 36.0, 240.0) } else { (300.0, 44.0, 300.0) };
+    // The Resume button is as wide as its longest label needs.
+    let resume = ButtonProps { label: "Resume at bar 999", size: ButtonSize::Large, ..ButtonProps::default() };
+    let actions_w = actions_w.max(button_width(&resume));
     let card_gap = if rail { 22.0 } else { space::CARD_GAP };
 
     let back = Rect::new(x - 20.0, top, 160.0, BACK_H);
@@ -182,8 +201,9 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     y = mode_label.bottom() + LABEL_GAP;
     let gap = if rail { MODE_GAP_RAIL } else { MODE_GAP };
     let mode_w = ((inner.w - 2.0 * gap) / 3.0).max(0.0);
-    let modes = std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, mode_h()));
-    y += mode_h() + SECTION_GAP;
+    let mode_h = mode_h(mode_w);
+    let modes = std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, mode_h));
+    y += mode_h + SECTION_GAP;
     let col_gap = if rail { 24.0 } else { 28.0 };
     let (hands, speed) = if show_hands {
         let half = ((inner.w - col_gap) / 2.0).max(0.0);
@@ -196,7 +216,7 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     };
     y += CONTROLS_H;
     let lock = locked.then(|| {
-        let r = Rect::new(inner.x, y + LOCK_GAP, inner.w, LOCK_H);
+        let r = Rect::new(inner.x, y + LOCK_GAP, inner.w, lock_h(inner.w));
         y = r.bottom();
         r
     });
@@ -231,13 +251,20 @@ pub struct SideLayout {
 
 /// Split the right column into the Tracks card (as tall as its rows need) and the Leaderboard
 /// card (the rest). `tracks` is the number of note tracks.
+#[cfg(test)]
 pub fn side_layout(col: Rect, rail: bool, tracks: usize) -> SideLayout {
+    side_layout_with(col, rail, &vec![TRACK_ROW_H; tracks])
+}
+
+/// `side_layout` with each track row's own height.
+pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
+    let tracks = row_hs.len();
     let gap = if rail { 22.0 } else { space::CARD_GAP };
     let head_h = TextStyle::H2.spec().line_height;
     let fixed = 2.0 * space::CARD_PAD + head_h + CARD_HEAD_GAP;
     let room = (col.h - gap - BOARD_MIN_H - fixed).max(0.0);
     let height_of = |k: usize, more: bool| {
-        let rows = if k == 0 { 0.0 } else { k as f32 * TRACK_ROW_H + (k - 1) as f32 * TRACK_GAP };
+        let rows = if k == 0 { 0.0 } else { row_hs[..k].iter().sum::<f32>() + (k - 1) as f32 * TRACK_GAP };
         rows + if more { MORE_H + TRACK_GAP } else { 0.0 }
     };
     let shown = if height_of(tracks, false) <= room {
@@ -251,10 +278,11 @@ pub fn side_layout(col: Rect, rail: bool, tracks: usize) -> SideLayout {
     let inner = tracks_card.inset(space::CARD_PAD);
     let tracks_heading = Rect::new(inner.x, inner.y, inner.w, head_h);
     let mut y = tracks_heading.bottom() + CARD_HEAD_GAP;
-    let rows = (0..shown)
-        .map(|_| {
-            let r = Rect::new(inner.x, y, inner.w, TRACK_ROW_H);
-            y += TRACK_ROW_H + TRACK_GAP;
+    let rows = row_hs[..shown]
+        .iter()
+        .map(|h| {
+            let r = Rect::new(inner.x, y, inner.w, *h);
+            y += *h + TRACK_GAP;
             r
         })
         .collect();
@@ -332,7 +360,7 @@ pub fn draw(
     }
 
     how_youll_play(ui, plan, section, &l);
-    let sl = side_layout(l.right_col, rail, side.tracks.rows.len());
+    let sl = side_layout_with(l.right_col, rail, &track_heights(l.right_col, &side.tracks.rows));
     tracks_card(&sl, plan, &mut side.tracks);
     leaderboard_card(sl.board_card, side, &mut out);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
@@ -444,7 +472,9 @@ fn actions(
         resumed = button(id("resume"), Rect::new(area.x, y, area.w, resume_h), &props).clicked;
         y += resume_h + gap;
     }
-    let text = crate::gfx::ellipsize(summary, TextStyle::Caption, area.w);
+    // A summary that is too long loses its last parts, never half a part.
+    let text = drop_parts(summary, |t| text_width(t, TextStyle::Caption) <= area.w);
+    let text = crate::gfx::ellipsize(&text, TextStyle::Caption, area.w);
     let tw = text_width(&text, TextStyle::Caption);
     draw_styled(&text, area.x + (area.w - tw) / 2.0, y, TextStyle::Caption, c(theme().text_muted));
     (started, resumed, more)
@@ -505,13 +535,58 @@ fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionDat
         plan.set_speed_percent(percent);
     }
     if let Some(lock) = l.lock {
-        draw_icon(Icon::Lock, lock.x + 9.0, lock.y + lock.h / 2.0, 18.0, c(p.text_muted));
-        draw_wrapped(LOCK_COPY, lock.x + 28.0, lock.y, lock.w - 28.0, TextStyle::Small, c(p.text_muted), Some(1));
+        draw_icon(Icon::Lock, lock.x + 9.0, lock.y + LOCK_H / 2.0, 18.0, c(p.text_muted));
+        draw_wrapped(LOCK_COPY, lock.x + LOCK_TEXT_X, lock.y, lock.w - LOCK_TEXT_X, TextStyle::Small, c(p.text_muted), None);
     }
     section_strip(ui, plan, section, l.strip);
 }
 
 // ---------------------------------------------------------------- tracks
+
+const TRACK_TEXT_X: f32 = 16.0 + 36.0 + 14.0;
+const TRACK_EYE_GAP: f32 = 8.0;
+
+/// The two chips that say who plays a track.
+const TRACK_CHIPS: [&str; 2] = ["You play", "Plays for you"];
+
+/// The width left for the text of a row `w` wide: beside the chip `label`, or, when `stacked`,
+/// the chip is under the text and only the number badge and the eye take room.
+fn track_text_w(w: f32, stacked: bool, label: &str) -> f32 {
+    let chip = if stacked { 0.0 } else { chip_width(label, false) + 12.0 };
+    (w - TRACK_EYE_GAP - size::HIT_MIN - TRACK_EYE_GAP - chip - TRACK_TEXT_X).max(0.0)
+}
+
+/// Whether a row `w` wide shows its name and instrument whole beside the wider of the two
+/// "who plays it" chips (so the choice does not change with the hands). When it does not, the chip
+/// goes under the text and the row grows.
+fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
+    let beside = TRACK_CHIPS.iter().map(|l| track_text_w(w, false, l)).fold(f32::MAX, f32::min);
+    text_width(&row.name, TextStyle::BodyStrong) > beside || text_width(&row.instrument, TextStyle::Caption) > beside
+}
+
+/// The lines of the instrument name: one, or more when a stacked row is still too narrow.
+fn track_instrument_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
+    if !track_stacked(w, row) {
+        return vec![row.instrument.clone()];
+    }
+    let lines = wrap_lines(&row.instrument, TextStyle::Caption, track_text_w(w, true, ""), None);
+    if lines.is_empty() { vec![String::new()] } else { lines }
+}
+
+/// The heights of the track rows in a column `col` wide.
+fn track_heights(col: Rect, rows: &[super::data::TrackRow]) -> Vec<f32> {
+    let w = (col.w - 2.0 * space::CARD_PAD).max(0.0);
+    rows.iter()
+        .map(|row| {
+            if track_stacked(w, row) {
+                let text = TextStyle::BodyStrong.spec().line_height + track_instrument_lines(w, row).len() as f32 * TextStyle::Caption.spec().line_height;
+                TRACK_ROW_H.max(12.0 + text + 6.0 + CHIP_H + 12.0)
+            } else {
+                TRACK_ROW_H
+            }
+        })
+        .collect()
+}
 
 /// A row of the Tracks card: swatch, name and instrument, who plays it, the visibility toggle.
 fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::TrackRow, you_play: bool) {
@@ -528,19 +603,27 @@ fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::Tr
     let nw = text_width(&num, TextStyle::Caption);
     draw_styled(&num, badge.x + (badge.w - nw) / 2.0, badge.y + (badge.h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, badge_color);
 
-    let eye = Rect::new(rect.right() - 8.0 - size::HIT_MIN, rect.y + (rect.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN);
+    let eye = Rect::new(rect.right() - TRACK_EYE_GAP - size::HIT_MIN, rect.y + (rect.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN);
     let (label, tone) = if you_play { ("You play", ChipTone::Accent) } else { ("Plays for you", ChipTone::Neutral) };
-    let chip_x = eye.x - 8.0 - chip_width(label, false);
-    chip((chip_x, rect.y + (rect.h - CHIP_H) / 2.0), label, tone, false);
-
-    let text_x = rect.x + 16.0 + 36.0 + 14.0;
-    let text_w = (chip_x - 12.0 - text_x).max(0.0);
+    let text_x = rect.x + TRACK_TEXT_X;
     let name_h = TextStyle::BodyStrong.spec().line_height;
     let cap_h = TextStyle::Caption.spec().line_height;
-    let top = rect.y + (rect.h - name_h - cap_h) / 2.0;
+    let lines = track_instrument_lines(rect.w, row);
+    let (text_w, top) = if track_stacked(rect.w, row) {
+        let text_h = name_h + lines.len() as f32 * cap_h;
+        let top = rect.y + (rect.h - text_h - 6.0 - CHIP_H) / 2.0;
+        chip((text_x, top + text_h + 6.0), label, tone, false);
+        (track_text_w(rect.w, true, label), top)
+    } else {
+        let chip_x = eye.x - TRACK_EYE_GAP - chip_width(label, false);
+        chip((chip_x, rect.y + (rect.h - CHIP_H) / 2.0), label, tone, false);
+        (track_text_w(rect.w, false, label), rect.y + (rect.h - name_h - cap_h) / 2.0)
+    };
     let name_color = if row.visible { c(p.text) } else { c(p.text_muted) };
     draw_styled_ellipsized(&row.name, text_x, top, text_w, TextStyle::BodyStrong, name_color);
-    draw_styled_ellipsized(&row.instrument, text_x, top + name_h, text_w, TextStyle::Caption, c(p.text_muted));
+    for (i, line) in lines.iter().enumerate() {
+        draw_styled_ellipsized(line, text_x, top + name_h + i as f32 * cap_h, text_w, TextStyle::Caption, c(p.text_muted));
+    }
 
     let (icon, tip) = if row.visible {
         (Icon::Eye, format!("Hide {}", row.name))
@@ -610,6 +693,14 @@ fn board_row(rect: Rect, rank: &str, avatar_for: Option<&str>, name: &str, stars
     draw_styled(value, value_x + value_w - vw, top(TextStyle::BodyStrong), TextStyle::BodyStrong, c(p.text));
 }
 
+/// `text` wrapped to `area`'s width, each line centred, from `y`.
+fn centred_wrapped(text: &str, area: Rect, y: f32, style: TextStyle, color: crate::gfx::Color) {
+    for (i, line) in wrap_lines(text, style, area.w, None).iter().enumerate() {
+        let w = text_width(line, style);
+        draw_styled(line, area.x + (area.w - w) / 2.0, y + i as f32 * style.spec().line_height, style, color);
+    }
+}
+
 fn centred_line(text: &str, area: Rect, y: f32, style: TextStyle, color: crate::gfx::Color) {
     let shown = crate::gfx::ellipsize(text, style, area.w);
     let w = text_width(&shown, style);
@@ -635,7 +726,7 @@ fn scope_rect(head: Rect) -> Rect {
 /// The signed-out group's pieces: trophy centre y, title y, best-line y, the Sign in button.
 fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
     let icon = 40.0;
-    let title_h = TextStyle::BodyStrong.spec().line_height;
+    let title_h = wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, body.w, None).len() as f32 * TextStyle::BodyStrong.spec().line_height;
     let best_h = if has_best { 6.0 + TextStyle::Small.spec().line_height } else { 0.0 };
     let total = icon + 12.0 + title_h + best_h + 16.0 + ButtonSize::Medium.height();
     let top = body.y + ((body.h - total) / 2.0).max(0.0);
@@ -698,7 +789,7 @@ fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
             let best = best_line(&side.runs);
             let (icon_y, title_y, best_y, button_rect) = signed_out_parts(body, best.is_some());
             draw_icon(Icon::Trophy, body.x + body.w / 2.0, icon_y, 40.0, c(p.text_muted));
-            centred_line(SIGN_IN_TEXT, body, title_y, TextStyle::BodyStrong, c(p.text));
+            centred_wrapped(SIGN_IN_TEXT, body, title_y, TextStyle::BodyStrong, c(p.text));
             if let Some(b) = best {
                 centred_line(&b, body, best_y, TextStyle::Small, c(p.text_muted));
             }
@@ -854,7 +945,8 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
                 let now = bar_at_x(inp.pointer.0, r.bars, total);
                 plan.loop_bars = Some(drag_select(from, now, total));
             }
-            if !inp.primary_down {
+            // A window that lost focus never sends the release.
+            if !inp.primary_down || inp.focus_lost {
                 ui.drag_from = None;
             }
         }
@@ -915,13 +1007,13 @@ fn mode_card(wid: WidgetId, rect: Rect, mode: PlayMode, icon: Icon, copy: &str, 
     } else if theme_kind() == ThemeKind::HighContrast {
         draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
     }
-    let pad = 18.0;
+    let pad = MODE_PAD;
     let head_h = TextStyle::BodyStrong.spec().line_height;
     let y = rect.y + 16.0;
     draw_icon(icon, rect.x + pad + 11.0, y + head_h / 2.0, 22.0, if selected { c(p.accent_text) } else { c(p.text) });
     draw_styled_ellipsized(mode.label(), rect.x + pad + 32.0, y, (rect.w - 2.0 * pad - 32.0).max(0.0), TextStyle::BodyStrong, c(p.text));
     let desc = if selected { c(p.text) } else { c(p.text_muted) };
-    draw_wrapped(copy, rect.x + pad, y + head_h + 4.0, (rect.w - 2.0 * pad).max(0.0), TextStyle::Small, desc, Some(2));
+    draw_wrapped(copy, rect.x + pad, y + head_h + 4.0, (rect.w - 2.0 * pad).max(0.0), TextStyle::Small, desc, None);
     if res.visual.focused {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
     }
@@ -1026,18 +1118,28 @@ mod tests {
         outs
     }
 
-    /// At every text size the mode cards' and the cards' text stays inside them.
+    /// At every text size, in every state the snapshots show, the text is whole, apart from the
+    /// rest and inside the cards.
     #[test]
     fn details_text_stays_inside_its_boxes_at_every_text_size() {
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for w in [1920.0, 1440.0] {
-                for (name, d, mode, board) in [
-                    ("learn", data(true, true), PlayMode::Learn, BoardMode::Ranked),
-                    ("play", data(false, true), PlayMode::Play, BoardMode::SignedOut),
+                for (name, resume, played, mode, board, loop_bars) in [
+                    ("learn", true, true, PlayMode::Learn, BoardMode::Ranked, Some((9, 16))),
+                    ("learn, signed out", true, true, PlayMode::Learn, BoardMode::SignedOut, None),
+                    ("learn, local", true, true, PlayMode::Learn, BoardMode::Local, Some((9, 16))),
+                    ("play", false, true, PlayMode::Play, BoardMode::SignedOut, None),
+                    ("play, ranked", false, true, PlayMode::Play, BoardMode::Ranked, None),
+                    ("unplayed", false, false, PlayMode::Learn, BoardMode::Ranked, None),
                 ] {
+                    let d = data(resume, played);
                     let mut plan = PlanState::new(PlayMode::Learn);
                     plan.set_mode(mode);
+                    plan.loop_bars = loop_bars;
+                    if mode == PlayMode::Play {
+                        plan.hands = crate::common::HandSelection::Right;
+                    }
                     let shell = shell_layout(w);
                     let mut side = side_of(true, board);
                     let mut ui = DetailsUi::default();
@@ -1045,7 +1147,7 @@ mod tests {
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
                         let l = layout(shell.content, shell.rail, plan.speed_locked(), side.tracks.show_hands());
-                        let sl = side_layout(l.right_col, shell.rail, side.tracks.rows.len());
+                        let sl = side_layout_with(l.right_col, shell.rail, &track_heights(l.right_col, &side.tracks.rows));
                         boxes = vec![
                             ("learn card", l.modes[0]),
                             ("practice card", l.modes[1]),
@@ -1055,15 +1157,56 @@ mod tests {
                             ("leaderboard", sl.board_card),
                         ];
                         let summary = plan.summary();
-                        draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &[], &mut images, shell.content, shell.rail, &mut side);
+                        draw(&mut ui, &d, &mut plan, &super::snapshot::mockup_section(), &summary, "Library", &[Overflow::Share], &mut images, shell.content, shell.rail, &mut side);
                     });
-                    for p in texts_crossing(&texts, &boxes) {
+                    // The song's title, its track names and the players' names come from files and the server.
+                    let allowed = vec![d.title.as_str(), "Melody", "Accompaniment", "tempo_quill", "ArpeggioRay", "PianoFox", "MeloMouse"];
+                    let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &allowed)).chain(texts_overlapping(&texts));
+                    for p in found {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }
                 }
             }
         }
         assert_no_problems("Song details", problems);
+    }
+
+    /// Every General MIDI instrument name is whole in a track row, beside either chip or under
+    /// the text, and the row is tall enough for the lines it wraps to.
+    #[test]
+    fn every_instrument_name_fits_its_track_row() {
+        let mut problems = Vec::new();
+        let names = (0..=127u8).map(midi_file::gm_program_name).chain(["Drums"]);
+        let names: Vec<&str> = names.collect();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                neothesia_core::design::studio::with_text_scale(pct, || {
+                    let shell = shell_layout(w);
+                    let l = layout(shell.content, shell.rail, false, true);
+                    let row_w = l.right_col.w - 2.0 * space::CARD_PAD;
+                    for name in &names {
+                        let row = crate::scene::song_details::data::TrackRow { track_id: 0, name: "Melody".into(), instrument: (*name).into(), visible: true, drums: false };
+                        let stacked = track_stacked(row_w, &row);
+                        let lines = track_instrument_lines(row_w, &row);
+                        for label in TRACK_CHIPS {
+                            let avail = track_text_w(row_w, stacked, label);
+                            for line in &lines {
+                                if text_width(line, TextStyle::Caption) > avail {
+                                    problems.push(format!("{name:?} line {line:?} is wider than {avail:.0} ({label}, stacked {stacked}) at {pct}% and {w}"));
+                                }
+                            }
+                        }
+                        let h = track_heights(l.right_col, std::slice::from_ref(&row))[0];
+                        let needed = TextStyle::BodyStrong.spec().line_height + lines.len() as f32 * TextStyle::Caption.spec().line_height;
+                        let needed = if stacked { 12.0 + needed + 6.0 + CHIP_H + 12.0 } else { 0.0 };
+                        if h + 0.01 < needed {
+                            problems.push(format!("{name:?} row is {h:.0} high, needs {needed:.0} at {pct}% and {w}"));
+                        }
+                    }
+                });
+            }
+        }
+        assert_no_problems("Track rows", problems);
     }
 
     fn held(x: f32, y: f32) -> FrameInput {
@@ -1092,6 +1235,19 @@ mod tests {
             frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
             assert_eq!(plan.loop_bars, Some(want), "drag {from} to {to}");
         }
+    }
+
+    #[test]
+    fn a_drag_ends_when_the_window_loses_focus() {
+        let d = data(false, false);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let r = strip_plot(1440.0, &plan);
+        let y = r.bars.y + 20.0;
+        let (x1, x2, x3) = (bar_x(&r, 1, 4), bar_x(&r, 2, 4), bar_x(&r, 4, 4));
+        let lost = FrameInput { focus_lost: true, ..held(x2, y) };
+        // The button is still reported down, as when the release happened in another window.
+        frames(&[at(x1, y), press(x1, y), lost, held(x3, y)], &d, &mut plan, 1440.0);
+        assert_eq!(plan.loop_bars, Some((1, 2)), "the pointer moving on does not extend it");
     }
 
     #[test]
@@ -1307,7 +1463,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1920.0).content, false, false, true);
-        let sl = side_layout(l.right_col, false, 2);
+        let sl = side_layout_with(l.right_col, false, &track_heights(l.right_col, &side.tracks.rows));
         let (head, _) = board_parts(sl.board_card);
         let seg = scope_rect(head);
         let (x, y) = (seg.x + seg.w * 0.85, seg.y + seg.h / 2.0);
@@ -1320,7 +1476,7 @@ mod tests {
         let mut side = side_of(true, BoardMode::SignedOut);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1440.0).content, true, false, true);
-        let sl = side_layout(l.right_col, true, 2);
+        let sl = side_layout_with(l.right_col, true, &track_heights(l.right_col, &side.tracks.rows));
         let (_, body) = board_parts(sl.board_card);
         let (_, _, _, button) = signed_out_parts(body, true);
         assert!(button.h >= size::HIT_MIN && button.w >= size::HIT_MIN);
@@ -1635,7 +1791,7 @@ mod tests {
 #[cfg(test)]
 pub(crate) mod snapshot {
     /// 48 bars of a made-up density, so the strip looks like a real song.
-    fn mockup_section() -> super::SectionData {
+    pub(super) fn mockup_section() -> super::SectionData {
         let s = crate::scene::song_details::data::tests::song();
         let density = (0..48u32).map(|i| 0.25 + 0.75 * (((i * 37 + 11) % 17) as f32 / 16.0)).collect();
         super::SectionData { density, bars: crate::coach::bars::BarMap::from_file(&s.file) }

@@ -27,10 +27,14 @@ thread_local! {
 /// Run `f` with reduce motion forced on or off for this thread only.
 #[cfg(test)]
 pub fn with_reduce_motion<R>(on: bool, f: impl FnOnce() -> R) -> R {
-    let prev = REDUCE_OVERRIDE.with(|o| o.replace(Some(on)));
-    let r = f();
-    REDUCE_OVERRIDE.with(|o| o.set(prev));
-    r
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REDUCE_OVERRIDE.with(|o| o.set(self.0));
+        }
+    }
+    let _restore = Restore(REDUCE_OVERRIDE.with(|o| o.replace(Some(on))));
+    f()
 }
 
 pub fn set_reduce_motion(on: bool) {
@@ -52,10 +56,14 @@ thread_local! {
 /// Run `f` with `k` as this thread's theme, leaving the process-wide theme untouched (a
 /// stage drawn in its own theme inside a page, and the tests).
 pub fn with_theme<R>(k: ThemeKind, f: impl FnOnce() -> R) -> R {
-    let prev = OVERRIDE.with(|o| o.replace(Some(k)));
-    let r = f();
-    OVERRIDE.with(|o| o.set(prev));
-    r
+    struct Restore(Option<ThemeKind>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OVERRIDE.with(|o| o.set(self.0));
+        }
+    }
+    let _restore = Restore(OVERRIDE.with(|o| o.replace(Some(k))));
+    f()
 }
 
 pub fn theme_kind() -> ThemeKind {

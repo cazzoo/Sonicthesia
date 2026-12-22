@@ -222,6 +222,12 @@ pub fn clear_resume(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Forget the record only when it is for `song_path`: another song's "Continue" stays.
+pub fn clear_resume_for(conn: &Connection, song_path: &std::path::Path) -> Result<()> {
+    conn.execute("DELETE FROM resume_state WHERE song_path = ?1", params![song_path.to_string_lossy()])?;
+    Ok(())
+}
+
 pub fn encode_kind(k: &ChallengeKind) -> String {
     use ChallengeKind::*;
     match k {
@@ -395,6 +401,17 @@ mod resume_tests {
         save_resume(&conn, &second).unwrap();
         assert_eq!(load_resume(&conn), Some(second), "single row: the second save replaces the first");
         clear_resume(&conn).unwrap();
+        assert_eq!(load_resume(&conn), None);
+    }
+
+    #[test]
+    fn clearing_for_a_song_keeps_the_record_of_another_song() {
+        let conn = Connection::open_in_memory().unwrap();
+        ensure_schema(&conn).unwrap();
+        save_resume(&conn, &rec()).unwrap();
+        clear_resume_for(&conn, std::path::Path::new("/songs/Greensleeves.mid")).unwrap();
+        assert_eq!(load_resume(&conn), Some(rec()));
+        clear_resume_for(&conn, &rec().song_path).unwrap();
         assert_eq!(load_resume(&conn), None);
     }
 

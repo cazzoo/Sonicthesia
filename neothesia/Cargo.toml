@@ -49,7 +49,7 @@ profiling.workspace = true
 puffin.workspace = true
 puffin_http.workspace = true
 piano-layout.workspace = true
-rusqlite = { version = "0.30", features = ["bundled"] }
+rusqlite = { version = "0.30", features = ["bundled", "functions"] }
 chrono = "0.4"
 dirs = "6.0"
 thiserror.workspace = true
@@ -67,6 +67,7 @@ name = "neothesia"
 embed-resource.workspace = true
 
 [dev-dependencies]
+neothesia-core = { workspace = true, features = ["test-isolation"] }
 lumi = { workspace = true, features = ["sim"] }
 devices = { workspace = true, features = ["fake"] }
 tempfile = "3"

@@ -5,7 +5,7 @@ use neothesia_core::design::studio::{TextStyle, ThemeKind, radius, size, space, 
 
 use super::data::{PIANO_THEMES, TEXT_SCALES, Values, piano_theme_index, text_scale_index, theme_label};
 use super::view::{Cards, Outcome, id};
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines};
+use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width, wrap_lines};
 use crate::render::ply::piano_keyboard::KeyboardTheme;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::with_alpha;
@@ -69,27 +69,37 @@ fn contrast_row() -> SettingRow<'static> {
     }
 }
 
-/// The preview of the text size: an overline, a title and a line of detail, at `pct` percent.
-fn text_preview_h(pct: u16) -> f32 {
+const PREVIEW_DETAIL: &str = "Ludwig van Beethoven \u{b7} 2:55 \u{b7} Learn, both hands";
+
+/// The lines of detail in a preview `w` wide, at `pct` percent.
+fn text_preview_detail(pct: u16, w: f32) -> Vec<String> {
+    with_text_scale(pct, || wrap_lines(PREVIEW_DETAIL, TextStyle::Body, (w - 2.0 * PREVIEW_PAD_X).max(0.0), None))
+}
+
+/// The preview of the text size, `w` wide: an overline, a title and the detail (wrapped), at `pct` percent.
+fn text_preview_h(pct: u16, w: f32) -> f32 {
+    let detail_lines = text_preview_detail(pct, w).len().max(1) as f32;
     with_text_scale(pct, || {
         2.0 * PREVIEW_PAD_Y
             + TextStyle::Overline.spec().line_height
             + PREVIEW_GAP
             + TextStyle::H2.spec().line_height
             + PREVIEW_GAP
-            + TextStyle::Body.spec().line_height
+            + detail_lines * TextStyle::Body.spec().line_height
     })
 }
 
-fn text_size_row(pct: u16) -> SettingRow<'static> {
-    SettingRow {
+/// The Text size row in a card `inner` wide.
+fn text_size_row(pct: u16, inner: f32) -> SettingRow<'static> {
+    let row = SettingRow {
         title: "Text size",
         help: Some("Makes all text bigger. Pages grow to fit and scroll where needed."),
         leading: Some(Icon::TextSize),
         control_w: SEGMENT_W,
-        extra_h: text_preview_h(pct),
         ..Default::default()
-    }
+    };
+    let preview_w = setting_row_extra(Rect::new(0.0, 0.0, inner, 0.0), &row).w;
+    SettingRow { extra_h: text_preview_h(pct, preview_w), ..row }
 }
 
 // ---------------------------------------------------------------- previews
@@ -349,7 +359,7 @@ pub(super) struct AccessLayout {
 pub(super) fn access_layout(values: &Values, rect: Rect) -> AccessLayout {
     let inner = settings_card_content_w(rect.w);
     let (contrast, size_row, motion) =
-        (contrast_row(), SettingRow { first: false, ..text_size_row(values.text_scale) }, motion_row(MOTION_HELP_ACCESSIBILITY));
+        (contrast_row(), SettingRow { first: false, ..text_size_row(values.text_scale, inner) }, motion_row(MOTION_HELP_ACCESSIBILITY));
     let (contrast_h, size_h, motion_h) = (
         setting_row_height(&contrast, inner),
         setting_row_height(&size_row, inner),
@@ -386,7 +396,7 @@ pub fn accessibility_height(values: &Values, w: f32) -> f32 {
 fn text_preview(rect: Rect, pct: u16) {
     let pal = theme();
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL + 2.0, c(pal.surface_raised));
-    let inner_w = (rect.w - 2.0 * PREVIEW_PAD_X).max(0.0);
+    let detail = text_preview_detail(pct, rect.w);
     with_text_scale(pct, || {
         let x = rect.x + PREVIEW_PAD_X;
         let mut y = rect.y + PREVIEW_PAD_Y;
@@ -394,8 +404,10 @@ fn text_preview(rect: Rect, pct: u16) {
         y += TextStyle::Overline.spec().line_height + PREVIEW_GAP;
         draw_styled("F\u{fc}r Elise", x, y, TextStyle::H2, c(pal.text));
         y += TextStyle::H2.spec().line_height + PREVIEW_GAP;
-        let detail = ellipsize("Ludwig van Beethoven \u{b7} 2:55 \u{b7} Learn, both hands", TextStyle::Body, inner_w);
-        draw_styled(&detail, x, y, TextStyle::Body, c(pal.text_muted));
+        for line in &detail {
+            draw_styled(line, x, y, TextStyle::Body, c(pal.text_muted));
+            y += TextStyle::Body.spec().line_height;
+        }
     });
 }
 
@@ -407,7 +419,7 @@ pub fn draw_accessibility(values: &Values, rect: Rect, out: &mut Outcome) {
     if let Some(on) = flip("high_contrast", l.contrast_toggle, values.theme == ThemeKind::HighContrast) {
         out.interactions.push(SettingsInteraction::HighContrast(on));
     }
-    setting_row(id("text_size_row"), l.size_row, &SettingRow { first: false, ..text_size_row(values.text_scale) });
+    setting_row(id("text_size_row"), l.size_row, &SettingRow { first: false, ..text_size_row(values.text_scale, l.size_row.w) });
     text_preview(l.preview, values.text_scale);
     let mut selected = text_scale_index(values.text_scale);
     let options = TEXT_SCALES.map(|s| format!("{s}%"));

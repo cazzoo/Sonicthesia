@@ -127,6 +127,31 @@ impl Drop for Context {
     }
 }
 
+/// Where the library database goes when the real one cannot be opened: the test root while
+/// testing, else the same fixed path as ever.
+pub(crate) fn disabled_library_path() -> std::path::PathBuf {
+    disabled_library_path_in(crate::utils::resources::test_root())
+}
+
+fn disabled_library_path_in(test_root: Option<&std::path::Path>) -> std::path::PathBuf {
+    match test_root {
+        Some(root) => root.join("neothesia_song_library_disabled.db"),
+        None => std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
+        assert_eq!(disabled_library_path_in(None), std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"));
+        let root = std::path::Path::new("/root");
+        assert_eq!(disabled_library_path_in(Some(root)), root.join("neothesia_song_library_disabled.db"));
+    }
+}
+
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
@@ -144,10 +169,7 @@ impl Context {
                 "Failed to initialize song library: {}. Song library features will be disabled.",
                 e
             );
-            SongLibraryDatabase::new(std::path::PathBuf::from(
-                "/tmp/neothesia_song_library_disabled.db",
-            ))
-            .unwrap_or_else(|_| {
+            SongLibraryDatabase::new(disabled_library_path()).unwrap_or_else(|_| {
                 log::error!("Completely unable to initialize any song library database");
                 std::process::exit(1);
             })
@@ -289,6 +311,13 @@ impl Context {
     pub fn progress_clear_resume(&self) {
         if let Some(engine) = self.progress.as_ref() {
             engine.clear_resume();
+        }
+    }
+
+    /// Forget the resume record when it is for `song_path` (the song was left at its end).
+    pub fn progress_clear_resume_for(&self, song_path: &std::path::Path) {
+        if let Some(engine) = self.progress.as_ref() {
+            engine.clear_resume_for(song_path);
         }
     }
 

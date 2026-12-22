@@ -70,6 +70,9 @@ pub trait PlyScene {
     /// Song details: set the practice loop (1-based, inclusive bars) and the Practice mode.
     fn set_loop_bars(&mut self, _bars: (u32, u32)) {}
 
+    /// The window is closing: save what the scene holds back until it is left.
+    fn on_window_close(&mut self, _ctx: &mut Context) {}
+
     /// The player clicked the sidebar item of the page they are already on (scroll to top).
     fn on_reselect(&mut self) {}
 

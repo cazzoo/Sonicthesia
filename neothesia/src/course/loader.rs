@@ -37,7 +37,7 @@ pub fn bundled_courses_dir() -> PathBuf {
 
 /// `<config dir>/neothesia/courses`, scanned for user-made courses.
 pub fn user_courses_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("neothesia").join("courses"))
+    crate::utils::config_root().map(|d| d.join("courses"))
 }
 
 fn load_file(path: &Path) -> Result<Course, String> {

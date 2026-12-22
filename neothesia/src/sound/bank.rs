@@ -190,9 +190,8 @@ pub fn piano_presets(all: &[PresetInfo], show_all: bool) -> (Vec<PresetInfo>, bo
 }
 
 pub fn imported_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("neothesia")
+    crate::utils::config_root()
+        .unwrap_or_else(|| PathBuf::from(".").join("neothesia"))
         .join("banks")
 }
 

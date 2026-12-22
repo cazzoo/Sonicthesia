@@ -398,6 +398,9 @@ pub struct ListCols {
     pub last_x: f32,
     pub plays_x: f32,
     pub play_x: f32,
+    /// The Length and Last played columns, padding included.
+    pub len_w: f32,
+    pub last_w: f32,
 }
 
 pub const COL_PAD: f32 = 16.0;
@@ -412,13 +415,21 @@ pub const COL_PLAYS_W: f32 = 80.0;
 pub const PLAY_BTN: f32 = 44.0;
 
 /// The title column takes what the fixed columns leave.
+#[cfg(test)]
 pub fn list_cols(w: f32) -> ListCols {
+    list_cols_fit(w, COL_LEN_W, COL_LAST_W)
+}
+
+/// `list_cols` with the Length and Last played columns `len_w` and `last_w` wide (at least their
+/// usual width); the title column gives up the room.
+pub fn list_cols_fit(w: f32, len_w: f32, last_w: f32) -> ListCols {
+    let (len_w, last_w) = (len_w.max(COL_LEN_W), last_w.max(COL_LAST_W));
     let title_x = COL_PAD + LIST_THUMB + COL_PAD;
     let play_x = w - COL_PAD - PLAY_BTN;
     let plays_x = play_x - 8.0 - COL_PLAYS_W;
-    let last_x = plays_x - COL_LAST_W;
+    let last_x = plays_x - last_w;
     let best_x = last_x - COL_BEST_W;
-    let len_x = best_x - COL_LEN_W;
+    let len_x = best_x - len_w;
     let diff_x = len_x - COL_DIFF_W;
     ListCols {
         thumb_x: COL_PAD,
@@ -430,6 +441,8 @@ pub fn list_cols(w: f32) -> ListCols {
         last_x,
         plays_x,
         play_x,
+        len_w,
+        last_w,
     }
 }
 

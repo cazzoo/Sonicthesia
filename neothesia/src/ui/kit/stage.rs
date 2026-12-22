@@ -98,7 +98,7 @@ pub fn paint_toggle_chip(rect: Rect, icon: Icon, label: &str, on: bool, locked: 
 
 /// A toggle chip. `clicked` is the toggle request; a locked chip never reports one.
 pub fn toggle_chip(id: WidgetId, rect: Rect, icon: Icon, label: &str, on: bool, locked: bool) -> Response {
-    let mut res = interact(id, hit_rect(rect), true, true);
+    let mut res = interact(id, hit_rect(rect), true, !locked);
     if locked {
         res.clicked = false;
     }
@@ -142,6 +142,20 @@ mod tests {
         };
         assert!(tap(false), "an unlocked chip clicks");
         assert!(!tap(true));
+    }
+
+    #[test]
+    fn tab_skips_a_locked_toggle_chip() {
+        reset();
+        let other = Rect::new(260.0, 100.0, 140.0, 48.0);
+        let other_id = WidgetId::new("other");
+        let draw = || {
+            toggle_chip(chip_id(), CHIP, Icon::Clock, "Wait", false, true);
+            toggle_chip(other_id, other, Icon::Clock, "Loop", false, false);
+        };
+        frame(FrameInput::default(), draw);
+        frame(keys(&[crate::gfx::KeyCode::Tab]), draw);
+        assert_eq!(focused(), Some(other_id));
     }
 
     #[test]

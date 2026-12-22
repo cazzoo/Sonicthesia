@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// `<config dir>/neothesia`.
 pub fn base_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("neothesia"))
+    crate::utils::config_root()
 }
 
 pub fn songs_dir_in(base: &Path) -> PathBuf {

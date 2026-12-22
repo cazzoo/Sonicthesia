@@ -649,6 +649,10 @@ impl Engine {
         db(store::clear_resume(&self.conn));
     }
 
+    pub fn clear_resume_for(&self, song_path: &std::path::Path) {
+        db(store::clear_resume_for(&self.conn, song_path));
+    }
+
     pub fn group_achievements(snap: &ProfileSnapshot, group: AchGroup) -> impl Iterator<Item = &AchievementView> {
         snap.achievements.iter().filter(move |a| a.def.group == group)
     }

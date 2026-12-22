@@ -22,8 +22,6 @@ use data::{Action, State, cal_step, clicks_audible, on_escape};
 use devices::mic::MicStatus;
 use view::ViewModel;
 
-const CLICK_LENGTH_SECS: f64 = 0.15;
-
 pub struct MicCalibrationScene {
     state: State,
     /// The microphone, its level and the output, read in `update` (never in `render`).
@@ -83,21 +81,15 @@ impl PlyScene for MicCalibrationScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         let now = now_secs();
         self.refresh(ctx);
-        let level = self.level_db;
-        if let Some(cal) = &mut self.state.calibration {
-            let onsets = std::mem::take(&mut self.state.onsets);
-            if cal.update(now, level, &onsets) {
-                ctx.output_manager.connection().midi_event(
-                    0u8.into(),
-                    MidiMessage::NoteOn { key: u7::new(CLICK_NOTE), vel: u7::new(100) },
-                );
-                self.state.click_off_at = Some(now + CLICK_LENGTH_SECS);
-            }
+        let gone = matches!(self.status, MicStatus::Unavailable(_));
+        let clicks = self.state.tick(now, self.level_db, gone);
+        if clicks.on {
+            ctx.output_manager.connection().midi_event(
+                0u8.into(),
+                MidiMessage::NoteOn { key: u7::new(CLICK_NOTE), vel: u7::new(100) },
+            );
         }
-        if let Some(t) = self.state.click_off_at
-            && now >= t
-        {
-            self.state.click_off_at = None;
+        if clicks.off {
             Self::click_off(ctx);
         }
         match self.state.pending.take()? {

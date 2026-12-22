@@ -270,6 +270,10 @@ impl PlyScene for PlyFreeplayScene {
         SceneLayout::Stage
     }
 
+    fn on_window_close(&mut self, ctx: &mut Context) {
+        self.save_gain(ctx);
+    }
+
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::FreePlay(self.song.clone().map(Box::new)))
     }
