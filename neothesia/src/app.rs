@@ -19,6 +19,8 @@ struct Sonicthesia {
     history: History<Route>,
     /// Drops microphone notes the game itself is sounding.
     mic_guard: crate::mic_filter::MicGuard,
+    /// Letter keys played as notes while the setting is on.
+    computer_keyboard: crate::computer_keyboard::ComputerKeyboard,
     /// A song scene is the current scene (celebrations wait while this is true).
     song_playing: bool,
     /// The page change in progress, if any.
@@ -167,6 +169,7 @@ impl Sonicthesia {
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
+            computer_keyboard: Default::default(),
             song_playing: false,
             transition: None,
             nav_direction: crate::ui::shell::transition::Direction::Forward,
@@ -217,6 +220,17 @@ impl Sonicthesia {
         neothesia_core::design::studio::set_text_scale(frame.text_scale);
     }
 
+    /// The notes the computer keyboard played this frame.
+    fn computer_keyboard_messages(&mut self) -> Vec<midi_file::midly::MidiMessage> {
+        let enabled = self.context.config.use_computer_keyboard();
+        let blocked = crate::ui::kit::focus::text_focused()
+            || crate::gfx::command_down()
+            || crate::gfx::ctrl_down();
+        let (pressed, released) = crate::gfx::piano_keys(enabled && !blocked);
+        self.computer_keyboard
+            .frame(&pressed, &released, blocked, enabled)
+    }
+
     fn update(&mut self, delta: Duration) {
         // Before anything reads the pointer: update-time hit-testing uses the flexible width.
         crate::gfx::set_virtual_width(self.frame_virtual_w());
@@ -244,12 +258,23 @@ impl Sonicthesia {
         // press there (the kit reads the raw input and still does).
         crate::ui::kit::suppress_legacy_pointer_if_blocked(crate::virtual_resolution::vmouse());
 
+        // Before the scene reads keys: the piano letters are the keyboard's while it is on.
+        let keyboard_messages = self.computer_keyboard_messages();
+
         if let Some(event) = self.current_scene.update(&mut self.context, delta) {
             self.event_queue.push(event);
         }
 
         // Poll all enabled devices and route their events
-        let events = self.context.midi_input.poll();
+        let mut events = self.context.midi_input.poll();
+        // The computer keyboard routes like any other MIDI keyboard, right after the devices.
+        let now = std::time::Instant::now();
+        events.extend(keyboard_messages.into_iter().map(|message| devices::DeviceEvent::Midi {
+            device: devices::DeviceId(crate::computer_keyboard::COMPUTER_KEYBOARD_ID.into()),
+            channel: 0,
+            message,
+            at: now,
+        }));
         if !events.is_empty() {
             let mic_latency_ms = self.context.midi_input.mic_latency_ms();
             for event in &events {

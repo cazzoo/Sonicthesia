@@ -79,8 +79,12 @@ struct Input {
     buttons_down: Vec<PointerButton>,
     /// Legacy pointer getters report no buttons this frame (see `suppress_pointer`).
     pointer_suppressed: bool,
+    /// Keys that went up this frame.
+    released: Vec<Key>,
     /// Keys currently held.
     keys_down: Vec<Key>,
+    /// The piano keys held when `piano_keys` last ran, for the release diff.
+    prev_piano_down: Vec<Key>,
     pointer: egui::Pos2,
     /// Wheel movement in notches (+y is away from the user).
     wheel: egui::Vec2,
@@ -91,6 +95,7 @@ struct Input {
     fps: f32,
     shift: bool,
     command: bool,
+    ctrl: bool,
 }
 
 thread_local! {
@@ -104,6 +109,7 @@ pub(super) fn capture(ctx: &egui::Context) {
     ctx.input(|i| {
         INPUT.with_borrow_mut(|s| {
             s.pressed.clear();
+            s.released.clear();
             s.pointer_suppressed = false;
             s.buttons_pressed.clear();
             s.wheel = egui::Vec2::ZERO;
@@ -122,6 +128,11 @@ pub(super) fn capture(ctx: &egui::Context) {
                         repeat: false,
                         ..
                     } => s.pressed.push(*key),
+                    Event::Key {
+                        key,
+                        pressed: false,
+                        ..
+                    } => s.released.push(*key),
                     Event::Text(t) | Event::Paste(t) => {
                         s.typed.extend(t.chars().filter(|c| !c.is_control()));
                     }
@@ -159,6 +170,7 @@ pub(super) fn capture(ctx: &egui::Context) {
             }
             s.shift = i.modifiers.shift;
             s.command = i.modifiers.command;
+            s.ctrl = i.modifiers.ctrl;
             if i.stable_dt > 0.0 {
                 s.fps = 1.0 / i.stable_dt;
             }
@@ -168,6 +180,28 @@ pub(super) fn capture(ctx: &egui::Context) {
 
 pub fn is_key_pressed(key: KeyCode) -> bool {
     INPUT.with_borrow(|s| s.pressed.contains(&key.to_egui()))
+}
+
+/// The computer-keyboard piano keys (letters, Z and X) pressed and released this frame.
+/// Releases also come from the held-keys diff, so a key let go while another window had the
+/// focus is not missed. With `consume`, the pressed keys are hidden from [`is_key_pressed`].
+/// Call it once per frame, before the scene reads keys.
+pub fn piano_keys(consume: bool) -> (Vec<Key>, Vec<Key>) {
+    INPUT.with_borrow_mut(|s| {
+        let is_piano = |k: &Key| crate::computer_keyboard::is_piano_key(*k);
+        let pressed: Vec<Key> = s.pressed.iter().copied().filter(is_piano).collect();
+        let mut released: Vec<Key> = s.released.iter().copied().filter(is_piano).collect();
+        for k in &s.prev_piano_down {
+            if !s.keys_down.contains(k) && !released.contains(k) {
+                released.push(*k);
+            }
+        }
+        s.prev_piano_down = s.keys_down.iter().copied().filter(is_piano).collect();
+        if consume {
+            s.pressed.retain(|k| !is_piano(k));
+        }
+        (pressed, released)
+    })
 }
 
 /// The key is held down right now (key repeat does not matter).
@@ -250,8 +284,56 @@ pub fn command_down() -> bool {
     INPUT.with_borrow(|s| s.command)
 }
 
+/// Ctrl is held (Command on macOS does not count: see [`command_down`]).
+pub fn ctrl_down() -> bool {
+    INPUT.with_borrow(|s| s.ctrl)
+}
+
 pub fn get_fps() -> i32 {
     INPUT.with_borrow(|s| s.fps.round() as i32)
+}
+
+#[cfg(test)]
+mod piano_tests {
+    use super::*;
+
+    fn set(pressed: &[Key], released: &[Key], down: &[Key]) {
+        INPUT.with_borrow_mut(|s| {
+            s.pressed = pressed.to_vec();
+            s.released = released.to_vec();
+            s.keys_down = down.to_vec();
+        });
+    }
+
+    #[test]
+    fn consuming_hides_piano_letters_from_is_key_pressed() {
+        set(&[Key::W, Key::Escape, Key::Z], &[], &[Key::W, Key::Z]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(pressed, [Key::W, Key::Z]);
+        assert!(!is_key_pressed(KeyCode::W));
+        assert!(!is_key_pressed(KeyCode::Z));
+        assert!(is_key_pressed(KeyCode::Escape));
+    }
+
+    #[test]
+    fn not_consuming_leaves_shortcuts_alone() {
+        set(&[Key::W], &[], &[Key::W]);
+        let (pressed, _) = piano_keys(false);
+        assert_eq!(pressed, [Key::W]);
+        assert!(is_key_pressed(KeyCode::W));
+    }
+
+    #[test]
+    fn releases_come_from_the_down_diff_and_release_events_once() {
+        set(&[Key::A, Key::D], &[], &[Key::A, Key::D, Key::Escape]);
+        piano_keys(true);
+        // A let go (diff), D let go and re-pressed-and-let-go inside the frame (event only).
+        set(&[], &[Key::D], &[Key::Escape]);
+        let (_, released) = piano_keys(true);
+        assert_eq!(released, [Key::D, Key::A]);
+        set(&[], &[], &[]);
+        assert!(piano_keys(true).1.is_empty());
+    }
 }
 
 #[cfg(test)]

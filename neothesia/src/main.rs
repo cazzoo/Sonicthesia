@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(clippy::collapsible_match, clippy::single_match)]
 
+mod computer_keyboard;
 mod device_routing;
 mod mic_filter;
 mod mic_calibration;

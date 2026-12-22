@@ -39,6 +39,7 @@ pub struct ViewModel<'a> {
     pub step: Step,
     pub devices: &'a [DeviceRow],
     pub mic_on: bool,
+    pub keyboard_on: bool,
     /// Notes held right now.
     pub lit: &'a [u8],
     /// The last note played and its velocity.
@@ -61,6 +62,8 @@ pub enum Action {
     Finish,
     SelectDevice(usize),
     ToggleMic,
+    /// "Use computer keyboard": play with the letter keys.
+    ToggleComputerKeyboard,
     /// "Add folder" on the Songs step: open the folder picker.
     AddFolder,
     SelectOutput(usize),
@@ -578,6 +581,13 @@ fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
     if mic_card(vm.mic_on, Rect::new(left.x, y, left.w.min(420.0), ROW_H)) {
         action = Some(Action::ToggleMic);
     }
+    y += ROW_H + ROW_GAP;
+    if keyboard_card(
+        vm.keyboard_on,
+        Rect::new(left.x, y, left.w.min(420.0), ROW_H),
+    ) {
+        action = Some(Action::ToggleComputerKeyboard);
+    }
 
     key_panel(vm, panel);
     action
@@ -713,6 +723,57 @@ fn mic_card(on: bool, rect: Rect) -> bool {
         "On \u{b7} calibrate later in Settings"
     } else {
         "For acoustic pianos"
+    };
+    crate::gfx::draw_styled_ellipsized(
+        sub,
+        x,
+        top + 28.0,
+        (rect.right() - 16.0 - x).max(0.0),
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.bg));
+    }
+    res.clicked
+}
+
+fn keyboard_card(on: bool, rect: Rect) -> bool {
+    let p = theme();
+    let res = interact(id("computer_keyboard"), rect, true, true);
+    let fill = if res.visual.hover > 0.0 {
+        c(p.surface_hover)
+    } else {
+        c(p.surface_raised)
+    };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, fill);
+    let r = rect.inset(0.5);
+    let (ring, thick) = if on {
+        (c(p.accent), 2.0)
+    } else {
+        (c(p.border), 1.0)
+    };
+    draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, radius::CONTROL - 0.5, thick, ring);
+    draw_icon(
+        Icon::Music,
+        rect.x + 22.0 + 13.0,
+        rect.y + rect.h / 2.0,
+        26.0,
+        c(p.text),
+    );
+    let top = rect.y + (rect.h - 28.0 - 20.0) / 2.0;
+    let x = rect.x + 22.0 + 26.0 + 16.0;
+    draw_styled(
+        "Use computer keyboard",
+        x,
+        top,
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
+    let sub = if on {
+        "On \u{b7} A to K play C to C"
+    } else {
+        "Play with the letter keys"
     };
     crate::gfx::draw_styled_ellipsized(
         sub,

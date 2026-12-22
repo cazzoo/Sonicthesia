@@ -126,6 +126,10 @@ impl PlyScene for FirstRunScene {
             Action::Finish => return Some(NeothesiaEvent::FinishFirstRun),
             Action::SelectDevice(i) => Self::select_device(ctx, i),
             Action::ToggleMic => Self::toggle_mic(ctx),
+            Action::ToggleComputerKeyboard => {
+                steps::toggle_computer_keyboard(&mut ctx.config);
+                ctx.config.save();
+            }
             Action::AddFolder => Self::add_folder(ctx),
             Action::SelectOutput(i) => Self::select_output(ctx, i),
         }
@@ -153,6 +157,7 @@ impl PlyScene for FirstRunScene {
             step: self.flow.step(),
             devices: &rows,
             mic_on: mic_enabled(&devices),
+            keyboard_on: ctx.config.use_computer_keyboard(),
             lit: &self.played.lit,
             last: self.played.last,
             folders: &folders,
@@ -246,6 +251,7 @@ mod tests {
                             step,
                             devices: if empty { &[] } else { &devices },
                             mic_on: empty,
+                            keyboard_on: !empty,
                             lit: &lit,
                             last: (!empty).then_some((60, 82)),
                             folders: if empty { &[] } else { &folders },
@@ -301,6 +307,7 @@ mod tests {
             step,
             devices: &devices,
             mic_on: false,
+            keyboard_on: false,
             lit: &[],
             last: None,
             folders: &folders,
@@ -424,6 +431,7 @@ mod tests {
                 step,
                 devices: &devices,
                 mic_on: false,
+            keyboard_on: false,
                 lit: &lit,
                 last: Some((64, 82)),
                 folders: &folders[..2],
