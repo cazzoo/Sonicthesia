@@ -43,9 +43,6 @@ impl Rect {
     }
 }
 
-/// Height of the on-screen keyboard at the bottom of the canvas.
-pub const KEYBOARD_H: f32 = 150.0;
-
 #[derive(Clone, Copy, Debug)]
 pub struct HudLayout {
     pub score_card: Rect,
@@ -67,7 +64,9 @@ pub struct HudLayout {
     pub popover_anchor_settings: Rect,
 }
 
-pub fn hud_layout(canvas_w: f32, canvas_h: f32) -> HudLayout {
+/// `keyboard_top` is the top edge of the on-screen keyboard; the timeline ends 44 px above it,
+/// which leaves room for the elapsed time label.
+pub fn hud_layout(canvas_w: f32, canvas_h: f32, keyboard_top: f32) -> HudLayout {
     const MARGIN: f32 = 40.0;
     const PILL_Y: f32 = 108.0;
     const PILL_H: f32 = 64.0;
@@ -101,8 +100,8 @@ pub fn hud_layout(canvas_w: f32, canvas_h: f32) -> HudLayout {
     let settings = take(ITEM, ITEM, 0.0);
 
     let top = score_card.bottom() + 110.0;
-    let bottom = canvas_h - KEYBOARD_H - 120.0;
-    let timeline_track = Rect::new(MARGIN, top, 40.0, bottom - top);
+    let bottom = (keyboard_top - 44.0).min(canvas_h);
+    let timeline_track = Rect::new(MARGIN, top, 40.0, (bottom - top).max(0.0));
 
     HudLayout {
         score_card,
@@ -144,9 +143,11 @@ mod tests {
 
     #[test]
     fn layout_controls_are_big_enough_and_inside() {
-        let l = hud_layout(1920.0, 1080.0);
+        let l = hud_layout(1920.0, 1080.0, 844.0);
         for (name, r) in controls(&l) {
-            assert!(r.w >= 40.0 && r.h >= 40.0, "{name} is {}x{}", r.w, r.h);
+            // The timeline is a strip: its handles grab within 14 px.
+            let min = if name == "timeline_track" { 40.0 } else { 44.0 };
+            assert!(r.w >= min && r.h >= min, "{name} is {}x{}", r.w, r.h);
             assert!(
                 r.x >= 0.0 && r.y >= 0.0 && r.right() <= 1920.0 && r.bottom() <= 1080.0,
                 "{name} leaves the canvas: {r:?}"
@@ -156,7 +157,7 @@ mod tests {
 
     #[test]
     fn layout_controls_do_not_overlap() {
-        let l = hud_layout(1920.0, 1080.0);
+        let l = hud_layout(1920.0, 1080.0, 844.0);
         let mut all = controls(&l);
         all.push(("score_card", l.score_card));
         all.push(("title_area", l.title_area));
@@ -173,8 +174,49 @@ mod tests {
         for (name, r) in [("speed_minus", l.speed_minus), ("settings", l.settings), ("play", l.play)] {
             assert!(r.x >= l.pill.x && r.right() <= l.pill.right(), "{name} outside the pill");
         }
-        // The timeline stays above the on-screen keyboard (bottom 150 px).
-        assert!(l.timeline_track.bottom() <= 1080.0 - 150.0);
+        // The timeline stops 44 px above the keys, for the elapsed time label.
+        assert_eq!(l.timeline_track.bottom(), 800.0);
+    }
+
+    #[test]
+    fn hud_layout_holds_at_every_width() {
+        for w in [1440.0, 1920.0, 2560.0] {
+            let l = hud_layout(w, 1080.0, 844.0);
+            let mut all = controls(&l);
+            all.push(("score_card", l.score_card));
+            all.push(("title_area", l.title_area));
+            all.push(("pill", l.pill));
+            for (name, r) in &all {
+                assert!(
+                    r.x >= 0.0 && r.y >= 0.0 && r.right() <= w && r.bottom() <= 1080.0,
+                    "{name} leaves the {w} canvas: {r:?}"
+                );
+            }
+            // The pill holds the controls, so it is left out of the pairwise check.
+            let flat: Vec<_> = all.iter().filter(|(n, _)| *n != "pill").collect();
+            for (i, (a_name, a)) in flat.iter().enumerate() {
+                for (b_name, b) in flat.iter().skip(i + 1) {
+                    assert!(!a.intersects(b), "{a_name} overlaps {b_name} at {w}");
+                }
+            }
+            for (name, r) in [("score_card", l.score_card), ("close", l.close)] {
+                assert!(!l.pill.intersects(&r), "pill overlaps {name} at {w}");
+            }
+            assert!((l.pill.center().0 - w / 2.0).abs() < 0.5);
+            assert!(l.timeline_track.bottom() <= 800.0);
+            for (name, r) in [
+                ("speed_minus", l.speed_minus),
+                ("speed_plus", l.speed_plus),
+                ("play", l.play),
+                ("wait", l.wait),
+                ("looped", l.looped),
+                ("volume", l.volume),
+                ("settings", l.settings),
+                ("close", l.close),
+            ] {
+                assert!(r.w >= 44.0 && r.h >= 44.0, "{name} is {}x{} at {w}", r.w, r.h);
+            }
+        }
     }
 
     #[test]

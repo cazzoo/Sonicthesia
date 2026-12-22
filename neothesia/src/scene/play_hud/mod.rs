@@ -54,7 +54,7 @@ pub struct HudView<'a> {
     pub modal: Modal,
     /// The waterfall's fall speed (the config's unit).
     pub fall_speed: f32,
-    /// Top edge of the on-screen keyboard (0 when unknown).
+    /// Top edge of the on-screen keyboard.
     pub keyboard_top: f32,
 }
 
@@ -134,7 +134,7 @@ impl Hud {
         let mut actions = Vec::new();
         self.clock += dt;
         let p = Pointer::now();
-        let layout = hud_layout(vw(), vh());
+        let layout = hud_layout(vw(), vh(), view.keyboard_top);
 
         // Fade: any pointer movement or press wakes the HUD; pause, countdown and popovers
         // keep it fully visible.
@@ -199,7 +199,7 @@ impl Hud {
 
     /// Draw the HUD over the song.
     pub fn render(&self, view: &HudView) {
-        let layout = hud_layout(vw(), vh());
+        let layout = hud_layout(vw(), vh(), view.keyboard_top);
         let tip = self
             .hover
             .filter(|(_, t)| *t >= TOOLTIP_DELAY_SECS && view.modal == Modal::None)

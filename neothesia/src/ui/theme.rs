@@ -124,20 +124,29 @@ pub fn ui_prefs(
     }
 }
 
+/// The play view and Free Play draw Light as Dark: the song lights up a dark stage.
+pub fn stage_theme(k: ThemeKind) -> ThemeKind {
+    match k {
+        ThemeKind::Light => ThemeKind::Dark,
+        other => other,
+    }
+}
+
 /// Resolve this frame's theme, motion and text size.
 ///
 /// Following the system picks Dark or Light, except that High contrast is never replaced,
-/// and an unknown system theme keeps the chosen one. Letterbox scenes (the play view, Free
-/// Play and legacy scenes) always draw at 100 % text.
+/// and an unknown system theme keeps the chosen one. Letterbox scenes (legacy scenes) always
+/// draw at 100 % text. The stage draws Light as Dark at the player's text scale.
 pub fn frame_prefs(p: &UiPrefs, system: Option<egui::Theme>, layout: SceneLayout) -> FramePrefs {
     let theme = match (p.follow_system && p.theme != ThemeKind::HighContrast, system) {
         (true, Some(egui::Theme::Dark)) => ThemeKind::Dark,
         (true, Some(egui::Theme::Light)) => ThemeKind::Light,
         _ => p.theme,
     };
-    let text_scale = match layout {
-        SceneLayout::Letterbox => 100,
-        SceneLayout::Shell(_) | SceneLayout::FullFlex => p.text_scale,
+    let (theme, text_scale) = match layout {
+        SceneLayout::Letterbox => (theme, 100),
+        SceneLayout::Shell(_) | SceneLayout::FullFlex => (theme, p.text_scale),
+        SceneLayout::Stage => (stage_theme(theme), p.text_scale),
     };
     FramePrefs {
         theme,
@@ -238,6 +247,28 @@ mod tests {
             130
         );
         assert_eq!(frame_prefs(&p, None, SceneLayout::FullFlex).text_scale, 130);
+    }
+
+    #[test]
+    fn the_stage_draws_light_as_dark_and_scales_text() {
+        assert_eq!(stage_theme(ThemeKind::Light), ThemeKind::Dark);
+        assert_eq!(stage_theme(ThemeKind::Dark), ThemeKind::Dark);
+        assert_eq!(stage_theme(ThemeKind::HighContrast), ThemeKind::HighContrast);
+        let p = UiPrefs {
+            theme: ThemeKind::Light,
+            text_scale: 130,
+            ..prefs()
+        };
+        let f = frame_prefs(&p, None, SceneLayout::Stage);
+        assert_eq!((f.theme, f.text_scale), (ThemeKind::Dark, 130));
+        let f = frame_prefs(&p, None, SceneLayout::Letterbox);
+        assert_eq!((f.theme, f.text_scale), (ThemeKind::Light, 100));
+        let p = UiPrefs {
+            follow_system: true,
+            ..p
+        };
+        let f = frame_prefs(&p, Some(egui::Theme::Light), SceneLayout::Stage);
+        assert_eq!(f.theme, ThemeKind::Dark);
     }
 
     #[test]

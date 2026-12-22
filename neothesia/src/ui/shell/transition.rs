@@ -48,9 +48,11 @@ impl Transition {
 
 const TRANSITION_MS: f32 = motion::PAGE_MS as f32;
 
-/// Only a page change between two shell-or-flex scenes animates; letterboxed scenes cut.
+/// Only a page change between two shell-or-flex scenes animates; letterboxed and stage
+/// scenes cut.
 pub fn should_transition(old: &SceneLayout, new: &SceneLayout) -> bool {
-    *old != SceneLayout::Letterbox && *new != SceneLayout::Letterbox
+    let cuts = |l: &SceneLayout| matches!(l, SceneLayout::Letterbox | SceneLayout::Stage);
+    !cuts(old) && !cuts(new)
 }
 
 /// `(dx, veil_alpha)` `t_ms` after the page change started.
@@ -116,5 +118,9 @@ mod tests {
             &SceneLayout::Letterbox,
             &SceneLayout::Letterbox
         ));
+        // The stage cuts in and out, like the letterbox.
+        assert!(!should_transition(&SceneLayout::Stage, &shell));
+        assert!(!should_transition(&shell, &SceneLayout::Stage));
+        assert!(!should_transition(&SceneLayout::Stage, &SceneLayout::FullFlex));
     }
 }

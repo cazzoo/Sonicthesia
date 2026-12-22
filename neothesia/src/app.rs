@@ -159,7 +159,11 @@ fn virtual_width_for_layout(
 ) -> f32 {
     match layout {
         crate::scene::ply_scene::SceneLayout::Letterbox => crate::gfx::VIRTUAL_W,
-        _ => crate::gfx::virtual_width_for(screen_w, screen_h),
+        crate::scene::ply_scene::SceneLayout::Shell(_)
+        | crate::scene::ply_scene::SceneLayout::FullFlex
+        | crate::scene::ply_scene::SceneLayout::Stage => {
+            crate::gfx::virtual_width_for(screen_w, screen_h)
+        }
     }
 }
 
@@ -895,6 +899,9 @@ mod tests {
         assert_eq!(tu.invert(p), tr.invert(p));
         // Letterbox scenes stay on 1920.
         assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
+        // The stage fills the window, within the flexible range.
+        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 2400.0, 1080.0), 2400.0);
+        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 1080.0, 1080.0), 1440.0);
     }
 
     /// Shapes (with their clip rects) from drawing a huge rectangle through `with_content_clip`.
@@ -1029,6 +1036,7 @@ mod tests {
         assert!(should_handle_global_escape(false, shell));
         assert!(!should_handle_global_escape(true, shell));
         assert!(!should_handle_global_escape(false, SceneLayout::Letterbox));
+        assert!(!should_handle_global_escape(false, SceneLayout::Stage));
         // The kit key stays unconsumed on a skipped frame.
         kit::begin_frame_with(esc());
         assert!(!escape_goes_back(shell, true));
@@ -1058,13 +1066,14 @@ mod tests {
     #[test]
     fn escape_goes_back_only_on_shell_scenes() {
         let shell = SceneLayout::Shell(SidebarItem::Home);
-        let mut got = [false; 3];
+        let mut got = [false; 4];
         kit::begin_frame_with(esc());
         got[0] = escape_goes_back(SceneLayout::Letterbox, false);
         got[1] = escape_goes_back(SceneLayout::FullFlex, false);
         got[2] = escape_goes_back(shell, false);
+        got[3] = escape_goes_back(SceneLayout::Stage, false);
         kit::end_frame();
-        assert_eq!(got, [false, false, true]);
+        assert_eq!(got, [false, false, true, false]);
     }
 
     #[test]

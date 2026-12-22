@@ -18,7 +18,7 @@ use crate::gfx::prelude::*;
 use neothesia_core::config::Config;
 use neothesia_core::design::colors;
 use piano_layout::KeyboardLayout;
-use crate::scene::ply_scene::PlyScene;
+use crate::scene::ply_scene::{PlyScene, SceneLayout};
 
 mod score;
 
@@ -363,8 +363,17 @@ impl PlyPlayingScene {
             waiting_notes: waiting,
             modal: self.modal,
             fall_speed: self.fall_speed,
-            keyboard_top: self.piano_keyboard.position().1,
+            keyboard_top: self.keyboard_top(),
         }
+    }
+
+    /// The top edge of the on-screen keyboard, as drawn.
+    fn keyboard_top(&self) -> f32 {
+        self.piano_keyboard.position().1
+    }
+
+    fn is_over_keyboard(&self, y: f32) -> bool {
+        y >= self.keyboard_top()
     }
 
     /// NoteOff for every note the game is playing (never the keys the player holds).
@@ -621,6 +630,9 @@ impl PlyPlayingScene {
         let (mouse_x, mouse_y) = vmouse();
         let mouse_down = is_mouse_button_down(MouseButton::Left);
 
+        // Before the HUD reads `keyboard_top`: a window resize moves the keys this frame.
+        self.piano_keyboard.update_window_size();
+
         if self.waterfall.is_none() {
             self.initialize_waterfall(ctx);
             // A new scene starts unmuted at its own volume, whatever the last one left the
@@ -736,8 +748,7 @@ impl PlyPlayingScene {
         self.piano_keyboard.update(dt);
 
         // ── Piano keyboard mouse input ──
-        let keyboard_y_start = vh() - 150.0;
-        let is_over_keyboard = mouse_y >= keyboard_y_start;
+        let is_over_keyboard = self.is_over_keyboard(mouse_y);
 
         if is_over_keyboard {
             if mouse_down && !self.mouse_was_pressed {
@@ -840,6 +851,10 @@ impl PlyPlayingScene {
 }
 
 impl PlyScene for PlyPlayingScene {
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::Stage
+    }
+
     fn update(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
         // A long stall (window drag, debugger) is not play time.
         self.activity.tick(delta.as_secs_f32().min(0.5), self.paused);
@@ -1084,6 +1099,22 @@ mod behaviour_tests {
         waterfall.initialize(&scene.song.file.tracks, &[], &[], &config, &layout);
         scene.waterfall = Some(waterfall);
         scene
+    }
+
+    #[test]
+    fn the_keyboard_is_216_high_and_20_above_the_bottom() {
+        let scene = scene(&SessionConfig::default());
+        assert_eq!(scene.keyboard_top(), 844.0);
+        assert_eq!(vh() - 20.0 - scene.keyboard_top(), 216.0);
+        assert_eq!(scene.hud_view().keyboard_top, 844.0);
+        // The pointer hits the keys from the keyboard's top, not a fixed 150 px band.
+        assert!(!scene.is_over_keyboard(843.9));
+        assert!(scene.is_over_keyboard(844.0));
+    }
+
+    #[test]
+    fn the_scene_asks_for_the_stage_layout() {
+        assert_eq!(scene(&SessionConfig::default()).layout(), SceneLayout::Stage);
     }
 
     fn first_note(scene: &PlyPlayingScene) -> (u8, f32) {

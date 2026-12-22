@@ -13,6 +13,9 @@ pub enum SceneLayout {
     Shell(crate::ui::shell::SidebarItem),
     /// Full screen on a flexible-width canvas, without the shell.
     FullFlex,
+    /// The play view and Free Play: flexible width, drawn Dark even when the player chose
+    /// Light, at the player's text scale. Cuts in and out like the letterbox.
+    Stage,
 }
 
 /// PLY-specific scene trait

@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn pill_actions_match_controls() {
-        let l = hud_layout(1920.0, 1080.0);
+        let l = hud_layout(1920.0, 1080.0, 844.0);
         assert_eq!(click(&l, false, l.speed_minus), Some(HudAction::SpeedSteps(-1)));
         assert_eq!(click(&l, false, l.speed_plus), Some(HudAction::SpeedSteps(1)));
         assert_eq!(click(&l, false, l.play), Some(HudAction::TogglePause));
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn locked_lessons_ignore_speed_wait_and_loop() {
-        let l = hud_layout(1920.0, 1080.0);
+        let l = hud_layout(1920.0, 1080.0, 844.0);
         for r in [l.speed_minus, l.speed_plus, l.wait, l.looped] {
             assert_eq!(click(&l, true, r), None);
         }

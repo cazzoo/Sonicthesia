@@ -4,7 +4,7 @@ use crate::{context::Context, song::Song, NeothesiaEvent};
 use std::time::Duration;
 
 use crate::render::ply::PianoKeyboardRenderer;
-use crate::scene::ply_scene::PlyScene;
+use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::components::{Header, NavItem};
 use crate::virtual_resolution::{vh, vmouse, vw};
 use crate::gfx::prelude::*;
@@ -443,6 +443,10 @@ impl PlyFreeplayScene {
 }
 
 impl PlyScene for PlyFreeplayScene {
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::Stage
+    }
+
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::FreePlay(self.song.clone().map(Box::new)))
     }

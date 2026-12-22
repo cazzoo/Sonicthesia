@@ -4,7 +4,7 @@ use crate::gfx::{HEADLINE, draw_circle, draw_rectangle, draw_rounded_rectangle, 
 use crate::scene::ply_fonts::{draw_body, draw_body_centered, draw_headline, draw_headline_centered};
 use neothesia_core::design::{colors, radius};
 
-use super::layout::{KEYBOARD_H, Rect};
+use super::layout::Rect;
 use super::logic::{self, countdown_digit};
 use super::widgets::{Icon, Pointer, draw_button, draw_icon, interact, token};
 use super::{HudAction, HudView};
@@ -88,8 +88,7 @@ pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
     }
     let text = format!("Waiting for {}", note_names(&view.waiting_notes));
     let w = measure_text(&text, Some(&crate::gfx::BODY), 18, 1.0).width + 64.0;
-    let top = if view.keyboard_top > 0.0 { view.keyboard_top } else { canvas.1 - KEYBOARD_H - 20.0 };
-    let r = Rect::new((canvas.0 - w) / 2.0, top - 64.0, w, 44.0);
+    let r = Rect::new((canvas.0 - w) / 2.0, view.keyboard_top - 64.0, w, 44.0);
     let pulse = 0.5 + 0.5 * (clock * 4.0).sin();
     draw_rounded_rectangle(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0, 26.0, token(colors::PRIMARY, 0.10 + 0.08 * pulse));
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, 22.0, token(colors::SURFACE_CONTAINER_HIGH, 0.94));
