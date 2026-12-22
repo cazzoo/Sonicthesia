@@ -60,7 +60,7 @@ impl ProfileStore {
                 name: "Default".to_string(),
                 data_dir: root.clone(),
             });
-            std::fs::write(&registry, "default\\tDefault\\n")
+            std::fs::write(&registry, "default\tDefault\n")
                 .map_err(|e| format!("cannot restore profile registry: {e}"))?;
         }
 
@@ -148,7 +148,7 @@ fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>
         if line.trim().is_empty() {
             continue;
         }
-        let Some((id, name)) = line.split_once('\\t') else {
+        let Some((id, name)) = line.split_once('\t') else {
             return Err(format!("invalid profile registry entry on line {}", line_no + 1));
         };
         validate_name(name.trim()).map_err(|_| {
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(store.active().id, "default");
         assert!(dir.path().join("profiles.tsv.corrupt").is_file());
         assert!(dir.path().join("profiles/alice").is_dir());
-        assert_eq!(std::fs::read_to_string(&registry).unwrap(), "default\\tDefault\\n");
+        assert_eq!(std::fs::read_to_string(&registry).unwrap(), "default\tDefault\n");
     }
 
     #[test]
