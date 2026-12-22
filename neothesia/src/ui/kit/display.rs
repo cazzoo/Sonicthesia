@@ -230,9 +230,11 @@ fn chip_extras(dot: bool) -> f32 {
     2.0 * CHIP_PAD + if dot { DOT + DOT_GAP } else { 0.0 }
 }
 
-/// The label as drawn, ellipsized so the chip stays within `CHIP_MAX_W`.
+/// The label as drawn, ellipsized so the chip stays within `CHIP_MAX_W`, which grows with the
+/// text size so a chip's words keep their room.
 pub fn chip_label(label: &str, dot: bool) -> Cow<'_, str> {
-    ellipsize(label, TextStyle::Caption, CHIP_MAX_W - chip_extras(dot))
+    let max = CHIP_MAX_W * neothesia_core::design::studio::text_scale();
+    ellipsize(label, TextStyle::Caption, max - chip_extras(dot))
 }
 
 pub fn chip_width(label: &str, dot: bool) -> f32 {

@@ -15,7 +15,7 @@ use super::share_form::ShareForm;
 use super::{REPORT_REASONS, ReportForm};
 use crate::gfx::{
     draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_styled_ellipsized,
-    ellipsize, text_width, wrap_lines,
+    ellipsize, text_width, wrap_lines, wrap_parts,
 };
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp};
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
@@ -30,7 +30,7 @@ use crate::ui::kit::images::paint_generated_cover;
 use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{FilterLook, FilterPick, MenuItem, MenuSpec, OverlayResult, Overlays, filter_select, filter_select_width};
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_width};
-use crate::ui::kit::text_input::{search_field, text_field};
+use crate::ui::kit::text_input::{search_field, search_field_width, text_field};
 use crate::ui::kit::toggle::{Check, checkbox, radio_group};
 use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
@@ -160,7 +160,12 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
     }
     let tabs = Rect::new(x, controls_y, segmented_fit_width(&tab_labels(), false), CONTROL_H);
     let browsing = tab != Tab::Players;
-    let search_w = if content.right() < WIDE_FROM { SEARCH_W_RAIL } else { SEARCH_W };
+    let placeholder = match tab {
+        Tab::Courses => "Search shared courses",
+        Tab::Songs => "Search shared songs",
+        Tab::Players => "Search players",
+    };
+    let search_w = (if content.right() < WIDE_FROM { SEARCH_W_RAIL } else { SEARCH_W }).max(search_field_width(placeholder));
     let search = Some(Rect::new(tabs.right() + CONTROL_GAP, controls_y, search_w, CONTROL_H));
     let sort = browsing.then(|| {
         let sw = sort_width();
@@ -216,7 +221,7 @@ pub fn row_parts(row: Rect, wide: bool) -> RowParts {
     let downloads = col(action.x - COL_GAP, downloads_w(), TextStyle::Small.spec().line_height);
     let stars = col(downloads.x - COL_GAP, STARS_W, STAR_SIZE);
     let (tags, tags_x) = if wide {
-        let r = col(stars.x - COL_GAP, TAGS_W, TAG_H);
+        let r = col(stars.x - COL_GAP, TAGS_W * neothesia_core::design::studio::text_scale(), TAG_H);
         (Some(r), r.x)
     } else {
         (None, stars.x)
@@ -598,7 +603,7 @@ pub fn players_layout(area: Rect, banner: bool) -> PlayersLayout {
     let cols = rest.columns(&[1.0, 1.0, 1.0], space::CARD_GAP);
     let parts = |card: Rect| {
         let inner = card.inset(space::CARD_PAD);
-        let head = Rect::new(inner.x, inner.y, inner.w, TextStyle::H2.spec().line_height);
+        let head = Rect::new(inner.x, inner.y, inner.w, head_h(inner.w));
         let top = head.bottom() + CARD_HEAD_GAP;
         CardParts { card, head, body: Rect::new(inner.x, top, inner.w, (inner.bottom() - top).max(0.0)) }
     };
@@ -663,23 +668,58 @@ pub fn feed_row_layout(rows: &[FeedRowView], body_w: f32) -> Vec<(f32, Vec<Strin
     rows.iter()
         .map(|r| {
             let lines = wrap_lines(&r.line, TextStyle::Small, feed_text_w(body_w), Some(FEED_LINES));
-            (2.0 * FEED_PAD_Y + lines.len() as f32 * line + meta, lines)
+            (2.0 * FEED_PAD_Y + lines.len() as f32 * line + feed_meta_lines(&r.meta, body_w).len() as f32 * meta, lines)
         })
         .collect()
+}
+
+/// "Rank #7 at the time · yesterday" breaks at its dot when it does not fit one line.
+fn feed_meta_lines(meta: &str, body_w: f32) -> Vec<String> {
+    wrap_parts(meta, TextStyle::Caption, feed_text_w(body_w), 2)
+}
+
+/// The card titles, and whether a title has a count or a query at its right.
+const CARD_TITLES: [(&str, bool); 3] = [("Following", true), ("Search results", true), ("From people you follow", false)];
+
+/// How a card title sits in `w`: its lines, and whether its right-hand label goes on a line of
+/// its own because the two do not fit side by side.
+fn head_plan(title: &str, has_right: bool, w: f32) -> (Vec<String>, bool) {
+    let lines = wrap_lines(title, TextStyle::H2, w, None);
+    let first = lines.first().map_or(0.0, |l| text_width(l, TextStyle::H2));
+    let stacked = has_right && first + space::S12 + text_width("99 players", TextStyle::Small) > w;
+    (lines, stacked)
+}
+
+/// The three cards share one head height: the tallest title, plus a line for a label that moved.
+fn head_h(w: f32) -> f32 {
+    CARD_TITLES
+        .iter()
+        .map(|(t, r)| {
+            let (lines, stacked) = head_plan(t, *r, w);
+            lines.len() as f32 * TextStyle::H2.spec().line_height + if stacked { TextStyle::Small.spec().line_height } else { 0.0 }
+        })
+        .fold(0.0, f32::max)
 }
 
 fn card_head(parts: &CardParts, title: &str, right: Option<&str>) {
     let p = theme();
     let h = parts.head;
-    let mut title_w = h.w;
-    if let Some(r) = right {
-        let r = ellipsize(r, TextStyle::Small, h.w / 2.0);
-        let w = text_width(&r, TextStyle::Small);
-        let line = TextStyle::Small.spec().line_height;
-        draw_styled(&r, h.right() - w, h.y + (h.h - line) / 2.0, TextStyle::Small, c(p.text_muted));
-        title_w = (h.w - w - space::S12).max(0.0);
+    let (lines, stacked) = head_plan(title, right.is_some(), h.w);
+    let line = TextStyle::H2.spec().line_height;
+    for (i, l) in lines.iter().enumerate() {
+        draw_styled(l, h.x, h.y + i as f32 * line, TextStyle::H2, c(p.text));
     }
-    draw_styled_ellipsized(title, h.x, h.y, title_w, TextStyle::H2, c(p.text));
+    if let Some(r) = right {
+        let small = TextStyle::Small.spec().line_height;
+        if stacked {
+            draw_styled_ellipsized(r, h.x, h.y + lines.len() as f32 * line, h.w, TextStyle::Small, c(p.text_muted));
+        } else {
+            let first = lines.first().map_or(0.0, |l| text_width(l, TextStyle::H2));
+            let r = ellipsize(r, TextStyle::Small, (h.w - first - space::S12).max(0.0));
+            let w = text_width(&r, TextStyle::Small);
+            draw_styled(&r, h.right() - w, h.y + (line - small) / 2.0, TextStyle::Small, c(p.text_muted));
+        }
+    }
 }
 
 /// A short sentence in the card body.
@@ -797,8 +837,11 @@ fn feed_list(rows: &[FeedRowView], body: Rect) {
                 draw_styled(l, x, ty, TextStyle::Small, c(p.text));
                 ty += line;
             }
-            draw_styled_ellipsized(&row.meta, x, ty, feed_text_w(w), TextStyle::Caption, c(p.text_muted));
-            debug_assert!(ty + meta <= y + h);
+            for l in feed_meta_lines(&row.meta, w) {
+                draw_styled(&l, x, ty, TextStyle::Caption, c(p.text_muted));
+                ty += meta;
+            }
+            debug_assert!(ty <= y + h);
             y += h;
         }
     });
@@ -820,6 +863,7 @@ const BEST_ROW_H: f32 = 64.0;
 const BEST_ROW_GAP: f32 = space::S12;
 const BEST_COL_GAP: f32 = space::S24;
 const RANK_W: f32 = 56.0;
+const RANK_PAD: f32 = space::S8;
 const RANK_H: f32 = 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -847,6 +891,11 @@ pub fn hero_button_rect(hero: Rect, followed: bool) -> Rect {
     let props = follow_props(followed, ButtonSize::Medium);
     let (w, h) = (button_width(&props), ButtonSize::Medium.height());
     Rect::new(hero.right() - HERO_PAD - w, hero.y + (hero.h - h) / 2.0, w, h)
+}
+
+/// A rank badge is as wide as "#99" at the text size.
+fn rank_w() -> f32 {
+    RANK_W.max(text_width("#99", TextStyle::BodyStrong) + 2.0 * RANK_PAD)
 }
 
 /// How a rank badge is filled.
@@ -980,7 +1029,7 @@ fn best_card(profile: &ProfileState, best: Option<&[BestRowView]>, rect: Rect, o
 fn best_row(row: &BestRowView, rect: Rect) {
     let p = theme();
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_raised));
-    let badge = Rect::new(rect.x + space::S16, rect.y + (rect.h - RANK_H) / 2.0, RANK_W, RANK_H);
+    let badge = Rect::new(rect.x + space::S16, rect.y + (rect.h - RANK_H) / 2.0, rank_w(), RANK_H);
     let (fill, ink) = match rank_look(&row.rank) {
         RankLook::First => (c(p.accent), c(p.on_accent)),
         RankLook::Podium => (c(p.accent_soft), c(p.accent_text)),
@@ -988,7 +1037,7 @@ fn best_row(row: &BestRowView, rect: Rect) {
     };
     draw_rounded_rectangle(badge.x, badge.y, badge.w, badge.h, radius::CHIP, fill);
     let style = TextStyle::BodyStrong;
-    let rank = ellipsize(&row.rank, style, badge.w - space::S8);
+    let rank = ellipsize(&row.rank, style, badge.w - 2.0 * space::S4);
     let line = style.spec().line_height;
     draw_styled(&rank, badge.x + (badge.w - text_width(&rank, style)) / 2.0, badge.y + (badge.h - line) / 2.0, style, ink);
     let score_w = text_width(&row.score, style);
@@ -1545,6 +1594,84 @@ pub(crate) mod tests {
                         }
                     }
                 }
+            }
+        }
+        assert_no_problems("Community", problems);
+    }
+
+    /// Every page and dialog of the Community writers holds the app's own copy whole at every
+    /// text size; only what players and files supplied may end in "…".
+    #[test]
+    fn the_community_pages_and_dialogs_keep_their_copy_whole_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping};
+        let signed = account();
+        let offline = ("Can't reach the server".to_string(), true);
+        // Titles, composers, nicknames and course names are the players'.
+        let supplied = [
+            "Clair de Lune", "Gymnop\u{e9}die No. 1", "The Entertainer", "Prelude in C, BWV 846", "Minuet in G", "Nocturne Op. 9 No. 2", "Canon in D", "Scarborough Fair",
+            "A song not on Community", "Ode to Joy", "Claude Debussy", "Christian Petzold", "Fr\u{e9}d\u{e9}ric Chopin", "Johann Pachelbel", "Five-finger warm-ups", "Six short lessons for both hands",
+            "Reading the bass clef", "Left-hand notes, one at a time", "Ragtime rhythm", "Syncopation through The Entertainer", "Baroque basics", "Minuets by Bach and Petzold, hands apart",
+            "Chords from scratch", "Triads in C, F and G", "Arpeggio workout", "Broken chords up and down the keys", "Erik Satie", "J. S. Bach", "Scott Joplin", "Traditional", "velvetkeys", "noteowl", "brassbird", "tidewater88", "quietthumb", "metronomad", "pedalpaw", "pedal_point",
+            "soft-pedal", "pedalsforward", "moonlit_keys", "fermata_fox",
+        ];
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for window in [1920.0, 1440.0] {
+                let mut report = |state: &str, texts: Vec<crate::gfx::record::Drawn>| {
+                    // The song and course lists scroll under their footer, so their rows may overlap it.
+                    let overlaps = if state == "songs" || state == "courses" { Vec::new() } else { texts_overlapping(&texts) };
+                    for p in texts_cut(&texts, &supplied).into_iter().chain(overlaps) {
+                        problems.push(format!("{state} at {pct}% and {window}: {p}"));
+                    }
+                };
+                for (name, kind, tab) in [("songs", ItemKind::Song, Tab::Songs), ("courses", ItemKind::Course, Tab::Courses)] {
+                    let mut l = list(kind);
+                    report(name, drawn_at_scale(pct, || {
+                        draw(&mut CommunityUi::default(), &mut l, &mut PlayersState::new(), &ProfileState::default(), tab, &props(Some(&signed), None), content(window));
+                    }));
+                }
+                let mut empty = ListState::new();
+                report("offline", drawn_at_scale(pct, || {
+                    draw(&mut CommunityUi::default(), &mut empty, &mut PlayersState::new(), &ProfileState::default(), Tab::Songs, &props(Some(&signed), Some(&offline)), content(window));
+                }));
+                let mut pl = players_state();
+                for (name, profile) in [("players", ProfileState::default()), ("profile", profile_of("velvetkeys", true)), ("profile, not followed", profile_of("quietthumb", false))] {
+                    report(name, drawn_at_scale(pct, || {
+                        draw(&mut CommunityUi::default(), &mut list(ItemKind::Song), &mut pl, &profile, Tab::Players, &props(Some(&signed), None), content(window));
+                    }));
+                }
+                let mut share = ShareForm::for_song(vec![1], &community_proto::api::ShareMeta {
+                    title: "Gymnop\u{e9}die No. 1".into(),
+                    subtitle: "Erik Satie".into(),
+                    difficulty: 2,
+                    tags: vec![],
+                    rights_confirmed: false,
+                });
+                share.rights = true;
+                report("share", drawn_at_scale(pct, || {
+                    share_dialog(&mut share);
+                }));
+                let mut course = ShareForm::for_course(
+                    "Five-finger warm-ups",
+                    "Six short lessons for both hands",
+                    crate::community::share::CourseShare { songs: (0..6).map(|i| (std::path::PathBuf::from(format!("{i}.mid")), "x".to_string())).collect(), ron: String::new() },
+                );
+                course.submitting = true;
+                report("share course", drawn_at_scale(pct, || {
+                    share_dialog(&mut course);
+                }));
+                let mut nickname = NicknameForm::new();
+                nickname.error = Some("That nickname is taken".into());
+                report("nickname", drawn_at_scale(pct, || {
+                    nickname_dialog(&mut nickname);
+                }));
+                report("recovery", drawn_at_scale(pct, || {
+                    recovery_dialog("K7QF-2M9X-TR4D-88WN-PLQA-3VZ6-H2JC-9TEB-4UXD-7MNA-5RGY-2KWS-QH8F");
+                }));
+                let mut form = ReportForm::new(item("a", "Clair de Lune", "velvetkeys", 1));
+                report("report", drawn_at_scale(pct, || {
+                    report_dialog(&mut form);
+                }));
             }
         }
         assert_no_problems("Community", problems);

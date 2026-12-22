@@ -31,7 +31,7 @@ const TOOL_PAD: f32 = space::S16;
 const TOOL_GAP: f32 = space::S12;
 const TOOL_ROW: f32 = size::CONTROL;
 const TOOL_V_PAD: f32 = 14.0;
-const STEPPER_W: f32 = 188.0;
+const STEPPER_MIN_W: f32 = 188.0;
 const STATUS_GAP: f32 = space::S24;
 const ROLL_GAP: f32 = space::S16;
 const LEGEND_BOTTOM: f32 = space::S32;
@@ -146,6 +146,12 @@ fn toggle_w(label: &str) -> f32 {
     52.0 + space::S12 + text_width(label, TextStyle::Small)
 }
 
+/// Wide enough for the longest tempo (240 BPM) between the two buttons at any text size.
+fn stepper_w() -> f32 {
+    let widest = [MIN_BPM, MAX_BPM].iter().map(|v| text_width(&format!("{} BPM", *v as i32), TextStyle::BodyStrong)).fold(0.0, f32::max);
+    STEPPER_MIN_W.max(2.0 * size::CONTROL + widest + 2.0 * space::S8)
+}
+
 fn grid_w() -> f32 {
     filter_select_width("Quantize", &GRID_LABELS, FilterLook::Full)
 }
@@ -167,35 +173,40 @@ pub fn editor_layout(content: Rect, status: &str) -> EditorLayout {
     let title_x = back.right() + HEADER_GAP;
     let title = Rect::new(title_x, head.y, (undo.x - HEADER_GAP - title_x).max(0.0), head.h);
 
-    // The toolbar card: the controls in one row, the status at the right when it fits.
+    // The toolbar card: the controls in one row, the status at the right when it fits. When the
+    // controls do not fit one row, whole groups move to the next row and the card grows.
     let hand_w = segmented_fit_width(&HAND_LABELS, false);
     let metre_w = segmented_fit_width(&METRE_LABELS, false);
-    let snap_w = toggle_w("Snap");
-    let controls_w = hand_w + size::CONTROL + grid_w() + snap_w + STEPPER_W + metre_w + 5.0 * TOOL_GAP;
+    let widths = [hand_w, size::CONTROL, grid_w(), toggle_w("Snap"), stepper_w(), metre_w];
     let inner_w = (w - 2.0 * TOOL_PAD).max(0.0);
+    let mut rows = vec![Vec::new()];
+    let mut row_w = 0.0;
+    for (i, gw) in widths.iter().enumerate() {
+        if row_w > 0.0 && row_w + TOOL_GAP + gw > inner_w {
+            rows.push(Vec::new());
+            row_w = 0.0;
+        }
+        row_w += if row_w > 0.0 { TOOL_GAP } else { 0.0 } + gw;
+        rows.last_mut().expect("a row").push(i);
+    }
     let status_w = text_width(status, TextStyle::Small);
-    let two_rows = controls_w + STATUS_GAP + status_w > inner_w;
-    let tool_h = if two_rows {
-        2.0 * TOOL_V_PAD + TOOL_ROW + space::S8 + TextStyle::Small.spec().line_height
-    } else {
-        2.0 * TOOL_V_PAD + TOOL_ROW
-    };
+    let two_rows = rows.len() > 1 || row_w + STATUS_GAP + status_w > inner_w;
+    let row_h = TOOL_ROW + space::S8;
+    let tool_h = 2.0 * TOOL_V_PAD + rows.len() as f32 * TOOL_ROW + (rows.len() - 1) as f32 * space::S8 + if two_rows { space::S8 + TextStyle::Small.spec().line_height } else { 0.0 };
     let toolbar = Rect::new(x, head.bottom() + space::CARD_GAP, w, tool_h);
     let row_y = toolbar.y + TOOL_V_PAD;
+    let mut placed = [Rect::default(); 6];
     let mut at = toolbar.x + TOOL_PAD;
-    let mut next = |width: f32| {
-        let r = Rect::new(at, row_y, width, TOOL_ROW);
-        at += width + TOOL_GAP;
-        r
-    };
-    let hand = next(hand_w);
-    let trash = next(size::CONTROL);
-    let quantize = next(grid_w());
-    let snap = next(snap_w);
-    let tempo = next(STEPPER_W);
-    let metre = next(metre_w);
+    for (r, row) in rows.iter().enumerate() {
+        at = toolbar.x + TOOL_PAD;
+        for &i in row {
+            placed[i] = Rect::new(at, row_y + r as f32 * row_h, widths[i], TOOL_ROW);
+            at += widths[i] + TOOL_GAP;
+        }
+    }
+    let [hand, trash, quantize, snap, tempo, metre] = placed;
     let status = if two_rows {
-        Rect::new(toolbar.x + TOOL_PAD, row_y + TOOL_ROW + space::S8, inner_w, TextStyle::Small.spec().line_height)
+        Rect::new(toolbar.x + TOOL_PAD, row_y + rows.len() as f32 * row_h, inner_w, TextStyle::Small.spec().line_height)
     } else {
         let sx = (at + STATUS_GAP - TOOL_GAP).max(toolbar.right() - TOOL_PAD - status_w);
         Rect::new(sx, row_y, (toolbar.right() - TOOL_PAD - sx).max(0.0), TOOL_ROW)
@@ -513,6 +524,38 @@ pub(crate) mod tests {
         }
         // A long status takes the second row even wide.
         assert!(editor_layout(content(1920.0), &"x".repeat(80)).two_rows);
+    }
+
+    #[test]
+    fn the_toolbar_controls_stay_inside_the_card_at_every_text_size() {
+        use neothesia_core::design::studio::with_text_scale;
+        let metre_pick = |lay: &EditorLayout| crate::ui::kit::segmented::segmented_fit_rects(lay.metre, &METRE_LABELS, false)[3];
+        for pct in [100, 115, 130] {
+            with_text_scale(pct, || {
+                for window in [1920.0_f32, 1440.0] {
+                    for st in [status(), "x".repeat(80)] {
+                        let lay = editor_layout(content(window), &st);
+                        let here = format!("{pct}% at {window}");
+                        let items = [("hand", lay.hand), ("trash", lay.trash), ("quantize", lay.quantize), ("snap", lay.snap), ("tempo", lay.tempo), ("metre", lay.metre), ("status", lay.status)];
+                        for (name, r) in items {
+                            assert!(r.x >= lay.toolbar.x + TOOL_PAD - 0.5 && r.right() <= lay.toolbar.right() - TOOL_PAD + 0.5, "{name} {r:?} leaves the card {:?} at {here}", lay.toolbar);
+                            assert!(r.y >= lay.toolbar.y && r.bottom() <= lay.toolbar.bottom(), "{name} {r:?} leaves the card {:?} at {here}", lay.toolbar);
+                        }
+                        for (i, (an, a)) in items.iter().enumerate() {
+                            for (bn, b) in &items[i + 1..] {
+                                let apart = a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5;
+                                assert!(apart, "{an} {a:?} overlaps {bn} {b:?} at {here}");
+                            }
+                        }
+                        let widest = ["40 BPM", "240 BPM"].iter().map(|v| text_width(v, TextStyle::BodyStrong)).fold(0.0, f32::max);
+                        assert!(lay.tempo.w - 2.0 * lay.tempo.h >= widest, "the tempo shows 240 BPM in full at {here}");
+                        // A click on 6/8 reaches it wherever the metre sits.
+                        let p = base(&st, "Create", "Ode to Joy");
+                        assert_eq!(click_at(&p, window, metre_pick).metre, Some(Metre::SixEight), "at {here}");
+                    }
+                }
+            });
+        }
     }
 
     #[test]

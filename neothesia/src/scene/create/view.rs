@@ -58,6 +58,7 @@ const PAGE_BOTTOM: f32 = 44.0;
 const BANNER_H: f32 = 92.0;
 const BANNER_PAD: f32 = space::S24;
 const LEFT_FR: f32 = 1.35;
+const RECORD_MIN_W: f32 = 640.0;
 const RECORD_PAD: f32 = space::S32;
 const LABEL_W: f32 = 150.0;
 const ROW_H: f32 = size::CONTROL;
@@ -227,6 +228,62 @@ fn header_h() -> f32 {
     TextStyle::H1.spec().line_height + space::S4 + TextStyle::Small.spec().line_height
 }
 
+/// The room above the first control row: overline, title and a gap.
+fn head_block() -> f32 {
+    let measured = TextStyle::Overline.spec().line_height + space::S4 + 2.0 + TextStyle::H2.spec().line_height + space::S12;
+    HEAD_BLOCK.max(measured)
+}
+
+/// The height of a side card's title line.
+fn side_head_h() -> f32 {
+    TX_HEAD_H.max(TextStyle::H2.spec().line_height)
+}
+
+/// Whether the "Uses minutes" chip drops under the title because they do not fit side by side.
+fn chip_stacked(inner_w: f32) -> bool {
+    text_width(TX_TITLE, TextStyle::H2) + space::S12 + chip_width(TX_CHIP, false) > inner_w
+}
+
+/// The Transcribe card's title block: the title, and the chip under it when it must.
+fn tx_head_h(inner_w: f32) -> f32 {
+    if chip_stacked(inner_w) {
+        TextStyle::H2.spec().line_height + space::S8 + crate::ui::kit::display::CHIP_H
+    } else {
+        side_head_h()
+    }
+}
+
+/// Whether "Balance" and the "Buy minutes" link fit beside the button.
+fn link_beside(inner_w: f32, minutes: u32) -> bool {
+    let button_w = button_width(&props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, true));
+    let link_w = button_width(&props("Buy minutes", ButtonKind::Link, ButtonSize::Medium, true));
+    button_w + space::S16 + balance_w(minutes) + space::S16 + link_w <= inner_w
+}
+
+/// What the Transcribe card needs at width `w`; the link counts as under the button when it does
+/// not fit beside it.
+fn tx_need(w: f32, balance: Option<u32>) -> f32 {
+    let inner_w = (w - 2.0 * space::CARD_PAD).max(0.0);
+    let lines = wrap_lines(TX_BODY, TextStyle::Small, inner_w, None).len().max(1);
+    2.0 * space::CARD_PAD
+        + tx_head_h(inner_w)
+        + space::S12
+        + lines as f32 * TextStyle::Small.spec().line_height
+        + space::S12
+        + TX_BUTTON_H
+        + if balance.is_some_and(|m| !link_beside(inner_w, m)) { size::CONTROL + space::S8 } else { 0.0 }
+}
+
+/// What the record card needs: its head, the four control rows and the Record button.
+fn record_need() -> f32 {
+    2.0 * RECORD_PAD + head_block() + 3.0 * ROW_PITCH + ROW_H + space::S16 + RECORD_H
+}
+
+/// What the Empty roll card needs.
+fn roll_need() -> f32 {
+    2.0 * space::CARD_PAD + side_head_h() + space::S12 + TextStyle::Small.spec().line_height + space::S8 + TX_BUTTON_H
+}
+
 fn recordings_body_h(shown: usize) -> f32 {
     if shown == 0 {
         EMPTY_H
@@ -235,10 +292,10 @@ fn recordings_body_h(shown: usize) -> f32 {
     }
 }
 
-pub fn landing_layout(content: Rect, draft: bool, recordings: usize) -> Landing {
+pub fn landing_layout(content: Rect, draft: bool, recordings: usize, balance: Option<u32>) -> Landing {
     let wide = content.right() >= WIDE_FROM;
     // The banner takes the room of one row.
-    let shown = recordings.min(max_rows(wide)).min(if draft { 2 } else { 3 });
+    let mut shown = recordings.min(max_rows(wide)).min(if draft { 2 } else { 3 });
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let header = Rect::new(x, content.y + space::PAGE_TOP, w, header_h());
@@ -249,14 +306,29 @@ pub fn landing_layout(content: Rect, draft: bool, recordings: usize) -> Landing 
         r
     });
     let bottom = content.bottom() - PAGE_BOTTOM;
-    let rec_h = 2.0 * space::CARD_PAD + REC_HEAD_H + REC_HEAD_GAP + recordings_body_h(shown);
-    let recordings_rect = Rect::new(x, (bottom - rec_h).max(y), w, rec_h);
-    let top_h = (recordings_rect.y - BLOCK_GAP - y).max(0.0);
     let left_w = ((w - space::CARD_GAP) * LEFT_FR / (LEFT_FR + 1.0)).max(0.0);
+    // The side cards are as wide as their title and chip need, when the record card can spare it.
+    let side_min = 2.0 * space::CARD_PAD + text_width(TX_TITLE, TextStyle::H2) + space::S12 + chip_width(TX_CHIP, false);
+    let left_w = left_w.min((w - space::CARD_GAP - side_min).max(left_w.min(RECORD_MIN_W)));
     let right_w = (w - space::CARD_GAP - left_w).max(0.0);
     let right_x = x + left_w + space::CARD_GAP;
-    let roll_h = ROLL_H.min(top_h);
-    let tx_h = (top_h - space::CARD_GAP - roll_h).max(0.0);
+    // The top cards come first; at big text the recordings card lists fewer rows to give them room.
+    let top_need = record_need().max(tx_need(right_w, balance) + space::CARD_GAP + roll_need());
+    let rec_h = |shown: usize| 2.0 * space::CARD_PAD + REC_HEAD_H + REC_HEAD_GAP + recordings_body_h(shown);
+    while shown > 1 && bottom - rec_h(shown) - BLOCK_GAP - y < top_need {
+        shown -= 1;
+    }
+    let rec_h = rec_h(shown);
+    let recordings_rect = Rect::new(x, (bottom - rec_h).max(y), w, rec_h);
+    let top_h = (recordings_rect.y - BLOCK_GAP - y).max(0.0);
+    let mut roll_h = ROLL_H.max(roll_need()).min(top_h);
+    let mut tx_h = (top_h - space::CARD_GAP - roll_h).max(0.0);
+    let tx_min = tx_need(right_w, balance);
+    if tx_h < tx_min {
+        // The Empty roll card gives room back, down to what it needs.
+        roll_h = (top_h - space::CARD_GAP - tx_min).max(roll_need().min(roll_h));
+        tx_h = (top_h - space::CARD_GAP - roll_h).max(0.0);
+    }
     Landing {
         header,
         banner,
@@ -288,6 +360,20 @@ fn props(label: &str, kind: ButtonKind, size: ButtonSize, enabled: bool) -> Butt
     ButtonProps { label, kind, size, enabled, ..ButtonProps::default() }
 }
 
+/// The room for the warning's text beside its icon.
+fn warn_text_w(w: f32) -> f32 {
+    (w - 2.0 * space::S16 - 24.0 - space::S12).max(0.0)
+}
+
+fn warn_lines(w: f32) -> Vec<String> {
+    wrap_lines(NO_INPUT_HINT, TextStyle::Small, warn_text_w(w), Some(2))
+}
+
+/// The warning row's height: one line fits `WARN_H`; two lines grow it.
+fn warn_h(w: f32) -> f32 {
+    WARN_H.max(warn_lines(w).len() as f32 * TextStyle::Small.spec().line_height + 2.0 * WARN_GAP)
+}
+
 fn toggle_w(label: &str) -> f32 {
     52.0 + space::S12 + text_width(label, TextStyle::Small)
 }
@@ -295,7 +381,7 @@ fn toggle_w(label: &str) -> f32 {
 pub fn record_parts(card: Rect) -> RecordParts {
     let inner = card.inset(RECORD_PAD);
     let cx = inner.x + LABEL_W + space::S16;
-    let row = |i: usize| inner.y + HEAD_BLOCK + i as f32 * ROW_PITCH;
+    let row = |i: usize| inner.y + head_block() + i as f32 * ROW_PITCH;
     let metronome = Rect::new(cx, row(3), toggle_w("Metronome"), ROW_H);
     let record_w = button_width(&props("Record", ButtonKind::Primary, ButtonSize::Large, true)) + DOT_ROOM;
     let record = Rect::new(inner.x, inner.bottom() - RECORD_H, record_w, RECORD_H);
@@ -308,7 +394,7 @@ pub fn record_parts(card: Rect) -> RecordParts {
         metre: Rect::new(cx, row(2), segmented_fit_width(&METRE_LABELS, false), ROW_H),
         metronome,
         count_in: Rect::new(metronome.right() + space::S32, row(3), toggle_w("Count-in"), ROW_H),
-        warning: Rect::new(inner.x, record.y - WARN_GAP - WARN_H, inner.w, WARN_H),
+        warning: Rect::new(inner.x, record.y - WARN_GAP - warn_h(inner.w), inner.w, warn_h(inner.w)),
         record,
         settings: Rect::new(record.right() + space::S12, record.y + (RECORD_H - size::CONTROL) / 2.0, settings_w, size::CONTROL),
         caption: Rect::new(inner.right() - caption_w, record.y, caption_w, RECORD_H),
@@ -371,6 +457,9 @@ pub fn take_parts(card: Rect, meter: bool) -> TakeParts {
 pub struct TxParts {
     pub inner: Rect,
     pub chip_x: f32,
+    pub chip_y: f32,
+    /// The room for the title: the whole line when the chip is under it.
+    pub title_w: f32,
     pub body: Rect,
     pub button: Rect,
     /// Where "Balance: …" starts, and the "Buy minutes" link; both once a balance is known.
@@ -401,10 +490,20 @@ pub fn tx_parts(card: Rect, balance: Option<u32>) -> TxParts {
         }
         balance_at = Some((bx, button.y + (TX_BUTTON_H - TextStyle::Small.spec().line_height) / 2.0));
     }
-    let body_y = inner.y + TX_HEAD_H + space::S12;
+    let head_h = tx_head_h(inner.w);
+    let stacked = chip_stacked(inner.w);
+    let body_y = inner.y + head_h + space::S12;
+    let chip_x = if stacked { inner.x } else { inner.right() - chip_width(TX_CHIP, false) };
+    let chip_y = if stacked {
+        inner.y + TextStyle::H2.spec().line_height + space::S8
+    } else {
+        inner.y + (head_h - crate::ui::kit::display::CHIP_H) / 2.0
+    };
     TxParts {
         inner,
-        chip_x: inner.right() - chip_width(TX_CHIP, false),
+        chip_x,
+        chip_y,
+        title_w: if stacked { inner.w } else { (chip_x - space::S12 - inner.x).max(0.0) },
         body: Rect::new(inner.x, body_y, inner.w, (button.y - space::S12 - body_y).max(0.0)),
         button,
         balance: balance_at,
@@ -430,7 +529,36 @@ pub struct RowParts {
     pub more: Rect,
 }
 
+/// The widths of the length, tempo and edited columns: the base widths, or the widest cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cols {
+    pub length: f32,
+    pub tempo: f32,
+    pub edited: f32,
+}
+
+impl Default for Cols {
+    fn default() -> Self {
+        Cols { length: LENGTH_W, tempo: TEMPO_W, edited: EDITED_W }
+    }
+}
+
+pub fn cols_of(rows: &[RecordingRowView]) -> Cols {
+    let widest = |cell: &dyn Fn(&RecordingRowView) -> &str| rows.iter().map(|r| text_width(cell(r), TextStyle::Small)).fold(0.0, f32::max).ceil();
+    let base = Cols::default();
+    Cols {
+        length: base.length.max(widest(&|r| &r.length)),
+        tempo: base.tempo.max(widest(&|r| r.tempo.as_deref().unwrap_or(""))),
+        edited: base.edited.max(widest(&|r| &r.edited)),
+    }
+}
+
+#[cfg(test)]
 pub fn row_parts(row: Rect, wide: bool) -> RowParts {
+    row_parts_with(row, wide, Cols::default())
+}
+
+pub fn row_parts_with(row: Rect, wide: bool, cols: Cols) -> RowParts {
     let mid = row.y + (row.h - COVER) / 2.0;
     let cover = Rect::new(row.x + REC_PAD_X, mid, COVER, COVER);
     let more = Rect::new(row.right() - REC_PAD_X - COVER, mid, COVER, COVER);
@@ -442,9 +570,9 @@ pub fn row_parts(row: Rect, wide: bool) -> RowParts {
         right = r.x - space::S16;
         r
     };
-    let edited = wide.then(|| column(EDITED_W));
-    let tempo = wide.then(|| column(TEMPO_W));
-    let length = column(LENGTH_W);
+    let edited = wide.then(|| column(cols.edited));
+    let tempo = wide.then(|| column(cols.tempo));
+    let length = column(cols.length);
     let text_x = cover.right() + space::S16;
     RowParts { cover, text: Rect::new(text_x, row.y, (right - text_x).max(0.0), row.h), length, tempo, edited, edit, more }
 }
@@ -479,7 +607,7 @@ pub fn library_link_rect(l: &Landing) -> Rect {
 /// Draw the landing inside `content`.
 pub fn draw(ui: &mut CreateUi, settings: &mut RecordSettings, p: &Props, content: Rect) -> Outcome {
     let mut out = Outcome::default();
-    let lay = landing_layout(content, p.draft_waiting, p.recordings.len());
+    let lay = landing_layout(content, p.draft_waiting, p.recordings.len(), p.balance);
     header(&lay);
     if let Some(r) = lay.banner {
         banner(r, &mut out);
@@ -585,15 +713,19 @@ fn record_card(settings: &mut RecordSettings, p: &Props, lay: &Landing, out: &mu
     }
 }
 
-/// A warning tone row with an icon and one line.
+/// A warning tone row with an icon and its text, on two lines when one does not fit.
 fn warning_row(r: Rect, text: &str) {
     let pal = theme();
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Warning));
     let cy = r.y + r.h / 2.0;
     draw_icon(Icon::Warning, r.x + space::S16 + 12.0, cy, 24.0, tone_color(ChipTone::Warning));
     let tx = r.x + space::S16 + 24.0 + space::S12;
-    let top = cy - TextStyle::Small.spec().line_height / 2.0;
-    draw_styled_ellipsized(text, tx, top, (r.right() - space::S16 - tx).max(0.0), TextStyle::Small, c(pal.text));
+    let line = TextStyle::Small.spec().line_height;
+    let lines = wrap_lines(text, TextStyle::Small, (r.right() - space::S16 - tx).max(0.0), Some(2));
+    let top = cy - lines.len() as f32 * line / 2.0;
+    for (i, l) in lines.iter().enumerate() {
+        draw_styled(l, tx, top + i as f32 * line, TextStyle::Small, c(pal.text));
+    }
 }
 
 /// The primary button with the red dot before its label.
@@ -657,10 +789,10 @@ fn transcribe_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     let pal = theme();
     paint_card(lay.transcribe, true);
     let t = tx_parts(lay.transcribe, p.balance);
-    draw_styled_ellipsized(TX_TITLE, t.inner.x, t.inner.y, (t.chip_x - space::S12 - t.inner.x).max(0.0), TextStyle::H2, c(pal.text));
-    chip((t.chip_x, t.inner.y + (TX_HEAD_H - crate::ui::kit::display::CHIP_H) / 2.0), TX_CHIP, ChipTone::Info, false);
+    draw_styled_ellipsized(TX_TITLE, t.inner.x, t.inner.y, t.title_w, TextStyle::H2, c(pal.text));
+    chip((t.chip_x, t.chip_y), TX_CHIP, ChipTone::Info, false);
     let line = TextStyle::Small.spec().line_height;
-    let fit = ((t.body.h / line).floor() as usize).clamp(0, 3);
+    let fit = ((t.body.h + 0.5) / line).floor() as usize;
     for (i, text) in wrap_lines(TX_BODY, TextStyle::Small, t.body.w, Some(fit.max(1))).iter().enumerate().take(fit) {
         draw_styled(text, t.body.x, t.body.y + i as f32 * line, TextStyle::Small, c(pal.text_muted));
     }
@@ -682,7 +814,7 @@ fn roll_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     paint_card(lay.empty_roll, true);
     let inner = lay.empty_roll.inset(space::CARD_PAD);
     draw_styled_ellipsized(ROLL_TITLE, inner.x, inner.y, inner.w, TextStyle::H2, c(pal.text));
-    draw_styled_ellipsized(ROLL_BODY, inner.x, inner.y + TX_HEAD_H + space::S12, inner.w, TextStyle::Small, c(pal.text_muted));
+    draw_styled_ellipsized(ROLL_BODY, inner.x, inner.y + side_head_h() + space::S12, inner.w, TextStyle::Small, c(pal.text_muted));
     let r = roll_button(lay.empty_roll);
     out.empty_roll |= button(id("empty-roll"), r, &props(ROLL_BUTTON, ButtonKind::Secondary, ButtonSize::Large, !p.draft_waiting && p.take.is_none())).clicked;
 }
@@ -707,8 +839,9 @@ fn recordings_card(ui: &mut CreateUi, lay: &Landing, p: &Props, out: &mut Outcom
     let line = TextStyle::Small.spec().line_height;
     draw_styled_ellipsized(&count_label(p.recordings.len()), count_x, inner.y + (REC_HEAD_H - line) / 2.0 + 2.0, room, TextStyle::Small, c(pal.text_muted));
     out.library |= button(id("library"), link, &props(LIBRARY_LINK, ButtonKind::Link, ButtonSize::Medium, p.take.is_none())).clicked;
+    let cols = cols_of(&p.recordings[..lay.shown]);
     for (i, rect) in row_rects(lay).into_iter().enumerate() {
-        recording_row(ui, &p.recordings[i], i, rect, lay.wide, p, out);
+        recording_row(ui, &p.recordings[i], i, (rect, row_parts_with(rect, lay.wide, cols)), p, out);
     }
 }
 
@@ -732,9 +865,8 @@ fn empty_recordings(lay: &Landing, p: &Props, out: &mut Outcome) {
     out.record |= record_button(id("first-take"), button_r, FIRST_TAKE, !p.draft_waiting && p.inputs.blocked().is_none());
 }
 
-fn recording_row(ui: &mut CreateUi, row: &RecordingRowView, index: usize, rect: Rect, wide: bool, p: &Props, out: &mut Outcome) {
+fn recording_row(ui: &mut CreateUi, row: &RecordingRowView, index: usize, (rect, parts): (Rect, RowParts), p: &Props, out: &mut Outcome) {
     let pal = theme();
-    let parts = row_parts(rect, wide);
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(pal.surface_raised));
     paint_generated_cover(parts.cover, radius::CONTROL, &row.path.to_string_lossy());
     let t = parts.text;
@@ -989,7 +1121,7 @@ pub(crate) mod tests {
     }
 
     fn layout(p: &Props, window: f32) -> Landing {
-        landing_layout(content(window), p.draft_waiting, p.recordings.len())
+        landing_layout(content(window), p.draft_waiting, p.recordings.len(), p.balance)
     }
 
     fn draw_headless(p: &Props, kind: ThemeKind, window: f32) -> usize {
@@ -1060,7 +1192,7 @@ pub(crate) mod tests {
             let c = content(w);
             for draft in [false, true] {
                 for n in [0, 1, 3, 5] {
-                    let l = landing_layout(c, draft, n);
+                    let l = landing_layout(c, draft, n, Some(42));
                     let cards = [l.record, l.transcribe, l.empty_roll, l.recordings];
                     for r in cards.iter().copied().chain(l.banner) {
                         assert!(r.x >= c.x && r.right() <= c.right() + 0.01, "{w} {draft} {n}: {r:?}");
@@ -1472,6 +1604,83 @@ pub(crate) mod tests {
         assert_eq!(count_label(5), "5 recordings");
         assert_eq!(CLASH_TITLE, "A recording with this name exists");
         assert_eq!(SAVE_NOTE, "Saved to My recordings as a MIDI file.");
+    }
+
+    /// At every text size each card's and row's text stays inside it, and the app's own copy is whole.
+    #[test]
+    fn the_landing_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping};
+        let five = rows(5);
+        let (count, take, mic) = (count_in(), recording(None), recording(Some(0.6)));
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                let cases = [
+                    ("rows", props(&five, None)),
+                    ("empty", props(&[], None)),
+                    ("no balance", Props { balance: None, ..props(&five, None) }),
+                    ("no input", Props { inputs: Inputs::default(), ..props(&five, None) }),
+                    ("draft", Props { draft_waiting: true, ..props(&five, None) }),
+                    ("count-in", props(&five, Some(&count))),
+                    ("recording", props(&five, Some(&take))),
+                    ("recording, mic", props(&five, Some(&mic))),
+                ];
+                for (name, p) in &cases {
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        let lay = layout(p, w);
+                        boxes = vec![("record", lay.record), ("transcribe", lay.transcribe), ("empty roll", lay.empty_roll), ("recordings", lay.recordings)];
+                        if let Some(b) = lay.banner {
+                            boxes.push(("banner", b));
+                        }
+                        for r in row_rects(&lay) {
+                            boxes.push(("row", r));
+                        }
+                        draw(&mut CreateUi::default(), &mut RecordSettings::default(), p, content(w));
+                    });
+                    // Titles and artists are the player's and the files'.
+                    let mut allowed: Vec<&str> = five.iter().map(|r| r.title.as_str()).collect();
+                    allowed.extend(["Traditional", "Ludwig van Beethoven"]);
+                    let cut = texts_cut(&texts, &allowed);
+                    for p in texts_crossing(&texts, &boxes).into_iter().chain(cut).chain(texts_overlapping(&texts)) {
+                        problems.push(format!("{name} at {pct}% and {w}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Create", problems);
+    }
+
+    /// The controls of the record card and the side cards stay inside their card and clear of each
+    /// other at every text size.
+    #[test]
+    fn the_card_controls_stay_inside_and_apart_at_every_text_size() {
+        let five = rows(5);
+        for pct in [100, 115, 130] {
+            neothesia_core::design::studio::with_text_scale(pct, || {
+                for w in [1920.0, 1440.0] {
+                    for draft in [false, true] {
+                        let p = Props { draft_waiting: draft, ..props(&five, None) };
+                        let l = layout(&p, w);
+                        let here = format!("{pct}% and {w}, draft {draft}");
+                        let r = record_parts(l.record);
+                        let title_bottom = r.inner.y + TextStyle::Overline.spec().line_height + space::S4 + 2.0 + TextStyle::H2.spec().line_height;
+                        assert!(r.input.y >= title_bottom, "the heading clears the Input row at {here}");
+                        assert!(r.count_in.bottom() <= r.warning.y && r.warning.bottom() <= r.record.y, "warning at {here}");
+                        for (name, rect) in [("input", r.input), ("tempo", r.tempo), ("metre", r.metre), ("metronome", r.metronome), ("count-in", r.count_in), ("record", r.record), ("settings", r.settings)] {
+                            assert!(rect.x >= l.record.x && rect.right() <= l.record.right() && rect.y >= l.record.y && rect.bottom() <= l.record.bottom(), "{name} {rect:?} in {:?} at {here}", l.record);
+                        }
+                        assert!(r.record.y >= r.count_in.bottom(), "Record clears the Click row at {here}");
+                        let t = tx_parts(l.transcribe, Some(42));
+                        assert!(t.body.bottom() <= t.button.y + 0.5 && t.button.bottom() <= l.transcribe.bottom(), "transcribe at {here}");
+                        assert!(!chip_stacked(t.inner.w) || t.body.y >= t.chip_y + crate::ui::kit::display::CHIP_H, "the chip clears the body at {here}");
+                        let roll = roll_button(l.empty_roll);
+                        assert!(roll.bottom() <= l.empty_roll.bottom(), "roll button at {here}");
+                        assert!(roll.y >= l.empty_roll.y + 2.0 * space::S8 + side_head_h(), "roll button clears its text at {here}");
+                    }
+                }
+            });
+        }
     }
 
     // ------------------------------------------------------------ snapshots

@@ -468,11 +468,17 @@ fn failed(inner: Rect, message: &str, refunded: bool, can_retry: bool, out: &mut
     }
 }
 
-/// "Choose other audio" beside "Try again" on a failed card whose upload can be retried.
+/// "Choose other audio" beside "Try again" on a failed card whose upload can be retried, or on
+/// the row above when the three buttons do not fit one row.
 fn failed_other_rect(inner: Rect) -> Rect {
     let retry = right_rect(inner, "Try again", ButtonKind::Primary, ButtonSize::Medium, true);
     let w = button_w("Choose other audio", ButtonKind::Secondary, ButtonSize::Medium);
-    Rect::new(retry.x - space::S12 - w, retry.y, w, retry.h)
+    let link = link_rect(inner, BACK_TO_RECORDING);
+    if retry.x - space::S12 - w >= link.right() + space::S12 {
+        Rect::new(retry.x - space::S12 - w, retry.y, w, retry.h)
+    } else {
+        Rect::new(inner.right() - w, retry.y - space::S12 - retry.h, w, retry.h)
+    }
 }
 
 /// The overline and the title of a step card.
@@ -559,11 +565,20 @@ fn how_card(card: Rect) {
 /// The pack rows that fit in the packs card, top to bottom.
 pub fn pack_rects(card: Rect, count: usize) -> Vec<Rect> {
     let inner = card.inset(space::CARD_PAD);
-    let top = inner.y + TextStyle::H2.spec().line_height + PACK_GAP;
+    let top = inner.y + packs_head_h(inner.w) + PACK_GAP;
     let foot_h = foot_lines(inner.w) as f32 * TextStyle::Caption.spec().line_height;
     let room = (inner.bottom() - foot_h - space::S12 - top).max(0.0);
     let fit = ((room + PACK_GAP) / (ROW_H + PACK_GAP)).floor() as usize;
     (0..count.min(fit)).map(|i| Rect::new(inner.x, top + i as f32 * (ROW_H + PACK_GAP), inner.w, ROW_H)).collect()
+}
+
+/// The note goes under "Buy minutes" when the two do not fit side by side.
+fn note_stacked(w: f32) -> bool {
+    text_width(PACKS_TITLE, TextStyle::H2) + space::S12 + text_width(PACKS_NOTE, TextStyle::Caption) > w
+}
+
+fn packs_head_h(w: f32) -> f32 {
+    TextStyle::H2.spec().line_height + if note_stacked(w) { TextStyle::Caption.spec().line_height } else { 0.0 }
 }
 
 fn foot_lines(w: f32) -> usize {
@@ -575,12 +590,17 @@ fn packs_card(card: Rect, packs: &[Pack], out: &mut TxOutcome) {
     paint_card(card, true);
     let inner = card.inset(space::CARD_PAD);
     let note_w = text_width(PACKS_NOTE, TextStyle::Caption);
-    heading(PACKS_TITLE, inner.x, inner.y, (inner.w - note_w - space::S12).max(0.0));
     let cap = TextStyle::Caption.spec().line_height;
-    draw_styled(PACKS_NOTE, inner.right() - note_w, inner.y + (TextStyle::H2.spec().line_height - cap) / 2.0 + 2.0, TextStyle::Caption, c(pal.text_muted));
+    if note_stacked(inner.w) {
+        heading(PACKS_TITLE, inner.x, inner.y, inner.w);
+        draw_styled_ellipsized(PACKS_NOTE, inner.x, inner.y + TextStyle::H2.spec().line_height, inner.w, TextStyle::Caption, c(pal.text_muted));
+    } else {
+        heading(PACKS_TITLE, inner.x, inner.y, (inner.w - note_w - space::S12).max(0.0));
+        draw_styled(PACKS_NOTE, inner.right() - note_w, inner.y + (TextStyle::H2.spec().line_height - cap) / 2.0 + 2.0, TextStyle::Caption, c(pal.text_muted));
+    }
     let rects = pack_rects(card, packs.len());
     if packs.is_empty() {
-        let top = inner.y + TextStyle::H2.spec().line_height + PACK_GAP;
+        let top = inner.y + packs_head_h(inner.w) + PACK_GAP;
         draw_styled_ellipsized(NO_PACKS, inner.x, top + (ROW_H - TextStyle::Body.spec().line_height) / 2.0, inner.w, TextStyle::Body, c(pal.text_muted));
     }
     for (i, (rect, pack)) in rects.into_iter().zip(packs).enumerate() {
@@ -672,6 +692,39 @@ mod tests {
         frame(release(x, y), || out = draw(p, content(window)));
         crate::ui::kit::reset();
         out
+    }
+
+    /// At every text size the page's text stays inside its cards and the app's own copy is whole.
+    #[test]
+    fn the_page_text_stays_inside_its_cards_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping};
+        let list = packs(6);
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for (name, card) in cards().into_iter().filter(|(n, _)| *n != "failed, long") {
+                    for (open, balance, buyable) in [(false, Some(42), true), (true, Some(2), true), (false, None, false)] {
+                        let p = TxProps { packs_open: open, balance, can_retry: true, packs: if buyable { &list } else { &[] }, ..props_for(&card, &list) };
+                        let mut boxes = Vec::new();
+                        let texts = drawn_at_scale(pct, || {
+                            let lay = tx_layout(content(w), p.balance, buyable, open);
+                            boxes = vec![("left", lay.left), ("how", lay.how)];
+                            if let Some(r) = lay.packs {
+                                boxes.push(("packs", r));
+                            }
+                            draw(&p, content(w));
+                        });
+                        // The audio file's name is the player's.
+                        // A lone "…" stands for a balance that is not known yet.
+                        let cut: Vec<String> = texts_cut(&texts, &["nocturne-practice.flac"]).into_iter().filter(|t| !t.starts_with("\"\u{2026}\"")).collect();
+                        for t in texts_crossing(&texts, &boxes).into_iter().chain(cut).chain(texts_overlapping(&texts)) {
+                            problems.push(format!("{name} (packs {open}, balance {balance:?}) at {pct}% and {w}: {t}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Transcribe", problems);
     }
 
     #[test]
