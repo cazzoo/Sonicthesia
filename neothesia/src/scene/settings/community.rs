@@ -53,6 +53,9 @@ pub struct CommunityPage {
     /// Seconds of audio transcription left, once the server has said.
     balance_secs: Option<i64>,
     started: bool,
+    /// A restore the player asked for is in flight: only its answer says "Account restored" or
+    /// "No account is registered for this code". Any other account answer is a quiet refresh.
+    restoring: bool,
 }
 
 impl CommunityPage {
@@ -71,6 +74,11 @@ impl CommunityPage {
         }
     }
 
+    /// The player asked to restore from a code.
+    pub fn begin_restore(&mut self) {
+        self.restoring = true;
+    }
+
     /// Take in an answer; the message to show for it, if any.
     pub fn apply(&mut self, response: &Response) -> Option<String> {
         match response {
@@ -78,8 +86,10 @@ impl CommunityPage {
                 self.balance_secs = Some(c.balance_secs);
                 None
             }
-            Response::Account { .. } => Some("Account restored".to_string()),
-            Response::NoAccount => Some("No account is registered for this code".to_string()),
+            Response::Account { .. } => std::mem::take(&mut self.restoring).then(|| "Account restored".to_string()),
+            Response::NoAccount => {
+                std::mem::take(&mut self.restoring).then(|| "No account is registered for this code".to_string())
+            }
             Response::AccountRemoved => {
                 self.code = None;
                 Some("Your account was deleted".to_string())
@@ -88,7 +98,10 @@ impl CommunityPage {
                 self.code = None;
                 Some("This computer forgot the account".to_string())
             }
-            Response::Failed { error, .. } => Some(user_message(error)),
+            Response::Failed { error, .. } => {
+                self.restoring = false;
+                Some(user_message(error))
+            }
             _ => None,
         }
     }
@@ -451,10 +464,31 @@ mod tests {
         let mut page = CommunityPage::default();
         assert_eq!(page.apply(&credits(2520)), None);
         assert_eq!(page.balance_secs, Some(2520));
+        page.begin_restore();
         assert_eq!(page.apply(&Response::NoAccount).as_deref(), Some("No account is registered for this code"));
         let failed = Response::Failed { op: Op::Account, error: ClientError::Unreachable };
         assert_eq!(page.apply(&failed), Some(user_message(&ClientError::Unreachable)));
         assert_eq!(page.apply(&Response::StatsPushed), None);
+    }
+
+    #[test]
+    fn only_an_explicit_restore_says_restored_and_a_refresh_is_quiet() {
+        let account = || Response::Account {
+            account: community_proto::api::Account { nickname: "moonlit_keys".into(), public_key: "00".into() },
+            recovery_code: None,
+        };
+        let mut page = CommunityPage::default();
+        // A background refresh (opening the page with a key) answers with no toast.
+        assert_eq!(page.apply(&account()), None);
+        assert_eq!(page.apply(&Response::NoAccount), None);
+        // The player's own restore does, once.
+        page.begin_restore();
+        assert_eq!(page.apply(&account()).as_deref(), Some("Account restored"));
+        assert_eq!(page.apply(&account()), None);
+        // A failed restore says why and does not leave the next refresh loud.
+        page.begin_restore();
+        assert!(page.apply(&Response::Failed { op: Op::Account, error: ClientError::Unreachable }).is_some());
+        assert_eq!(page.apply(&account()), None);
     }
 
     #[test]
