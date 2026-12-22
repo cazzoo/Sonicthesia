@@ -174,6 +174,8 @@ Open, parked or deferred:
 - Community rows draw avatars at 44 px; the mockup shows about 28 px. Check on review.
 - Community: the selected tab is solid accent, and the search has no Enter hint or spinner (mockup differences).
 - Community: the feed line is not bold.
+- Community: `render()` sends worker requests straight from click handling (non-blocking channel sends), where Create defers them to `update`.
+- Kit avatar: in the Light theme the initials have low contrast on the sand and lime tints.
 - Community: Following and Feed failures share `Op::Players` with the profile load, so one error message can cover both.
 - Transcribe: the nickname-cancel path is untested because no hermetic Context exists yet (see the Carry-forward gap in batch 2).
 - Transcribe: with a draft waiting on the landing, the transcription poll stops following a running job. The job resumes when Transcribe opens (minor).
