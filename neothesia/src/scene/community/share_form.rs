@@ -111,11 +111,14 @@ impl ShareForm {
         })
     }
 
+    pub fn heading(&self) -> &'static str {
+        if self.kind == ItemKind::Song { "Share a song" } else { "Share a course" }
+    }
+
+    /// The form without its heading, from (`left`, `top`).
     pub fn render(&mut self, left: f32, top: f32, input: (f32, f32, bool)) -> FormAction {
-        let heading = if self.kind == ItemKind::Song { "Share a song" } else { "Share a course" };
-        ui::title(heading, left, top);
         let w = 640.0;
-        let mut y = top + 30.0;
+        let mut y = top;
         let mut entered = false;
         entered |= self.title.render(left, y, w, 48.0, input);
         y += 64.0;

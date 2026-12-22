@@ -1,8 +1,5 @@
 //! Pure view state for the Community page: what each row, state and profile reads.
 
-// The page's drawing (next tasks) is what uses these; remove once it does.
-#![allow(dead_code)]
-
 use super::list::{ListState, RowStatus};
 use super::players::UNKNOWN_SONG;
 use crate::scoring::run_summary::group_thousands;
@@ -102,6 +99,7 @@ pub fn list_body(server: bool, loaded: bool, items: usize, error: Option<&(Strin
     }
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedRowView {
     pub nickname: String,
@@ -109,6 +107,7 @@ pub struct FeedRowView {
     pub meta: String,
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 pub fn feed_rows(items: &[FeedItem], now: i64) -> Vec<FeedRowView> {
     items
         .iter()
@@ -125,6 +124,7 @@ pub fn feed_rows(items: &[FeedItem], now: i64) -> Vec<FeedRowView> {
         .collect()
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 /// "just now", "5 min ago", "2 h ago", "yesterday", "3 days ago", then "Dec 3, 2026" (UTC).
 pub fn relative_time(then: i64, now: i64) -> String {
     let secs = now.saturating_sub(then).max(0);
@@ -141,6 +141,7 @@ pub fn relative_time(then: i64, now: i64) -> String {
     }
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BestRowView {
     pub rank: String,
@@ -148,6 +149,7 @@ pub struct BestRowView {
     pub score: String,
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileView {
     pub nickname: String,
@@ -166,6 +168,7 @@ fn days(n: u32) -> String {
     format!("{n} {}", if n == 1 { "day" } else { "days" })
 }
 
+#[allow(dead_code)] // drawn by the Players tab and the profile (next tasks)
 pub fn profile_view(p: &PlayerProfile) -> ProfileView {
     ProfileView {
         nickname: p.nickname.clone(),
