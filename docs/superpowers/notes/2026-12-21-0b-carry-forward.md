@@ -267,4 +267,11 @@ Open, parked or deferred:
 
 Final-review findings:
 
+- No Critical or Important findings; no fix wave.
+- Minor: the LUMI octave banner is a kit chip, so it grows with text size (the keyboard itself does not).
+- Minor: the Free Play snapshot shows a fixture preset name ("Grand Piano"); at run time the name comes from the bundled bank, or "Piano" until it loads.
+- Minor: the Light play and Free Play snapshots are identical to Dark, because the stage draws Light as Dark (ruling Q1, option A).
+- Minor: the committed kit gallery display and settings PNGs differ slightly from a fresh render; this predates batch 6 and they were not regenerated.
+- Minor: no 130 % snapshot exists at 1440, where the pill drops below the score card; it is covered by `hud_layout` tests only.
+
 -
