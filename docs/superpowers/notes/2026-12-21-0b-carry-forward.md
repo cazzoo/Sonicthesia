@@ -2,6 +2,8 @@
 
 Batch 0b (the component kit, `neothesia/src/ui/kit/`) shipped with these open items. Later plans must pick them up.
 
+The lists in the batch sections below are history. Every item that is still open is repeated in "Still open (after batch 7)" at the end of this note; read that list first.
+
 ## Must do in batch 1 (Library)
 
 - [x] **Duplicate cover decode.** `ImageCache::request` (`ui/kit/images.rs`) re-queues a path that is still `Loading` on every frame. The worker does not track which paths it is already decoding. As a result, a path can be decoded and uploaded twice. Fix: keep an in-flight set and only touch items that are still queued. Do this as the first step, before the Library uses covers. Resolved in batch 1: a path already `Loading` is not queued again.
@@ -23,7 +25,7 @@ Batch 0b (the component kit, `neothesia/src/ui/kit/`) shipped with these open it
 
 Checked against the code on the 0c branch. Nothing in this list was ticked: each item below is still open, for the reason given.
 
-- [x] Deferred tooltips paint above toasts (fixed in batch 7); the other half is still open: `kit::reset` couples to gallery textures. Open. `app.rs` still calls `toast.render()` before `kit::end_frame()`, as the pre-0c base did, and `kit::reset` still calls `gallery::forget_images()`.
+- [x] Deferred tooltips paint above toasts. Fixed in batch 7: `app.rs` calls `kit::draw_deferred_tooltips()` after `clear_clip()` and before `toast.render()`, so tooltips go under the toasts. Still open: `kit::reset` calls `gallery::forget_images()` (the kit couples to gallery textures); see "Still open".
 - [ ] Toast/overlay pointer swallow. Open. `kit::suppress_legacy_pointer_if_blocked` still runs for legacy scenes.
 - [ ] Drop the module-level `allow(dead_code)` on `ui::kit`. Open (`neothesia/src/ui/mod.rs`).
 - [ ] "Sonic Obsidian" comments in `ply_scene.rs`, `ply_fonts.rs` and `header.rs`. Open.
@@ -280,12 +282,13 @@ Plan: `docs/superpowers/plans/2026-12-22-ui-redesign-7-cleanup.md`. Before and a
 
 Fixed:
 
-- Tests never touch the user's settings or data (`Config::for_tests()`, temp or in-memory databases, a drop guard).
+- Tests never touch the user's settings or data. Under `cargo test`, the `test-isolation` feature of `neothesia-core` is on and `resources::test_root()` is a per-process folder, `<temp dir>/neothesia-test-<pid>`. Every user path resolves into it, and `crate::utils::config_root()` returns it; in a normal build `test_root()` is `None`. `Config::for_tests()` never saves. Other tests use temp or in-memory databases and a drop guard.
 - Every screen is readable at 130 % text, at widths 1920 and 1440. New `texts_cut` tests render each page state at 100, 115 and 130 %. Only user-supplied text (song, composer and track names, course content) may be cut, and it is listed in `allowed` per test. App copy is never in `allowed`.
 - Sidebar device card, avatars and empty states fit. The kit has `pill` and `pill_width`.
 - Home, Learn, Course page, Library, Song details, first-run, Settings, Profile, Score, Create and Community were reworked where the text did not fit (wrap, stack or give rows their real height).
 - XP pill, recent-run stars, accented search and Community error states.
 - Covers (decoder that did not start ends as missing), tooltips paint before toasts, locked toggle chips are skipped by Tab, and the preferences are re-applied on the first frame of a new scene.
+- Fix wave: a failed Community Following or Feed load shows its card's Unknown state (it stayed on Loading); Song details track names are measured against the wider chip and "Acoustic Grand Piano" is no longer exempt; the Home Today card shows the current step first when rows must be dropped; the Score lesson link wraps to two lines; the Score ring grows until its number and caption clear the stroke (so the 1440 Score ring is larger than 200 px even at 100 %); an achievement's "n / m" progress never splits.
 - Computer keyboard (release and press of one key in one frame restarts the note), mic calibration (the click note and the run stop when the mic is lost), Free Play gain saved on window close, resume record (kept when you leave in the first 5 s, cleared in the last 5 s for that song only), Restore disabled until a code is typed, Song details loop drag ends on focus loss.
 
 Stale (found already fixed or by design):
@@ -298,38 +301,67 @@ Stale (found already fixed or by design):
 
 ## Still open (after batch 7)
 
+This is the one list of open items. The batch sections above are history.
+
 Decisions for the user (listed, not decided):
 
-- Should a wrong key break the streak?
+- Should a wrong key break the streak? (Today it does not.)
 - Watch mode (autoplay).
 - Favourites.
-- Colour waterfall notes by track.
-- Profile empty-challenges copy: "No challenges yet. Play a song to get started."
-- Streak copy: "Today counts".
-- The `default.sf2` credit.
+- Colour waterfall notes by track (would let Track rows show matching swatches).
+- Profile empty-challenges copy: "No challenges yet. Play a song to get started." It is not in the mockups.
+- Streak copy: "Today counts". The row says it even when today has not counted yet.
+- The `default.sf2` credit (a bundled sound bank credit until the user supplies one, Q5).
 - Restore the scale pop on hit labels (needs a scaled-text kit path).
 - The empty XP card says "No XP" twice. Proposal: body "Runs under 30 s don't count".
-- Avatar initials contrast in the Light theme (`ui/kit/display.rs`).
+- Avatar initials contrast in the Light theme (`ui/kit/display.rs`, sand and lime tints).
 - The "Not played yet" copy on Song details.
+- The first-run Sound step shows "Buildin Synth" (the `Display` of `OutputDescriptor::Synth` in `output_manager/mod.rs`, which is also the stored value), while Settings shows "Built-in synth" (`output_label`). Real app copy, not a fixture. Decide the wording, then map it in one place.
 
 Defects left:
 
-- `text_focused` lags one frame.
-- Home is built twice at start-up.
+- `text_focused` lags one frame: Delete and Cmd+Z in Create, and a computer-keyboard note on the first frame after a text field gains focus, read the previous frame.
+- Home is built twice at start-up (`Sonicthesia::new`, then `open(Route::Home)`), and once for nothing on the first-run path. Start on a placeholder or build Home lazily.
 - Leaving a song through the sidebar does not restore the main volume.
 - First-run output that is not saved defaults to the first entry.
 - On Windows, `settings.ron` is read from the working folder.
-- No hermetic test constructor for the app context, so `ShowSongWithLoop` is untested. The first-frame preferences re-apply and the Free Play save on window close are untested for the same reason.
+- No hermetic test constructor for the app context. So `ShowSongWithLoop` in `app.rs`, the first-frame preferences re-apply, the Free Play save on window close, the Transcribe nickname-cancel path, the untested Settings context paths and the Learn "Today run" scene flow (session pill once, Back mid-run returns to Learn) have no test.
+- `cargo test` leaves a `target/*/neothesia` binary built with test isolation (it uses the temp folder, not the player's settings). Start the app with `cargo run` or a fresh `cargo build`.
+- `kit::reset` calls `gallery::forget_images()`, so the kit is coupled to the gallery's textures.
+- The toast and overlay pointer swallow (`kit::suppress_legacy_pointer_if_blocked`) hides the pointer from legacy scenes for that frame, so a drag that ends over a toast is swallowed. It goes away as scenes move to the kit.
+- A Free Play press must start on the keys.
+- The microphone disconnect toast shows the device id.
+- If the microphone becomes unavailable during calibration the run is dropped (fixed), but Back from "Open MIDI settings" is untested and the Escape data test is thin.
+- The Song volume also scales the player's own notes during a song, and a song start overrides the main volume (shared connection; pre-existing). "Your playing" stays hidden in Settings until player notes use the keyboard connection.
 - The finished-song resume clear is still unconditional.
+- `texts_cut` accepts a very short head such as "A…" when an allowed name starts with it, so a cut of that name could pass.
 - A few user-supplied names (composer, track) can still be cut at 115 and 130 % text.
+- Score at 1440 and 130 % shows two of the three hardest bars.
+- The first-run hero on Home at 130 % has tight vertical padding. Home spacing is also tight at 130 % (the Recently played link gap and the date line).
+- The Home Today card at 1440 and 130 % shows only the current step: the hero is already at its text need, so the other rows are dropped (finished first, then upcoming).
+- Home: `pick_hero` trims lines at 100 % for very long copy; the high-contrast hero fade paints over the hero border; `/` focuses Search only when nothing is focused; per-frame allocations in `render` (hero art Vec and hash, `format!`, `wrap_lines`) should be cached at build.
+- Settings: the Modern piano tile ellipsizes at 1440 and 130 %; the keyboard kind always reads "MIDI"; the two-column threshold for Piano sound is 1100 px of card area and its one-column order differs from the board; slider knob and segment colours differ slightly from the boards, and chip rows are 106 px high against 94 px; the choice tile drops its tag when space is tight; Restore and account messages in Community use toasts.
+- Community: rows draw avatars at 44 px (the mockup shows about 28 px); the selected tab is solid accent; the search has no Enter hint or spinner; the feed line is not bold; the chip has no clock icon; `render()` sends worker requests straight from click handling; with a draft waiting on the landing, the Transcribe poll stops following a running job until Transcribe opens.
+- Learn: on the rail snapshot "Next up · Unit 3 · Rhythm basics" truncates next to the Open course button; the Today and course progress bars use a 6 px track (mockups show 10 px); the "Enter start" hint is dropped at rail width; the streak pill is hidden on the Courses tab and with no courses; at rail width each done unit is its own collapsed row; the lesson panel is a fixed 600 px; the Today session pill can read "Session 3 of 3 done · +0 XP" (omit "· +N XP" when it is 0, in `lesson_data.rs`); `can_polish` hides "Polish weakest lesson" at 3 stars everywhere.
+- Library and Song details: the Resume button content is centred, not left-aligned as on the board; the 512 px cover cap is not the drawn size; the Songs step on first-run shows at most 3 folders and "and N more" with no way to see the rest; SQLite `LIKE` folds ASCII case only (uppercase non-ASCII initials do not match a lowercase query); `PlayCountDesc` and `LastPlayedDesc` lack an id tie-break; the bar count of Practice a section is short when a song ends in rests; the local best row is highlighted like your own row; `icon_button` has no accessible name.
+- Score and Profile: recent-run stars drop the streak bonus (`StarRating::calculate(acc, 0)` in `coach/recorder.rs`), so they can differ from the Score's stars; `recent_runs_all` aggregates every `run_notes` row before its LIMIT; the XP total sums more than the 4 lines shown; stars are dropped silently when they do not fit; in high contrast the muted histogram bins and stripes use the track (check the Score PNG against the accent bins); a short or near-end leave keeps a stale resume record.
+- Play view and Free Play: the kit `button` against `paint_button` equality test compares the text only; there are no tabular numerals in egui; the tooltip opacity follows the fade; the LUMI octave banner chip grows with text size; with the computer keyboard on, the kit gallery's T (theme) key is consumed (dev only).
+- Out of scope, still open: glow, note labels, guidelines and separate channels do nothing (Q7); a latency compensation setting, an audio device picker, sample rate and buffer settings, and a metronome volume; text scale in the play view and Free Play beyond the HUD; a Studio Stage piano theme and the Theme Creator (Q6); update checks and opening folders in the file manager; showing the computer keyboard in the sidebar device card; an input chip, auto-pause on unplug and microphone or LUMI badges in the HUD (Q5); notes or effects on Free Play's empty stage (Q7) and recording from Free Play; a lesson goal chip (Q8); the play view's 0-200 % song volume (Q4).
 
 Code-only cleanup:
 
-- `allow(dead_code)` at `ui/mod.rs`.
-- The "Sonic Obsidian" comment in `scene/ply_fonts.rs`.
-- A stray `use` at the end of `app.rs`.
-- The `save_run` doc comment in `playing/score.rs` is in the wrong place.
-- `card_chrome` is copied four times.
-- `thousands_u64` is duplicated.
-- The `SpaceGrotesk` font family is still registered.
-- Large view files.
+- `allow(dead_code)` at `ui/mod.rs`, and the blanket `allow(dead_code)` and `allow(unused_imports)` on batch 1 items in `song_library`, to remove once consumed.
+- The "Sonic Obsidian" comment in `scene/ply_fonts.rs` (the only one left).
+- A stray `use crate::nav::RouteKey` near the end of `app.rs` (line ~1127, inside the tests); a redundant `let mut scene` in `app.rs` `open()`.
+- The `save_run` doc comment in `scene/playing/score.rs` may be in the wrong place (the 0c note says it sat on `save_resume_on_leave` in `ply_scene.rs`); check it.
+- `card_chrome` is copied four times; move it into the kit as `display::card_frame`.
+- `thousands_u64` duplicates `scoring::run_summary::group_thousands`.
+- The `SpaceGrotesk` font family is still registered in `gfx/text.rs` and its glyph test.
+- Large view files (`library/view.rs` is about 1300 lines).
+- Raw pixel literals that should become tokens: `scene/create/view.rs`, `editor.rs`, `piano_roll.rs`, `scene/profile/view.rs`, `scene/score/view.rs`, `display.rs`, `text_input.rs`, `toggle.rs`, icon size 22, `MORE_SIZE` 44, and the Song details tints and paddings.
+- `scene/create/piano_roll.rs` imports `courses::ui::hit` (geometry only); move it when `courses` retires. `gfx::set_clip` is `#[cfg(test)]`; a legacy caller would need the gate removed. `song_library` depends on `ui::kit::images::find_cover` (layering). `SidebarItem::route` is dead code; `HomeScene::new` has no `Default`.
+- `fit_device_name` measures `BodyStrong` but draws `Small`; `TRANSITION_MS` is declared after its use; reduce motion still returns `Some` for 220 ms; `header.rs` "Back hidden on Library" rule is stale.
+- `with_text_scale` leaks its override if the closure panics (tests only; use a drop guard). `cargo fmt --check` fails across the workspace (pre-existing drift, not enforced).
+- Test debt: reduce-motion gallery assertions (the test only proves no panic); multi-byte and backspace edge cases in text fields; star and avatar edge cases; `Ready` cover paint; the texture budget (LRU 128) to revisit with real libraries; the leave-save path end to end; `event_for` and Search Enter opening the Library; the `wait_mode` line restored from a session; new icons and the mic detail; skip-all and `select_device` and `toggle_mic` in first-run; "Run setup again" beyond the flag; a Tab-position test for the overflow button; "Show fewer" beyond layout; `tab_reaches_the_pill_and_swap` asserts `swap.is_some() || community`; the stacked-row branch of the XP card; the cancelled-path cover retry; no app-level test that search-field Escape suppresses global Back; no whole-screen containment test for the Library, Create and Settings pages; the kit choice tile test name says "once", and the disabled-row behaviour is undocumented.
+- Kit index in `design/STUDIO_STAGE.md`: check `progress_ring_with`, `icon_pill`, `bar_series`, `tone_fill`, and the Retry, Flame and Lightbulb icons (most are listed now).
+- Small notes: the "*2 mockups*" spec line has its path outside backticks; `design/` snapshot fixtures use numbered titles in the Library; the kit gallery display and settings PNGs differ slightly from a fresh render (not regenerated); no 130 % play snapshot at 1440 (covered by `hud_layout` tests only); the Free Play snapshot shows a fixture preset name ("Grand Piano"); Light play snapshots equal Dark (ruling Q1); rustfmt and import-order nits in `store.rs`, `database.rs`, `view.rs`, `data.rs`, `results.rs`, `play_hud/logic.rs`; the batch 0c tautological test `update_and_render_use_the_same_virtual_mapping`; the unlit white keys in the Light theme (`#F6F4F0`) have low contrast on the white panel.

@@ -31,7 +31,9 @@ Never skip the user's approval of the mockups, or their approval before merging 
 
 - Fixtures, mockups and screenshots use only public-domain song titles and invented nicknames. Never use real people's data.
 - Never put model or product names of AI assistants in code, docs or design files. Commit trailers are the only exception.
-- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases. Build test configs with `Config::for_tests()` (it never saves) or a temp path; `Config::new()` reads and writes the real settings.
+- Tests never touch real user state. Do not construct the full app, and do not open the real `song_library.db` or `settings.ron`. Use temp directories or in-memory databases. Build test configs with `Config::for_tests()` (it never saves) or a temp path.
+- Test isolation: under `cargo test`, the `test-isolation` feature of `neothesia-core` (a dev-dependency of `neothesia`) is on, and `neothesia_core::utils::resources::test_root()` returns a per-process folder, `<temp dir>/neothesia-test-<pid>`. Every user path (settings, library database, courses, sound banks, community files, key) resolves into it, and `crate::utils::config_root()` returns it. In a normal build `test_root()` is `None` and `config_root()` is `<config dir>/neothesia`. So `Config::new()` is safe inside a test, but still prefer `Config::for_tests()`.
+- `cargo test` leaves a `target/*/neothesia` binary that was built with isolation: it reads and writes the temp folder, not your settings. Start the app with `cargo run` or after a fresh `cargo build`, never from a binary that a test run left behind.
 
 ### Git
 
