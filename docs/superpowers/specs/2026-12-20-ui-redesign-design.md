@@ -203,6 +203,7 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
 
 **Batch 6: play view and Free Play adoption.**
 - The play HUD moves to the kit and tokens (`play_hud/widgets.rs` removed). Layout, behaviour and #61's interactions stay as they are; only colours, type and widgets change. Check whether window fill can apply to the play view without hurting readability. Free Play gets the same HUD treatment. `ply_scene.rs` is split into playing, free play and score files (behaviour unchanged).
+- *6 mockups*: design/studio-stage/6/ (Play, PlayPaused, PlayPractice, PlayLesson, PlayStates, PlayLight, PlayHighContrast, PlayWide, PlayNarrow, FreePlay, FreePlayNarrow), approved 2026-12-22. Questions and rulings: design/studio-stage/6/QUESTIONS.md.
 
 ## Process and roles
 
@@ -265,6 +266,13 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
    - "Use computer keyboard" is a new input (A W S E D F T G Y H U J K play C to C, Z and X shift the octave, fixed velocity, ignored while a text field has focus), off by default, also offered in first-run step 2.
    - MIDI gains the piano range control (88, 76, 61, 49 keys); Audio shows Main volume, Song and Your playing. About lists the bundled `default.sf2` with no credit until the user supplies one.
    - Mic calibration is a full-screen four-step flow (Get ready, Quiet, Timing, Result) with the measurements unchanged; Start is disabled with a warning when the sound output is No output.
+16. **Batch 6 planning rulings** (approved by the user 2026-12-22, with the proposed answers to every question in `design/studio-stage/6/QUESTIONS.md`):
+   - The HUD keeps #61's layout, behaviour, shortcuts, fade and lesson locks. Its widgets become kit pieces (two new: a Wait/Loop toggle chip and a popover panel), and its colours come from the theme. The subtitle shows composer, mode and hands instead of "MIDI Performance". Device toasts lose the emoji, and reduce motion reaches the play effects.
+   - In Light, the play view and Free Play draw with the Dark palette, panels included; High contrast uses its own black stage. Text size scales the HUD only, not the waterfall, keyboard or count-in.
+   - The play view and Free Play use window fill (virtual width 1440 to 2560). The HUD's assumed 150 px keyboard is aligned with the real 216 px keyboard.
+   - Free Play drops the legacy header and sidebar for the same stage, with a sound pill (previous, bank and preset, next) and a Main volume popover (0–100 %). The play view keeps its 0–200 % song volume.
+   - No input chip and no pause on unplug. The waterfall and keyboard rendering do not change, except that the LUMI overlay moves to tokens. Free Play's stage stays empty, and lessons get no goal chip.
+   - `ply_scene.rs` is split into the scene trait, playing, score and free play files, with no behaviour change, after tests pin the current behaviour.
 
 ## Left to the builder
 

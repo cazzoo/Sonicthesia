@@ -5,11 +5,13 @@ use std::collections::HashMap;
 use devices::{DeviceEvent, DeviceId, DeviceKind, DeviceSettings};
 use midi_file::midly::MidiMessage;
 
+use crate::ui::toast::ToastKind;
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Routed {
     pub to_scene: Option<(u8, MidiMessage)>,
     pub to_synth: Option<(u8, MidiMessage)>,
-    pub toast: Option<String>,
+    pub toast: Option<(ToastKind, String)>,
     /// Hand the event to the LUMI driver (SysEx replies, hot-plug).
     pub to_lumi: bool,
     /// Seconds added to a hit's timestamp (negative for the microphone's latency).
@@ -18,9 +20,11 @@ pub struct Routed {
     pub from_mic: bool,
 }
 
+/// `names`: the display names of the known devices (a disconnect carries only the id).
 pub fn route(
     event: &DeviceEvent,
     settings: &HashMap<DeviceId, DeviceSettings>,
+    names: &HashMap<DeviceId, String>,
     mic_latency_ms: f32,
 ) -> Routed {
     match event {
@@ -46,12 +50,15 @@ pub fn route(
             }
         }
         DeviceEvent::Connected(info) => Routed {
-            toast: Some(format!("🎹 Connected: {}", info.name)),
+            toast: Some((ToastKind::Success, format!("Connected: {}", info.name))),
             to_lumi: true,
             ..Routed::default()
         },
         DeviceEvent::Disconnected(id) => Routed {
-            toast: Some(format!("🎹 Disconnected: {id}")),
+            toast: Some((
+                ToastKind::Warning,
+                format!("Disconnected: {}", names.get(id).map_or_else(|| id.to_string(), Clone::clone)),
+            )),
             to_lumi: true,
             ..Routed::default()
         },
@@ -115,7 +122,7 @@ mod tests {
             },
             at: std::time::Instant::now(),
         };
-        let routed = route(&event, &HashMap::new(), 0.0);
+        let routed = route(&event, &HashMap::new(), &HashMap::new(), 0.0);
         assert!(routed.to_scene.is_some());
         assert!(routed.to_synth.is_some());
         assert!(!routed.from_mic);
@@ -141,21 +148,21 @@ mod tests {
             message: MidiMessage::ProgramChange { program: u7::new(40) },
             at: std::time::Instant::now(),
         };
-        let r = route(&ev, &settings(true), 0.0);
+        let r = route(&ev, &settings(true), &HashMap::new(), 0.0);
         assert!(r.to_synth.is_none());
         assert!(r.to_scene.is_some());
     }
 
     #[test]
     fn game_sound_off_scores_but_silent() {
-        let r = route(&note_on(), &settings(false), 0.0);
+        let r = route(&note_on(), &settings(false), &HashMap::new(), 0.0);
         assert!(r.to_scene.is_some());
         assert!(r.to_synth.is_none());
     }
 
     #[test]
     fn game_sound_on_plays() {
-        let r = route(&note_on(), &settings(true), 0.0);
+        let r = route(&note_on(), &settings(true), &HashMap::new(), 0.0);
         assert!(r.to_scene.is_some());
         assert!(r.to_synth.is_some());
     }
@@ -171,10 +178,10 @@ mod tests {
             },
             at: std::time::Instant::now(),
         };
-        let r = route(&ev, &HashMap::new(), 80.0);
+        let r = route(&ev, &HashMap::new(), &HashMap::new(), 80.0);
         assert!(r.from_mic);
         assert!((r.time_offset_secs + 0.08).abs() < 1e-9);
-        assert_eq!(route(&note_on(), &settings(true), 80.0).time_offset_secs, 0.0);
+        assert_eq!(route(&note_on(), &settings(true), &HashMap::new(), 80.0).time_offset_secs, 0.0);
     }
 
     #[test]
@@ -184,7 +191,7 @@ mod tests {
             bytes: vec![0xF0, 0x7E, 0xF7],
         };
         assert_eq!(
-            route(&ev, &settings(true), 0.0),
+            route(&ev, &settings(true), &HashMap::new(), 0.0),
             Routed {
                 to_lumi: true,
                 ..Routed::default()
@@ -203,7 +210,18 @@ mod tests {
                 pressure: true,
             },
         });
-        let r = route(&ev, &HashMap::new(), 0.0);
-        assert_eq!(r.toast.as_deref(), Some("🎹 Connected: LUMI Keys"));
+        let r = route(&ev, &HashMap::new(), &HashMap::new(), 0.0);
+        assert_eq!(r.toast, Some((ToastKind::Success, "Connected: LUMI Keys".to_string())));
+    }
+
+    #[test]
+    fn disconnect_toast_names_the_device() {
+        let id = DeviceId("LUMI Keys #2".into());
+        let ev = DeviceEvent::Disconnected(id.clone());
+        let names = HashMap::from([(id, "LUMI Keys".to_string())]);
+        let r = route(&ev, &HashMap::new(), &names, 0.0);
+        assert_eq!(r.toast, Some((ToastKind::Warning, "Disconnected: LUMI Keys".to_string())));
+        let r = route(&ev, &HashMap::new(), &HashMap::new(), 0.0);
+        assert_eq!(r.toast.map(|t| t.1), Some("Disconnected: LUMI Keys #2".to_string()), "falls back to the id");
     }
 }

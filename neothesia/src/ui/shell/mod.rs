@@ -61,19 +61,18 @@ impl SidebarItem {
         }
     }
 
-    /// What a click on this item opens (the same events the legacy header sends).
+    /// What a click on this item opens.
     pub fn event(self) -> crate::NeothesiaEvent {
-        use crate::ui::components::header::NavItem;
+        use crate::NeothesiaEvent as E;
         match self {
-            SidebarItem::Home => NavItem::Home,
-            SidebarItem::Library => NavItem::Library,
-            SidebarItem::Learn => NavItem::Practice,
-            SidebarItem::Create => NavItem::Create,
-            SidebarItem::Community => NavItem::Community,
-            SidebarItem::Profile => NavItem::Profile,
-            SidebarItem::Settings => NavItem::Settings,
+            SidebarItem::Home => E::ShowHome,
+            SidebarItem::Library => E::ShowSongLibrary(None),
+            SidebarItem::Learn => E::StartPractice,
+            SidebarItem::Create => E::ShowCreate { open: None },
+            SidebarItem::Community => E::ShowCommunity,
+            SidebarItem::Profile => E::ShowProfile,
+            SidebarItem::Settings => E::ShowSettings,
         }
-        .event(None)
     }
 }
 
@@ -172,6 +171,18 @@ mod tests {
     use crate::ui::kit::FrameInput;
     use crate::ui::kit::testing::*;
     use devices::{Capabilities, DeviceId};
+
+    #[test]
+    fn every_sidebar_item_opens_its_page() {
+        use crate::NeothesiaEvent as E;
+        assert!(matches!(SidebarItem::Home.event(), E::ShowHome));
+        assert!(matches!(SidebarItem::Library.event(), E::ShowSongLibrary(None)));
+        assert!(matches!(SidebarItem::Learn.event(), E::StartPractice));
+        assert!(matches!(SidebarItem::Create.event(), E::ShowCreate { open: None }));
+        assert!(matches!(SidebarItem::Community.event(), E::ShowCommunity));
+        assert!(matches!(SidebarItem::Profile.event(), E::ShowProfile));
+        assert!(matches!(SidebarItem::Settings.event(), E::ShowSettings));
+    }
 
     fn dev(name: &str, enabled: bool, connected: bool) -> (DeviceInfo, DeviceSettings, bool) {
         (

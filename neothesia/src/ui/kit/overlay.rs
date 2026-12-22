@@ -14,7 +14,7 @@ use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
 use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, paint_button, with_alpha};
-use super::display::popover_shadow;
+use super::display::{KBD_H, kbd, kbd_width, popover_shadow};
 use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
@@ -54,6 +54,7 @@ pub const TOOLTIP_MAX_W: f32 = 320.0;
 const TOOLTIP_PAD_X: f32 = 12.0;
 const TOOLTIP_PAD_Y: f32 = 8.0;
 const TOOLTIP_GAP: f32 = 12.0;
+const TOOLTIP_KEY_GAP: f32 = 8.0;
 const TOOLTIP_DELAY: f64 = 0.5;
 const TOOLTIP_STALE: f64 = 0.5;
 const TOOLTIP_LINES: usize = 3;
@@ -196,12 +197,9 @@ pub fn dialog_buttons(panel: Rect, spec: &DialogSpec) -> (Rect, Option<Rect>) {
     (prim, sec)
 }
 
-/// The panel, icon and text of a dialog at opening progress `t` (0..=1); the buttons are
-/// painted separately.
-fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
+/// The dialog panel (shadow, fill and hairline) filling `shell`, at opacity `t`.
+fn paint_panel(shell: Rect, t: f32) {
     let p = theme();
-    let k = DIALOG_SCALE_FROM + (1.0 - DIALOG_SCALE_FROM) * t;
-    let shell = panel.centered(panel.w * k, panel.h * k);
     draw_shadow(
         shell.x,
         shell.y,
@@ -212,6 +210,30 @@ fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
     );
     draw_rounded_rectangle(shell.x, shell.y, shell.w, shell.h, radius::HERO, with_alpha(c(p.surface_raised), t));
     draw_rounded_rectangle_lines(shell.x, shell.y, shell.w, shell.h, radius::HERO, 1.0, with_alpha(c(p.border), t));
+}
+
+/// The panel `open_dialog` draws around its content, at full opacity.
+pub fn paint_dialog_panel(rect: Rect) {
+    paint_panel(rect, 1.0);
+}
+
+/// The scrim over the whole canvas at opacity `t`.
+fn paint_scrim_at(t: f32) {
+    let area = canvas();
+    draw_rectangle(area.x, area.y, area.w, area.h, with_alpha(c(theme().scrim), t));
+}
+
+/// The `scrim` over the whole canvas, behind a modal.
+pub fn paint_scrim() {
+    paint_scrim_at(1.0);
+}
+
+/// The panel, icon and text of a dialog at opening progress `t` (0..=1); the buttons are
+/// painted separately.
+fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
+    let p = theme();
+    let k = DIALOG_SCALE_FROM + (1.0 - DIALOG_SCALE_FROM) * t;
+    paint_panel(panel.centered(panel.w * k, panel.h * k), t);
 
     if !content {
         return;
@@ -243,9 +265,9 @@ pub fn paint_dialog(panel: Rect, spec: &DialogSpec, primary: Visual, secondary: 
     paint_dialog_body(panel, spec, 1.0, true);
     let (pk, sk) = dialog_kinds(spec);
     let (pr, sr) = dialog_buttons(panel, spec);
-    paint_button(pr, primary, &dialog_button_props(&spec.primary, pk));
+    paint_button(pr, &dialog_button_props(&spec.primary, pk), primary);
     if let (Some(r), Some(label)) = (sr, spec.secondary.as_deref()) {
-        paint_button(r, secondary, &dialog_button_props(label, sk));
+        paint_button(r, &dialog_button_props(label, sk), secondary);
     }
 }
 
@@ -546,10 +568,9 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
     let Kind::Dialog(spec) = &open.kind else {
         return None;
     };
-    let p = theme();
     let t = open.progress();
     let area = canvas();
-    draw_rectangle(area.x, area.y, area.w, area.h, with_alpha(c(p.scrim), t));
+    paint_scrim_at(t);
     modal_rect(area);
     let panel = dialog_rect(area, spec);
     let (pk, sk) = dialog_kinds(spec);
@@ -892,20 +913,50 @@ pub(super) fn reset() {
 /// Where a tooltip for `anchor` goes: above it, or below when there is no room, clamped to
 /// the canvas, at most 320 px wide and 3 lines.
 pub fn tooltip_rect(anchor: Rect, text: &str) -> Rect {
-    let lines = wrap_lines(text, TextStyle::Caption, TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X, Some(TOOLTIP_LINES));
+    tooltip_rect_keyed(anchor, text, None)
+}
+
+/// Room a key cap takes at the right end of a tooltip: the gap and the cap.
+fn tooltip_key_w(key: Option<&str>) -> f32 {
+    key.map_or(0.0, |k| TOOLTIP_KEY_GAP + kbd_width(k))
+}
+
+/// [`tooltip_rect`] with room for a `key` cap after the text.
+pub fn tooltip_rect_keyed(anchor: Rect, text: &str, key: Option<&str>) -> Rect {
+    tooltip_rect_side(anchor, text, key, false)
+}
+
+/// [`tooltip_rect_keyed`] that prefers the side below the anchor, and goes above when there is
+/// no room below.
+pub fn tooltip_rect_below(anchor: Rect, text: &str, key: Option<&str>) -> Rect {
+    tooltip_rect_side(anchor, text, key, true)
+}
+
+fn tooltip_rect_side(anchor: Rect, text: &str, key: Option<&str>, prefer_below: bool) -> Rect {
+    let key_w = tooltip_key_w(key);
+    let lines = wrap_lines(text, TextStyle::Caption, TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X - key_w, Some(TOOLTIP_LINES));
     let widest = lines.iter().map(|l| text_width(l, TextStyle::Caption)).fold(0.0, f32::max);
-    let w = (widest + 2.0 * TOOLTIP_PAD_X).min(TOOLTIP_MAX_W);
+    let w = (widest + key_w + 2.0 * TOOLTIP_PAD_X).min(TOOLTIP_MAX_W);
     let h = lines.len() as f32 * TextStyle::Caption.spec().line_height + 2.0 * TOOLTIP_PAD_Y;
     let above = anchor.y - TOOLTIP_GAP - h;
-    let y = if above >= 0.0 { above } else { anchor.bottom() + TOOLTIP_GAP };
+    let below = anchor.bottom() + TOOLTIP_GAP;
     let (vw, vh) = crate::gfx::virtual_size();
+    let y = if prefer_below {
+        if below + h <= vh { below } else { above }
+    } else if above >= 0.0 {
+        above
+    } else {
+        below
+    };
     let x = (anchor.x + (anchor.w - w) / 2.0).clamp(0.0, vw - w);
     Rect::new(x, y.clamp(0.0, vh - h), w, h)
 }
 
-/// A tooltip bubble at `rect` (from [`tooltip_rect`]): `text` colour with `bg` text.
-pub fn paint_tooltip(rect: Rect, text: &str) {
+/// A tooltip bubble at `rect` (from [`tooltip_rect_keyed`]): `text` colour with `bg` text,
+/// and the `key` cap at the right when there is one.
+pub fn paint_tooltip_at(rect: Rect, text: &str, key: Option<&str>) {
     let p = theme();
+    let key_w = tooltip_key_w(key);
     draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CHIP, popover_shadow());
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.text));
     draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CHIP, 1.0, c(p.border));
@@ -913,11 +964,26 @@ pub fn paint_tooltip(rect: Rect, text: &str) {
         text,
         rect.x + TOOLTIP_PAD_X,
         rect.y + TOOLTIP_PAD_Y,
-        rect.w - 2.0 * TOOLTIP_PAD_X,
+        rect.w - 2.0 * TOOLTIP_PAD_X - key_w,
         TextStyle::Caption,
         c(p.bg),
         Some(TOOLTIP_LINES),
     );
+    if let Some(k) = key {
+        kbd((rect.right() - TOOLTIP_PAD_X - kbd_width(k), rect.y + (rect.h - KBD_H) / 2.0), k);
+    }
+}
+
+/// A tooltip drawn at once for `anchor`, with an optional `key` cap: above the anchor, or
+/// below when there is no room, kept on the canvas. What [`tooltip`] draws when it is due.
+pub fn paint_tooltip(anchor: Rect, text: &str, key: Option<&str>) {
+    paint_tooltip_at(tooltip_rect_keyed(anchor, text, key), text, key);
+}
+
+/// [`paint_tooltip`] below the anchor (above when there is no room below): the play HUD's
+/// controls sit at the top of the canvas and their tips hang under them.
+pub fn paint_tooltip_below(anchor: Rect, text: &str, key: Option<&str>) {
+    paint_tooltip_at(tooltip_rect_below(anchor, text, key), text, key);
 }
 
 /// Show `text` for the widget `id` drawn at `anchor`: after 500 ms of hover, or at once
@@ -926,7 +992,16 @@ pub fn paint_tooltip(rect: Rect, text: &str) {
 pub fn tooltip(id: WidgetId, anchor: Rect, text: &str) -> bool {
     let shown = tooltip_due(id, anchor);
     if shown {
-        paint_tooltip(tooltip_rect(anchor, text), text);
+        paint_tooltip(anchor, text, None);
+    }
+    shown
+}
+
+/// [`tooltip`] with the bubble below the anchor (above when there is no room below).
+pub fn tooltip_below(id: WidgetId, anchor: Rect, text: &str) -> bool {
+    let shown = tooltip_due(id, anchor);
+    if shown {
+        paint_tooltip_below(anchor, text, None);
     }
     shown
 }
@@ -944,7 +1019,7 @@ pub fn tooltip_deferred(id: WidgetId, anchor: Rect, text: &str) -> bool {
 /// Paint and clear the tooltips queued by [`tooltip_deferred`] this frame.
 pub(super) fn draw_deferred() {
     for (anchor, text) in DEFERRED.with_borrow_mut(std::mem::take) {
-        paint_tooltip(tooltip_rect(anchor, &text), &text);
+        paint_tooltip(anchor, &text, None);
     }
 }
 
@@ -1327,6 +1402,49 @@ mod tests {
         w(FrameInput::default());
         w(keys(&[crate::gfx::KeyCode::Tab]));
         assert!(shown(timed(FrameInput::default(), 20.0)));
+    }
+
+    #[test]
+    fn tooltip_stays_on_canvas() {
+        let anchor = Rect::new(VIRTUAL_W - 48.0, 1000.0, 48.0, 48.0);
+        let drawn = crate::gfx::record::capture(|| {
+            paint_tooltip(anchor, "Loop this section of the song", Some("Shift L"));
+        });
+        assert!(drawn.iter().any(|d| d.text == "Shift L"), "the key cap is drawn");
+        for d in &drawn {
+            assert!(d.x >= 0.0 && d.x + d.w <= VIRTUAL_W, "{d:?}");
+        }
+        let r = tooltip_rect_keyed(anchor, "Loop this section of the song", Some("Shift L"));
+        assert!(r.right() <= VIRTUAL_W && r.bottom() <= VIRTUAL_H);
+    }
+
+    #[test]
+    fn tooltip_below_draws_under_its_anchor_after_the_hover_delay() {
+        let id = WidgetId::new("tip-below");
+        let anchor = Rect::new(500.0, 100.0, 44.0, 44.0);
+        let mut drawn = Vec::new();
+        for now in [10.0, 10.2, 10.4, 10.55] {
+            drawn = crate::gfx::record::capture(|| {
+                frame(timed(at(510.0, 110.0), now), || {
+                    tooltip_below(id, anchor, "Next sound");
+                });
+            });
+        }
+        let text = drawn.iter().find(|d| d.text == "Next sound").expect("shown after 500 ms");
+        assert!(text.y >= anchor.bottom(), "under the anchor: {text:?}");
+    }
+
+    #[test]
+    fn a_tooltip_below_hangs_under_its_anchor_and_stays_on_canvas() {
+        let anchor = Rect::new(500.0, 100.0, 100.0, 44.0);
+        let r = tooltip_rect_below(anchor, "Wait for my notes", Some("W"));
+        assert!(r.y >= anchor.bottom(), "below the anchor: {r:?}");
+        let drawn = crate::gfx::record::capture(|| paint_tooltip_below(anchor, "Wait for my notes", Some("W")));
+        assert!(drawn.iter().any(|d| d.text == "W"), "the key cap is drawn");
+        // No room below: it goes above, and an edge anchor is clamped into the canvas.
+        let low = Rect::new(VIRTUAL_W - 48.0, VIRTUAL_H - 48.0, 48.0, 48.0);
+        let r = tooltip_rect_below(low, "Settings", None);
+        assert!(r.bottom() <= low.y && r.right() <= VIRTUAL_W && r.x >= 0.0, "{r:?}");
     }
 
     #[test]

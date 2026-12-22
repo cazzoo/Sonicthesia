@@ -1,4 +1,4 @@
-//! The play screen's controls: pure logic, layout, widgets and drawing.
+//! The play screen's controls: pure logic, layout and drawing on the kit.
 //!
 //! `PlyPlayingScene` keeps playback, scoring and MIDI; it hands this module a
 //! [`HudView`] each frame and applies the [`HudAction`]s it returns.
@@ -8,9 +8,9 @@ pub mod layout;
 pub mod logic;
 pub mod overlays;
 pub mod panels;
+pub mod pointer;
 pub mod popovers;
 pub mod timeline;
-pub mod widgets;
 
 use std::time::Duration;
 
@@ -22,9 +22,10 @@ use panels::{Control, action_for_click, control_at, render_top};
 use overlays::{pause_action_at, pause_layout};
 use popovers::{Popovers, pop_layout};
 use timeline::Timeline;
-use widgets::Pointer;
+use pointer::Pointer;
 
 use crate::virtual_resolution::{vh, vw};
+use neothesia_core::design::studio::text_scale;
 
 /// Everything the HUD needs to know about the song each frame.
 #[derive(Default)]
@@ -43,6 +44,11 @@ pub struct HudView<'a> {
     pub locked: bool,
     pub title: &'a str,
     pub subtitle: &'a str,
+    /// The play mode's name, for the subtitle and the pause card.
+    pub mode_label: &'a str,
+    /// "Right hand", "Left hand" or "Both hands"; `None` for a song without two hand tracks
+    /// and in a lesson.
+    pub hands_label: Option<&'a str>,
     pub score: u64,
     pub streak: u32,
     /// Scale of the streak number (pulses when it grows; 0 means unset).
@@ -54,7 +60,7 @@ pub struct HudView<'a> {
     pub modal: Modal,
     /// The waterfall's fall speed (the config's unit).
     pub fall_speed: f32,
-    /// Top edge of the on-screen keyboard (0 when unknown).
+    /// Top edge of the on-screen keyboard.
     pub keyboard_top: f32,
 }
 
@@ -134,7 +140,7 @@ impl Hud {
         let mut actions = Vec::new();
         self.clock += dt;
         let p = Pointer::now();
-        let layout = hud_layout(vw(), vh());
+        let layout = hud_layout(vw(), vh(), view.keyboard_top, text_scale());
 
         // Fade: any pointer movement or press wakes the HUD; pause, countdown and popovers
         // keep it fully visible.
@@ -143,7 +149,7 @@ impl Hud {
         let force_full = view.paused || view.playback_time < 0.0 || view.modal != Modal::None;
         // A shortcut also wakes it, so a keyboard-only player sees what the key changed.
         let key_used = SHORTCUT_KEYS.iter().any(|k| is_key_pressed(*k));
-        self.fade.update(dt, moved || p.down || key_used, force_full);
+        self.fade.update(dt, moved || p.down || key_used, force_full, crate::ui::theme::reduce_motion());
 
         // Tooltip hover.
         self.hover = match (control_at(&layout, p.x, p.y), self.hover) {
@@ -199,7 +205,7 @@ impl Hud {
 
     /// Draw the HUD over the song.
     pub fn render(&self, view: &HudView) {
-        let layout = hud_layout(vw(), vh());
+        let layout = hud_layout(vw(), vh(), view.keyboard_top, text_scale());
         let tip = self
             .hover
             .filter(|(_, t)| *t >= TOOLTIP_DELAY_SECS && view.modal == Modal::None)
@@ -216,6 +222,15 @@ impl Hud {
         }
     }
 
+    /// Put the HUD in a state the snapshot writers draw: an opacity, a control hovered for
+    /// `hover_secs` (a tooltip shows from 0.4 s) and the Wait cue's clock.
+    #[cfg(test)]
+    pub(crate) fn pose(&mut self, alpha: f32, hover: Option<(Control, f32)>, clock: f32) {
+        self.fade.set_alpha(alpha);
+        self.hover = hover;
+        self.clock = clock;
+    }
+
     /// The player is dragging the timeline (the song holds still).
     pub fn is_scrubbing(&self) -> bool {
         self.timeline.is_scrubbing()
@@ -227,6 +242,27 @@ mod tests {
     use super::logic::{Modal, Shortcut};
     use super::*;
     use std::time::Duration;
+
+    /// Every colour in the play view comes from the theme's tokens.
+    #[test]
+    fn no_design_colors_in_the_play_view() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scene");
+        let banned = [["design::", "colors"].concat(), ["Color::from", "_hex"].concat()];
+        let mut checked = 0;
+        for dir in ["play_hud", "playing"] {
+            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    for word in &banned {
+                        assert!(!source.contains(word.as_str()), "{} uses {word}", path.display());
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 10, "only {checked} files read");
+    }
 
     fn measures() -> Vec<Duration> {
         (0..11).map(|i| Duration::from_secs_f32(i as f32 * 2.0)).collect()

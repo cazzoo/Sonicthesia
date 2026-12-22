@@ -240,3 +240,38 @@ Review findings (Minor), open:
 - The Song volume also scales the player's own notes during a song, and a song start overrides the main volume (shared connection; pre-existing).
 - Leaving a song through the sidebar does not restore the main volume (pre-existing).
 - `cargo fmt --check` fails across the workspace (pre-existing drift, not enforced).
+
+## Batch 6 (play view and Free Play): deferred items and rulings
+
+Changed by batch 6:
+
+- The play view and Free Play are on the kit with `SceneLayout::Stage` (flexible width, dark stage in Light, text scale on the HUD). See `design/STUDIO_STAGE.md`, "Play view and Free Play".
+- Kit additions: the `paint_*` painters, `toggle_chip`, `paint_floating_panel`, `paint_popover_panel`, `paint_lock_badge`, `tooltip_below`, `shadow::FLOATING` and `gfx::with_opacity`. The gallery has a Stage page.
+- Removed: `widgets.rs`, `ui/components/` (so `Header` and `NavItem` are gone; the shell maps `SidebarItem` to events directly) and the unused `ply_fonts` headline and label helpers, with the `HEADLINE` static and the `Font::Headline` variant.
+- Rulings: P1 the pause card is painted, not a `form_modal`; P2 the HUD keeps its own input model; R4 the HUD title is the title part of `split_title_composer`.
+
+Open, parked or deferred:
+
+- Product question: a wrong key does not break the streak.
+- Hit labels lost `label_pose`'s scale pop, because token text has fixed sizes. A scaled-text kit path would bring it back.
+- The Resume button content is centred, not left-aligned as on the board.
+- The Free Play gain is saved when the popover closes or the scene is left only. Quitting the window with the popover open loses it.
+- A Free Play press must start on the keys.
+- The microphone disconnect toast shows the device id.
+- The kit `button` against `paint_button` equality test compares the text only.
+- The locked toggle chip has no focus ring.
+- There are no tabular numerals in egui.
+- The tooltip opacity follows the fade.
+- The `SpaceGrotesk` "headline" font family is still registered in `gfx/text.rs` and its glyph test, though nothing draws with it.
+- Out of scope, still open: an input chip, auto-pause on unplug and microphone or LUMI badges in the HUD (Q5); a Studio Stage piano theme (Q6); notes or effects on Free Play's empty stage (Q7) and recording from Free Play; a lesson goal chip (Q8); the play view's 0–200 % song volume (Q4).
+
+Final-review findings:
+
+- No Critical or Important findings; no fix wave.
+- Minor: the LUMI octave banner is a kit chip, so it grows with text size (the keyboard itself does not).
+- Minor: the Free Play snapshot shows a fixture preset name ("Grand Piano"); at run time the name comes from the bundled bank, or "Piano" until it loads.
+- Minor: the Light play and Free Play snapshots are identical to Dark, because the stage draws Light as Dark (ruling Q1, option A).
+- Minor: the committed kit gallery display and settings PNGs differ slightly from a fresh render; this predates batch 6 and they were not regenerated.
+- Minor: no 130 % snapshot exists at 1440, where the pill drops below the score card; it is covered by `hud_layout` tests only.
+
+-

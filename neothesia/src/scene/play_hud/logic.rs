@@ -200,9 +200,20 @@ impl HudFade {
 
     /// `awake`: the pointer moved, a button is down or something is being dragged.
     /// `force_full`: paused, counting down or a popover is open.
-    pub fn update(&mut self, dt: f32, awake: bool, force_full: bool) {
+    /// `reduce`: reduce motion, so the opacity jumps to its target instead of easing.
+    pub fn update(&mut self, dt: f32, awake: bool, force_full: bool, reduce: bool) {
         let range = 1.0 - FADE_FLOOR;
-        if force_full {
+        if reduce {
+            if force_full || awake {
+                self.idle = 0.0;
+                self.alpha = 1.0;
+            } else {
+                self.idle += dt;
+                if self.idle > FADE_IDLE_SECS {
+                    self.alpha = FADE_FLOOR;
+                }
+            }
+        } else if force_full {
             self.idle = 0.0;
             self.alpha = 1.0;
         } else if awake {
@@ -218,6 +229,12 @@ impl HudFade {
 
     pub fn alpha(&self) -> f32 {
         self.alpha
+    }
+
+    /// A fixed opacity, for the snapshot writers.
+    #[cfg(test)]
+    pub fn set_alpha(&mut self, alpha: f32) {
+        self.alpha = alpha;
     }
 }
 
@@ -317,17 +334,24 @@ pub fn tooltip_alpha(fade_alpha: f32) -> f32 {
     ((fade_alpha - FADE_FLOOR) / (1.0 - FADE_FLOOR)).clamp(0.0, 1.0)
 }
 
-/// Hit label at `age` seconds: (rise in px, opacity, scale). Pops in, floats up, fades out.
-pub fn label_pose(age: f32) -> (f32, f32, f32) {
+/// Hit label at `age` seconds: (rise in px, opacity, scale). Pops in, floats up, fades out;
+/// with `reduce` (reduce motion) it stays put and only fades.
+pub fn label_pose(age: f32, reduce: bool) -> (f32, f32, f32) {
     let p = (age / LABEL_LIFE_SECS).clamp(0.0, 1.0);
-    let rise = 60.0 * p * (2.0 - p);
     let alpha = 1.0 - ((p - 0.5) / 0.5).clamp(0.0, 1.0);
+    if reduce {
+        return (0.0, alpha, 1.0);
+    }
+    let rise = 60.0 * p * (2.0 - p);
     let scale = 1.0 + 0.25 * (1.0 - p / 0.2).clamp(0.0, 1.0);
     (rise, alpha, scale)
 }
 
 /// Scale of the streak number `since` seconds after it grew (1.0 at rest).
-pub fn streak_pulse(since: f32) -> f32 {
+pub fn streak_pulse(since: f32, reduce: bool) -> f32 {
+    if reduce {
+        return 1.0;
+    }
     1.0 + 0.25 * (1.0 - since / 0.3).clamp(0.0, 1.0)
 }
 
@@ -526,19 +550,19 @@ mod tests {
     fn fade_waits_then_dims_then_wakes() {
         let mut f = HudFade::new();
         for _ in 0..29 {
-            f.update(0.1, false, false);
+            f.update(0.1, false, false, false);
         }
         assert_eq!(f.alpha(), 1.0, "still full at 2.9 s idle");
         for _ in 0..11 {
-            f.update(0.1, false, false);
+            f.update(0.1, false, false, false);
         }
         assert_eq!(f.alpha(), FADE_FLOOR, "at the floor by 4.0 s idle");
-        f.update(0.25, true, false);
+        f.update(0.25, true, false, false);
         assert!((f.alpha() - 1.0).abs() < 1e-4, "one wake-up step restores full opacity");
         // Forced full (paused, countdown, popover) never dims.
         let mut f = HudFade::new();
         for _ in 0..100 {
-            f.update(0.1, false, true);
+            f.update(0.1, false, true, false);
         }
         assert_eq!(f.alpha(), 1.0);
     }
@@ -548,7 +572,7 @@ mod tests {
         // A MIDI-keyboard-only player never wakes the HUD: it settles and stays.
         let mut f = HudFade::new();
         for _ in 0..600 {
-            f.update(0.1, false, false);
+            f.update(0.1, false, false, false);
         }
         assert_eq!(f.alpha(), FADE_FLOOR);
     }
@@ -600,17 +624,30 @@ mod tests {
 
     #[test]
     fn label_fades_out_and_streak_pulse_settles() {
-        assert!(label_pose(0.0).1 > 0.9);
-        assert_eq!(label_pose(LABEL_LIFE_SECS).1, 0.0);
+        assert!(label_pose(0.0, false).1 > 0.9);
+        assert_eq!(label_pose(LABEL_LIFE_SECS, false).1, 0.0);
         let mut last = -1.0;
         for i in 0..=9 {
-            let rise = label_pose(i as f32 * 0.1).0;
+            let rise = label_pose(i as f32 * 0.1, false).0;
             assert!(rise >= last, "rise must not go back");
             assert!(rise <= 60.0);
             last = rise;
         }
-        assert!(streak_pulse(0.0) > 1.0);
-        assert_eq!(streak_pulse(1.0), 1.0);
+        assert!(streak_pulse(0.0, false) > 1.0);
+        assert_eq!(streak_pulse(1.0, false), 1.0);
+    }
+
+    #[test]
+    fn reduce_motion_keeps_the_fade_and_drops_the_movement() {
+        let (rise, alpha, scale) = label_pose(0.5, true);
+        assert_eq!((rise, scale), (0.0, 1.0));
+        assert_eq!(alpha, label_pose(0.5, false).1);
+        assert_eq!(streak_pulse(0.0, true), 1.0);
+        let mut f = HudFade::new();
+        f.update(3.1, false, false, true);
+        assert_eq!(f.alpha(), FADE_FLOOR, "jumps to the floor in one update");
+        f.update(0.01, true, false, true);
+        assert_eq!(f.alpha(), 1.0, "and back to full at once");
     }
 
     #[test]

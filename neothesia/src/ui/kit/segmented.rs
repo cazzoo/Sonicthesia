@@ -328,7 +328,7 @@ pub(super) fn grabs_reset() {
 
 /// A slider showing `fraction` (0..=1) of its track, with `label` at the left and the
 /// formatted value `shown` at the right of the row above it.
-pub fn paint_slider(rect: Rect, visual: Visual, fraction: f32, label: &str, shown: &str) {
+pub fn paint_slider_row(rect: Rect, visual: Visual, fraction: f32, label: &str, shown: &str) {
     let p = theme();
     let a = alpha_of(visual);
     let value_w = text_width(shown, TextStyle::BodyStrong);
@@ -352,7 +352,15 @@ pub fn paint_slider(rect: Rect, visual: Visual, fraction: f32, label: &str, show
         TextStyle::BodyStrong,
         with_alpha(c(p.text), a),
     );
+    paint_slider(rect, fraction, visual);
+}
 
+/// A slider's track and knob at `t` (0..=1) along it, in the 44 px row at the bottom of
+/// `rect` (see [`slider_track`]); the paint-only half of [`slider`].
+pub fn paint_slider(rect: Rect, t: f32, visual: Visual) {
+    let p = theme();
+    let a = alpha_of(visual);
+    let fraction = t;
     let t = slider_track(rect);
     let cy = t.y + t.h / 2.0;
     let f = fraction.clamp(0.0, 1.0);
@@ -400,6 +408,36 @@ pub fn slider(
     format: fn(f32) -> String,
     enabled: bool,
 ) -> Response {
+    let (res, fraction) = slider_core(id, rect, value, range, step, enabled);
+    paint_slider_row(rect, res.visual, fraction, label, &format(*value));
+    res
+}
+
+/// [`slider`] without its label row: only the track and knob are drawn, in the 44 px row at
+/// the bottom of `rect`, for a caller that draws its own label and value.
+pub fn slider_bare(
+    id: WidgetId,
+    rect: Rect,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    step: f32,
+    enabled: bool,
+) -> Response {
+    let (res, fraction) = slider_core(id, rect, value, range, step, enabled);
+    paint_slider(rect, fraction, res.visual);
+    res
+}
+
+/// The interaction shared by [`slider`] and [`slider_bare`]; returns the response and the
+/// knob's position as a fraction of the track.
+fn slider_core(
+    id: WidgetId,
+    rect: Rect,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    step: f32,
+    enabled: bool,
+) -> (Response, f32) {
     let t = slider_track(rect);
     let hit = Rect::new(rect.x, t.y, rect.w, t.h);
     let mut res = interact(id, hit, enabled, true);
@@ -479,15 +517,14 @@ pub fn slider(
     } else {
         0.0
     };
-    paint_slider(rect, res.visual, fraction, label, &format(*value));
     res.clicked = changed;
-    res
+    (res, fraction)
 }
 
 // ---------------------------------------------------------------- stepper
 
 /// The stepper's frame and centre text; the two buttons are drawn by [`stepper`] (or by
-/// `paint_icon_button_static` in the gallery).
+/// `paint_icon_button` in the gallery).
 pub fn paint_stepper_body(rect: Rect, enabled: bool, shown: &str) {
     let p = theme();
     let a = if enabled { 1.0 } else { DISABLED_ALPHA };
@@ -706,6 +743,29 @@ mod tests {
         slider_frame(release(t.x + t.w * 0.75, y), &mut v, range.clone());
         slider_frame(held(t.x + t.w * 0.75), &mut v, range.clone());
         assert_eq!(v, 0.0, "after release the pointer no longer drags");
+    }
+
+    #[test]
+    fn slider_bare_steps_like_slider_and_draws_no_label() {
+        reset();
+        let mut v = 50.0;
+        let mut drawn = Vec::new();
+        let mut frame_bare = |input: FrameInput, v: &mut f32| {
+            let mut res = Response::default();
+            drawn = crate::gfx::record::capture(|| {
+                frame(input, || {
+                    res = slider_bare(WidgetId::new("b"), SLIDER, v, 50.0..=150.0, 5.0, true);
+                });
+            });
+            res
+        };
+        focus_it(|i| {
+            frame_bare(i, &mut v);
+        });
+        let r = frame_bare(keys(&[KeyCode::Right]), &mut v);
+        assert_eq!(v, 55.0);
+        assert!(r.clicked);
+        assert!(drawn.is_empty(), "no label row: {drawn:?}");
     }
 
     #[test]

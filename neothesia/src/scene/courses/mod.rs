@@ -241,27 +241,6 @@ pub(crate) mod ui {
         mx >= x && mx <= x + w && my >= y && my <= y + h
     }
 
-    /// Filled button with centred label. Returns true when clicked this frame.
-    pub fn button(
-        label: &str,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        primary: bool,
-        (mx, my, pressed): (f32, f32, bool),
-    ) -> bool {
-        let hovered = hit(mx, my, x, y, w, h);
-        let fill = if primary {
-            rgb(if hovered { colors::PRIMARY } else { colors::SECONDARY_CONTAINER })
-        } else {
-            rgb(if hovered { colors::SURFACE_CONTAINER_HIGHEST } else { colors::SURFACE_CONTAINER_HIGH })
-        };
-        draw_rectangle(x, y, w, h, fill);
-        ply_fonts::draw_body_centered(label, x + w / 2.0, y + h / 2.0 + 6.0, 18.0, rgb(colors::ON_SURFACE));
-        hovered && pressed
-    }
-
     pub fn body(text: &str, x: f32, y: f32, size: f32) {
         ply_fonts::draw_body(text, x, y, size, rgb(colors::ON_SURFACE_VARIANT));
     }

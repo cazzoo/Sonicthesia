@@ -1409,7 +1409,7 @@ impl PianoKeyboardRenderer {
         let inside: Vec<&VisualKey> =
             self.keys.iter().filter(|k| (lo..=hi).contains(&k.note)).collect();
         let (Some(first), Some(last)) = (inside.first(), inside.last()) else { return };
-        let accent = Color::new(0.859, 0.565, 1.0, 1.0);
+        let accent = crate::ui::theme::c(crate::ui::theme::theme().info);
         let x0 = first.x - 2.0;
         let x1 = last.x + last.width + 2.0;
         let y0 = first.y - 6.0;
@@ -1421,13 +1421,10 @@ impl PianoKeyboardRenderer {
         draw_rectangle(x1 - t, y0, t, y1 - y0, accent);
 
         if let Some(dir) = shift {
-            // ASCII labels.
-            let text = if dir > 0 { "LUMI octave UP" } else { "LUMI octave DOWN" };
-            let size = 22.0;
-            let w = measure_text(text, crate::scene::ply_fonts::body_font(), size as u16, 1.0).width;
-            let cx = (x0 + x1) / 2.0 - w / 2.0;
-            draw_rectangle(cx - 8.0, y0 - 34.0, w + 16.0, 28.0, Color::new(0.1, 0.1, 0.12, 0.85));
-            crate::scene::ply_fonts::draw_body(text, cx, y0 - 13.0, size, accent);
+            use crate::ui::kit::display::{chip, chip_width, ChipTone, CHIP_H};
+            let text = if dir > 0 { "LUMI octave up" } else { "LUMI octave down" };
+            let x = (x0 + x1) / 2.0 - chip_width(text, false) / 2.0;
+            chip((x, y0 - CHIP_H - 6.0), text, ChipTone::Info, false);
         }
         if let Some(dir) = hint {
             let my = (y0 + y1) / 2.0;
@@ -1458,5 +1455,17 @@ impl PianoKeyboardRenderer {
     /// Get current position
     pub fn position(&self) -> (f32, f32) {
         self.position
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_lumi_overlay_uses_theme_tokens_only() {
+        let src = include_str!("piano_keyboard.rs");
+        let start = src.find("pub fn render_lumi_range").unwrap();
+        let end = start + src[start..].find("/// Get keyboard layout").unwrap();
+        let body = &src[start..end];
+        assert!(!body.contains("Color::new("), "no colour literal in the LUMI overlay");
     }
 }

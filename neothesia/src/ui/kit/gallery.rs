@@ -7,9 +7,10 @@ use super::containers::{paint_nav_item, paint_page_header, paint_scroll_chrome, 
 
 use super::toast::{TOAST_W, ToastKind, paint_toast, toast_height};
 use super::button::{
-    ButtonKind, with_alpha, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button_static,
-    paint_play_button_static,
+    ButtonKind, with_alpha, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button,
+    paint_play_button,
 };
+use super::stage::{paint_floating_panel, paint_popover_panel, paint_toggle_chip, toggle_chip_width};
 use super::display::{
     ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
     NoticeLead, NoticeProps, empty_state, keys_highlight, level_meter, logo_mark, notice, notice_height, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
@@ -19,14 +20,14 @@ use super::icon::{Icon, draw_icon};
 use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, setting_row_lead, settings_card, step_strip, step_strip_idle};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
-    paint_select, paint_tooltip, tooltip_rect,
+    paint_select, paint_tooltip, paint_tooltip_at, tooltip_rect,
 };
 use super::id::WidgetId;
 use super::images::{CoverState, paint_generated_cover};
 use super::interact::Visual;
 use super::media::{MediaCardProps, media_card_height, paint_media_card};
 use super::progress::{bar_chart_week, progress_bar, progress_ring};
-use super::segmented::{paint_segmented, paint_slider, paint_stepper_body};
+use super::segmented::{paint_segmented, paint_slider, paint_slider_row, paint_stepper_body};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
 use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
 use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width};
@@ -40,15 +41,17 @@ pub enum GalleryPage {
     Media,
     Overlays,
     Settings,
+    Stage,
 }
 
 impl GalleryPage {
-    pub const ALL: [GalleryPage; 5] = [
+    pub const ALL: [GalleryPage; 6] = [
         GalleryPage::Controls,
         GalleryPage::Display,
         GalleryPage::Media,
         GalleryPage::Overlays,
         GalleryPage::Settings,
+        GalleryPage::Stage,
     ];
 
     pub fn id(self) -> &'static str {
@@ -58,6 +61,7 @@ impl GalleryPage {
             GalleryPage::Media => "media",
             GalleryPage::Overlays => "overlays",
             GalleryPage::Settings => "settings",
+            GalleryPage::Stage => "stage",
         }
     }
 
@@ -68,6 +72,7 @@ impl GalleryPage {
             GalleryPage::Media => "Kit: media",
             GalleryPage::Overlays => "Kit: overlays and navigation",
             GalleryPage::Settings => "Kit: settings",
+            GalleryPage::Stage => "Kit: play stage",
         }
     }
 
@@ -97,6 +102,7 @@ impl GalleryPage {
                 "Sidebar items and scroll",
             ],
             GalleryPage::Settings => &["Setting rows", "Choice tiles and step strip", "Settings icons"],
+            GalleryPage::Stage => &["Toggle chips and transport", "Panels and tooltip"],
         }
     }
 }
@@ -162,6 +168,9 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
         let cols = body.columns(&[1.0, 1.0], space::CARD_GAP);
         let (tiles, icons) = cols[1].split_top(SECTION_H);
         return vec![cols[0], tiles, icons.split_top(space::CARD_GAP).1];
+    }
+    if page == GalleryPage::Stage {
+        return body.columns(&[1.0, 1.0], space::CARD_GAP);
     }
     if page == GalleryPage::Display {
         // Column-major: two cards per column, the top one fixed.
@@ -243,6 +252,13 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 _ => {}
             }
         }
+        if page == GalleryPage::Stage {
+            match *title {
+                "Toggle chips and transport" => stage_chips_section(body),
+                "Panels and tooltip" => stage_panels_section(body),
+                _ => {}
+            }
+        }
         if page == GalleryPage::Settings {
             match *title {
                 "Setting rows" => setting_rows_section(rect),
@@ -268,6 +284,56 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
             }
         }
     }
+}
+
+/// The play stage's toggle chip in each state, and the transport painters it sits beside.
+fn stage_chips_section(body: Rect) {
+    let hover = Visual { hover: 1.0, ..Visual::default() };
+    let focus = Visual { focused: true, ..Visual::default() };
+    let chips: [(&str, bool, bool, Visual, &str); 5] = [
+        ("Wait", false, false, Visual::default(), "Off"),
+        ("Wait", false, false, hover, "Hover"),
+        ("Wait", false, false, focus, "Focus"),
+        ("Wait", true, false, Visual::default(), "On"),
+        ("Looped", false, true, Visual::default(), "Locked"),
+    ];
+    let mut y = body.y;
+    for (label, on, locked, visual, state) in chips {
+        let icon = if label == "Wait" { Icon::Clock } else { Icon::Loop };
+        let w = toggle_chip_width(label);
+        paint_toggle_chip(Rect::new(body.x, y, w, 48.0), icon, label, on, locked, visual);
+        draw_styled(state, body.x + w + space::S24, y + 12.0, TextStyle::Caption, c(theme().text_muted));
+        y += 48.0 + space::S16;
+    }
+    heading("Transport", body.x, y);
+    y += 36.0;
+    let idle = Visual::default();
+    paint_play_button(body.x + 28.0, y + 28.0, 56.0, false, idle);
+    paint_play_button(body.x + 28.0 + 72.0, y + 28.0, 56.0, true, idle);
+    paint_icon_button(Rect::new(body.x + 160.0, y + 4.0, 48.0, 48.0), Icon::Loop, ButtonKind::Secondary, idle);
+    paint_slider(Rect::new(body.x + 224.0, y - 8.0, body.w - 224.0, 64.0), 0.62, idle);
+}
+
+/// The two stage panels, a keyed tooltip and the dialog panel with its scrim.
+fn stage_panels_section(body: Rect) {
+    let p = theme();
+    heading("Floating panel", body.x, body.y);
+    let notes = Rect::new(body.x, body.y + 30.0, body.w, 120.0);
+    draw_rounded_rectangle(notes.x, notes.y, notes.w, notes.h, radius::CONTROL, c(p.bg));
+    paint_floating_panel(notes.inset(space::S16), radius::CARD);
+    draw_styled("Score card", notes.x + 36.0, notes.y + 48.0, TextStyle::BodyStrong, c(p.text));
+
+    let y = notes.bottom() + space::S24;
+    heading("Popover panel", body.x, y);
+    let pop = Rect::new(body.x, y + 30.0, body.w / 2.0 - space::S12, 96.0);
+    paint_popover_panel(pop);
+    draw_styled("Fall speed", pop.x + 20.0, pop.y + 36.0, TextStyle::Body, c(p.text));
+
+    let x2 = pop.right() + space::S24;
+    heading("Tooltip with key", x2, y);
+    let anchor = Rect::new(x2 + 100.0, y + 100.0, 48.0, 48.0);
+    paint_icon_button(anchor, Icon::Loop, ButtonKind::Secondary, Visual::default());
+    paint_tooltip(anchor, "Loop this section", Some("L"));
 }
 
 /// A settings card (it repaints the whole section card, as the scrim of the dialogs does)
@@ -421,8 +487,8 @@ fn form_modal_section(card: Rect, body: Rect) {
     let (cw, sw) = (button_width(&cancel_p), button_width(&share_p));
     let share = Rect::new(buttons.right() - sw, buttons.y, sw, size::CONTROL);
     let cancel = Rect::new(share.x - space::S12 - cw, buttons.y, cw, size::CONTROL);
-    paint_button(cancel, Visual::default(), &cancel_p);
-    paint_button(share, Visual::default(), &share_p);
+    paint_button(cancel, &cancel_p, Visual::default());
+    paint_button(share, &share_p, Visual::default());
 }
 
 /// A page header with a back button and an action, and tabs below it.
@@ -508,9 +574,9 @@ fn menus_section(body: Rect) {
     let x2 = menu.right() + space::S24;
     heading("Tooltip", x2, body.y);
     let btn = Rect::new(x2 + 70.0, body.y + 110.0, 48.0, 48.0);
-    paint_icon_button_static(btn, Visual::default(), Icon::Loop, ButtonKind::Secondary);
+    paint_icon_button(btn, Icon::Loop, ButtonKind::Secondary, Visual::default());
     let text = "Loop this section \u{b7} L";
-    paint_tooltip(tooltip_rect(btn, text), text);
+    paint_tooltip_at(tooltip_rect(btn, text), text, None);
     draw_wrapped(
         "After 500 ms hover, or at once on keyboard focus.",
         x2,
@@ -672,7 +738,7 @@ fn buttons_section(body: Rect) {
                 loading: i == 5,
                 ..ButtonProps::default()
             };
-            paint_button(Rect::new(col_x(i), y, col_w, 48.0), visual, &props);
+            paint_button(Rect::new(col_x(i), y, col_w, 48.0), &props, visual);
         }
         y += 48.0 + 8.0;
     }
@@ -710,24 +776,24 @@ fn buttons_section(body: Rect) {
         };
         let w = button_width(&props);
         let h = size.height();
-        paint_button(Rect::new(x, y + (56.0 - h) / 2.0, w, h), idle, &props);
+        paint_button(Rect::new(x, y + (56.0 - h) / 2.0, w, h), &props, idle);
         x += w + 16.0;
     }
-    paint_icon_button_static(
+    paint_icon_button(
         Rect::new(x, y + 4.0, 48.0, 48.0),
-        idle,
         Icon::Settings,
         ButtonKind::Secondary,
+        idle,
     );
     x += 48.0 + 16.0;
-    paint_icon_button_static(
+    paint_icon_button(
         Rect::new(x, y + 4.0, 48.0, 48.0),
-        idle,
         Icon::Close,
         ButtonKind::Ghost,
+        idle,
     );
     x += 48.0 + 16.0;
-    paint_play_button_static(Rect::new(x, y, 56.0, 56.0), idle);
+    paint_play_button(x + 28.0, y + 28.0, 56.0, false, idle);
 }
 
 /// A muted column heading, like the mockup's "Toggle" / "Checkbox" captions.
@@ -841,21 +907,21 @@ fn controls_row(at: Rect) {
     heading("Segmented", cols[0].x, cols[0].y);
     let seg = Rect::new(cols[0].x, cols[0].y + 30.0, cols[0].w, 52.0);
     paint_segmented(seg, idle, &["Watch", "Practice", "Perform"], 1.0);
-    paint_slider(cols[1], idle, 0.62, "Speed", "85 %");
+    paint_slider_row(cols[1], idle, 0.62, "Speed", "85 %");
     heading("Tempo", cols[2].x, cols[2].y);
     let step = Rect::new(cols[2].x, cols[2].y + 32.0, cols[2].w, 48.0);
     paint_stepper_body(step, true, "120 BPM");
-    paint_icon_button_static(
+    paint_icon_button(
         Rect::new(step.x, step.y, 48.0, 48.0),
-        idle,
         Icon::Minus,
         ButtonKind::Ghost,
-    );
-    paint_icon_button_static(
-        Rect::new(step.right() - 48.0, step.y, 48.0, 48.0),
         idle,
+    );
+    paint_icon_button(
+        Rect::new(step.right() - 48.0, step.y, 48.0, 48.0),
         Icon::Plus,
         ButtonKind::Ghost,
+        idle,
     );
 }
 
@@ -1026,7 +1092,7 @@ mod tests {
     #[test]
     fn page_ids_and_sections_fit_the_canvas() {
         let ids: Vec<_> = GalleryPage::ALL.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["controls", "display", "media", "overlays", "settings"]);
+        assert_eq!(ids, ["controls", "display", "media", "overlays", "settings", "stage"]);
         let area = Rect::new(0.0, 0.0, crate::gfx::VIRTUAL_W, crate::gfx::VIRTUAL_H);
         for page in GalleryPage::ALL {
             for r in section_rects(page, area) {

@@ -10,6 +10,7 @@ use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
 use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
+use crate::ui::toast::ToastKind;
 
 struct Sonicthesia {
     context: Context,
@@ -159,7 +160,11 @@ fn virtual_width_for_layout(
 ) -> f32 {
     match layout {
         crate::scene::ply_scene::SceneLayout::Letterbox => crate::gfx::VIRTUAL_W,
-        _ => crate::gfx::virtual_width_for(screen_w, screen_h),
+        crate::scene::ply_scene::SceneLayout::Shell(_)
+        | crate::scene::ply_scene::SceneLayout::FullFlex
+        | crate::scene::ply_scene::SceneLayout::Stage => {
+            crate::gfx::virtual_width_for(screen_w, screen_h)
+        }
     }
 }
 
@@ -306,6 +311,12 @@ impl Sonicthesia {
         }));
         if !events.is_empty() {
             let mic_latency_ms = self.context.midi_input.mic_latency_ms();
+            let names: std::collections::HashMap<devices::DeviceId, String> =
+                if events.iter().any(|e| matches!(e, devices::DeviceEvent::Disconnected(_))) {
+                    self.context.midi_input.devices().into_iter().map(|(info, ..)| (info.id, info.name)).collect()
+                } else {
+                    Default::default()
+                };
             for event in &events {
                 if matches!(event, devices::DeviceEvent::Disconnected(id) if id.0 == devices::MIC_ID)
                 {
@@ -314,6 +325,7 @@ impl Sonicthesia {
                 let routed = crate::device_routing::route(
                     event,
                     self.context.midi_input.settings(),
+                    &names,
                     mic_latency_ms,
                 );
                 // Feedback guard: the microphone must not score what the game itself sounds.
@@ -358,8 +370,11 @@ impl Sonicthesia {
                         conn.midi_event(channel.into(), message);
                     }
                 }
-                if let Some(toast) = routed.toast {
-                    self.context.toast.show(toast);
+                match routed.toast {
+                    Some((ToastKind::Success, text)) => self.context.toast.success(text),
+                    Some((ToastKind::Warning, text)) => self.context.toast.warning(text),
+                    Some((_, text)) => self.context.toast.show(text),
+                    None => {}
                 }
                 if routed.to_lumi {
                     self.context.lumi.on_device_event(event);
@@ -901,6 +916,9 @@ mod tests {
         assert_eq!(tu.invert(p), tr.invert(p));
         // Letterbox scenes stay on 1920.
         assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
+        // The stage fills the window, within the flexible range.
+        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 2400.0, 1080.0), 2400.0);
+        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 1080.0, 1080.0), 1440.0);
     }
 
     /// Shapes (with their clip rects) from drawing a huge rectangle through `with_content_clip`.
@@ -1035,6 +1053,7 @@ mod tests {
         assert!(should_handle_global_escape(false, shell));
         assert!(!should_handle_global_escape(true, shell));
         assert!(!should_handle_global_escape(false, SceneLayout::Letterbox));
+        assert!(!should_handle_global_escape(false, SceneLayout::Stage));
         // The kit key stays unconsumed on a skipped frame.
         kit::begin_frame_with(esc());
         assert!(!escape_goes_back(shell, true));
@@ -1064,13 +1083,14 @@ mod tests {
     #[test]
     fn escape_goes_back_only_on_shell_scenes() {
         let shell = SceneLayout::Shell(SidebarItem::Home);
-        let mut got = [false; 3];
+        let mut got = [false; 4];
         kit::begin_frame_with(esc());
         got[0] = escape_goes_back(SceneLayout::Letterbox, false);
         got[1] = escape_goes_back(SceneLayout::FullFlex, false);
         got[2] = escape_goes_back(shell, false);
+        got[3] = escape_goes_back(SceneLayout::Stage, false);
         kit::end_frame();
-        assert_eq!(got, [false, false, true]);
+        assert_eq!(got, [false, false, true, false]);
     }
 
     #[test]

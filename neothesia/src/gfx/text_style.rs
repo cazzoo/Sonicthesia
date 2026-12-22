@@ -54,7 +54,7 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
     let spacing = spec.tracking_em * spec.size;
     let shown = prepare(text, &spec);
     #[cfg(test)]
-    record::push(&shown, x, top, width_of(&shown, &spec), spec.line_height);
+    record::push(&shown, x, top, width_of(&shown, &spec), spec.line_height, color.a * super::opacity());
     let (row_height, ascent) = line_metrics(style);
     // Centre the font's row box (not the em size) in the line.
     let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
@@ -74,16 +74,18 @@ pub(crate) mod record {
         pub y: f32,
         pub w: f32,
         pub h: f32,
+        /// The colour's alpha with the active opacity applied.
+        pub alpha: f32,
     }
 
     thread_local! {
         static LOG: RefCell<Option<Vec<Drawn>>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn push(text: &str, x: f32, y: f32, w: f32, h: f32) {
+    pub(super) fn push(text: &str, x: f32, y: f32, w: f32, h: f32, alpha: f32) {
         LOG.with_borrow_mut(|log| {
             if let Some(log) = log {
-                log.push(Drawn { text: text.to_owned(), x, y, w, h });
+                log.push(Drawn { text: text.to_owned(), x, y, w, h, alpha });
             }
         });
     }
