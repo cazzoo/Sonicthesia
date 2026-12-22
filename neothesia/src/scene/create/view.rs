@@ -923,24 +923,33 @@ pub(crate) mod tests {
     use crate::ui::kit::testing::{frame, keys, press as press_at, release};
 
     fn row(title: &str, artist: Option<&str>) -> RecordingRowView {
+        recording_row(title, artist, "1:48", "92 BPM \u{b7} 3/4", "Edited today")
+    }
+
+    fn recording_row(title: &str, artist: Option<&str>, length: &str, tempo: &str, edited: &str) -> RecordingRowView {
         RecordingRowView {
             path: PathBuf::from(format!("{title}.mid")),
             title: title.to_string(),
             subtitle: artist.unwrap_or("No artist").to_string(),
             muted_subtitle: artist.is_none(),
-            length: "1:48".to_string(),
-            tempo: Some("92 BPM \u{b7} 3/4".to_string()),
-            edited: "Edited today".to_string(),
+            length: length.to_string(),
+            tempo: Some(tempo.to_string()),
+            edited: edited.to_string(),
         }
     }
 
+    /// The board's My recordings, newest first.
     pub(crate) fn rows(n: usize) -> Vec<RecordingRowView> {
-        ["Ode to Joy", "Greensleeves", "F\u{fc}r Elise", "Morning sketch", "Waltz idea"]
-            .iter()
-            .take(n)
-            .enumerate()
-            .map(|(i, t)| row(t, (i % 2 == 0).then_some("Traditional")))
-            .collect()
+        vec![
+            recording_row("Morning sketch", None, "1:48", "92 BPM \u{b7} 3/4", "Edited today"),
+            recording_row("Greensleeves (my arrangement)", Some("Traditional"), "2:36", "84 BPM \u{b7} 6/8", "Edited 2 days ago"),
+            recording_row("Waltz idea in A minor", None, "0:54", "120 BPM \u{b7} 3/4", "Edited last week"),
+            recording_row("Bass line study", None, "1:12", "100 BPM \u{b7} 4/4", "Edited 3 weeks ago"),
+            recording_row("Ode to Joy, both hands", Some("Ludwig van Beethoven"), "0:38", "100 BPM \u{b7} 4/4", "Edited last month"),
+        ]
+        .into_iter()
+        .take(n)
+        .collect()
     }
 
     fn both() -> Inputs {

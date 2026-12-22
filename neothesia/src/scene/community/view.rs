@@ -1403,6 +1403,16 @@ mod tests {
         }
     }
 
+    fn song(id: &str, title: &str, artist: &str, by: &str, tags: &[&str], difficulty: u8, downloads: u64, version: u32) -> ItemSummary {
+        ItemSummary {
+            subtitle: artist.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            difficulty,
+            downloads,
+            ..item(id, title, by, version)
+        }
+    }
+
     fn course(id: &str, title: &str, subtitle: &str, by: &str, difficulty: u8, downloads: u64, version: u32) -> ItemSummary {
         ItemSummary {
             kind: ItemKind::Course,
@@ -1418,25 +1428,40 @@ mod tests {
         }
     }
 
-    /// Three rows: Download, Downloaded and Update.
+    /// The boards' rows: Download, Downloaded and Update.
     fn list(kind: ItemKind) -> ListState {
         let mut l = ListState::new();
         l.kind = kind;
-        let items = if kind == ItemKind::Song {
-            vec![
-                item("a", "Clair de Lune", "velvetkeys", 1),
-                ItemSummary { difficulty: 2, downloads: 1936, ..item("b", "Gymnop\u{e9}die No. 1", "noteowl", 1) },
-                ItemSummary { difficulty: 3, downloads: 1402, tags: vec!["ragtime".into()], ..item("c", "The Entertainer", "brassbird", 2) },
-            ]
+        l.sort = Sort::Popular;
+        let (items, installed) = if kind == ItemKind::Song {
+            (
+                vec![
+                    song("a", "Clair de Lune", "Claude Debussy", "velvetkeys", &["calm", "romantic"], 4, 2418, 1),
+                    song("b", "Gymnop\u{e9}die No. 1", "Erik Satie", "noteowl", &["calm", "waltz"], 2, 1936, 1),
+                    song("c", "The Entertainer", "Scott Joplin", "brassbird", &["ragtime"], 3, 1402, 2),
+                    song("d", "Prelude in C, BWV 846", "J. S. Bach", "fermata_fox", &["baroque", "arpeggios"], 3, 1177, 1),
+                    song("e", "Minuet in G", "Christian Petzold", "tidewater88", &["beginner", "baroque"], 1, 964, 1),
+                    song("f", "Nocturne Op. 9 No. 2", "Fr\u{e9}d\u{e9}ric Chopin", "velvetkeys", &["romantic"], 4, 811, 1),
+                    song("g", "Canon in D", "Johann Pachelbel", "metronomad", &["chords"], 2, 742, 1),
+                    song("h", "Scarborough Fair", "Traditional", "quietthumb", &["folk", "beginner"], 1, 503, 1),
+                ],
+                HashMap::from([("b".to_string(), 1), ("c".to_string(), 1), ("g".to_string(), 1)]),
+            )
         } else {
-            vec![
-                course("a", "Five-finger warm-ups", "Six short lessons for both hands", "noteowl", 1, 1204, 1),
-                course("b", "Reading the bass clef", "Left-hand notes, one at a time", "tidewater88", 2, 873, 1),
-                course("c", "Ragtime rhythm", "Syncopation through The Entertainer", "brassbird", 3, 655, 2),
-            ]
+            (
+                vec![
+                    course("a", "Five-finger warm-ups", "Six short lessons for both hands", "noteowl", 1, 1204, 1),
+                    course("b", "Reading the bass clef", "Left-hand notes, one at a time", "tidewater88", 2, 873, 1),
+                    course("c", "Ragtime rhythm", "Syncopation through The Entertainer", "brassbird", 3, 655, 2),
+                    course("d", "Baroque basics", "Minuets by Bach and Petzold, hands apart", "fermata_fox", 2, 410, 1),
+                    course("e", "Chords from scratch", "Triads in C, F and G", "metronomad", 2, 388, 1),
+                    course("f", "Arpeggio workout", "Broken chords up and down the keys", "quietthumb", 3, 201, 1),
+                ],
+                HashMap::from([("a".to_string(), 1), ("c".to_string(), 1)]),
+            )
         };
         let page = ListPage { items, page: 0, has_more: true };
-        l.apply_page(kind, page, HashMap::from([("b".to_string(), 1), ("c".to_string(), 1)]));
+        l.apply_page(kind, page, installed);
         l
     }
 
@@ -1649,6 +1674,7 @@ mod tests {
     #[test]
     fn choosing_the_other_sort_asks_for_it() {
         let mut l = list(ItemKind::Song);
+        l.sort = Sort::New;
         let p = props(None, None);
         let sort = lay(1920.0, Tab::Songs, &ListBody::Rows { banner: None }).sort.unwrap();
         crate::ui::kit::reset();
