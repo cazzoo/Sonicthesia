@@ -1,4 +1,4 @@
-//! The play screen's controls: pure logic, layout, widgets and drawing.
+//! The play screen's controls: pure logic, layout and drawing on the kit.
 //!
 //! `PlyPlayingScene` keeps playback, scoring and MIDI; it hands this module a
 //! [`HudView`] each frame and applies the [`HudAction`]s it returns.
@@ -11,7 +11,6 @@ pub mod panels;
 pub mod pointer;
 pub mod popovers;
 pub mod timeline;
-pub mod widgets;
 
 use std::time::Duration;
 
@@ -46,11 +45,9 @@ pub struct HudView<'a> {
     pub title: &'a str,
     pub subtitle: &'a str,
     /// The play mode's name, for the subtitle and the pause card.
-    #[allow(dead_code)] // the pause card reads it from Task 6
     pub mode_label: &'a str,
     /// "Right hand", "Left hand" or "Both hands"; `None` for a song without two hand tracks
     /// and in a lesson.
-    #[allow(dead_code)] // the pause card reads it from Task 6
     pub hands_label: Option<&'a str>,
     pub score: u64,
     pub streak: u32,
@@ -236,6 +233,27 @@ mod tests {
     use super::logic::{Modal, Shortcut};
     use super::*;
     use std::time::Duration;
+
+    /// Every colour in the play view comes from the theme's tokens.
+    #[test]
+    fn no_design_colors_in_the_play_view() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scene");
+        let banned = [["design::", "colors"].concat(), ["Color::from", "_hex"].concat()];
+        let mut checked = 0;
+        for dir in ["play_hud", "playing"] {
+            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    for word in &banned {
+                        assert!(!source.contains(word.as_str()), "{} uses {word}", path.display());
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 10, "only {checked} files read");
+    }
 
     fn measures() -> Vec<Duration> {
         (0..11).map(|i| Duration::from_secs_f32(i as f32 * 2.0)).collect()

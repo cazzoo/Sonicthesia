@@ -2,14 +2,18 @@
 //!
 //! Layout and slider maths are pure; [`Popovers`] turns presses into actions and draws.
 
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines};
-use crate::scene::ply_fonts::{draw_body, draw_headline};
-use neothesia_core::design::{colors, radius};
+use crate::gfx::{draw_rounded_rectangle, draw_styled, text_width};
+use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
+use crate::ui::kit::icon::{Icon, draw_icon};
+use crate::ui::kit::segmented::paint_slider;
+use crate::ui::kit::stage::paint_popover_panel;
+use crate::ui::kit::Visual;
+use crate::ui::theme::{c, theme};
+use neothesia_core::design::studio::{TextStyle, radius};
 
 use super::layout::{HudLayout, Rect};
 use super::logic::{GAIN_MAX, Modal};
-use super::panels::volume_icon;
-use super::widgets::{Icon, Pointer, draw_button, draw_icon, interact, slider, token};
+use super::pointer::{Pointer, interact};
 use super::{HudAction, HudView};
 
 /// The waterfall's fall speed range, in the config's own unit (pixels per second).
@@ -57,6 +61,7 @@ fn slider_hit(r: &Rect) -> Rect {
 
 pub struct PopLayout {
     pub panel: Rect,
+    /// The span the knob travels (the drawn track reaches half a knob past each end).
     pub slider: Rect,
     /// Volume: the mute button.
     pub mute: Option<Rect>,
@@ -64,18 +69,32 @@ pub struct PopLayout {
     pub all_settings: Option<Rect>,
 }
 
+const PAD: f32 = 24.0;
+const ROW_H: f32 = 44.0;
+const ROW_GAP: f32 = 12.0;
+/// The kit slider's knob; the drawn track reaches half of it past the span.
+const KNOB: f32 = 24.0;
+const PANEL_W: (f32, f32) = (300.0, 320.0);
+
 pub fn pop_layout(modal: Modal, l: &HudLayout, locked: bool, canvas_w: f32, canvas_h: f32) -> Option<PopLayout> {
-    let (anchor, w, h) = match modal {
-        Modal::Volume => (l.popover_anchor_volume, 300.0, 172.0),
-        Modal::Settings => (l.popover_anchor_settings, 320.0, if locked { 116.0 } else { 176.0 }),
+    let anchor = match modal {
+        Modal::Volume => l.popover_anchor_volume,
+        Modal::Settings => l.popover_anchor_settings,
         _ => return None,
     };
+    // The header, the slider row, the end captions, and the row under them (not in a lesson's
+    // Settings); the text scale makes the lines taller.
+    let header = TextStyle::BodyStrong.spec().line_height;
+    let captions = TextStyle::Caption.spec().line_height;
+    let has_row = modal == Modal::Volume || !locked;
+    let h = PAD + header + ROW_H + captions + PAD + if has_row { ROW_GAP + ROW_H } else { 0.0 };
+    let w = if modal == Modal::Volume { PANEL_W.0 } else { PANEL_W.1 };
     let panel = popover_rect(anchor, w, h, canvas_w, canvas_h);
-    let slider = Rect::new(panel.x + 24.0, panel.y + 58.0, panel.w - 48.0, 32.0);
-    let row = Rect::new(panel.x + 24.0, panel.y + 108.0, panel.w - 48.0, 44.0);
+    let slider = Rect::new(panel.x + PAD + KNOB / 2.0, panel.y + PAD + header, panel.w - 2.0 * PAD - KNOB, ROW_H);
+    let row = Rect::new(panel.x + PAD, slider.bottom() + captions + ROW_GAP, panel.w - 2.0 * PAD, ROW_H);
     Some(match modal {
         Modal::Volume => PopLayout { panel, slider, mute: Some(row), all_settings: None },
-        _ => PopLayout { panel, slider, mute: None, all_settings: (!locked).then_some(row) },
+        _ => PopLayout { panel, slider, mute: None, all_settings: has_row.then_some(row) },
     })
 }
 
@@ -116,43 +135,70 @@ impl Popovers {
         let Some(pl) = pop_layout(view.modal, l, view.locked, canvas.0, canvas.1) else {
             return;
         };
+        let pal = theme();
         let r = pl.panel;
-        // A soft shadow, then the glass panel with a ghost border.
-        draw_rounded_rectangle(r.x - 2.0, r.y + 6.0, r.w + 4.0, r.h + 4.0, radius::LG + 2.0, token(colors::BLACK, 0.35));
-        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::LG, token(colors::SURFACE_CONTAINER_HIGH, 0.97));
-        draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, radius::LG, 1.0, token(colors::OUTLINE_VARIANT, 0.2));
+        paint_popover_panel(r.kit());
 
-        let label = token(colors::ON_SURFACE_VARIANT, 1.0);
-        match view.modal {
+        let (overline, value, fraction, low, high) = match view.modal {
             Modal::Volume => {
-                draw_body("VOLUME", r.x + 24.0, r.y + 36.0, 12.0, label);
-                let shown = if view.muted { 0.0 } else { view.gain };
                 let value = if view.muted { "Muted".to_string() } else { format!("{}%", (view.gain * 100.0).round()) };
-                draw_headline(&value, r.right() - 24.0 - 70.0, r.y + 38.0, 20.0, token(colors::PRIMARY, 1.0));
-                let _ = slider(pl.slider, shown / GAIN_MAX, p, 1.0);
-                if let Some(m) = pl.mute {
-                    let i = interact(m, p, true);
-                    draw_button(m, i, view.muted, true, 1.0);
-                    let icon = volume_icon(view.gain, view.muted);
-                    draw_icon(icon, Rect::new(m.x + 6.0, m.y, 44.0, m.h), token(colors::ON_SURFACE, 1.0));
-                    let text = if view.muted { "Unmute" } else { "Mute" };
-                    draw_body(text, m.x + 58.0, m.y + 28.0, 15.0, token(colors::ON_SURFACE, 1.0));
-                    draw_body("M", m.right() - 28.0, m.y + 28.0, 13.0, label);
-                }
+                let shown = if view.muted { 0.0 } else { view.gain };
+                ("Volume", value, shown / GAIN_MAX, "0%", "200%")
             }
             _ => {
-                draw_body("FALL SPEED", r.x + 24.0, r.y + 36.0, 12.0, label);
                 let pct = (view.fall_speed.abs() / FALL_DEFAULT * 100.0).round();
-                draw_headline(&format!("{pct}%"), r.right() - 24.0 - 70.0, r.y + 38.0, 20.0, token(colors::PRIMARY, 1.0));
-                let _ = slider(pl.slider, unit_from_fall(view.fall_speed), p, 1.0);
-                if let Some(a) = pl.all_settings {
-                    let i = interact(a, p, true);
-                    draw_button(a, i, false, true, 1.0);
-                    draw_icon(Icon::Gear, Rect::new(a.x + 6.0, a.y, 44.0, a.h), token(colors::ON_SURFACE, 1.0));
-                    draw_body("All settings", a.x + 58.0, a.y + 28.0, 15.0, token(colors::ON_SURFACE, 1.0));
-                }
+                ("Fall speed", format!("{pct}%"), unit_from_fall(view.fall_speed), "Slower", "Faster")
             }
+        };
+        let header = TextStyle::BodyStrong.spec().line_height;
+        let top = r.y + PAD;
+        let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
+        draw_styled(overline, r.x + PAD, overline_top, TextStyle::Overline, c(pal.text_muted));
+        let value_w = text_width(&value, TextStyle::BodyStrong);
+        draw_styled(&value, r.right() - PAD - value_w, top, TextStyle::BodyStrong, c(pal.text));
+
+        let track = pl.slider;
+        let paint = Rect::new(track.x - KNOB / 2.0, track.y, track.w + KNOB, track.h);
+        let over = slider_hit(&track).contains(p.x, p.y);
+        let held = self.dragging && p.down;
+        paint_slider(
+            paint.kit(),
+            fraction,
+            Visual { hover: if over || held { 1.0 } else { 0.0 }, pressed: held, ..Visual::default() },
+        );
+        let captions_top = track.bottom();
+        draw_styled(low, r.x + PAD, captions_top, TextStyle::Caption, c(pal.text_muted));
+        let high_w = text_width(high, TextStyle::Caption);
+        draw_styled(high, r.right() - PAD - high_w, captions_top, TextStyle::Caption, c(pal.text_muted));
+
+        if let Some(m) = pl.mute {
+            let hover = interact(m, p, true);
+            paint_row(m, hover.hovered, true);
+            let icon = if view.muted { Icon::Speaker } else { Icon::SpeakerOff };
+            draw_icon(icon, m.x + 24.0, m.center().1, 20.0, c(pal.text));
+            let text = if view.muted { "Unmute" } else { "Mute" };
+            let style = TextStyle::BodyStrong;
+            draw_styled(text, m.x + 44.0, m.center().1 - style.spec().line_height / 2.0, style, c(pal.text));
+            kbd((m.right() - 12.0 - kbd_width("M"), m.center().1 - KBD_H / 2.0), "M");
         }
+        if let Some(a) = pl.all_settings {
+            let hover = interact(a, p, true);
+            paint_row(a, hover.hovered, false);
+            let style = TextStyle::BodyStrong;
+            let link = c(pal.accent_text);
+            let x = a.x + 12.0;
+            let w = draw_styled("All settings", x, a.center().1 - style.spec().line_height / 2.0, style, link);
+            draw_icon(Icon::ChevronRight, x + w + 14.0, a.center().1, 18.0, link);
+        }
+    }
+}
+
+/// A row inside the popover: on `surface` when it is a `filled` row, with a hover fill.
+fn paint_row(r: Rect, hovered: bool, filled: bool) {
+    let pal = theme();
+    let fill = if hovered { pal.surface_hover } else { pal.surface };
+    if filled || hovered {
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, c(fill));
     }
 }
 
@@ -201,5 +247,41 @@ mod tests {
         assert_eq!(slider_unit(&r, 50.0), 0.0);
         assert_eq!(slider_unit(&r, 200.0), 0.5);
         assert_eq!(slider_unit(&r, 999.0), 1.0);
+    }
+
+    #[test]
+    fn popover_text_stays_inside_its_panel_and_rows_at_every_text_scale() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        for pct in [100u16, 115, 130] {
+            for (modal, locked) in [(Modal::Volume, false), (Modal::Settings, false), (Modal::Settings, true)] {
+                let view = HudView { modal, locked, gain: 1.25, fall_speed: 1000.0, ..Default::default() };
+                let mut areas = Vec::new();
+                let drawn = drawn_at_scale(pct, || {
+                    let l = hud_layout(1920.0, 1080.0, 844.0, pct as f32 / 100.0);
+                    let pl = pop_layout(modal, &l, locked, 1920.0, 1080.0).unwrap();
+                    areas = vec![("panel", pl.panel.kit())];
+                    areas.extend(pl.mute.map(|r| ("mute", r.kit())));
+                    areas.extend(pl.all_settings.map(|r| ("settings link", r.kit())));
+                    Popovers::default().render(&l, &view, (1920.0, 1080.0), &Pointer::default());
+                });
+                assert!(!drawn.is_empty());
+                let state = format!("{modal:?} locked {locked} at {pct}%");
+                assert_no_problems(&state, texts_crossing(&drawn, &areas));
+                assert_no_problems(&state, texts_overlapping(&drawn));
+            }
+        }
+    }
+
+    #[test]
+    fn popover_rows_and_slider_are_at_least_44_high() {
+        let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+        for (modal, locked) in [(Modal::Volume, false), (Modal::Settings, false)] {
+            let pl = pop_layout(modal, &l, locked, 1920.0, 1080.0).unwrap();
+            assert!(pl.slider.h >= 44.0);
+            assert!(pl.mute.or(pl.all_settings).unwrap().h >= 44.0);
+            assert!(inside(&pl.panel, 1920.0, 1080.0));
+        }
+        let lesson = pop_layout(Modal::Settings, &l, true, 1920.0, 1080.0).unwrap();
+        assert!(lesson.all_settings.is_none(), "a lesson hides the link to all settings");
     }
 }

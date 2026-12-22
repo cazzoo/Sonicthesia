@@ -2,23 +2,24 @@
 
 use std::collections::VecDeque;
 
-use crate::scene::ply_fonts::draw_headline_centered;
+use crate::gfx::{draw_styled, text_width, with_opacity};
 use crate::scoring::TimingQuality;
-use neothesia_core::design::colors;
+use crate::ui::theme::{c, theme};
+use neothesia_core::design::studio::{Rgba, TextStyle};
 
 use super::logic::{LABEL_LIFE_SECS, label_pose, streak_pulse};
-use super::widgets::token;
 
 /// Labels alive at once; a burst of hits drops the oldest.
 const MAX_LABELS: usize = 8;
 
-/// The word and colour a hit of this quality gets.
-pub fn style_for(quality: TimingQuality) -> (&'static str, (u8, u8, u8)) {
+/// The word and theme colour a hit of this quality gets.
+pub fn style_for(quality: TimingQuality) -> (&'static str, Rgba) {
+    let pal = theme();
     match quality {
-        TimingQuality::Perfect => ("PERFECT", colors::PRIMARY),
-        TimingQuality::Good => ("GOOD", colors::SECONDARY),
-        TimingQuality::Okay => ("OKAY", colors::ON_SURFACE_VARIANT),
-        TimingQuality::Miss => ("MISS", colors::ERROR),
+        TimingQuality::Perfect => ("PERFECT", pal.accent_text),
+        TimingQuality::Good => ("GOOD", pal.info),
+        TimingQuality::Okay => ("OKAY", pal.text_muted),
+        TimingQuality::Miss => ("MISS", pal.danger),
     }
 }
 
@@ -84,12 +85,14 @@ impl Feedback {
 
     pub fn render(&self) {
         for l in &self.labels {
-            let (rise, alpha, scale) = label_pose(l.age);
+            // The token styles have fixed sizes, so the pose's pop-in scale is not used.
+            let (rise, alpha, _) = label_pose(l.age);
             let (text, color) = style_for(l.quality);
-            let size = 22.0 * scale;
-            let (x, y) = (l.anchor.0, l.anchor.1 - 28.0 - rise);
-            draw_headline_centered(text, x, y + 2.0, size, token(colors::BLACK, 0.45 * alpha));
-            draw_headline_centered(text, x, y, size, token(color, alpha));
+            let (x, bottom) = (l.anchor.0, l.anchor.1 - 28.0 - rise);
+            let top = bottom - TextStyle::H2.spec().line_height;
+            with_opacity(alpha, || {
+                draw_styled(text, x - text_width(text, TextStyle::H2) / 2.0, top, TextStyle::H2, c(color));
+            });
         }
     }
 }
@@ -138,10 +141,10 @@ mod tests {
 
     #[test]
     fn each_quality_has_its_own_word_and_colour() {
-        use neothesia_core::design::colors;
-        assert_eq!(style_for(TimingQuality::Perfect), ("PERFECT", colors::PRIMARY));
-        assert_eq!(style_for(TimingQuality::Good), ("GOOD", colors::SECONDARY));
-        assert_eq!(style_for(TimingQuality::Okay), ("OKAY", colors::ON_SURFACE_VARIANT));
-        assert_eq!(style_for(TimingQuality::Miss), ("MISS", colors::ERROR));
+        let pal = theme();
+        assert_eq!(style_for(TimingQuality::Perfect), ("PERFECT", pal.accent_text));
+        assert_eq!(style_for(TimingQuality::Good), ("GOOD", pal.info));
+        assert_eq!(style_for(TimingQuality::Okay), ("OKAY", pal.text_muted));
+        assert_eq!(style_for(TimingQuality::Miss), ("MISS", pal.danger));
     }
 }

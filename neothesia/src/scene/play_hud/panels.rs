@@ -12,7 +12,6 @@ use neothesia_core::design::studio::{TextStyle, radius};
 use super::layout::{HudLayout, Rect};
 use super::logic::{self, Modal};
 use super::pointer::{Pointer, interact, visual};
-use super::widgets::Icon as LegacyIcon;
 use super::{HudAction, HudView};
 
 /// A control a lesson fixes draws at this opacity.
@@ -89,21 +88,6 @@ pub fn action_for_click(l: &HudLayout, locked: bool, x: f32, y: f32) -> Option<H
 /// The speaker the volume button shows: crossed out while muted or silent.
 pub fn speaker_icon(gain: f32, muted: bool) -> Icon {
     if muted || gain <= 0.0 { Icon::SpeakerOff } else { Icon::Speaker }
-}
-
-/// The speaker icon for the current volume (the old popover's five-state icon).
-pub fn volume_icon(gain: f32, muted: bool) -> LegacyIcon {
-    if muted {
-        LegacyIcon::Muted
-    } else if gain <= 0.0 {
-        LegacyIcon::Volume(0)
-    } else if gain <= 0.5 {
-        LegacyIcon::Volume(1)
-    } else if gain <= 1.0 {
-        LegacyIcon::Volume(2)
-    } else {
-        LegacyIcon::Volume(3)
-    }
 }
 
 fn tooltip_for(c: Control, view: &HudView) -> (&'static str, Option<&'static str>) {
@@ -343,15 +327,6 @@ mod tests {
         assert_eq!(click(&l, true, l.play), Some(HudAction::TogglePause));
         assert_eq!(click(&l, true, l.volume), Some(HudAction::SetModal(Modal::Volume)));
         assert_eq!(click(&l, true, l.close), Some(HudAction::SetModal(Modal::Pause)));
-    }
-
-    #[test]
-    fn volume_icon_follows_gain_and_mute() {
-        assert_eq!(volume_icon(0.0, false), LegacyIcon::Volume(0));
-        assert_eq!(volume_icon(1.0, true), LegacyIcon::Muted);
-        assert_eq!(volume_icon(0.3, false), LegacyIcon::Volume(1));
-        assert_eq!(volume_icon(0.8, false), LegacyIcon::Volume(2));
-        assert_eq!(volume_icon(1.4, false), LegacyIcon::Volume(3));
     }
 
     #[test]

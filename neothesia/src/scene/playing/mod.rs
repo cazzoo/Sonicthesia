@@ -16,7 +16,6 @@ use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::virtual_resolution::{vh, vmouse, vw};
 use crate::gfx::prelude::*;
 use neothesia_core::config::Config;
-use neothesia_core::design::colors;
 use piano_layout::KeyboardLayout;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 
@@ -574,9 +573,6 @@ impl PlyPlayingScene {
 
     // ─── Top Bar Layout Constants ───
 
-    // ─── Design System Colors (Sonic Obsidian) ───
-    const COLOR_BACKGROUND: Color = Color::from_rgba(colors::BACKGROUND.0, colors::BACKGROUND.1, colors::BACKGROUND.2, 255);
-
     fn speed_multiplier(&self) -> f32 {
         self.speed_multiplier
     }
@@ -942,7 +938,7 @@ impl PlyScene for PlyPlayingScene {
     }
 
     fn render(&mut self, _ctx: &mut Context) {
-        clear_background(Self::COLOR_BACKGROUND);
+        clear_background(crate::ui::theme::c(crate::ui::theme::theme().bg));
 
         // A few pixels of shake on the song only; the HUD stays steady and so does the pointer.
         let (shake_x, shake_y) = self.effects.shake().offset();

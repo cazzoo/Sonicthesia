@@ -35,11 +35,6 @@ pub fn draw_headline_centered(text: &str, center_x: f32, y: f32, size: f32, colo
     draw_headline(text, center_x - w / 2.0, y, size, color);
 }
 
-pub fn draw_body_centered(text: &str, center_x: f32, y: f32, size: f32, color: Color) {
-    let w = gfx::measure_text(text, Some(&BODY), size as u16, 1.0).width;
-    draw_body(text, center_x - w / 2.0, y, size, color);
-}
-
 /// Body text in capitals.
 pub fn draw_label(text: &str, x: f32, y: f32, size: f32, color: Color) {
     draw(&text.to_uppercase(), x, y, size, &BODY, color);
