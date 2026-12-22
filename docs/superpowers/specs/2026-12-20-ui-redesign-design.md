@@ -193,6 +193,8 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
 **Batch 4: Create and Community.**
 - *Create*: projects list and record/transcribe entry, with the piano roll, record, transcribe and save form restyled onto the kit (no workflow changes).
 - *Community*: browse/search shared songs, player profiles, share form, nickname form, friends and leaderboards, with offline and error states.
+- Create gets a landing page (record setup, Transcribe audio, Empty roll, My recordings); Transcribe becomes its own page under Create. Community gets Songs, Courses and Players tabs.
+- *4 mockups*: design/studio-stage/4/ (Create, CreateRail, CreateEditor, CreateStates, Transcribe, TranscribeStates, Community, CommunityRail, CommunityPlayers, CommunityProfile, CommunityForms, CommunityStates), approved 2026-12-22. Questions and rulings: design/studio-stage/4/QUESTIONS.md.
 
 **Batch 5: Settings and mic calibration.**
 - *Settings*: page with an inner left list (General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility, About), each a stack of grouped cards made of kit rows (label, help text, control on the right). Appearance holds the app theme, piano theme and reduce motion. Accessibility holds high contrast, reduce motion and text size (100/115/130%, scaling the type tokens). Changes apply immediately; risky ones (reset, delete) get a confirm dialog.
@@ -249,6 +251,12 @@ Each batch is: mockups (1920×1080, on the canvas) → user approval → plan �
    - The "Done for today" card drops the list of the three items, because the app does not store which lessons made up a session; it shows XP, streak and tomorrow's line.
    - The lesson panel replaces the pre-lesson page: a done lesson selects and shows "Play again", a locked lesson does nothing, and the default selection is the current lesson.
    - The result card's XP pill shows what the progress engine awarded for that card's events, and the "Session k of n done" pill appears only when the card finished the last item of a Today run.
+14. **Batch 4 planning rulings** (approved by the user 2026-12-22, with the proposed answers to every question in `design/studio-stage/4/QUESTIONS.md`):
+   - A Create project stays a `.mid` in the recordings folder plus its `.edit.ron` sidecar. "My recordings" lists them, read when the scene is built. There is no rename, delete or new storage.
+   - A take in progress disables the sidebar until Stop. The editor keeps the sidebar, drops "New", and its piano roll is a dark stage in every theme.
+   - The save form, discard prompt, share form, nickname form, recovery code and report become kit dialogs over the current page.
+   - Community's Players tab holds the Following list (`/v1/follows`), player search and "From people you follow" (`/v1/feed`). The profile shows follower and following counts, and the counts are not clickable.
+   - There is no global leaderboard, and no "My shared items" view or unshare. Only "Can't reach the server" offers Retry. Rows show the API's 1–5 difficulty stars.
 
 ## Left to the builder
 

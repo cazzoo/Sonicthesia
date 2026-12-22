@@ -118,6 +118,8 @@ Code: `neothesia/src/ui/shell/` (`mod.rs`, `sidebar.rs`, `transition.rs`), `app.
   `SidebarItem`. `app.rs` turns that into `SidebarItem::event()`. A click on the active item calls
   `on_reselect()` instead (scroll to top). The keyboard card shows the first enabled, connected
   device, otherwise "No keyboard".
+- `shell::set_nav_locked(true)` greys out the sidebar and ignores its clicks (a take is running);
+  `app.rs` clears it on every scene change.
 - Page change: `Transition` (220 ms, ease-out cubic). The content slides 16 px in the direction of
   travel and fades in from `bg`. The sidebar never moves. Only changes between two non-`Letterbox`
   layouts animate. Under reduce motion the offset and veil are zero from the first frame.
@@ -152,7 +154,10 @@ Rules for screens:
   `pending_event` and return it from `update()`.
 - While a screen is only partly migrated, legacy code that reads raw Escape/Enter keys still sees
   them when a kit text field has focus. Migrate the whole screen at once, or guard those reads with
-  `focused().is_some()`.
+  `focused().is_some()`. From `update()` (outside the kit frame) `focus::text_focused()` says whether a
+  text field had the keyboard in the last frame: skip Delete and shortcut reads then. Space belongs in
+  `render()`: read it with `focus::consume(KeyCode::Space)` after the widgets drew, so a focused text
+  field or button keeps it.
 - Toasts and overlays own the pointer over their rects: `app.rs` hides the gfx pointer buttons from
   legacy scenes there (`kit::suppress_legacy_pointer_if_blocked`), so a click on a toast never
   reaches the screen beneath.
@@ -180,6 +185,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
+| Segmented, maybe unset | `segmented_fit_pick(id, rect, &["Left hand", "Right hand"], Option<usize>, compact, enabled) -> Option<usize>` | A choice that can be empty or mixed (no pill); returns the segment picked this frame, even the one already shown |
 | Slider | `slider(id, rect, &mut f32, range, step, label, format, enabled)` | Continuous values |
 | Stepper | `stepper(id, rect, &mut i32, range, step, format, enabled)` | Small integer values |
 
@@ -190,13 +196,18 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
 | List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
+| Key cap | `kbd((x, y), "⌘ Z") -> Rect`; `kbd_width(label)` | A shortcut legend (Space, Delete, key combinations) |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
-| Avatar | `avatar(cx, cy, d, initials, palette_index, ring)` | Learners |
+| Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit) | Learners |
+| Nickname avatar | `nickname_avatar(cx, cy, d, nickname, ring)`; `initials(nickname)`, `nickname_palette_index(nickname)` | A player on any screen: the same initials and colour everywhere (the own row on a board uses `avatar(.., 0, ..)`) |
 | Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
+| Star picker | `star_picker(id, rect, &mut u8, of, enabled) -> Response` | Rating input: a click sets it, Left and Right change it when focused; each star is a 44 px hit target; `clicked` means the value changed |
+| Level meter | `level_meter(rect, level)`; `level_segments(level)` | A microphone level: 20 segments, `success` to 55 %, `warning` to 70 %, `danger` above, `track` unlit |
 | Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
+| Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
 | Media card | `media_card(id, rect, &MediaCardProps{cover, seed, title, subtitle, meta, trailing, progress, aspect})` | Songs and courses with a cover |
 | Cover images | `ImageCache::new(max).request(path) -> &CoverState` and `poll()`; `find_cover(midi_path)` | Loading covers off-thread. A missing, unreadable or huge file shows the generated cover; images are downscaled to 1024 px on the long side |
@@ -208,6 +219,7 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | `Overlays` host | `overlays.open_dialog(DialogSpec{title, body, primary, secondary, danger, icon})`, `open_confirm(spec)`, `open_menu(MenuSpec{anchor, items})`, `handle_escape()`, `draw() -> Option<OverlayResult>` | Hold one per scene; call `draw()` last each frame. Results: `DialogPrimary`, `DialogSecondary`, `DialogDismissed`, `MenuChose(i)`, `MenuDismissed` |
 | Confirm | `open_confirm(spec)` | Before anything destructive: danger forced, Cancel is the default |
 | Menu | `MenuItem::new("Rename").shortcut("F2")`, `.danger()`, `.separator()`, `.disabled()` | Context menus |
+| Form modal | `form_modal(id, &FormModal{title, width, dismissable}, body_h, \|body\| ...) -> FormModalResponse{body, dismissed}` | A dialog with a form (text fields, steppers, buttons). Call it every frame while the dialog is open, after the page and before toasts. It draws the scrim and a raised panel centred in `shell::content_rect()`, traps focus and blocks the page; `dismissed` is Escape or a scrim click, only when `dismissable` |
 | Select | `select(id, rect, &options, selected, &mut overlays, enabled) -> Option<usize>` | A dropdown of choices |
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
@@ -218,7 +230,7 @@ Containers and navigation (`containers.rs`)
 |---|---|---|
 | Scroll area | `scroll_area(id, rect, content_h, \|content_rect\| ...) -> ScrollState` | Long content; wheel, drag and focus-follow |
 | Tabs | `tabs(id, rect, &["Songs", "Courses"], &mut idx, enabled)` | Switching sections of one page |
-| Nav item | `nav_item(id, rect, Icon, label, active, badge)` | Sidebar entries; in the rail the label becomes a tooltip |
+| Nav item | `nav_item(id, rect, Icon, label, active, badge)` / `nav_item_enabled(.., enabled)` | Sidebar entries; in the rail the label becomes a tooltip |
 | Sidebar panel | `paint_sidebar_panel(rect)` | The sidebar background |
 | Page header | `page_header(id, rect, title, subtitle, back, &[("Add", ButtonKind::Primary)]) -> PageHeaderResponse` | Title row with back and action buttons |
 
@@ -363,3 +375,40 @@ Lesson cards (`courses/lesson_data.rs`, `lesson_view.rs`)
 - 3-star lesson scale (`course/ladder.rs`, `lesson_stars`): 1 star at the lesson goal, 2 at 90 %, 3 at 97 %, all
   measured at the target speed. Below the goal is 0 stars, "Not passed yet".
 - A Today run shows the session pill ("Session n of n done · +50 XP") only on the last result.
+
+## Create and Community
+
+Create is `neothesia/src/scene/create/` and Community is `neothesia/src/scene/community/`. Both sit in the shell
+(`SceneLayout::Shell(SidebarItem::Create)` and `SidebarItem::Community`) and follow the `mod.rs` / `data.rs` / `view.rs` split.
+Their dialogs use `form_modal` (share, nickname, recovery code and report). Discard uses `open_confirm`.
+
+Create landing
+
+- The landing has Record, Empty roll, Transcribe audio and My recordings. The My recordings list reads the files in
+  `store::recordings_dir()` that pass `store::is_recording`, newest first. It shows 3 rows, or 2 below 1600 px.
+- The "Unsaved recording waiting" banner blocks Record, Empty roll, Edit and Transcribe until Resume or Discard is chosen.
+- The balance ("Balance: {n} min", "Buy minutes") appears once the server has answered. "Buy minutes" opens Transcribe with the packs open.
+- Escape order: dialog, then the editor or Transcribe back to the landing, then Back. Escape does nothing during a take.
+
+Editor and dark-stage roll
+
+- The piano roll draws inside `with_theme(ThemeKind::Dark)`, or `HighContrast` in high-contrast mode. The page chrome follows the app theme.
+- The right hand uses the note palette amber, the left hand blue. The start marker uses `success` and the end marker `danger`, each with a Start or End chip on the ruler. Velocity is shown as opacity.
+- The editor top bar overline reads "Create · not saved yet", "Create · draft saved {n} s ago" or "Create". Undo and Redo are disabled when there is nothing to undo or redo.
+
+Nav lock
+
+- `set_nav_locked(true)` draws the sidebar disabled and ignores its clicks from the count-in until Stop. The lock clears when the scene is dropped.
+
+Community
+
+- Tabs: Songs, Courses and Players. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
+- States: four `skeleton_row`s with "Loading...", "Nothing here yet." for an empty list, and an inline danger banner for other errors.
+- "Can't reach the server" is an `empty_state` with Retry. With no server URL in the build, the page shows "Community isn't available in this build" with no tabs.
+- The Players tab reloads Following and Feed after every Follow or Unfollow. Escape closes the open dialog or menu first, then the profile, then Back.
+- The recovery-code dialog closes only with "I saved it", not with Escape or the scrim.
+
+Nickname avatars
+
+- Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
+- Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.

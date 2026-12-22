@@ -239,13 +239,18 @@ fn failure_text(reason: &str, refunded: bool) -> String {
     if refunded { format!("{reason}. {REFUNDED}") } else { reason.to_string() }
 }
 
+/// "Needs 4 min, you have 2. Buy minutes first".
+pub fn not_enough_text(cost: u32, have: u32) -> String {
+    format!("Needs {cost} min, you have {have}. Buy minutes first")
+}
+
 /// Why Transcribe is disabled, or `None` when it can run.
 pub fn disabled_reason(state: &TranscribeState, balance_secs: i64) -> Option<String> {
     match state {
         TranscribeState::Ready { secs, .. } => {
             let cost = cost_minutes(*secs);
             let have = balance_secs.max(0) / 60;
-            (have < cost as i64).then(|| format!("Needs {cost} min, you have {have}. Buy minutes first"))
+            (have < cost as i64).then(|| not_enough_text(cost, have as u32))
         }
         _ => Some("Record or import audio first".to_string()),
     }

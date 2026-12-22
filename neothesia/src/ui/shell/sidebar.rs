@@ -7,7 +7,7 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 use super::{DeviceStatus, ShellLayout, SidebarItem};
 use crate::gfx::{draw_circle, draw_rounded_rectangle, draw_styled, ellipsize};
 use crate::ui::kit::button::{lerp, with_alpha};
-use crate::ui::kit::containers::{nav_item, paint_sidebar_panel};
+use crate::ui::kit::containers::{nav_item_enabled, paint_sidebar_panel};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::overlay::tooltip_deferred;
 use crate::ui::kit::{WidgetId, interact, paint_focus_ring};
@@ -170,11 +170,11 @@ fn paint_dot(cx: f32, cy: f32, connected: bool) {
     draw_circle(cx, cy, DOT / 2.0, col);
 }
 
-fn device_card(layout: &ShellLayout, device: &DeviceStatus) -> bool {
+fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bool {
     let p = theme();
     let id = WidgetId::new("shell").with("device");
     let rect = device_rect(layout);
-    let res = interact(id, rect, true, true);
+    let res = interact(id, rect, enabled, true);
     let bg = lerp(c(p.surface), c(p.surface_hover), res.visual.hover);
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, bg);
     if layout.rail {
@@ -232,7 +232,8 @@ fn device_card(layout: &ShellLayout, device: &DeviceStatus) -> bool {
 }
 
 /// Draw the sidebar. Returns the item that was clicked this frame (the active one included, so
-/// the caller can scroll to top); a click on the keyboard card opens Settings.
+/// the caller can scroll to top); a click on the keyboard card opens Settings. While the nav is
+/// locked the items draw disabled and nothing is returned.
 pub fn sidebar(
     layout: &ShellLayout,
     active: SidebarItem,
@@ -240,15 +241,17 @@ pub fn sidebar(
 ) -> Option<SidebarItem> {
     paint_sidebar_panel(layout.sidebar);
     paint_logo(layout);
+    let enabled = !super::nav_locked();
     let item = |it: SidebarItem| {
         let id = WidgetId::new("shell").with("nav").with(it.label());
-        nav_item(
+        nav_item_enabled(
             id,
             item_rect(layout, it),
             icon_of(it),
             it.label(),
             it == active,
             None,
+            enabled,
         )
         .clicked
         .then_some(it)
@@ -257,7 +260,7 @@ pub fn sidebar(
     for it in TOP_ITEMS {
         clicked = item(it).or(clicked);
     }
-    if device_card(layout, device) {
+    if device_card(layout, device, enabled) {
         clicked = Some(SidebarItem::Settings);
     }
     clicked = item(SidebarItem::Profile).or(clicked);

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>4 · Create — states (count-in, take, no input, empty, save, clash, discard, toasts)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f0f11}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden;position:relative}
+.side{width:300px;flex-shrink:0;background:#19191C;border-right:none;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#A3A09A;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#3A3226;color:#F2F0EC;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#25252A}
+.dot{width:10px;height:10px;border-radius:50%;background:#5FD08A;flex-shrink:0;margin:0 6px}
+.rail{width:104px;flex-shrink:0;background:#19191C;border-right:none;display:flex;flex-direction:column;align-items:center;padding:36px 0 28px;box-sizing:border-box;gap:8px}
+.ri{width:72px;height:56px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#A3A09A;position:relative}
+.ri svg{width:24px;height:24px}
+.ri.on{background:#3A3226;color:#F2A93B}
+.muted{color:#A3A09A}
+.faint{color:#6F6C66}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:28px}
+.h1{margin:0;font:800 44px/52px Sora,sans-serif;letter-spacing:-.02em}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+h3{margin:0;font:600 22px/28px Sora,sans-serif}
+.lbl{font-size:16px;line-height:20px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#A3A09A}
+.pill{display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:999px;background:#1E1E22;font-size:18px;font-weight:600;box-shadow:none;border:none;white-space:nowrap}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:10px;border:1px solid #3A3A41;background:none;color:#F2F0EC;white-space:nowrap;box-sizing:border-box;flex-shrink:0}
+.btn.p{height:56px;padding:0 30px;border:0;background:#F2A93B;color:#1A1200}
+.btn.d{border:0;background:#FF5A5F;color:#1A0506}
+.btn.g{border:0;background:none;color:#F2F0EC}
+.btn.s{height:44px;padding:0 16px;font-size:18px}
+.btn.lg{height:56px;padding:0 26px}
+.btn.xl{height:64px;padding:0 36px;font-size:22px;border-radius:14px}
+.btn.ic{width:48px;padding:0}
+.btn.dis{opacity:.4}
+.link{color:#F2A93B;font-size:18px;font-weight:600;text-decoration:none;white-space:nowrap}
+.card{background:#1E1E22;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0;box-shadow:none;border:none;box-sizing:border-box}
+.ch{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.row{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 16px;border-radius:12px;background:#25252A;box-sizing:border-box}
+.sub{background:#25252A;border-radius:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:8px;font-size:16px;font-weight:600;background:#25252A;color:#D8D5CF;white-space:nowrap}
+.chip.a{background:#3A3226;color:#F2A93B}
+.chip.i{background:rgba(110,168,255,.16);color:#8DB8FF}
+.chip.g{background:rgba(95,208,138,.16);color:#5FD08A}
+.chip.w{background:rgba(242,201,76,.16);color:#F2C94C}
+.chip.d{background:rgba(255,90,95,.14);color:#FF5A5F}
+.seg{display:flex;padding:4px;border-radius:12px;background:#1E1E22;gap:2px;flex-shrink:0;border:none}
+.seg>span{height:44px;padding:0 20px;border-radius:9px;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#A3A09A;white-space:nowrap}
+.seg>span.on{background:#3A3226;color:#F2F0EC;font-weight:600;box-shadow:inset 0 0 0 1px rgba(242,169,59,.5)}
+.bar{height:8px;border-radius:4px;background:#2E2E34;overflow:hidden}
+.bar>span{display:block;height:100%;border-radius:4px;background:#F2A93B}
+.stars{color:#F2A93B;letter-spacing:2px;white-space:nowrap}
+.kbd{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:6px;background:#25252A;font-size:14px;font-weight:600;color:#D8D5CF;border:none}
+.field{display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;border-radius:12px;background:#25252A;border:1px solid #3A3A41;box-sizing:border-box;color:#F2F0EC;min-width:0}
+.field.ph{color:#A3A09A}
+.field.f{border:2px solid #F2A93B;box-shadow:0 0 0 3px rgba(242,169,59,.18)}
+.field.e{border:2px solid #FF5A5F}
+.flabel{font-size:18px;line-height:24px;font-weight:600}
+.err{color:#FF5A5F;font-size:16px;line-height:20px;font-weight:500;display:flex;gap:8px;align-items:center}
+.dd{height:48px;padding:0 16px;border-radius:12px;border:1px solid #3A3A41;background:none;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#F2F0EC;white-space:nowrap;box-sizing:border-box}
+.dd i{font-style:normal;color:#A3A09A}
+.tg{width:52px;height:30px;border-radius:15px;background:#2E2E34;position:relative;flex-shrink:0}
+.tg::after{content:"";position:absolute;left:4px;top:4px;width:22px;height:22px;border-radius:50%;background:#A3A09A}
+.tg.on{background:#F2A93B}
+.tg.on::after{left:26px;background:#1A1200}
+.cb{width:26px;height:26px;border-radius:8px;border:2px solid #3A3A41;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.cb.on{background:#F2A93B;border-color:#F2A93B;color:#1A1200}
+.rd{width:26px;height:26px;border-radius:50%;border:2px solid #3A3A41;box-sizing:border-box;flex-shrink:0;position:relative}
+.rd.on{border-color:#F2A93B}
+.rd.on::after{content:"";position:absolute;inset:5px;border-radius:50%;background:#F2A93B}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;color:#1A1200}
+.cv{border-radius:12px;flex-shrink:0;position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:0 0 6px 10px;box-sizing:border-box;font:800 26px/26px Sora,sans-serif;color:#1A1200}
+.dlg{background:#25252A;border-radius:24px;padding:32px;box-shadow:0 16px 48px rgba(0,0,0,.5),0 0 0 1px #3A3A41;display:flex;flex-direction:column;gap:16px;box-sizing:border-box}
+.toast{display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 16px 10px 0;border-radius:14px;background:#2B2B31;box-shadow:0 8px 24px rgba(0,0,0,.25);overflow:hidden;font-size:18px;border:none}
+.toast>.st{width:4px;align-self:stretch}
+.skel{border-radius:8px;background:#2E2E34}
+.ring{box-shadow:0 0 0 2px #1E1E22,0 0 0 4px #F2A93B}
+.num{font-variant-numeric:tabular-nums}
+
+</style>
+</helmet>
+<div class="app" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:1fr 1fr;gap:28px 24px;padding:28px;box-sizing:border-box;background:#0f0f11">
+<div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Record · count-in</span><section class="card" style="flex:1;align-items:center;justify-content:center;gap:18px;text-align:center">
+<span class="chip a"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg>Keyboard · 100 BPM · 4/4</span>
+<div style="font:800 96px/100px Sora,sans-serif" class="num">3</div>
+<div style="font-weight:600">Count-in 3</div>
+<div style="display:flex;gap:14px"><span style="width:22px;height:22px;border-radius:50%;background:#F2A93B"></span><span style="width:22px;height:22px;border-radius:50%;background:#F2A93B"></span><span style="width:22px;height:22px;border-radius:50%;background:#2E2E34"></span><span style="width:22px;height:22px;border-radius:50%;background:#2E2E34"></span></div>
+<span style="flex:0 0 12px"></span>
+<button class="btn lg"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+</section></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Record · take running</span><section class="card" style="flex:1;align-items:center;justify-content:center;gap:16px;text-align:center">
+<span class="chip d"><svg width="14" height="14" viewBox="0 0 24 24" fill="#FF5A5F" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>Recording · microphone</span>
+<div style="font:800 80px/84px Sora,sans-serif" class="num">5 : 3</div>
+<div class="sm muted">bar : beat · 0:11</div>
+<div style="display:flex;gap:3px;height:22px;width:300px"><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#5FD08A"></span><span style="flex:1;height:100%;border-radius:3px;background:#F2C94C"></span><span style="flex:1;height:100%;border-radius:3px;background:#F2C94C"></span><span style="flex:1;height:100%;border-radius:3px;background:#F2C94C"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span><span style="flex:1;height:100%;border-radius:3px;background:#2E2E34"></span></div>
+<span class="cap muted">Input level</span>
+<button class="btn d lg" style="margin-top:6px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+</section></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Record · no input</span><section class="card" style="flex:1;gap:14px">
+<span style="width:64px;height:64px;border-radius:18px;background:rgba(242,201,76,.16);color:#F2C94C;display:flex;align-items:center;justify-content:center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg></span>
+<h2>No keyboard or microphone</h2>
+<p class="muted" style="margin:0">Connect a keyboard or set up the microphone in Settings</p>
+<span style="flex:1"></span>
+<p class="sm muted" style="margin:0">You can still start with an empty roll or transcribe an audio file.</p>
+<div style="display:flex;gap:12px"><button class="btn lg">Open Settings</button><span style="flex:1"></span><button class="btn p dis">Record</button></div>
+</section></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">My recordings · empty</span><section class="card" style="flex:1;gap:14px">
+<span style="width:64px;height:64px;border-radius:18px;background:#3A3226;color:#F2A93B;display:flex;align-items:center;justify-content:center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h5M10 13h6M6 17h4"/></svg></span>
+<h2>No recordings yet</h2>
+<p class="muted" style="margin:0">Your takes are saved to My recordings. They also show in the Library under Recordings.</p>
+<span style="flex:1"></span>
+<button class="btn p" style="align-self:flex-start"><svg width="20" height="20" viewBox="0 0 24 24" fill="#FF5A5F" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>Record your first take</button>
+</section></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Save form · title missing</span><div style="position:relative;flex:1;border-radius:18px;overflow:hidden;background:#1E1E22;border:none"><div style="position:absolute;inset:0;padding:24px;display:flex;flex-direction:column;gap:12px;opacity:.5"><span class="skel" style="height:44px;width:60%"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span></div><div style="position:absolute;inset:0;background:rgba(0,0,0,.6)"></div><div style="position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%)"><div class="dlg" role="dialog">
+<h3>Save recording</h3>
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0"><span class="flabel">Title</span><div class="field e ph f"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Title</span><span style="width:2px;height:26px;background:#F2A93B;margin-left:-10px"></span></div><span class="err"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>A title is required</span></div>
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0"><span class="flabel">Artist (optional)</span><div class="field "><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Ludwig van Beethoven</span></div></div>
+<span class="cap muted">Saved to My recordings as a MIDI file.</span>
+<div style="display:flex;justify-content:flex-end;gap:12px;margin-top:4px"><button class="btn">Cancel</button><button class="btn p dis" style="height:48px">Save</button></div>
+</div></div></div></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Save form · name clash</span><div style="position:relative;flex:1;border-radius:18px;overflow:hidden;background:#1E1E22;border:none"><div style="position:absolute;inset:0;padding:24px;display:flex;flex-direction:column;gap:12px;opacity:.5"><span class="skel" style="height:44px;width:60%"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span></div><div style="position:absolute;inset:0;background:rgba(0,0,0,.6)"></div><div style="position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%)"><div class="dlg" role="dialog">
+<h3>Save recording</h3>
+<div style="display:flex;flex-direction:column;gap:8px;min-width:0"><span class="flabel">Title</span><div class="field "><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Morning sketch</span></div></div>
+<div class="row" style="background:rgba(242,201,76,.16);color:#F2C94C;min-height:auto;padding:12px 14px;align-items:flex-start"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg><div><div style="font-weight:600;font-size:18px">A recording with this name exists</div><div class="cap">“Morning sketch” is already in My recordings.</div></div></div>
+<div style="display:flex;justify-content:flex-end;gap:12px;margin-top:4px"><button class="btn">Save as new</button><button class="btn d" style="height:48px">Replace</button></div>
+</div></div></div></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Leaving with a take open</span><div style="position:relative;flex:1;border-radius:18px;overflow:hidden;background:#1E1E22;border:none"><div style="position:absolute;inset:0;padding:24px;display:flex;flex-direction:column;gap:12px;opacity:.5"><span class="skel" style="height:44px;width:60%"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span><span class="skel" style="height:56px"></span></div><div style="position:absolute;inset:0;background:rgba(0,0,0,.6)"></div><div style="position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%)"><div class="dlg" role="dialog">
+<span style="width:52px;height:52px;border-radius:14px;background:rgba(255,90,95,.14);display:flex;align-items:center;justify-content:center"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FF5A5F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span>
+<h3>Discard unsaved recording?</h3>
+<p class="sm muted" style="margin:0">The take and your edits since the last save are lost.</p>
+<div style="display:flex;justify-content:flex-end;gap:12px;margin-top:4px"><button class="btn ring">Keep editing</button><button class="btn d" style="height:48px">Discard</button></div>
+</div></div></div></div><div style="display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0"><span class="lbl">Toasts · bottom right</span><section class="card" style="flex:1;gap:12px;justify-content:flex-end;background:#141416;box-shadow:none;border:1px dashed #3A3A41">
+<div class="toast" role="status"><span class="st" style="background:#5FD08A"></span><span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:rgba(95,208,138,.16);color:#5FD08A;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">✓</span><span style="flex:1">Saved to My recordings</span></div>
+<div class="toast" role="status"><span class="st" style="background:#F2C94C"></span><span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:rgba(242,201,76,.16);color:#F2C94C;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">!</span><span style="flex:1">Nothing was recorded</span></div>
+<div class="toast" role="status"><span class="st" style="background:#F2C94C"></span><span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:rgba(242,201,76,.16);color:#F2C94C;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">!</span><span style="flex:1">Input disconnected, the take was kept</span></div>
+<div class="toast" role="status"><span class="st" style="background:#7AA7FF"></span><span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:rgba(110,168,255,.16);color:#7AA7FF;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">i</span><span style="flex:1">Recordings stop after 20 minutes</span></div>
+<div class="toast" role="status"><span class="st" style="background:#FF5A5F"></span><span style="width:28px;height:28px;flex-shrink:0;border-radius:50%;background:rgba(255,90,95,.14);color:#FF5A5F;font-weight:700;font-size:16px;display:flex;align-items:center;justify-content:center">×</span><span style="flex:1">Could not save: disk is full</span><span style="font-size:16px;font-weight:600;color:#FF5A5F">Close</span></div>
+</section></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -24,13 +24,9 @@ impl TextField {
     }
 
     /// Only characters for which `allow` is true are accepted.
+    #[cfg(test)]
     pub fn allowing(mut self, allow: fn(char) -> bool) -> Self {
         self.allow = allow;
-        self
-    }
-
-    pub fn with_text(mut self, text: &str) -> Self {
-        self.text = text.chars().filter(|c| (self.allow)(*c)).take(self.max_chars).collect();
         self
     }
 

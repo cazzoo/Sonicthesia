@@ -5,15 +5,16 @@ use std::borrow::Cow;
 use std::f32::consts::{PI, TAU};
 
 use neothesia_core::design::studio::shadow::{self, Shadow};
-use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius, space};
+use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius, size, space};
 
 use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, lerp, with_alpha};
 use super::icon::{Icon, draw_icon};
+use super::focus;
 use super::id::WidgetId;
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    Color, Vec2, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
+    Color, KeyCode, Vec2, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
     draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_triangle, ellipsize,
     text_width, wrap_lines,
 };
@@ -252,6 +253,26 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
+/// The height of a [`kbd`] key cap.
+pub const KBD_H: f32 = 28.0;
+const KBD_PAD: f32 = 8.0;
+
+/// The width of a [`kbd`] cap for `label`.
+pub fn kbd_width(label: &str) -> f32 {
+    text_width(label, TextStyle::Caption) + 2.0 * KBD_PAD
+}
+
+/// A key cap ("Space", "\u{2318} Z") with its top-left at `origin`, for a shortcut legend;
+/// returns the rect it covers.
+pub fn kbd(origin: (f32, f32), label: &str) -> Rect {
+    let rect = Rect::new(origin.0, origin.1, kbd_width(label), KBD_H);
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.surface_raised));
+    let top = rect.y + (KBD_H - TextStyle::Caption.spec().line_height) / 2.0;
+    draw_styled(label, rect.x + KBD_PAD, top, TextStyle::Caption, c(p.text));
+    rect
+}
+
 const PILL_DOT_LEAD: f32 = DOT + DOT_GAP;
 
 /// The width of [`pill`] for `label`: the text and padding, capped at `max_w`.
@@ -362,9 +383,62 @@ pub fn avatar(cx: f32, cy: f32, d: f32, initials: &str, palette_index: usize, ri
         draw_circle_lines(cx, cy, d / 2.0 + RING_GAP + RING_W / 2.0, RING_W, tone_color(tone));
     }
     draw_circle(cx, cy, d / 2.0, lerp(c(p.surface_raised), ink, 0.18));
-    let text = ellipsize(initials, TextStyle::BodyStrong, d - 8.0);
-    let w = text_width(&text, TextStyle::BodyStrong);
-    draw_styled(&text, cx - w / 2.0, cy - 14.0, TextStyle::BodyStrong, ink);
+    let (style, text) = fit_initials(initials, d);
+    let w = text_width(&text, style);
+    draw_styled(&text, cx - w / 2.0, cy - style.spec().line_height / 2.0, style, ink);
+}
+
+/// The share of the diameter the initials may take.
+const INITIALS_FILL: f32 = 0.8;
+
+/// The style and text drawn for `initials` in a circle of diameter `d`: the style of
+/// [`initials_style`], one step smaller while the letters are too wide, and ellipsized as the
+/// last resort.
+pub fn fit_initials(initials: &str, d: f32) -> (TextStyle, Cow<'_, str>) {
+    const STEPS: [TextStyle; 4] = [TextStyle::Caption, TextStyle::BodyStrong, TextStyle::H2, TextStyle::Display];
+    let room = d * INITIALS_FILL;
+    let first = STEPS.iter().position(|s| *s == initials_style(d)).unwrap_or(0);
+    let style = STEPS[..=first]
+        .iter()
+        .rev()
+        .copied()
+        .find(|s| text_width(initials, *s) <= room)
+        .unwrap_or(TextStyle::Caption);
+    (style, ellipsize(initials, style, room))
+}
+
+/// The text style of the initials for a diameter: it grows with the avatar and is never
+/// smaller than Caption.
+pub fn initials_style(d: f32) -> TextStyle {
+    match d {
+        d if d <= 40.0 => TextStyle::Caption,
+        d if d <= 64.0 => TextStyle::BodyStrong,
+        d if d <= 100.0 => TextStyle::H2,
+        _ => TextStyle::Display,
+    }
+}
+
+/// Initials for an avatar: the first letters of the first two words of a nickname split at
+/// `_`, `-`, `.` and spaces, else its first two letters, in capitals.
+pub fn initials(nickname: &str) -> String {
+    let words: Vec<&str> = nickname.split(['_', '-', '.', ' ']).filter(|w| !w.is_empty()).collect();
+    let letters: String = match words.as_slice() {
+        [] => String::new(),
+        [one] => one.chars().take(2).collect(),
+        [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
+
+/// The note-palette index of a nickname: the sum of its bytes, so a player has the same
+/// colour on every screen.
+pub fn nickname_palette_index(nickname: &str) -> usize {
+    nickname.bytes().map(|b| b as usize).sum()
+}
+
+/// An avatar for a player: their initials on their own palette colour.
+pub fn nickname_avatar(cx: f32, cy: f32, d: f32, nickname: &str, ring: Option<ChipTone>) {
+    avatar(cx, cy, d, &initials(nickname), nickname_palette_index(nickname), ring);
 }
 
 fn star_points(cx: f32, cy: f32, r: f32) -> [(f32, f32); 10] {
@@ -375,25 +449,120 @@ fn star_points(cx: f32, cy: f32, r: f32) -> [(f32, f32); 10] {
     })
 }
 
+/// One star of `size` px centred at (`cx`, `cy`): solid `accent`, or outlined in `border`.
+fn draw_star(cx: f32, cy: f32, size: f32, filled: bool, alpha: f32) {
+    let p = theme();
+    let pts = star_points(cx, cy + size * 0.04, size / 2.0);
+    for k in 0..10 {
+        let (a, b) = (pts[k], pts[(k + 1) % 10]);
+        if filled {
+            draw_triangle(Vec2::new(cx, cy), Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), with_alpha(c(p.accent), alpha));
+        } else {
+            draw_line(a.0, a.1, b.0, b.1, 2.0, with_alpha(c(p.border), alpha));
+        }
+    }
+}
+
 /// `of` stars in a row from (`x`, `y`) (top-left), each `size` px with a 4 px gap, `filled`
 /// of them in `accent`, the rest outlined in `border`.
 pub fn star_rating(x: f32, y: f32, size: f32, filled: u8, of: u8) {
-    let p = theme();
     for i in 0..of {
         let cx = x + size / 2.0 + i as f32 * (size + space::S4);
         let cy = y + size / 2.0;
-        let pts = star_points(cx, cy + size * 0.04, size / 2.0);
-        if i < filled {
-            for k in 0..10 {
-                let (a, b) = (pts[k], pts[(k + 1) % 10]);
-                draw_triangle(Vec2::new(cx, cy), Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), c(p.accent));
-            }
-        } else {
-            for k in 0..10 {
-                let (a, b) = (pts[k], pts[(k + 1) % 10]);
-                draw_line(a.0, a.1, b.0, b.1, 2.0, c(p.border));
-            }
+        draw_star(cx, cy, size, i < filled, 1.0);
+    }
+}
+
+const PICKER_STAR: f32 = 28.0;
+
+/// The hit cell of each star of a picker in `rect`: at least 44 px wide.
+fn picker_cells(rect: Rect, of: u8) -> Vec<Rect> {
+    let w = (rect.w / of.max(1) as f32).max(size::HIT_MIN);
+    (0..of).map(|i| Rect::new(rect.x + i as f32 * w, rect.y, w, rect.h)).collect()
+}
+
+/// An interactive rating of `of` stars; `value` is 0 (unrated) to `of`. A click sets the value
+/// and, while focused, Left and Right change it (clamped to 1..=`of`). `clicked` in the
+/// response means the value changed.
+pub fn star_picker(id: WidgetId, rect: Rect, value: &mut u8, of: u8, enabled: bool) -> Response {
+    let p = theme();
+    let before = *value;
+    *value = (*value).min(of);
+    let mut group = interact(id, rect, enabled, true);
+    group.clicked = false;
+    if group.focused {
+        focus::claim_keys(id, &[KeyCode::Left, KeyCode::Right]);
+        if focus::consume(KeyCode::Left) {
+            *value = value.saturating_sub(1).max(1);
         }
+        if focus::consume(KeyCode::Right) {
+            *value = (*value + 1).min(of);
+        }
+    }
+    let mut hovered_star = None;
+    for (i, cell) in picker_cells(rect, of).into_iter().enumerate() {
+        let res = interact(id.with(i), cell, enabled, false);
+        if res.clicked {
+            *value = i as u8 + 1;
+            focus::focus(id);
+        }
+        if res.hovered {
+            hovered_star = Some(i as u8 + 1);
+        }
+    }
+    let shown = hovered_star.unwrap_or(*value);
+    let alpha = if enabled { 1.0 } else { DISABLED_ALPHA };
+    for (i, cell) in picker_cells(rect, of).into_iter().enumerate() {
+        draw_star(cell.x + cell.w / 2.0, cell.y + cell.h / 2.0, PICKER_STAR, (i as u8) < shown, alpha);
+    }
+    if group.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface_raised));
+    }
+    group.clicked = *value != before;
+    group
+}
+
+pub const METER_SEGMENTS: usize = 20;
+
+/// The colour of one meter segment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MeterTone {
+    Success,
+    Warning,
+    Danger,
+    Track,
+}
+
+/// The 20 segments of a level meter: lit ones are `success` up to 55 % of the width,
+/// `warning` up to 70 % and `danger` above; the rest are `track`. `level` is 0..=1.
+pub fn level_segments(level: f32) -> [MeterTone; METER_SEGMENTS] {
+    let level = if level.is_nan() { 0.0 } else { level.clamp(0.0, 1.0) };
+    let lit = (level * METER_SEGMENTS as f32).round() as usize;
+    std::array::from_fn(|i| {
+        // Percent of the width at the end of this segment.
+        let top = (i + 1) * 100 / METER_SEGMENTS;
+        match () {
+            _ if i >= lit => MeterTone::Track,
+            _ if top <= 55 => MeterTone::Success,
+            _ if top <= 70 => MeterTone::Warning,
+            _ => MeterTone::Danger,
+        }
+    })
+}
+
+/// A segmented level meter filling `rect` (20 segments, 3 px apart). `level` is 0..=1.
+pub fn level_meter(rect: Rect, level: f32) {
+    let p = theme();
+    let gap = 3.0;
+    let w = ((rect.w - gap * (METER_SEGMENTS - 1) as f32) / METER_SEGMENTS as f32).max(1.0);
+    for (i, tone) in level_segments(level).into_iter().enumerate() {
+        let color = match tone {
+            MeterTone::Success => c(p.success),
+            MeterTone::Warning => c(p.warning),
+            MeterTone::Danger => c(p.danger),
+            MeterTone::Track => c(p.track),
+        };
+        draw_rounded_rectangle(rect.x + i as f32 * (w + gap), rect.y, w, rect.h, 3.0, color);
     }
 }
 
@@ -580,10 +749,20 @@ pub fn skeleton_row(rect: Rect, widths: (f32, f32)) {
 mod tests {
     use super::super::testing::*;
     use super::*;
-    use crate::gfx::text_width;
+    use crate::gfx::{KeyCode, text_width};
+    use crate::ui::kit::FrameInput;
     use crate::ui::layout::Rect;
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
+
+    #[test]
+    fn a_key_cap_is_as_wide_as_its_label_and_as_tall_as_a_line() {
+        let r = kbd((10.0, 20.0), "Space");
+        assert_eq!((r.x, r.y, r.h), (10.0, 20.0, KBD_H));
+        assert_eq!(r.w, kbd_width("Space"));
+        assert!(kbd_width("\u{2318} \u{21e7} Z") > kbd_width("Z"));
+        assert!(KBD_H >= TextStyle::Caption.spec().line_height);
+    }
 
     #[test]
     fn icon_pill_is_44px_and_the_icon_widens_it() {
@@ -712,5 +891,119 @@ mod tests {
         assert_eq!(tone_color(ChipTone::Success), c(theme().success));
         assert_eq!(tone_color(ChipTone::Accent), c(theme().accent_text));
         assert_eq!(tone_color(ChipTone::Neutral), c(theme().text_muted));
+    }
+
+    #[test]
+    fn initials_of_nicknames() {
+        assert_eq!(initials("PianoFox"), "PI");
+        assert_eq!(initials("moonlit_keys"), "MK");
+        assert_eq!(initials("a"), "A");
+        assert_eq!(initials(""), "");
+    }
+
+    #[test]
+    fn initials_grow_with_the_avatar_and_fit_two_letters() {
+        let size = |d: f32| initials_style(d).spec().size;
+        let diameters = [28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 64.0, 84.0, 100.0, 104.0, 144.0];
+        let mut last = 0.0;
+        for d in diameters {
+            assert!(size(d) >= TextStyle::Caption.spec().size, "{d}: never below Caption");
+            assert!(size(d) >= last, "{d}: grows with the diameter");
+            last = size(d);
+        }
+        assert_eq!(initials_style(40.0), TextStyle::Caption);
+        assert_eq!(initials_style(48.0), TextStyle::BodyStrong);
+        assert_eq!(initials_style(84.0), TextStyle::H2);
+        assert_eq!(initials_style(144.0), TextStyle::Display);
+        // Two letters stay whole at the sizes the app draws, never below Caption.
+        for (d, text) in [(32.0, "MK"), (36.0, "VE"), (40.0, "MK"), (44.0, "MK"), (48.0, "MW"), (84.0, "MW"), (104.0, "VE"), (144.0, "VE")] {
+            let (style, shown) = fit_initials(text, d);
+            assert_eq!(shown, text, "{d}: {text} stays whole");
+            assert!(style.spec().size >= TextStyle::Caption.spec().size);
+            assert!(style.spec().size <= initials_style(d).spec().size);
+        }
+        // The nominal style is used when it fits.
+        assert_eq!(fit_initials("VE", 144.0).0, TextStyle::Display);
+        assert_eq!(fit_initials("VE", 40.0).0, TextStyle::Caption);
+        // Too narrow even for Caption: ellipsized.
+        assert_ne!(fit_initials("WWWW", 32.0).1, "WWWW");
+    }
+
+    #[test]
+    fn nickname_palette_index_is_the_byte_sum() {
+        assert_eq!(nickname_palette_index("PianoFox"), 804);
+        assert_eq!(nickname_palette_index(""), 0);
+        assert_eq!(nickname_palette_index("PianoFox"), nickname_palette_index("PianoFox"));
+    }
+
+    fn picker_run(input: FrameInput, value: &mut u8, of: u8) -> Response {
+        let mut res = Response::default();
+        frame(input, || {
+            res = star_picker(
+                WidgetId::new("t").with("stars"),
+                Rect::new(100.0, 100.0, 44.0 * of as f32, 44.0),
+                value,
+                of,
+                true,
+            );
+        });
+        res
+    }
+
+    #[test]
+    fn star_picker_click_sets_the_value() {
+        crate::ui::kit::reset();
+        let mut v = 0u8;
+        picker_run(FrameInput::default(), &mut v, 5);
+        // Star 3 spans x 188..232.
+        picker_run(press(210.0, 120.0), &mut v, 5);
+        let res = picker_run(release(210.0, 120.0), &mut v, 5);
+        assert_eq!(v, 3);
+        assert!(res.clicked, "the value changed");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn star_picker_arrows_clamp_and_need_focus() {
+        crate::ui::kit::reset();
+        let id = WidgetId::new("t").with("stars");
+        let mut v = 5u8;
+        picker_run(FrameInput::default(), &mut v, 5);
+        picker_run(keys(&[KeyCode::Right]), &mut v, 5);
+        assert_eq!(v, 5, "unfocused: no change");
+        crate::ui::kit::focus(id);
+        picker_run(FrameInput::default(), &mut v, 5);
+        picker_run(keys(&[KeyCode::Right]), &mut v, 5);
+        assert_eq!(v, 5, "Right from 5 stays 5");
+        picker_run(keys(&[KeyCode::Left]), &mut v, 5);
+        assert_eq!(v, 4);
+        v = 1;
+        picker_run(keys(&[KeyCode::Left]), &mut v, 5);
+        assert_eq!(v, 1, "Left from 1 stays 1");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn star_picker_stars_are_at_least_44px_wide() {
+        let cells = picker_cells(Rect::new(0.0, 0.0, 100.0, 44.0), 5);
+        assert!(cells.iter().all(|r| r.w >= 44.0));
+        let wide = picker_cells(Rect::new(0.0, 0.0, 500.0, 44.0), 5);
+        assert_eq!(wide[0].w, 100.0);
+    }
+
+    #[test]
+    fn level_segments_colour_by_threshold() {
+        use MeterTone::*;
+        let at_half = level_segments(0.5);
+        assert!(at_half[..10].iter().all(|t| *t == Success));
+        assert!(at_half[10..].iter().all(|t| *t == Track));
+        let loud = level_segments(0.8);
+        assert!(loud[..11].iter().all(|t| *t == Success), "up to 55 %");
+        assert!(loud[11..14].iter().all(|t| *t == Warning), "up to 70 %");
+        assert!(loud[14..16].iter().all(|t| *t == Danger), "lit above 70 %");
+        assert!(loud[16..].iter().all(|t| *t == Track));
+        assert!(level_segments(0.0).iter().all(|t| *t == Track));
+        assert!(level_segments(2.0).iter().all(|t| *t != Track), "clamped to 1");
+        assert!(level_segments(f32::NAN).iter().all(|t| *t == Track));
     }
 }

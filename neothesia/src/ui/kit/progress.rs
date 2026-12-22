@@ -56,6 +56,21 @@ pub fn progress_bar(
     }
 }
 
+/// The start angle of a [`spinner`] arc: one turn in 0.8 s, still when motion is reduced.
+fn spinner_start(now: f64, reduced: bool) -> f32 {
+    if reduced { 0.0 } else { TAU * ((now % 0.8) / 0.8) as f32 }
+}
+
+/// A busy ring of diameter `d` centred at (`cx`, `cy`): a track with a three-quarter arc turning on it.
+pub fn spinner(cx: f32, cy: f32, d: f32, tone: ChipTone) {
+    let p = theme();
+    let thickness = (d / 8.0).max(2.0);
+    let r = (d - thickness) / 2.0;
+    draw_arc(cx, cy, r, 0.0, TAU, thickness, c(p.track));
+    let start = spinner_start(super::input::now(), crate::ui::theme::reduce_motion());
+    draw_arc(cx, cy, r, start, TAU * 0.75, thickness, tone_color(tone));
+}
+
 /// The clockwise sweep in radians for `value` (clamped to 0..=1).
 pub fn ring_sweep(value: f32) -> f32 {
     clamp01(value) * TAU
@@ -250,6 +265,13 @@ mod tests {
         let thin = ring_text_layout(cy, 80.0, TextStyle::H3, false);
         assert_eq!(thin.caption_top, cy + 40.0 + space::S8);
         assert_eq!(thin.text_top, cy - TextStyle::H3.spec().line_height / 2.0);
+    }
+
+    #[test]
+    fn the_spinner_turns_once_in_0_8_s_and_holds_still_when_motion_is_reduced() {
+        assert_eq!(spinner_start(0.2, true), 0.0);
+        assert!((spinner_start(0.2, false) - TAU / 4.0).abs() < 1e-5);
+        assert!((spinner_start(1.0, false) - spinner_start(0.2, false)).abs() < 1e-5);
     }
 
     #[test]

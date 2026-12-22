@@ -12,8 +12,9 @@ use super::button::{
 };
 use super::display::{
     ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
-    empty_state, paint_list_row, skeleton_row, star_rating,
+    empty_state, level_meter, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
 };
+use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::Icon;
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
@@ -84,6 +85,7 @@ impl GalleryPage {
             // page header and tabs, sidebar items and scroll (Task 11).
             GalleryPage::Overlays => &[
                 "Dialogs",
+                "Form modal",
                 "Menus and tooltips",
                 "Toasts",
                 "Page header and tabs",
@@ -152,12 +154,15 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
     if page == GalleryPage::Overlays {
         const MENUS_H: f32 = 500.0;
         const HEADER_H: f32 = 260.0;
+        const DIALOGS_H: f32 = 480.0;
         let cols = body.columns(&[1.25, 1.0, 1.0], space::CARD_GAP);
         let gap = space::CARD_GAP;
+        let (dialogs, form) = cols[0].split_top(DIALOGS_H);
         let (menus, toasts) = cols[1].split_top(MENUS_H);
         let (header, sidebar) = cols[2].split_top(HEADER_H);
         return vec![
-            cols[0],
+            dialogs,
+            form.split_top(gap).1,
             menus,
             toasts.split_top(gap).1,
             header,
@@ -204,6 +209,7 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
         if page == GalleryPage::Overlays {
             match *title {
                 "Dialogs" => dialogs_section(rect, body),
+                "Form modal" => form_modal_section(rect, body),
                 "Menus and tooltips" => menus_section(body),
                 "Toasts" => toasts_section(body),
                 "Page header and tabs" => header_section(body),
@@ -259,6 +265,34 @@ fn dialogs_section(card: Rect, body: Rect) {
     let panel = dialog_rect(card, &spec);
     let focused = Visual { focused: true, ..Visual::default() };
     paint_dialog(panel, &spec, Visual::default(), focused);
+}
+
+/// A form modal over a faux page and the scrim: a text field and the two buttons.
+fn form_modal_section(card: Rect, body: Rect) {
+    let p = theme();
+    for i in 0..3 {
+        let y = body.y + i as f32 * (64.0 + 14.0);
+        draw_rounded_rectangle(body.x, y, body.w, 64.0, radius::CONTROL, with_alpha(c(p.surface_raised), 0.5));
+    }
+    draw_rounded_rectangle(card.x, card.y, card.w, card.h, radius::CARD, c(p.scrim));
+    let spec = FormModal { title: "Share to Community".into(), width: 440.0, dismissable: true };
+    let form_h = 150.0;
+    let panel = form_modal_rect(card, &spec, form_h);
+    paint_form_modal(panel, &spec.title);
+    let form = form_modal_body(panel, form_h);
+    let (fields, buttons) = form.split_top(form_h - size::CONTROL);
+    paint_text_field(
+        fields.split_top(size::CONTROL).0,
+        Visual::default(),
+        &TextFieldProps { text: "Gymnop\u{e9}die No. 1", placeholder: "Title", caret: false, error: None },
+    );
+    let props = |label, kind| ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() };
+    let (cancel_p, share_p) = (props("Cancel", ButtonKind::Secondary), props("Share", ButtonKind::Primary));
+    let (cw, sw) = (button_width(&cancel_p), button_width(&share_p));
+    let share = Rect::new(buttons.right() - sw, buttons.y, sw, size::CONTROL);
+    let cancel = Rect::new(share.x - space::S12 - cw, buttons.y, cw, size::CONTROL);
+    paint_button(cancel, Visual::default(), &cancel_p);
+    paint_button(share, Visual::default(), &share_p);
 }
 
 /// A page header with a back button and an action, and tabs below it.
@@ -761,10 +795,21 @@ fn chips_section(body: Rect) {
     let r = badge_label(body.x + 130.0, y + 10.0, "NEW");
     avatar(r.right() + 40.0, y + 24.0, 48.0, "MK", 0, None);
     avatar(r.right() + 40.0 + 80.0, y + 24.0, 48.0, "AL", 1, Some(ChipTone::Success));
-    y += 48.0 + space::S24;
+    nickname_avatar(r.right() + 40.0 + 160.0, y + 24.0, 48.0, "PianoFox", None);
+    nickname_avatar(r.right() + 40.0 + 240.0, y + 24.0, 48.0, "moonlit_keys", Some(ChipTone::Accent));
+    y += 48.0 + space::S16;
     star_rating(body.x, y, 24.0, 2, 3);
     star_rating(body.x + 140.0, y, 24.0, 5, 5);
     star_rating(body.x + 340.0, y, 24.0, 0, 3);
+    y += 24.0 + space::S12;
+    let mut rating = 3;
+    star_picker(WidgetId::new("gallery.stars"), Rect::new(body.x, y, 5.0 * 44.0, 44.0), &mut rating, 5, true);
+    let mut off = 0;
+    star_picker(WidgetId::new("gallery.stars.off"), Rect::new(body.x + 280.0, y, 5.0 * 44.0, 44.0), &mut off, 5, false);
+    y += 44.0 + space::S12;
+    let half = (body.w - space::S24) / 2.0;
+    level_meter(Rect::new(body.x, y, half, 22.0), 0.5);
+    level_meter(Rect::new(body.x + half + space::S24, y, half, 22.0), 0.8);
 }
 
 fn empty_section(body: Rect) {

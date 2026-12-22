@@ -396,8 +396,9 @@ pub fn paint_nav_item(rect: Rect, visual: Visual, icon: Icon, label: &str, activ
     let bg = if active { c(p.accent_soft) } else { with_alpha(c(p.surface_raised), h) };
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, bg);
     let l = nav_layout(rect, label, badge);
-    let fg = if active { c(p.text) } else { lerp(c(p.text_muted), c(p.text), h) };
-    let icon_col = if active { c(p.accent) } else { fg };
+    let dim = |col| if visual.disabled { with_alpha(col, 0.4) } else { col };
+    let fg = dim(if active { c(p.text) } else { lerp(c(p.text_muted), c(p.text), h) });
+    let icon_col = dim(if active { c(p.accent) } else { fg });
     draw_icon(icon, l.icon.0, l.icon.1, NAV_ICON, icon_col);
     if let Some((x, text)) = &l.label {
         let lh = TextStyle::BodyStrong.spec().line_height;
@@ -421,7 +422,20 @@ pub fn nav_item(
     active: bool,
     badge: Option<u32>,
 ) -> Response {
-    let mut res = interact(id, rect, true, true);
+    nav_item_enabled(id, rect, icon, label, active, badge, true)
+}
+
+/// [`nav_item`] that can be disabled: drawn dimmed, no hover, focus or clicks.
+pub fn nav_item_enabled(
+    id: WidgetId,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    active: bool,
+    badge: Option<u32>,
+    enabled: bool,
+) -> Response {
+    let mut res = interact(id, rect, enabled, true);
     res.visual.selected = active;
     paint_nav_item(rect, res.visual, icon, label, active, badge);
     if let Some(text) = nav_tooltip(rect, label) {

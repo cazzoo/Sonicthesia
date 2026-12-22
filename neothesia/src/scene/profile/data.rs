@@ -5,7 +5,8 @@ use crate::progress::achievements::AchGroup;
 use crate::progress::engine::{AchievementView, CalendarDay, ProfileSnapshot};
 use crate::song_library::models::{RecentRun, run_meta};
 use crate::progress::toasts::challenge_title;
-use crate::scene::song_details::data::{initials, thousands};
+use crate::scene::song_details::data::thousands;
+use crate::ui::kit::display::initials;
 
 /// Columns of the streak calendar (12 weeks).
 pub const CAL_COLS: u8 = 12;

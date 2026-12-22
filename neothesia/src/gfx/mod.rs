@@ -128,7 +128,8 @@ struct Frame {
     /// Clips saved by [`push_clip`], restored by [`pop_clip`].
     clip_stack: Vec<Rect>,
     /// The clip in force right after each [`push_clip`]: what `set_clip` and `clear_clip`
-    /// fall back to, so legacy clipping inside a pushed clip stays inside it.
+    /// fall back to, so legacy clipping inside a pushed clip stays inside it. `set_clip` is
+    /// now test-only.
     clip_base: Vec<Rect>,
     /// Shapes drawn since the clip last changed.
     shapes: Vec<Shape>,
@@ -194,7 +195,8 @@ pub fn end_frame() {
 }
 
 /// Cut off everything drawn from now on outside this rectangle (in the current
-/// camera's coordinates), until [`clear_clip`].
+/// camera's coordinates), until [`clear_clip`]. Test-only now; scenes use [`push_clip`].
+#[cfg(test)]
 pub fn set_clip(x: f32, y: f32, w: f32, h: f32) {
     with_frame(|f| {
         f.flush();
@@ -209,7 +211,7 @@ pub fn set_clip(x: f32, y: f32, w: f32, h: f32) {
 }
 
 /// Narrow the clip to `x, y, w, h` intersected with the current clip, until the matching
-/// [`pop_clip`]. Unlike [`set_clip`] it nests, so widgets can clip without disturbing a
+/// [`pop_clip`]. Unlike [`set_clip`] (now test-only) it nests, so widgets can clip without disturbing a
 /// scroll area around them.
 pub fn push_clip(x: f32, y: f32, w: f32, h: f32) {
     with_frame(|f| {

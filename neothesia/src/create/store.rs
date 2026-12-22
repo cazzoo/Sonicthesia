@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 use course_model::smf::{SmfMeta, read_smf, render_smf_with};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::doc::EditDoc;
+use super::take::Metre;
 
 pub const MAX_TEXT: usize = 80;
 
@@ -177,6 +179,77 @@ pub fn read_meta(path: &Path) -> Option<SmfMeta> {
     read_smf(&bytes).ok().map(|(_, m)| m)
 }
 
+/// Tempo and metre a recording was saved with, from its sidecar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SidecarSummary {
+    pub bpm: f32,
+    pub metre: Metre,
+}
+
+/// The sidecar's tempo and metre; `None` without a sidecar, with an unreadable one, or when the
+/// `.mid` changed behind it (the same sha check as [`open`], so a stale sidecar never shows).
+#[allow(dead_code)] // the Create landing reads it through `list_recordings`; kept public for the editor
+pub fn read_sidecar_summary(path: &Path) -> Option<SidecarSummary> {
+    sidecar_summary(path, &std::fs::read(path).ok()?)
+}
+
+fn sidecar_summary(path: &Path, bytes: &[u8]) -> Option<SidecarSummary> {
+    let text = std::fs::read_to_string(sidecar_path(path)).ok()?;
+    let side = ron::from_str::<Sidecar>(&text).ok()?;
+    (side.sha256 == sha_hex(bytes)).then_some(SidecarSummary { bpm: side.doc.bpm, metre: side.doc.metre })
+}
+
+/// One row of "My recordings".
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingEntry {
+    pub path: PathBuf,
+    /// The title meta, or the file name without its extension.
+    pub title: String,
+    pub artist: Option<String>,
+    pub secs: u32,
+    pub bpm: Option<u16>,
+    pub metre: Option<Metre>,
+    pub modified: SystemTime,
+}
+
+/// The recordings in `dir`, newest modified first. Files that are not recordings or cannot be
+/// read are skipped.
+#[allow(dead_code)] // drawn by the Create landing in the next tasks
+pub fn list_recordings(dir: &Path) -> Vec<RecordingEntry> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<RecordingEntry> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_recording(p, dir) && p.is_file())
+        .filter_map(|p| recording_entry(&p))
+        .collect();
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    out
+}
+
+fn recording_entry(path: &Path) -> Option<RecordingEntry> {
+    let bytes = std::fs::read(path).ok()?;
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let (notes, meta) = read_smf(&bytes).ok()?;
+    let end_beats = notes.iter().map(|n| n.start_beats + n.len_beats).fold(0.0f32, f32::max);
+    let secs = if meta.bpm > 0.0 { (end_beats * 60.0 / meta.bpm).round() as u32 } else { 0 };
+    let title = meta
+        .title
+        .filter(|t| !t.is_empty())
+        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let side = sidecar_summary(path, &bytes);
+    Some(RecordingEntry {
+        path: path.to_path_buf(),
+        title,
+        artist: meta.artist.filter(|a| !a.is_empty()),
+        secs,
+        bpm: side.map(|s| s.bpm.round() as u16),
+        metre: side.map(|s| s.metre),
+        modified,
+    })
+}
+
 pub fn open(path: &Path) -> Result<EditDoc, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if let Ok(text) = std::fs::read_to_string(sidecar_path(path))
@@ -313,6 +386,59 @@ mod tests {
         assert_eq!(meta.artist.as_deref(), Some("Me"));
         assert_eq!(open(&p).unwrap(), d);
         assert!(save(dir.path(), &EditDoc::default(), "x", None, SaveTarget::New).is_err());
+    }
+
+    fn touch(path: &Path, secs_after_epoch: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs_after_epoch)).unwrap();
+    }
+
+    #[test]
+    fn list_recordings_is_newest_first_and_skips_what_is_not_a_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc();
+        d.metre = Metre::ThreeFour;
+        d.bpm = 90.0;
+        let with_side = save(dir.path(), &d, "Ode to Joy", Some("Beethoven"), SaveTarget::New).unwrap();
+        // A plain file: no sidecar, no title.
+        let plain = dir.path().join("sketch.mid");
+        let bytes = render_smf_with(
+            &doc().notes,
+            &SmfMeta { bpm: 120.0, numerator: 4, denominator: 4, title: None, artist: None },
+        );
+        std::fs::write(&plain, bytes).unwrap();
+        std::fs::write(dir.path().join("broken.mid"), b"not a midi file").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
+        write_draft(dir.path(), &doc());
+        touch(&with_side, 1_000);
+        touch(&plain, 2_000);
+
+        let list = list_recordings(dir.path());
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].path, plain);
+        assert_eq!(list[0].title, "sketch");
+        assert_eq!((list[0].artist.clone(), list[0].bpm, list[0].metre), (None, None, None));
+        assert_eq!(list[1].path, with_side);
+        assert_eq!(list[1].title, "Ode to Joy");
+        assert_eq!(list[1].artist.as_deref(), Some("Beethoven"));
+        assert_eq!((list[1].bpm, list[1].metre), (Some(90), Some(Metre::ThreeFour)));
+        // The last note ends at beat 2.5: 2.5 beats at 90 BPM is 1.67 s.
+        assert_eq!(list[1].secs, 2);
+        assert!(list_recordings(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_stale_sidecar_gives_no_tempo() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = save(dir.path(), &doc(), "Song", None, SaveTarget::New).unwrap();
+        assert_eq!(read_sidecar_summary(&p).map(|s| s.metre), Some(Metre::FourFour));
+        let other = render_smf_with(
+            &doc().notes[..1],
+            &SmfMeta { bpm: 90.0, numerator: 3, denominator: 4, title: None, artist: None },
+        );
+        std::fs::write(&p, other).unwrap();
+        assert_eq!(read_sidecar_summary(&p), None);
+        assert_eq!(list_recordings(dir.path())[0].bpm, None);
     }
 
     #[test]

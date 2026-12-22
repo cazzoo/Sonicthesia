@@ -38,6 +38,8 @@ struct Focus {
     prev_rects: HashMap<WidgetId, Rect>,
     /// Frame in which Tab or an arrow key last moved focus.
     moved_at: Option<u64>,
+    /// A text field was taking typed input in the last frame drawn.
+    text_active: bool,
 }
 
 thread_local! {
@@ -60,6 +62,17 @@ pub fn focus(id: WidgetId) {
         // A programmatic focus wins over the blur of a press in the same frame.
         f.press_hit = true;
     });
+}
+
+/// Whether a text field had the keyboard in the last frame drawn. A screen that still reads raw
+/// keys (Space, Delete, shortcuts) outside the kit frame, in `update`, must skip them then.
+pub fn text_focused() -> bool {
+    FOCUS.with_borrow(|f| f.text_active)
+}
+
+/// A text field is taking typed input this frame.
+pub(super) fn note_text_active() {
+    FOCUS.with_borrow_mut(|f| f.text_active = true);
 }
 
 /// Drop focus (Escape in a search field).
@@ -167,6 +180,7 @@ pub(super) fn begin_frame() {
     let pressed = input::pointer().pressed;
     FOCUS.with_borrow_mut(|f| {
         f.order.clear();
+        f.text_active = false;
         f.claimed.clear();
         f.consumed.clear();
         f.press_hit = false;

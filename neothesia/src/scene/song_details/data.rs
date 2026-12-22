@@ -376,18 +376,6 @@ pub fn best_line(runs: &[LocalRun]) -> Option<String> {
     runs.first().map(|r| format!("Your best: {} on {}", r.percent, r.date))
 }
 
-/// Initials for an avatar: the first letters of the first two words of a nickname split at
-/// `_`, `-`, `.` and spaces, else its first two letters, in capitals.
-pub fn initials(nickname: &str) -> String {
-    let words: Vec<&str> = nickname.split(['_', '-', '.', ' ']).filter(|w| !w.is_empty()).collect();
-    let letters: String = match words.as_slice() {
-        [] => String::new(),
-        [one] => one.chars().take(2).collect(),
-        [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
-    };
-    letters.to_uppercase()
-}
-
 /// "1,204" for 1204.
 pub fn thousands(n: u32) -> String {
     let digits = n.to_string();
@@ -942,10 +930,6 @@ pub(crate) mod tests {
 
     #[test]
     fn avatar_initials_and_counts() {
-        assert_eq!(initials("PianoFox"), "PI");
-        assert_eq!(initials("moonlit_keys"), "MK");
-        assert_eq!(initials("a"), "A");
-        assert_eq!(initials(""), "");
         assert_eq!(thousands(1204), "1,204");
         assert_eq!(thousands(40), "40");
         assert_eq!(thousands(1_000_000), "1,000,000");

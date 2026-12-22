@@ -51,6 +51,11 @@ impl Metre {
         if self == Metre::SixEight { 8 } else { 4 }
     }
 
+    /// "4/4", "6/8" ...
+    pub fn label(self) -> String {
+        format!("{}/{}", self.numerator(), self.denominator())
+    }
+
     pub fn default_grid(self) -> super::doc::Grid {
         if self == Metre::SixEight {
             super::doc::Grid::Eighth
