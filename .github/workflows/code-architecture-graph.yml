@@ -41,6 +41,9 @@ jobs:
           GRAPHIFY_BACKEND: none
           GRAPHIFY_QUERY_LOG_DISABLE: "1"
 
+      - name: Build architecture report
+        run: graphify cluster-only .
+
       - name: Validate graph outputs
         run: |
           test -s graphify-out/graph.json
