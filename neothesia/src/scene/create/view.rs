@@ -1537,4 +1537,15 @@ pub(crate) mod tests {
         let mut form = SaveForm::new("", "");
         render_png(&p, Some(&mut form), ThemeKind::Dark, 1920.0).save(out.join("create-save-dark.png")).unwrap();
     }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let three = rows(5);
+        let p = props(&three, None);
+        let draft = Props { draft_waiting: true, ..props(&three, None) };
+        vec![
+            ("create-130-dark.png", render_png(&p, None, ThemeKind::Dark, 1920.0)),
+            ("create-130-rail-dark.png", render_png(&draft, None, ThemeKind::Dark, 1440.0)),
+        ]
+    }
 }

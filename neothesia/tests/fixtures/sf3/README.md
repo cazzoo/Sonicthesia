@@ -1,0 +1,1 @@
+`test_piano.sf3` is a minimal SF3 bank: one preset ("Test Piano", bank 0, program 0, no drum kit) with one Ogg Vorbis sample (0.1 s, 440 Hz). Regenerate it with `python3 build.py`; `sample.ogg` came from the `ffmpeg` command in that script.

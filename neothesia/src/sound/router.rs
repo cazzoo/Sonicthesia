@@ -16,17 +16,21 @@ pub struct ProgramTarget {
     pub program: u32,
 }
 
+/// Reports whether a font holds a (bank, program) preset.
+pub type HasPreset = Box<dyn Fn(u16, u16) -> bool + Send>;
+
 pub struct ChannelRouter {
     chosen: (u16, u16),
-    chosen_has: Box<dyn Fn(u16, u16) -> bool + Send>,
+    chosen_has: HasPreset,
+    default_has: HasPreset,
     /// Last ProgramChange seen per channel (`None`: the chosen preset).
     programs: [Option<u8>; 16],
 }
 
 impl ChannelRouter {
-    /// `chosen_has(bank, program)` reports whether the chosen font has that preset.
-    pub fn new(chosen: (u16, u16), chosen_has: Box<dyn Fn(u16, u16) -> bool + Send>) -> Self {
-        Self { chosen, chosen_has, programs: [None; 16] }
+    /// `chosen_has` / `default_has` report whether the chosen / default font has a preset.
+    pub fn new(chosen: (u16, u16), chosen_has: HasPreset, default_has: HasPreset) -> Self {
+        Self { chosen, chosen_has, default_has, programs: [None; 16] }
     }
 
     fn chosen_target(&self) -> ProgramTarget {
@@ -37,13 +41,16 @@ impl ChannelRouter {
         }
     }
 
+    /// The drum kit of the chosen font, else of the default font; with no kit
+    /// anywhere the channel just plays the chosen preset.
     fn drums(&self) -> ProgramTarget {
-        let font = if (self.chosen_has)(128, 0) {
-            FontPick::Chosen
+        if (self.chosen_has)(128, 0) {
+            ProgramTarget { font: FontPick::Chosen, bank: 128, program: 0 }
+        } else if (self.default_has)(128, 0) {
+            ProgramTarget { font: FontPick::Default, bank: 128, program: 0 }
         } else {
-            FontPick::Default
-        };
-        ProgramTarget { font, bank: 128, program: 0 }
+            self.chosen_target()
+        }
     }
 
     fn target_for(&self, ch: u8, program: Option<u8>) -> ProgramTarget {
@@ -71,13 +78,10 @@ impl ChannelRouter {
     }
 
     /// The chosen preset or its font changed: keep the programs, change what they resolve to.
-    pub fn reconfigure(
-        &mut self,
-        chosen: (u16, u16),
-        chosen_has: Box<dyn Fn(u16, u16) -> bool + Send>,
-    ) {
+    pub fn reconfigure(&mut self, chosen: (u16, u16), chosen_has: HasPreset, default_has: HasPreset) {
         self.chosen = chosen;
         self.chosen_has = chosen_has;
+        self.default_has = default_has;
     }
 
     /// Forgets every channel's program: all channels play the chosen preset, drums on channel 9.
@@ -94,12 +98,32 @@ impl ChannelRouter {
     }
 }
 
+/// The preset to select for (bank, program) in a font holding `presets`: the
+/// request itself, else (0, 0), else the lowest preset. `None`: the font is empty.
+pub fn resolve_preset(
+    presets: &std::collections::HashSet<(u16, u16)>,
+    bank: u32,
+    program: u32,
+) -> Option<(u32, u8)> {
+    let has = |b: u32, p: u32| {
+        matches!((u16::try_from(b), u16::try_from(p)), (Ok(b), Ok(p)) if presets.contains(&(b, p)))
+    };
+    if has(bank, program) {
+        return Some((bank, program as u8));
+    }
+    if has(0, 0) {
+        return Some((0, 0));
+    }
+    presets.iter().min().map(|&(b, p)| (b as u32, p as u8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The default font has every preset.
     fn router(has: impl Fn(u16, u16) -> bool + Send + 'static) -> ChannelRouter {
-        ChannelRouter::new((8, 2), Box::new(has))
+        ChannelRouter::new((8, 2), Box::new(has), Box::new(|_, _| true))
     }
 
     #[test]
@@ -159,7 +183,7 @@ mod tests {
         let mut r = router(|_, p| p == 40);
         r.program_change(3, 40);
         r.program_change(4, 41); // not in the chosen font
-        r.reconfigure((0, 1), Box::new(|_, _| false));
+        r.reconfigure((0, 1), Box::new(|_, _| false), Box::new(|_, _| true));
         let t = r.targets();
         assert_eq!(t[3].1, ProgramTarget { font: FontPick::Default, bank: 0, program: 40 });
         assert_eq!(t[4].1, ProgramTarget { font: FontPick::Default, bank: 0, program: 41 });
@@ -167,5 +191,40 @@ mod tests {
         // A reset forgets them.
         let t = r.reset();
         assert_eq!(t[3].1, ProgramTarget { font: FontPick::Chosen, bank: 0, program: 1 });
+    }
+
+    #[test]
+    fn router_no_drum_kit_anywhere_plays_the_chosen_preset() {
+        let mut r = ChannelRouter::new(
+            (0, 0),
+            Box::new(|b, _| b != 128),
+            Box::new(|b, _| b != 128),
+        );
+        for p in [0u8, 40] {
+            let t = r.program_change(9, p);
+            assert_eq!(t, ProgramTarget { font: FontPick::Chosen, bank: 0, program: 0 });
+        }
+        assert_eq!(r.reset()[9].1, ProgramTarget { font: FontPick::Chosen, bank: 0, program: 0 });
+    }
+
+    #[test]
+    fn router_drum_kit_only_in_default() {
+        let mut r = ChannelRouter::new(
+            (0, 0),
+            Box::new(|b, _| b != 128),
+            Box::new(|_, _| true),
+        );
+        let t = r.program_change(9, 0);
+        assert_eq!(t, ProgramTarget { font: FontPick::Default, bank: 128, program: 0 });
+    }
+
+    #[test]
+    fn resolve_preset_prefers_the_request_then_zero_then_lowest() {
+        let set: std::collections::HashSet<(u16, u16)> = [(0, 0), (3, 4)].into_iter().collect();
+        assert_eq!(resolve_preset(&set, 3, 4), Some((3, 4)));
+        assert_eq!(resolve_preset(&set, 128, 0), Some((0, 0)));
+        let set: std::collections::HashSet<(u16, u16)> = [(2, 5), (1, 9)].into_iter().collect();
+        assert_eq!(resolve_preset(&set, 0, 0), Some((1, 9)));
+        assert_eq!(resolve_preset(&Default::default(), 0, 0), None);
     }
 }

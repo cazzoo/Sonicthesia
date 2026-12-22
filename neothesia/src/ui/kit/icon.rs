@@ -47,7 +47,40 @@ pub enum Icon {
     Key,
     Undo,
     Redo,
+    Mic,
+    Palette,
+    Plug,
+    Speaker,
+    SpeakerOff,
+    Accessibility,
+    TextSize,
+    Motion,
+    Headphones,
+    Monitor,
+    Logout,
+    External,
+    Upload,
+    Contrast,
 }
+
+/// The settings icons added in batch 5.
+#[cfg(test)]
+const SETTINGS_ICONS: [Icon; 14] = [
+    Icon::Mic,
+    Icon::Palette,
+    Icon::Plug,
+    Icon::Speaker,
+    Icon::SpeakerOff,
+    Icon::Accessibility,
+    Icon::TextSize,
+    Icon::Motion,
+    Icon::Headphones,
+    Icon::Monitor,
+    Icon::Logout,
+    Icon::External,
+    Icon::Upload,
+    Icon::Contrast,
+];
 
 /// Maps 24-unit grid points to canvas px, with the stroke width.
 struct Pen {
@@ -95,6 +128,39 @@ impl Pen {
     fn ring(&self, x: f32, y: f32, r: f32) {
         let (px, py) = self.p(x, y);
         draw_circle_lines(px, py, r * self.s, self.stroke, self.color);
+    }
+
+    /// Points on the circle of centre (`cx`, `cy`) and radius `r` from `a0` to `a1` degrees
+    /// (screen angles: 0 is 3 o'clock, 90 is 6 o'clock), `a1` inclusive.
+    fn arc_pts(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+        let n = (((a1 - a0).abs() / 15.0).ceil() as usize).max(2);
+        (0..=n)
+            .map(|i| {
+                let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians();
+                (cx + r * a.cos(), cy + r * a.sin())
+            })
+            .collect()
+    }
+
+    /// A rounded rectangle outline as points, clockwise from the top edge.
+    fn rrect_pts(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<(f32, f32)> {
+        let mut pts = Vec::new();
+        for (cx, cy, a) in [(x + w - r, y + r, 270.0), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)] {
+            pts.extend(Self::arc_pts(cx, cy, r, a, a + 90.0));
+        }
+        pts
+    }
+
+    /// A cubic Bezier from `p0` to `p3`, without its first point.
+    fn bez(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)) -> Vec<(f32, f32)> {
+        (1..=8)
+            .map(|i| {
+                let t = i as f32 / 8.0;
+                let u = 1.0 - t;
+                let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                (f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1))
+            })
+            .collect()
     }
 
     fn tri(&self, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
@@ -336,6 +402,97 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             pen.dot(12.0, 12.0, 1.8);
             pen.dot(19.0, 12.0, 1.8);
         }
+        Icon::Mic => {
+            // A capsule, the pickup cup under it and the stand.
+            pen.closed(&Pen::rrect_pts(9.0, 3.0, 6.0, 11.0, 3.0));
+            pen.path(&Pen::arc_pts(12.0, 11.0, 7.0, 180.0, 0.0));
+            pen.path(&[(12.0, 18.0), (12.0, 21.0)]);
+        }
+        Icon::Palette => {
+            let mut pts = Pen::arc_pts(12.0, 12.0, 9.0, 270.0, 90.0);
+            pts.extend(Pen::bez((12.0, 21.0), (13.4, 21.0), (14.0, 20.0), (14.0, 19.0)));
+            pts.extend(Pen::bez((14.0, 19.0), (14.0, 17.5), (13.0, 17.0), (13.0, 16.0)));
+            pts.extend(Pen::bez((13.0, 16.0), (13.0, 15.0), (13.8, 14.0), (15.0, 14.0)));
+            pts.push((17.0, 14.0));
+            pts.extend(Pen::bez((17.0, 14.0), (19.2, 14.0), (21.0, 12.2), (21.0, 10.0)));
+            pts.extend(Pen::bez((21.0, 10.0), (21.0, 6.0), (17.0, 3.0), (12.0, 3.0)));
+            pen.closed(&pts);
+            pen.dot(7.5, 11.0, 1.5);
+            pen.dot(10.0, 7.0, 1.5);
+            pen.dot(15.0, 7.0, 1.5);
+        }
+        Icon::Plug => {
+            pen.path(&[(9.0, 3.0), (9.0, 8.0)]);
+            pen.path(&[(15.0, 3.0), (15.0, 8.0)]);
+            let mut pts = vec![(6.0, 8.0), (18.0, 8.0), (18.0, 11.0)];
+            pts.extend(Pen::arc_pts(12.0, 11.0, 6.0, 0.0, 180.0));
+            pen.closed(&pts);
+            pen.path(&[(12.0, 17.0), (12.0, 21.0)]);
+        }
+        Icon::Speaker | Icon::SpeakerOff => {
+            pen.closed(&[(4.0, 9.0), (8.0, 9.0), (13.0, 5.0), (13.0, 19.0), (8.0, 15.0), (4.0, 15.0)]);
+            if icon == Icon::Speaker {
+                pen.path(&Pen::arc_pts(14.354, 12.0, 4.0, -48.6, 48.6));
+                pen.path(&Pen::arc_pts(13.69, 12.0, 8.0, -43.4, 43.4));
+            } else {
+                pen.path(&[(17.0, 9.0), (22.0, 15.0)]);
+                pen.path(&[(22.0, 9.0), (17.0, 15.0)]);
+            }
+        }
+        Icon::Accessibility => {
+            pen.ring(12.0, 4.5, 2.0);
+            pen.path(&[(4.0, 8.0), (12.0, 10.0), (20.0, 8.0)]);
+            pen.path(&[(12.0, 10.0), (12.0, 15.0), (9.0, 21.0)]);
+            pen.path(&[(12.0, 15.0), (15.0, 21.0)]);
+        }
+        Icon::TextSize => {
+            pen.path(&[(4.0, 7.0), (4.0, 5.0), (20.0, 5.0), (20.0, 7.0)]);
+            pen.path(&[(12.0, 5.0), (12.0, 19.0)]);
+            pen.path(&[(9.0, 19.0), (15.0, 19.0)]);
+        }
+        Icon::Motion => {
+            pen.path(&[(3.0, 12.0), (7.0, 12.0)]);
+            pen.path(&[(5.0, 7.0), (11.0, 7.0)]);
+            pen.path(&[(5.0, 17.0), (11.0, 17.0)]);
+            pen.ring(17.0, 12.0, 4.0);
+        }
+        Icon::Headphones => {
+            let mut band = vec![(4.0, 15.0), (4.0, 12.0)];
+            band.extend(Pen::arc_pts(12.0, 12.0, 8.0, 180.0, 360.0));
+            band.extend([(20.0, 12.0), (20.0, 15.0)]);
+            pen.path(&band);
+            pen.closed(&Pen::rrect_pts(3.0, 14.0, 4.0, 7.0, 1.5));
+            pen.closed(&Pen::rrect_pts(17.0, 14.0, 4.0, 7.0, 1.5));
+        }
+        Icon::Monitor => {
+            pen.closed(&Pen::rrect_pts(3.0, 4.0, 18.0, 12.0, 2.0));
+            pen.path(&[(8.0, 20.0), (16.0, 20.0)]);
+            pen.path(&[(12.0, 16.0), (12.0, 20.0)]);
+        }
+        Icon::Logout => {
+            pen.path(&[(15.0, 4.0), (19.0, 4.0), (20.0, 5.0), (20.0, 19.0), (19.0, 20.0), (15.0, 20.0)]);
+            pen.path(&[(10.0, 16.0), (6.0, 12.0), (10.0, 8.0)]);
+            pen.path(&[(6.0, 12.0), (16.0, 12.0)]);
+        }
+        Icon::External => {
+            pen.path(&[(14.0, 4.0), (20.0, 4.0), (20.0, 10.0)]);
+            pen.path(&[(20.0, 4.0), (11.0, 13.0)]);
+            pen.path(&[(18.0, 14.0), (18.0, 20.0), (4.0, 20.0), (4.0, 6.0), (10.0, 6.0)]);
+        }
+        Icon::Upload => {
+            pen.path(&[(12.0, 16.0), (12.0, 4.0)]);
+            pen.path(&[(7.0, 9.0), (12.0, 4.0), (17.0, 9.0)]);
+            pen.path(&[(4.0, 16.0), (4.0, 20.0), (20.0, 20.0), (20.0, 16.0)]);
+        }
+        Icon::Contrast => {
+            // The right half is filled.
+            let half = Pen::arc_pts(12.0, 12.0, 9.0, -90.0, 90.0);
+            for w in half.windows(2) {
+                pen.tri((12.0, 12.0), w[0], w[1]);
+            }
+            pen.ring(12.0, 12.0, 9.0);
+            pen.path(&[(12.0, 3.0), (12.0, 21.0)]);
+        }
         Icon::Eye | Icon::EyeOff => {
             pen.closed(&[
                 (2.0, 12.0),
@@ -350,6 +507,20 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
             pen.ring(12.0, 12.0, 3.0);
             if icon == Icon::EyeOff {
                 pen.path(&[(4.0, 20.0), (20.0, 4.0)]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_settings_icon_draws_at_every_size() {
+        for icon in SETTINGS_ICONS {
+            for size in [18.0, 22.0, 24.0, 48.0] {
+                draw_icon(icon, 50.0, 50.0, size, crate::gfx::WHITE);
             }
         }
     }

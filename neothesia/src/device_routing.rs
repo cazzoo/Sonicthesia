@@ -105,6 +105,23 @@ mod tests {
     }
 
     #[test]
+    fn computer_keyboard_has_no_settings_and_still_reaches_scene_and_synth() {
+        let event = DeviceEvent::Midi {
+            device: DeviceId(crate::computer_keyboard::COMPUTER_KEYBOARD_ID.into()),
+            channel: 0,
+            message: MidiMessage::NoteOn {
+                key: u7::new(60),
+                vel: u7::new(100),
+            },
+            at: std::time::Instant::now(),
+        };
+        let routed = route(&event, &HashMap::new(), 0.0);
+        assert!(routed.to_scene.is_some());
+        assert!(routed.to_synth.is_some());
+        assert!(!routed.from_mic);
+    }
+
+    #[test]
     fn touch_applied_to_player_velocity() {
         use neothesia_core::config::TouchV1;
         let on = |v| MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(v) };

@@ -14,6 +14,13 @@ pub use sidebar::sidebar;
 #[cfg(test)]
 pub(crate) use sidebar::item_rect;
 
+/// What a sidebar click hit: a nav item, or the keyboard card (which opens Settings on Devices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarHit {
+    Item(SidebarItem),
+    DeviceCard,
+}
+
 /// A sidebar destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarItem {
@@ -245,7 +252,7 @@ mod tests {
         frame(release(x, y), || {
             click = sidebar(&layout, SidebarItem::Home, &device)
         });
-        assert_eq!(click, Some(SidebarItem::Library));
+        assert_eq!(click, Some(SidebarHit::Item(SidebarItem::Library)));
     }
 
     #[test]
@@ -273,12 +280,12 @@ mod tests {
         assert_eq!(click(true), None);
         assert!(nav_locked());
         // The keyboard card is part of the nav: Settings stays shut too.
-        assert_eq!(click(false), Some(SidebarItem::Library));
+        assert_eq!(click(false), Some(SidebarHit::Item(SidebarItem::Library)));
         set_nav_locked(false);
     }
 
     #[test]
-    fn device_card_click_opens_settings() {
+    fn device_card_click_is_reported_as_the_card() {
         let layout = shell_layout(1920.0);
         let device = DeviceStatus::none();
         let r = sidebar::device_rect(&layout);
@@ -293,7 +300,7 @@ mod tests {
         frame(release(x, y), || {
             click = sidebar(&layout, SidebarItem::Home, &device)
         });
-        assert_eq!(click, Some(SidebarItem::Settings));
+        assert_eq!(click, Some(SidebarHit::DeviceCard));
     }
 
     #[test]

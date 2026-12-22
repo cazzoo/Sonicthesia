@@ -9,6 +9,8 @@ mod save_form;
 mod transcribe;
 mod transcribe_view;
 mod view;
+#[cfg(test)]
+pub(crate) use view::tests::text_scale_shots;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -121,7 +123,7 @@ fn leave_event(
         return None;
     }
     if open_settings {
-        return Some(NeothesiaEvent::ShowSettings);
+        return Some(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices));
     }
     if let Some(path) = share {
         return Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Song(path)));
@@ -1105,6 +1107,16 @@ mod tests {
         scene.form = None;
         scene.prompt = DraftPrompt::ConfirmDiscard;
         assert!(!scene.roll_shortcuts_on());
+    }
+
+    #[test]
+    fn open_settings_opens_the_devices_section() {
+        let mut pending = None;
+        let event = leave_event(false, true, None, false, &mut pending);
+        assert!(matches!(
+            event,
+            Some(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices))
+        ));
     }
 
     #[test]

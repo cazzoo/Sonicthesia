@@ -5,6 +5,8 @@
 
 mod data;
 mod view;
+#[cfg(test)]
+pub(crate) use view::snapshot::text_scale_shots;
 
 use std::path::Path;
 use std::time::Duration;

@@ -253,6 +253,18 @@ pub fn chip(origin: (f32, f32), label: &str, tone: ChipTone, dot: bool) -> Rect 
     rect
 }
 
+/// The Sonicthesia mark (three bars) in a `size` square at `(x, y)`, on a 26-unit grid.
+pub fn logo_mark(x: f32, y: f32, size: f32) {
+    let p = theme();
+    let k = size / 26.0;
+    let bar = |bx: f32, by: f32, bw: f32, bh: f32, col| {
+        draw_rounded_rectangle(x + bx * k, y + by * k, bw * k, bh * k, 1.5 * k, col);
+    };
+    bar(2.0, 6.0, 5.0, 18.0, c(p.accent));
+    bar(10.5, 2.0, 5.0, 22.0, c(p.text));
+    bar(19.0, 10.0, 5.0, 14.0, with_alpha(c(p.text), 0.55));
+}
+
 /// The height of a [`kbd`] key cap.
 pub const KBD_H: f32 = 28.0;
 const KBD_PAD: f32 = 8.0;
@@ -679,6 +691,68 @@ pub fn empty_state(
     out
 }
 
+// ---------------------------------------------------------------- notice
+
+/// What a [`notice`] shows before its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLead {
+    Icon(Icon),
+    /// A busy ring, for something that is starting.
+    Spinner,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NoticeProps<'a> {
+    pub tone: ChipTone,
+    pub lead: NoticeLead,
+    pub title: Option<&'a str>,
+    pub body: &'a str,
+}
+
+const NOTICE_PAD_X: f32 = 16.0;
+const NOTICE_PAD_Y: f32 = 14.0;
+const NOTICE_LEAD: f32 = 22.0;
+const NOTICE_GAP: f32 = 12.0;
+
+fn notice_text_w(w: f32) -> f32 {
+    (w - 2.0 * NOTICE_PAD_X - NOTICE_LEAD - NOTICE_GAP).max(0.0)
+}
+
+fn notice_title_h(props: &NoticeProps) -> f32 {
+    props.title.map_or(0.0, |_| TextStyle::BodyStrong.spec().line_height)
+}
+
+/// The height of a notice `w` wide: the title and the wrapped body between the padding.
+pub fn notice_height(w: f32, props: &NoticeProps) -> f32 {
+    let lines = wrap_lines(props.body, TextStyle::Small, notice_text_w(w), None).len() as f32;
+    2.0 * NOTICE_PAD_Y + notice_title_h(props) + lines * TextStyle::Small.spec().line_height
+}
+
+/// A tinted, rounded message inside a page: an icon or spinner, an optional title and a
+/// wrapped body. The text takes the tone's colour; a Neutral notice is a raised surface with
+/// normal text.
+pub fn notice(rect: Rect, props: &NoticeProps) {
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, tone_fill(props.tone));
+    let fg = if props.tone == ChipTone::Neutral { c(p.text) } else { tone_color(props.tone) };
+    let first_line = if props.title.is_some() { TextStyle::BodyStrong } else { TextStyle::Small };
+    let cx = rect.x + NOTICE_PAD_X + NOTICE_LEAD / 2.0;
+    let cy = rect.y + NOTICE_PAD_Y + first_line.spec().line_height / 2.0;
+    match props.lead {
+        NoticeLead::Icon(icon) => draw_icon(icon, cx, cy, 20.0, fg),
+        NoticeLead::Spinner => super::progress::spinner(cx, cy, NOTICE_LEAD, ChipTone::Accent),
+    }
+    let text_x = rect.x + NOTICE_PAD_X + NOTICE_LEAD + NOTICE_GAP;
+    let text_w = notice_text_w(rect.w);
+    let mut y = rect.y + NOTICE_PAD_Y;
+    if let Some(title) = props.title {
+        let title = ellipsize(title, TextStyle::BodyStrong, text_w);
+        draw_styled(&title, text_x, y, TextStyle::BodyStrong, fg);
+        y += notice_title_h(props);
+    }
+    crate::gfx::draw_wrapped(props.body, text_x, y, text_w, TextStyle::Small, fg, None);
+}
+
 // ---------------------------------------------------------------- key stripes
 
 const STRIPE_KEYS: usize = 24;
@@ -722,6 +796,58 @@ pub fn key_stripes(rect: Rect, tone: ChipTone) {
     }
 }
 
+// ---------------------------------------------------------------- keys highlight
+
+/// A black key sits after these white keys of an octave (C, D, F, G, A).
+const HIGHLIGHT_BLACK_AFTER: [usize; 5] = [0, 1, 3, 4, 5];
+const HIGHLIGHT_BLACK_W: f32 = 0.6;
+const HIGHLIGHT_BLACK_H: f32 = 0.62;
+const HIGHLIGHT_KEY_RADIUS: f32 = 6.0;
+const HIGHLIGHT_BLACK_RADIUS: f32 = 4.0;
+
+/// The keys of [`keys_highlight`] in `rect`: `n` white keys starting on a C, then the black
+/// keys over them, as `(key, is_black)`. A 1 px frame is left around the keys.
+pub fn keys_highlight_rects(rect: Rect, n: usize) -> Vec<(Rect, bool)> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let inner = rect.inset(1.0);
+    let kw = inner.w / n as f32;
+    let mut keys: Vec<(Rect, bool)> =
+        (0..n).map(|i| (Rect::new(inner.x + i as f32 * kw, inner.y, kw, inner.h), false)).collect();
+    let bw = kw * HIGHLIGHT_BLACK_W;
+    for i in (0..n.saturating_sub(1)).filter(|i| HIGHLIGHT_BLACK_AFTER.contains(&(i % 7))) {
+        let cx = inner.x + (i + 1) as f32 * kw;
+        keys.push((Rect::new(cx - bw / 2.0, inner.y, bw, inner.h * HIGHLIGHT_BLACK_H), true));
+    }
+    keys
+}
+
+/// A piano keyboard of `n` white keys starting on a C, with white key `lit` (0-based) in the
+/// accent and `label` on it: "where is C4".
+pub fn keys_highlight(rect: Rect, n: usize, lit: usize, label: &str) {
+    let p = theme();
+    let (white, black) = if theme_kind() == ThemeKind::Light { (p.surface, p.text) } else { (p.text, p.bg) };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, 10.0, c(p.border));
+    for (i, (key, is_black)) in keys_highlight_rects(rect, n).into_iter().enumerate() {
+        let r = if is_black { HIGHLIGHT_BLACK_RADIUS } else { HIGHLIGHT_KEY_RADIUS };
+        let fill = if is_black {
+            c(black)
+        } else if i == lit {
+            c(p.accent)
+        } else {
+            c(white)
+        };
+        let w = if is_black { key.w } else { (key.w - 1.0).max(0.0) };
+        draw_rounded_rectangle_corners(key.x, key.y, w, key.h, [0.0, 0.0, r, r], fill);
+    }
+    if let Some((key, _)) = keys_highlight_rects(rect, n).get(lit).filter(|_| lit < n) {
+        let style = TextStyle::Caption;
+        let x = key.x + (key.w - text_width(label, style)) / 2.0;
+        draw_styled(label, x, key.bottom() - 8.0 - style.spec().line_height, style, c(p.on_accent));
+    }
+}
+
 // ---------------------------------------------------------------- skeleton
 
 /// Skeleton opacity at `now` seconds: 0.55..=1.0, once per second; 1.0 when reduce motion is on.
@@ -755,6 +881,53 @@ mod tests {
     use crate::ui::theme::{with_reduce_motion, with_theme};
     use neothesia_core::design::studio::{TextStyle, ThemeKind, shadow};
 
+    /// The bounds of the shapes `draw` paints in a headless frame (1:1 at the virtual width).
+    fn painted(kind: ThemeKind, draw: impl Fn()) -> Vec<egui::Rect> {
+        use crate::gfx;
+        crate::ui::kit::reset();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(gfx::font_definitions());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H))),
+            ..Default::default()
+        };
+        let mut out = with_theme(kind, || {
+            ctx.run_ui(raw, |ui| {
+                gfx::begin_frame(ui.ctx());
+                gfx::set_virtual_camera(gfx::VIRTUAL_W);
+                crate::ui::kit::begin_frame_with(FrameInput::default());
+                draw();
+                crate::ui::kit::end_frame();
+                gfx::end_frame();
+            })
+        });
+        crate::ui::kit::reset();
+        out.textures_delta.clear();
+        out.shapes.iter().map(|s| s.shape.visual_bounding_rect()).collect()
+    }
+
+    #[test]
+    fn the_logo_mark_is_three_bars_inside_its_square_and_scales_with_the_size() {
+        let (x, y) = (100.0, 60.0);
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            let heights: Vec<f32> = [26.0, 52.0]
+                .into_iter()
+                .map(|size| {
+                    let bars = painted(kind, || logo_mark(x, y, size));
+                    assert_eq!(bars.len(), 3, "{kind:?} {size}");
+                    for b in &bars {
+                        assert!(
+                            b.min.x >= x - 0.5 && b.max.x <= x + size + 0.5 && b.min.y >= y - 0.5 && b.max.y <= y + size + 0.5,
+                            "{kind:?} {size}: {b:?} leaves the square"
+                        );
+                    }
+                    bars.iter().map(|b| b.height()).fold(0.0, f32::max)
+                })
+                .collect();
+            assert!((heights[1] / heights[0] - 2.0).abs() < 0.05, "{kind:?}: {heights:?}");
+        }
+    }
+
     #[test]
     fn a_key_cap_is_as_wide_as_its_label_and_as_tall_as_a_line() {
         let r = kbd((10.0, 20.0), "Space");
@@ -762,6 +935,27 @@ mod tests {
         assert_eq!(r.w, kbd_width("Space"));
         assert!(kbd_width("\u{2318} \u{21e7} Z") > kbd_width("Z"));
         assert!(KBD_H >= TextStyle::Caption.spec().line_height);
+    }
+
+    #[test]
+    fn a_notice_grows_with_its_title_and_wrapped_body_and_paints_inside_its_rect() {
+        let short = NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body: "One line." };
+        let long = NoticeProps { body: "A much longer message that has to wrap onto several lines in a narrow notice, again and again.", ..short };
+        let titled = NoticeProps { title: Some("Microphone unavailable"), ..short };
+        let line = TextStyle::Small.spec().line_height;
+        assert_eq!(notice_height(600.0, &short), 28.0 + line);
+        assert!(notice_height(300.0, &long) >= notice_height(300.0, &short) + 2.0 * line);
+        assert_eq!(notice_height(600.0, &titled), notice_height(600.0, &short) + TextStyle::BodyStrong.spec().line_height);
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for props in [short, long, titled, NoticeProps { lead: NoticeLead::Spinner, tone: ChipTone::Neutral, ..short }] {
+                let r = Rect::new(40.0, 30.0, 300.0, notice_height(300.0, &props));
+                let shapes = painted(kind, || notice(r, &props));
+                assert!(shapes.len() >= 3, "{kind:?}: a tinted panel, a lead and text");
+                for s in &shapes {
+                    assert!(s.min.x >= r.x - 1.0 && s.max.x <= r.right() + 1.0 && s.min.y >= r.y - 1.0 && s.max.y <= r.bottom() + 1.0, "{kind:?}: {s:?} leaves {r:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -866,6 +1060,27 @@ mod tests {
         assert!((skeleton_alpha(0.0) - 1.0).abs() < 1e-3);
         assert!((skeleton_alpha(0.5) - 0.55).abs() < 1e-3);
         with_reduce_motion(true, || assert_eq!(skeleton_alpha(0.5), 1.0));
+    }
+
+    #[test]
+    fn keys_highlight_has_two_octaves_of_white_and_black_keys() {
+        let rect = Rect::new(10.0, 20.0, 522.0, 120.0);
+        let keys = keys_highlight_rects(rect, 14);
+        assert_eq!(keys.iter().filter(|(_, black)| !*black).count(), 14);
+        assert_eq!(keys.iter().filter(|(_, black)| *black).count(), 10);
+        let (kw, black_h) = (keys[0].0.w, keys[0].0.h * 0.62);
+        for (k, is_black) in &keys {
+            assert!(k.x >= rect.x && k.right() <= rect.right() && k.bottom() <= rect.bottom());
+            assert_eq!(*is_black, k.h < keys[0].0.h);
+        }
+        // The first black key is centred on the line between C and D, and is 62 % tall.
+        let first_black = keys.iter().find(|(_, b)| *b).unwrap().0;
+        assert!((first_black.x + first_black.w / 2.0 - (keys[1].0.x)).abs() < 0.01);
+        assert!((first_black.h - black_h).abs() < 0.01 && (first_black.w - kw * 0.6).abs() < 0.01);
+        assert!(keys_highlight_rects(rect, 0).is_empty());
+        // Drawing, with the lit key out of range or not, never panics.
+        keys_highlight(rect, 14, 7, "C4");
+        keys_highlight(rect, 14, 99, "C4");
     }
 
     #[test]

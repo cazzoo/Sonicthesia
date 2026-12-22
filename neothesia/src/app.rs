@@ -8,7 +8,7 @@ use crate::gfx::prelude::*;
 use crate::context::Context;
 use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
-use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
+use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
 
 struct Sonicthesia {
@@ -19,6 +19,8 @@ struct Sonicthesia {
     history: History<Route>,
     /// Drops microphone notes the game itself is sounding.
     mic_guard: crate::mic_filter::MicGuard,
+    /// Letter keys played as notes while the setting is on.
+    computer_keyboard: crate::computer_keyboard::ComputerKeyboard,
     /// A song scene is the current scene (celebrations wait while this is true).
     song_playing: bool,
     /// The page change in progress, if any.
@@ -43,7 +45,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
         E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
-        E::ShowSettings => Some(RouteKey::Settings),
+        E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
         | E::StartLesson { .. }
@@ -54,6 +56,13 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::ShowScore { .. } => None,
         E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::ShowFirstRun | E::MidiInput { .. } => return None,
     })
+}
+
+/// A deep link to a Settings section sets the section Settings shows.
+fn apply_deep_link(event: &NeothesiaEvent, section: &mut crate::scene::settings::SettingsSection) {
+    if let NeothesiaEvent::ShowSettingsSection(s) = event {
+        *section = *s;
+    }
 }
 
 /// The page Back leads to: the most recent history entry that is not `current`, or Home when
@@ -72,6 +81,12 @@ fn clear_resume<S>(song: &mut Option<S>, playback_time: &mut Option<f32>) {
 /// history would reopen an older page under it.
 fn back_is_noop(current: Option<&RouteKey>) -> bool {
     matches!(current, Some(RouteKey::Home))
+}
+
+/// The output gain when leaving a page: the song volume only when a song resumes, else the
+/// main volume the user set.
+fn gain_on_leave(resuming: bool, audio: f32, playback: f32) -> f32 {
+    if resuming { playback } else { audio }
 }
 
 /// Whether a page shows a Back arrow: never on Home, nor when there is nothing to go back to.
@@ -167,6 +182,7 @@ impl Sonicthesia {
             event_queue: Vec::new(),
             history: History::default(),
             mic_guard: Default::default(),
+            computer_keyboard: Default::default(),
             song_playing: false,
             transition: None,
             nav_direction: crate::ui::shell::transition::Direction::Forward,
@@ -203,6 +219,40 @@ impl Sonicthesia {
         )
     }
 
+    /// Apply the player's theme, motion and text size for this frame. `system` is the
+    /// operating system's light or dark setting, when the window reports one.
+    fn apply_ui_prefs(&mut self, system: Option<egui::Theme>) {
+        let prefs = crate::ui::theme::ui_prefs(
+            &self.context.config,
+            self.context.theme_env,
+            self.context.reduce_motion_env,
+        );
+        let frame = crate::ui::theme::frame_prefs(&prefs, system, self.current_scene.layout());
+        crate::ui::theme::set_theme_kind(frame.theme);
+        crate::ui::theme::set_reduce_motion(frame.reduce_motion);
+        neothesia_core::design::studio::set_text_scale(frame.text_scale);
+    }
+
+    /// The notes the computer keyboard played this frame.
+    fn computer_keyboard_messages(&mut self) -> Vec<midi_file::midly::MidiMessage> {
+        let enabled = self.context.config.use_computer_keyboard();
+        let blocked = crate::ui::kit::focus::text_focused()
+            || crate::gfx::command_down()
+            || crate::gfx::ctrl_down();
+        let (pressed, released) = crate::gfx::piano_keys(enabled && !blocked);
+        self.computer_keyboard
+            .frame(&pressed, &released, blocked, enabled)
+    }
+
+    /// Remember the keyboard layout that key presses revealed, saving only when it changed.
+    fn learn_keyboard_layout(&mut self) {
+        if let Some(layout) = crate::gfx::take_detected_layout()
+            && self.context.config.set_detected_keyboard_layout(layout)
+        {
+            self.context.config.save();
+        }
+    }
+
     fn update(&mut self, delta: Duration) {
         // Before anything reads the pointer: update-time hit-testing uses the flexible width.
         crate::gfx::set_virtual_width(self.frame_virtual_w());
@@ -230,12 +280,24 @@ impl Sonicthesia {
         // press there (the kit reads the raw input and still does).
         crate::ui::kit::suppress_legacy_pointer_if_blocked(crate::virtual_resolution::vmouse());
 
+        // Before the scene reads keys: the piano letters are the keyboard's while it is on.
+        let keyboard_messages = self.computer_keyboard_messages();
+        self.learn_keyboard_layout();
+
         if let Some(event) = self.current_scene.update(&mut self.context, delta) {
             self.event_queue.push(event);
         }
 
         // Poll all enabled devices and route their events
-        let events = self.context.midi_input.poll();
+        let mut events = self.context.midi_input.poll();
+        // The computer keyboard routes like any other MIDI keyboard, right after the devices.
+        let now = std::time::Instant::now();
+        events.extend(keyboard_messages.into_iter().map(|message| devices::DeviceEvent::Midi {
+            device: devices::DeviceId(crate::computer_keyboard::COMPUTER_KEYBOARD_ID.into()),
+            channel: 0,
+            message,
+            at: now,
+        }));
         if !events.is_empty() {
             let mic_latency_ms = self.context.midi_input.mic_latency_ms();
             for event in &events {
@@ -380,11 +442,7 @@ impl Sonicthesia {
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
-            Route::Settings => {
-                let mut scene = PlySettingsScene::new();
-                scene.initialize(ctx);
-                Box::new(scene)
-            }
+            Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
         let mut scene = scene;
@@ -442,6 +500,8 @@ impl Sonicthesia {
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
+        // Before the repeat check: a deep link on the open Settings page still switches section.
+        apply_deep_link(&event, &mut self.context.settings_section);
         if !self.record_navigation(&event) {
             return;
         }
@@ -475,9 +535,9 @@ impl Sonicthesia {
             }
             NeothesiaEvent::Back if back_is_noop(self.current_scene.route().map(|r| r.key()).as_ref()) => {}
             NeothesiaEvent::Back => {
-                // Back from a song or lesson: the song's own MIDI gain no longer applies.
-                let playback_gain = self.context.config.playback_gain();
-                self.context.output_manager.connection().set_gain(playback_gain);
+                // Back from a song or lesson: the song's own gain no longer applies.
+                let gain = gain_on_leave(false, self.context.config.audio_gain(), self.context.config.playback_gain());
+                self.context.output_manager.connection().set_gain(gain);
                 let current = self.current_scene.route().map(|r| r.key());
                 let route = back_target(&mut self.history, current.as_ref());
                 log::debug!("nav: back from {:?} to {:?}", current, route.key());
@@ -496,7 +556,7 @@ impl Sonicthesia {
                 self.context.config.save();
                 self.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
-            NeothesiaEvent::ShowSettings => self.open(Route::Settings),
+            NeothesiaEvent::ShowSettings | NeothesiaEvent::ShowSettingsSection(_) => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
             NeothesiaEvent::ShowCourse(id) => self.open(Route::Courses { course: Some(id) }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
@@ -555,11 +615,10 @@ impl Sonicthesia {
             NeothesiaEvent::ResumeFromSettings => {
                 record_resume(&mut self.history, self.current_scene.route());
                 // Return directly to playing scene with resume state
-                let playback_gain = self.context.config.playback_gain();
-                self.context.output_manager.connection().set_gain(playback_gain);
-                
                 if let (Some(song), Some(resume_time)) = 
                     (self.context.resume_song.take(), self.context.resume_playback_time.take()) {
+                    let gain = gain_on_leave(true, self.context.config.audio_gain(), self.context.config.playback_gain());
+                    self.context.output_manager.connection().set_gain(gain);
                     log::info!("🎯 EVENT: ResumeFromSettings to play at {:.1}s", resume_time);
                     let hand_tracks = midi_file::hand_tracks(&song.file);
                     let mut scene = PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
@@ -628,12 +687,18 @@ impl Sonicthesia {
             let shell = crate::ui::shell::shell_layout(self.frame_virtual_w());
             crate::ui::shell::set_content_rect(Some(shell.content));
             let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
-            if let Some(item) = crate::ui::shell::sidebar(&shell, active, &device) {
-                if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
-                    self.current_scene.on_reselect();
-                } else {
-                    self.event_queue.push(item.event());
+            match crate::ui::shell::sidebar(&shell, active, &device) {
+                Some(crate::ui::shell::SidebarHit::Item(item)) => {
+                    if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
+                        self.current_scene.on_reselect();
+                    } else {
+                        self.event_queue.push(item.event());
+                    }
                 }
+                Some(crate::ui::shell::SidebarHit::DeviceCard) => {
+                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices));
+                }
+                None => {}
             }
         } else {
             crate::ui::shell::set_content_rect(None);
@@ -733,6 +798,7 @@ impl eframe::App for EguiApp {
         crate::gfx::begin_frame(&ctx);
         // CPU time of the previous frame, egui's own work included.
         let cpu = Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
+        self.app.apply_ui_prefs(ctx.system_theme());
         self.frame(cpu);
         crate::gfx::end_frame();
 
@@ -802,6 +868,12 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn leaving_keeps_the_main_volume_unless_a_song_resumes() {
+        assert_eq!(super::gain_on_leave(false, 0.4, 1.0), 0.4);
+        assert_eq!(super::gain_on_leave(true, 0.4, 0.8), 0.8);
+    }
+
     #[test]
     fn update_and_render_use_the_same_virtual_mapping() {
         use crate::gfx::{Transform, virtual_width_for};
@@ -1032,5 +1104,19 @@ mod tests {
         assert_eq!(destination(&E::LessonRungDone { accuracy: 1.0 }), Some(None));
         assert_eq!(destination(&E::Back), None, "Back is resolved by the history");
         assert_eq!(destination(&E::ResumeFromSettings), None);
+    }
+
+    #[test]
+    fn a_settings_deep_link_sets_the_section_and_opens_the_settings_page() {
+        use crate::scene::settings::SettingsSection;
+        let mut section = SettingsSection::General;
+        super::apply_deep_link(&E::ShowSettingsSection(SettingsSection::Devices), &mut section);
+        assert_eq!(section, SettingsSection::Devices);
+        assert_eq!(destination(&E::ShowSettingsSection(SettingsSection::Devices)), Some(Some(RouteKey::Settings)));
+        // Plain Settings opens the remembered section, and other events leave it alone.
+        super::apply_deep_link(&E::ShowSettings, &mut section);
+        super::apply_deep_link(&E::ShowHome, &mut section);
+        assert_eq!(section, SettingsSection::Devices);
+        assert_eq!(destination(&E::ShowSettings), Some(Some(RouteKey::Settings)));
     }
 }

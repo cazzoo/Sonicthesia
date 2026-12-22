@@ -606,7 +606,7 @@ fn plan_card(card: Rect, items: &[PlanItemView], out: &mut Outcome) {
     let p = theme();
     let inner = card.inset(PLAN_PAD);
     let minutes: Vec<u8> = items.iter().map(|i| i.minutes).collect();
-    draw_styled(&session_headline(&minutes), inner.x, headline_y(card), TextStyle::H1, c(p.text));
+    draw_styled_ellipsized(&session_headline(&minutes), inner.x, headline_y(card), inner.w, TextStyle::H1, c(p.text));
     let parts = plan_parts(card, items.len());
     for (item, row) in items.iter().zip(&parts.rows) {
         plan_row(item, *row);
@@ -1046,6 +1046,40 @@ pub(crate) mod tests {
         }
     }
 
+    /// At every text size the cards' text stays inside them and clear of its neighbours.
+    #[test]
+    fn learn_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let mut problems = Vec::new();
+        let view = view_with(Some(plan()));
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                let c = content(w);
+                for tab in [TAB_TODAY, TAB_COURSES] {
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        // The page scrolls when taller than the window, losing a gutter's width.
+                        let today = view.today.as_ref().unwrap();
+                        let height = if tab == TAB_TODAY { today_layout(c, today).height } else { courses_layout(c, view.cards.len()).height };
+                        let page = if height > c.h { Rect::new(c.x, c.y, c.w - crate::ui::kit::containers::BAR_GUTTER, c.h) } else { c };
+                        if tab == TAB_TODAY {
+                            let l = today_layout(page, today);
+                            boxes = vec![("plan", l.left), ("week", l.week), ("course", l.course)];
+                            boxes.extend(plan_parts(l.left, 3).rows.into_iter().map(|r| ("step", r)));
+                        } else {
+                            boxes = courses_layout(page, view.cards.len()).cards.into_iter().map(|r| ("course card", r)).collect();
+                        }
+                        draw(&view, tab, c);
+                    });
+                    for p in texts_crossing(&texts, &boxes) {
+                        problems.push(format!("tab {tab} at {pct}% and {w}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Learn", problems);
+    }
+
     #[test]
     fn the_columns_are_1_6_to_1_and_fill_the_window() {
         let l = today_layout(content(1920.0), &plan());
@@ -1316,5 +1350,15 @@ pub(crate) mod tests {
         render_png(&done, TAB_TODAY, ThemeKind::Light, 1920.0).save(out.join("learn-today-done-light.png")).unwrap();
         render_png(&today, TAB_COURSES, ThemeKind::Light, 1920.0).save(out.join("learn-courses-light.png")).unwrap();
         render_png(&today, TAB_TODAY, ThemeKind::Light, 1440.0).save(out.join("learn-today-rail-light.png")).unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let today = view_with(Some(plan()));
+        vec![
+            ("learn-today-130-light.png", render_png(&today, TAB_TODAY, ThemeKind::Light, 1920.0)),
+            ("learn-today-130-rail-light.png", render_png(&today, TAB_TODAY, ThemeKind::Light, 1440.0)),
+            ("learn-courses-130-light.png", render_png(&today, TAB_COURSES, ThemeKind::Light, 1920.0)),
+        ]
     }
 }

@@ -2,6 +2,9 @@
 //!
 //! All values are copied from `docs/superpowers/specs/2026-12-20-ui-redesign-design.md`.
 
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU16, Ordering};
+
 /// An 8-bit RGBA colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgba {
@@ -224,8 +227,58 @@ const fn ts(
     }
 }
 
+static TEXT_SCALE_PCT: AtomicU16 = AtomicU16::new(100);
+
+thread_local! {
+    static TEXT_SCALE_OVERRIDE: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+fn valid_scale_pct(pct: u16) -> u16 {
+    match pct {
+        100 | 115 | 130 => pct,
+        _ => 100,
+    }
+}
+
+fn text_scale_pct() -> u16 {
+    TEXT_SCALE_OVERRIDE
+        .with(|o| o.get())
+        .unwrap_or_else(|| TEXT_SCALE_PCT.load(Ordering::Relaxed))
+}
+
+/// Set the process-wide text scale in percent: 100, 115 or 130 (anything else is 100).
+pub fn set_text_scale(pct: u16) {
+    TEXT_SCALE_PCT.store(valid_scale_pct(pct), Ordering::Relaxed);
+}
+
+/// The active text scale as a factor (1.0, 1.15 or 1.3). A thread-local override wins.
+pub fn text_scale() -> f32 {
+    text_scale_pct() as f32 / 100.0
+}
+
+/// Run `f` with `pct` as this thread's text scale, leaving the process-wide scale untouched
+/// (a screen drawn at a fixed scale, and the tests).
+pub fn with_text_scale<R>(pct: u16, f: impl FnOnce() -> R) -> R {
+    let prev = TEXT_SCALE_OVERRIDE.with(|o| o.replace(Some(valid_scale_pct(pct))));
+    let r = f();
+    TEXT_SCALE_OVERRIDE.with(|o| o.set(prev));
+    r
+}
+
 impl TextStyle {
+    /// The style at the active text scale: `size` and `line_height` are scaled.
     pub fn spec(self) -> TypeSpec {
+        let base = self.base_spec();
+        let pct = text_scale_pct() as f32;
+        TypeSpec {
+            size: base.size * pct / 100.0,
+            line_height: base.line_height * pct / 100.0,
+            ..base
+        }
+    }
+
+    /// The style at 100 %, ignoring the text scale.
+    pub fn base_spec(self) -> TypeSpec {
         use Family::{Inter, Sora};
         match self {
             TextStyle::Display => ts(Sora, 800, 72.0, 74.0, -0.04, false),
@@ -329,6 +382,56 @@ mod tests {
     use super::*;
 
     const ALL: [ThemeKind; 3] = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast];
+
+    const ALL_STYLES: [TextStyle; 9] = [
+        TextStyle::Display,
+        TextStyle::H1,
+        TextStyle::H2,
+        TextStyle::H3,
+        TextStyle::Body,
+        TextStyle::BodyStrong,
+        TextStyle::Small,
+        TextStyle::Caption,
+        TextStyle::Overline,
+    ];
+
+    #[test]
+    fn default_text_scale_leaves_specs_unchanged() {
+        assert_eq!(text_scale(), 1.0);
+        for style in ALL_STYLES {
+            assert_eq!(style.spec(), style.base_spec());
+        }
+    }
+
+    #[test]
+    fn text_scale_130_scales_size_and_line_height() {
+        with_text_scale(130, || {
+            assert_eq!(text_scale(), 1.3);
+            let body = TextStyle::Body.spec();
+            assert_eq!((body.size, body.line_height), (26.0, 36.4));
+            let caption = TextStyle::Caption.spec();
+            assert_eq!((caption.size, caption.line_height), (20.8, 26.0));
+            assert_eq!(body.tracking_em, TextStyle::Body.base_spec().tracking_em);
+        });
+        with_text_scale(115, || assert_eq!(text_scale(), 1.15));
+    }
+
+    #[test]
+    fn unsupported_text_scale_falls_back_to_100() {
+        set_text_scale(120);
+        assert_eq!(text_scale(), 1.0);
+        with_text_scale(120, || assert_eq!(text_scale(), 1.0));
+    }
+
+    #[test]
+    fn text_scale_override_does_not_leak() {
+        with_text_scale(130, || {
+            with_text_scale(115, || assert_eq!(text_scale(), 1.15));
+            assert_eq!(text_scale(), 1.3);
+        });
+        assert_eq!(text_scale(), 1.0);
+        assert_eq!(TextStyle::H1.spec(), TextStyle::H1.base_spec());
+    }
 
     #[test]
     fn dark_values_match_spec() {

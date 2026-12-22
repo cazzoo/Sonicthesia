@@ -522,7 +522,7 @@ fn xp_card(view: &XpView, card: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::scene::score::data::tests::full_run;
     use crate::scene::score::data::score_view;
@@ -657,6 +657,37 @@ mod tests {
 
     fn content(w: f32) -> Rect {
         Rect::new(0.0, 0.0, w, crate::gfx::VIRTUAL_H)
+    }
+
+    /// At every text size the hero's and the cards' text stays inside them.
+    #[test]
+    fn score_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let mut problems = Vec::new();
+        let (v, cards) = (view(), full_cards());
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                let l = layout(content(w));
+                let ring = Rect::new(l.hero.x + 12.0, l.hero.y + (l.hero.h - l.ring_d) / 2.0, l.ring_d, l.ring_d);
+                // The key caption closes the actions column and may use the gap above the cards.
+                let actions = Rect::new(l.actions.x, l.actions.y, l.actions.w, l.cards[0].y - l.actions.y);
+                let boxes = [
+                    ("summary", l.summary),
+                    ("actions", actions),
+                    ("ring", ring),
+                    ("timing", l.cards[0]),
+                    ("hardest bars", l.cards[1]),
+                    ("xp", l.cards[2]),
+                ];
+                let texts = drawn_at_scale(pct, || {
+                    draw(&v, &cards, "F\u{fc}r Elise", Some("Ludwig van Beethoven"), content(w));
+                });
+                for p in texts_crossing(&texts, &boxes) {
+                    problems.push(format!("at {pct}% and {w}: {p}"));
+                }
+            }
+        }
+        assert_no_problems("Score", problems);
     }
 
     fn center(r: Rect) -> (f32, f32) {
@@ -873,5 +904,14 @@ mod tests {
             ..SideCards::default()
         };
         render_png(&first, &cards, ThemeKind::Dark, 1920.0).save(out.join("score-first-run-dark.png")).unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let (v, cards) = (view(), full_cards());
+        vec![
+            ("score-130-dark.png", render_png(&v, &cards, ThemeKind::Dark, 1920.0)),
+            ("score-130-rail-dark.png", render_png(&v, &cards, ThemeKind::Dark, 1440.0)),
+        ]
     }
 }

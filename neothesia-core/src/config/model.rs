@@ -46,6 +46,119 @@ pub struct Model {
     /// Library sort id. `None` means recently added.
     #[serde(default)]
     pub library_sort: Option<String>,
+    /// Animations snap to their end state.
+    #[serde(default)]
+    pub reduce_motion: bool,
+    /// Text size in percent (100, 115 or 130).
+    #[serde(default = "default_text_scale")]
+    pub text_scale: u16,
+    /// Pick Dark or Light from the system theme.
+    #[serde(default)]
+    pub follow_system_theme: bool,
+    /// Play the piano from the computer keyboard.
+    #[serde(default)]
+    pub use_computer_keyboard: bool,
+    /// The player's choice for the letters shown: the stored id of a
+    /// [`ComputerKeyboardChoice`] ("auto", or a layout). It only changes the letters, not the
+    /// keys that play.
+    #[serde(default = "default_computer_keyboard_layout")]
+    pub computer_keyboard_layout: String,
+    /// The layout learned from key presses: the stored id of a [`ComputerKeyboardLayout`].
+    #[serde(default)]
+    pub detected_keyboard_layout: Option<String>,
+}
+
+/// The layout of the letters printed on the computer keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputerKeyboardLayout {
+    #[default]
+    Qwerty,
+    Azerty,
+    Qwertz,
+}
+
+impl ComputerKeyboardLayout {
+    pub const ALL: [Self; 3] = [Self::Qwerty, Self::Azerty, Self::Qwertz];
+
+    /// The id stored in `settings.ron`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Qwerty => "qwerty",
+            Self::Azerty => "azerty",
+            Self::Qwertz => "qwertz",
+        }
+    }
+
+    /// The layout with this stored id, if it is one.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.id() == id)
+    }
+
+    /// The name on the Settings control.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Qwerty => "QWERTY",
+            Self::Azerty => "AZERTY",
+            Self::Qwertz => "QWERTZ",
+        }
+    }
+}
+
+/// What the player chose for the computer keyboard's letters: follow the layout detected from
+/// key presses, or one layout by hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputerKeyboardChoice {
+    #[default]
+    Match,
+    Manual(ComputerKeyboardLayout),
+}
+
+impl ComputerKeyboardChoice {
+    /// The choices in the order of the Settings control.
+    pub const ALL: [Self; 4] = [
+        Self::Match,
+        Self::Manual(ComputerKeyboardLayout::Qwerty),
+        Self::Manual(ComputerKeyboardLayout::Azerty),
+        Self::Manual(ComputerKeyboardLayout::Qwertz),
+    ];
+
+    /// The id stored in `settings.ron`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Match => "auto",
+            Self::Manual(layout) => layout.id(),
+        }
+    }
+
+    /// The choice with this stored id; an unknown id is [`Self::Match`].
+    pub fn from_id(id: &str) -> Self {
+        ComputerKeyboardLayout::from_id(id).map_or(Self::Match, Self::Manual)
+    }
+
+    /// The layout whose letters are shown: the manual choice, else the detected layout, else
+    /// QWERTY.
+    pub fn resolve(self, detected: Option<ComputerKeyboardLayout>) -> ComputerKeyboardLayout {
+        match self {
+            Self::Manual(layout) => layout,
+            Self::Match => detected.unwrap_or_default(),
+        }
+    }
+
+    /// The name on the Settings control.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Match => "Match my layout",
+            Self::Manual(layout) => layout.label(),
+        }
+    }
+}
+
+fn default_computer_keyboard_layout() -> String {
+    ComputerKeyboardChoice::default().id().to_string()
+}
+
+fn default_text_scale() -> u16 {
+    100
 }
 
 fn default_share_scores() -> bool {
@@ -75,6 +188,12 @@ impl Default for Model {
             ui_theme: default_ui_theme(),
             library_view: None,
             library_sort: None,
+            reduce_motion: false,
+            text_scale: default_text_scale(),
+            follow_system_theme: false,
+            use_computer_keyboard: false,
+            computer_keyboard_layout: default_computer_keyboard_layout(),
+            detected_keyboard_layout: None,
         }
     }
 }

@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use ::devices::{DeviceId, DeviceSettings};
 
 pub enum SettingsInteraction {
-    None,
-    ThemeSelected(String),
     AddSongDirectory,
     RemoveSongDirectory(usize),
+    /// Scan the song folders again ("Scan now").
+    RescanLibrary,
     AddSoundFontFolder,
     RemoveSoundFontFolder(usize),
     PianoSoundSelect {
@@ -34,19 +34,42 @@ pub enum SettingsInteraction {
     OutputDeviceSelected(String),
     AudioGainChanged(f32),
     PlaybackGainChanged(f32),
-    PianoRangeStartChanged(u8),
-    PianoRangeEndChanged(u8),
-    VerticalGuidelinesToggled(bool),
-    HorizontalGuidelinesToggled(bool),
-    GlowToggled(bool),
-    NoteLabelsToggled(bool),
-    SeparateChannelsToggled(bool),
+    /// The lowest and highest note of the piano range.
+    PianoRangeChanged(u8, u8),
+    UseComputerKeyboard(bool),
+    /// Match the detected layout, or show the letters of one layout.
+    ComputerKeyboardChoice(neothesia_core::config::ComputerKeyboardChoice),
+    /// Open the options of a LUMI, or go back to the list (`None`).
+    ShowLumiOptions(Option<DeviceId>),
     VelocityEnabledToggled(bool),
     VelocityMinChanged(f32),
-    VelocityMaxChanged(f32),
     PressureSensitivityChanged(f32),
-    ResetToDefaults,
-    SaveChanges,
+    UiThemeSelected(neothesia_core::design::studio::ThemeKind),
+    FollowSystemTheme(bool),
+    /// The Accessibility switch: the High contrast theme on, or the theme it replaced back.
+    HighContrast(bool),
+    ReduceMotion(bool),
+    /// A text size in percent: 100, 115 or 130.
+    TextScale(u16),
+    /// A piano theme by name.
+    PianoThemeSelected(String),
+    /// Open a web page. Sent from `render` and carried out in `update`.
+    OpenUrl(&'static str),
+    /// Show another section of the page.
+    ShowSection(crate::scene::settings::SettingsSection),
+    /// The Community "Share my scores" switch.
+    ShareScores(bool),
+    /// Show the recovery code, or hide it.
+    ToggleRecoveryCode,
+    /// Sign in with a recovery code (the trimmed text of the field).
+    RestoreAccount(String),
+    /// Forget the account on this computer, after the confirm.
+    ForgetAccount,
+    /// Delete the account from the server, after the confirm.
+    DeleteAccount,
+    /// Reset settings, after the confirm.
+    ResetSettings,
+    /// "Run setup again": open first-run.
+    RunSetup,
     Back,
-    OpenPopup(String),
 }

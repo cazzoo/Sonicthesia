@@ -150,6 +150,13 @@ pub fn mic_enabled(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> bool {
         .any(|(info, s, _)| info.kind == DeviceKind::Microphone && s.enabled)
 }
 
+/// Flip "Use computer keyboard" and return the new state. The caller saves.
+pub fn toggle_computer_keyboard(config: &mut neothesia_core::config::Config) -> bool {
+    let on = !config.use_computer_keyboard();
+    config.set_use_computer_keyboard(on);
+    on
+}
+
 /// The sound-output choices: the labels to list and the index of the saved output (the first
 /// when none is saved or the saved one is gone).
 pub fn output_options(names: &[String], saved: Option<&str>) -> (Vec<String>, usize) {
@@ -264,6 +271,16 @@ mod tests {
         assert!(mic_enabled(&list));
         assert!(device_rows(&[], None).is_empty());
         assert!(!mic_enabled(&[]));
+    }
+
+    #[test]
+    fn toggling_the_computer_keyboard_flips_the_setting() {
+        let mut config = neothesia_core::config::Config::for_tests();
+        assert!(!config.use_computer_keyboard());
+        assert!(toggle_computer_keyboard(&mut config));
+        assert!(config.use_computer_keyboard());
+        assert!(!toggle_computer_keyboard(&mut config));
+        assert!(!config.use_computer_keyboard());
     }
 
     #[test]

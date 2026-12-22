@@ -79,8 +79,19 @@ struct Input {
     buttons_down: Vec<PointerButton>,
     /// Legacy pointer getters report no buttons this frame (see `suppress_pointer`).
     pointer_suppressed: bool,
+    /// The key position (physical key, or the logical one when the platform gives none) of
+    /// each entry of `pressed`, in the same order.
+    pressed_pos: Vec<Key>,
+    /// Keys that went up this frame.
+    released: Vec<Key>,
+    /// Key positions that went up this frame.
+    released_pos: Vec<Key>,
     /// Keys currently held.
     keys_down: Vec<Key>,
+    /// Key positions currently held; cleared when the window loses focus.
+    pos_down: Vec<Key>,
+    /// The piano key positions held when `piano_keys` last ran, for the release diff.
+    prev_piano_down: Vec<Key>,
     pointer: egui::Pos2,
     /// Wheel movement in notches (+y is away from the user).
     wheel: egui::Vec2,
@@ -91,6 +102,11 @@ struct Input {
     fps: f32,
     shift: bool,
     command: bool,
+    ctrl: bool,
+    /// Learns the keyboard layout from the presses; it only observes them.
+    layout_detector: crate::computer_keyboard::LayoutDetector,
+    /// A layout decided and not yet taken by [`take_detected_layout`].
+    detected_layout: Option<neothesia_core::config::ComputerKeyboardLayout>,
 }
 
 thread_local! {
@@ -104,12 +120,26 @@ pub(super) fn capture(ctx: &egui::Context) {
     ctx.input(|i| {
         INPUT.with_borrow_mut(|s| {
             s.pressed.clear();
+            s.pressed_pos.clear();
+            s.released.clear();
+            s.released_pos.clear();
             s.pointer_suppressed = false;
             s.buttons_pressed.clear();
             s.wheel = egui::Vec2::ZERO;
             s.typed.clear();
             s.backspaces = 0;
             for event in &i.events {
+                if let Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                } = event
+                    && let Some(layout) = s.layout_detector.observe_press(*physical_key, *key, *modifiers)
+                {
+                    s.detected_layout = Some(layout);
+                }
                 match event {
                     Event::Key {
                         key: Key::Backspace,
@@ -118,10 +148,30 @@ pub(super) fn capture(ctx: &egui::Context) {
                     } => s.backspaces += 1,
                     Event::Key {
                         key,
+                        physical_key,
                         pressed: true,
                         repeat: false,
                         ..
-                    } => s.pressed.push(*key),
+                    } => {
+                        let pos = physical_key.unwrap_or(*key);
+                        s.pressed.push(*key);
+                        s.pressed_pos.push(pos);
+                        if !s.pos_down.contains(&pos) {
+                            s.pos_down.push(pos);
+                        }
+                    }
+                    Event::Key {
+                        key,
+                        physical_key,
+                        pressed: false,
+                        ..
+                    } => {
+                        let pos = physical_key.unwrap_or(*key);
+                        s.released.push(*key);
+                        s.released_pos.push(pos);
+                        s.pos_down.retain(|k| *k != pos);
+                    }
+                    Event::WindowFocused(false) => s.pos_down.clear(),
                     Event::Text(t) | Event::Paste(t) => {
                         s.typed.extend(t.chars().filter(|c| !c.is_control()));
                     }
@@ -159,6 +209,7 @@ pub(super) fn capture(ctx: &egui::Context) {
             }
             s.shift = i.modifiers.shift;
             s.command = i.modifiers.command;
+            s.ctrl = i.modifiers.ctrl;
             if i.stable_dt > 0.0 {
                 s.fps = 1.0 / i.stable_dt;
             }
@@ -168,6 +219,41 @@ pub(super) fn capture(ctx: &egui::Context) {
 
 pub fn is_key_pressed(key: KeyCode) -> bool {
     INPUT.with_borrow(|s| s.pressed.contains(&key.to_egui()))
+}
+
+/// The computer-keyboard piano keys (the QWERTY letters A W S E D F T G Y H U J K, and Z and
+/// X) pressed and released this frame, by key position: a QWERTZ or AZERTY keyboard has the
+/// same physical layout. Releases also come from the held-keys diff, so a key let go while
+/// another window had the focus is not missed. With `consume`, the pressed keys are hidden
+/// from [`is_key_pressed`]. Call it once per frame, before the scene reads keys.
+pub fn piano_keys(consume: bool) -> (Vec<Key>, Vec<Key>) {
+    INPUT.with_borrow_mut(|s| {
+        let is_piano = |k: &Key| crate::computer_keyboard::is_piano_key(*k);
+        let pressed: Vec<Key> = s.pressed_pos.iter().copied().filter(is_piano).collect();
+        let mut released: Vec<Key> = s.released_pos.iter().copied().filter(is_piano).collect();
+        for k in &s.prev_piano_down {
+            if !s.pos_down.contains(k) && !released.contains(k) {
+                released.push(*k);
+            }
+        }
+        s.prev_piano_down = s.pos_down.iter().copied().filter(is_piano).collect();
+        if consume {
+            let hidden: Vec<bool> = s.pressed_pos.iter().map(is_piano).collect();
+            let mut i = 0;
+            s.pressed.retain(|_| {
+                i += 1;
+                !hidden[i - 1]
+            });
+            s.pressed_pos.retain(|k| !is_piano(k));
+        }
+        (pressed, released)
+    })
+}
+
+/// The layout that key presses decided since the last call, when it is a new one. Every press
+/// counts, typing in a text field included.
+pub fn take_detected_layout() -> Option<neothesia_core::config::ComputerKeyboardLayout> {
+    INPUT.with_borrow_mut(|s| s.detected_layout.take())
 }
 
 /// The key is held down right now (key repeat does not matter).
@@ -250,8 +336,224 @@ pub fn command_down() -> bool {
     INPUT.with_borrow(|s| s.command)
 }
 
+/// Ctrl is held (Command on macOS does not count: see [`command_down`]).
+pub fn ctrl_down() -> bool {
+    INPUT.with_borrow(|s| s.ctrl)
+}
+
 pub fn get_fps() -> i32 {
     INPUT.with_borrow(|s| s.fps.round() as i32)
+}
+
+#[cfg(test)]
+mod piano_tests {
+    use super::*;
+
+    /// One egui pass with these key events, read through `capture` like the app does. A key is
+    /// `(logical, physical, pressed)`; `Context::run_ui` returns after the pass, so the input
+    /// is the pass that saw the events.
+    fn feed(keys: &[(Key, Option<Key>, bool)]) {
+        let events = keys
+            .iter()
+            .map(|&(key, physical_key, pressed)| Event::Key {
+                key,
+                physical_key,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        out.textures_delta.clear();
+    }
+
+    fn down(key: Key) -> (Key, Option<Key>, bool) {
+        (key, Some(key), true)
+    }
+
+    #[test]
+    fn consuming_hides_piano_letters_from_is_key_pressed() {
+        feed(&[down(Key::W), down(Key::Escape), down(Key::Z)]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(pressed, [Key::W, Key::Z]);
+        assert!(!is_key_pressed(KeyCode::W));
+        assert!(!is_key_pressed(KeyCode::Z));
+        assert!(is_key_pressed(KeyCode::Escape));
+    }
+
+    #[test]
+    fn not_consuming_leaves_shortcuts_alone() {
+        feed(&[down(Key::W)]);
+        let (pressed, _) = piano_keys(false);
+        assert_eq!(pressed, [Key::W]);
+        assert!(is_key_pressed(KeyCode::W));
+    }
+
+    #[test]
+    fn releases_come_from_the_down_diff_and_release_events_once() {
+        feed(&[down(Key::A), down(Key::D), down(Key::Escape)]);
+        piano_keys(true);
+        // A let go while another window had the focus (the diff), D let go by an event.
+        INPUT.with_borrow_mut(|s| s.pos_down.retain(|k| *k != Key::A));
+        feed(&[(Key::D, Some(Key::D), false)]);
+        let (_, released) = piano_keys(true);
+        assert_eq!(released, [Key::D, Key::A]);
+        feed(&[]);
+        assert!(piano_keys(true).1.is_empty());
+    }
+
+    #[test]
+    fn a_qwertz_keyboard_plays_by_position_so_its_z_is_not_an_octave_key() {
+        // The key where QWERTY has Y types Z on QWERTZ.
+        feed(&[(Key::Z, Some(Key::Y), true)]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(pressed, [Key::Y]);
+        assert_eq!(crate::computer_keyboard::key_note(pressed[0], 0), Some(68));
+        assert!(!is_key_pressed(KeyCode::Z), "the letter it types is hidden too");
+    }
+
+    #[test]
+    fn an_azerty_keyboard_plays_c4_from_the_key_in_the_a_position() {
+        feed(&[(Key::Q, Some(Key::A), true)]);
+        let (pressed, _) = piano_keys(true);
+        assert_eq!(crate::computer_keyboard::key_note(pressed[0], 0), Some(60));
+        // The key that types W on a non-QWERTY layout but sits where QWERTY has Q: not a piano
+        // key, so its letter stays visible to the shortcuts.
+        feed(&[(Key::W, Some(Key::Q), true)]);
+        assert!(piano_keys(true).0.is_empty());
+        assert!(is_key_pressed(KeyCode::W));
+    }
+
+    /// What one press of `logical` at `position` sounds, through capture, `piano_keys` and the
+    /// computer keyboard, after the octave keys in `before` (positions) were pressed.
+    fn sounds(before: &[Key], logical: Key, position: Key) -> Vec<u8> {
+        use crate::computer_keyboard::ComputerKeyboard;
+        let mut kb = ComputerKeyboard::default();
+        for &pos in before {
+            feed(&[(pos, Some(pos), true)]);
+            let (pressed, released) = piano_keys(true);
+            kb.frame(&pressed, &released, false, true);
+        }
+        feed(&[(logical, Some(position), true)]);
+        let (pressed, released) = piano_keys(true);
+        kb.frame(&pressed, &released, false, true)
+            .into_iter()
+            .filter_map(|m| match m {
+                midly::MidiMessage::NoteOn { key, .. } => Some(key.as_int()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // The tests below pin what the player's layout does: the notes follow the key position,
+    // whatever letter the layout prints there. They passed when written.
+
+    #[test]
+    fn azerty_keys_play_by_position_not_by_letter() {
+        // On AZERTY the key at the QWERTY Q position types A, the one at A types Q.
+        assert!(sounds(&[], Key::A, Key::Q).is_empty(), "the A letter is not a piano key");
+        assert_eq!(sounds(&[], Key::Q, Key::A), [60]);
+        assert_eq!(sounds(&[], Key::Z, Key::W), [61]);
+        // The key at the Z position types W: the octave key.
+        assert!(sounds(&[Key::Z], Key::W, Key::Z).is_empty());
+        assert_eq!(sounds(&[Key::Z], Key::Q, Key::A), [48]);
+    }
+
+    #[test]
+    fn qwertz_keys_play_by_position_not_by_letter() {
+        // The key at the Y position types Z on QWERTZ; the one at Z types Y.
+        assert_eq!(sounds(&[], Key::Z, Key::Y), [68]);
+        assert!(sounds(&[], Key::Y, Key::Z).is_empty());
+        assert_eq!(sounds(&[Key::Z], Key::A, Key::A), [48], "the key at Z is the octave-down key");
+    }
+
+    #[test]
+    fn qwerty_keys_play_where_they_are_printed() {
+        assert_eq!(sounds(&[], Key::A, Key::A), [60]);
+    }
+
+    #[test]
+    fn the_labels_of_every_layout_are_the_letters_on_the_keys_that_play() {
+        use crate::computer_keyboard::key_labels;
+        use neothesia_core::config::ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
+        let piano = [
+            Key::A, Key::W, Key::S, Key::E, Key::D, Key::F, Key::T, Key::G, Key::Y, Key::H, Key::U, Key::J, Key::K,
+        ];
+        for (layout, swaps) in [
+            (Qwerty, &[][..]),
+            (Azerty, &[(Key::Q, Key::A), (Key::A, Key::Q), (Key::W, Key::Z), (Key::Z, Key::W)][..]),
+            (Qwertz, &[(Key::Y, Key::Z), (Key::Z, Key::Y)][..]),
+        ] {
+            // The letter the layout types at a position.
+            let typed = |pos: Key| swaps.iter().find(|(p, _)| *p == pos).map_or(pos, |(_, l)| *l);
+            let (labels, octave) = key_labels(layout);
+            for (i, pos) in piano.into_iter().enumerate() {
+                assert_eq!(labels[i], format!("{:?}", typed(pos)), "{layout:?} at {pos:?}");
+                assert_eq!(sounds(&[], typed(pos), pos), [60 + i as u8]);
+            }
+            assert_eq!(octave, [format!("{:?}", typed(Key::Z)), format!("{:?}", typed(Key::X))]);
+        }
+    }
+
+    /// One pass with these key presses (logical, position, modifiers); `Context::run_ui` and
+    /// `capture` as in `feed`.
+    fn feed_with(keys: &[(Key, Option<Key>, egui::Modifiers)]) {
+        let events = keys
+            .iter()
+            .map(|&(key, physical_key, modifiers)| Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn every_key_press_feeds_the_layout_detector_without_consuming_it() {
+        use neothesia_core::config::ComputerKeyboardLayout::{Azerty, Qwertz};
+        // The first key is not a piano key by position and the second is.
+        feed(&[(Key::A, Some(Key::Q), true), (Key::Q, Some(Key::A), true)]);
+        assert_eq!(take_detected_layout(), Some(Azerty));
+        assert_eq!(take_detected_layout(), None, "reported once");
+        assert_eq!(piano_keys(false).0, [Key::A], "observing does not consume");
+        feed(&[(Key::Z, Some(Key::Y), true)]);
+        assert_eq!(take_detected_layout(), Some(Qwertz));
+    }
+
+    #[test]
+    fn releases_shortcuts_and_keys_without_a_position_do_not_feed_the_detector() {
+        let cmd = egui::Modifiers::COMMAND;
+        feed_with(&[(Key::A, Some(Key::Q), cmd), (Key::A, Some(Key::Q), egui::Modifiers::ALT)]);
+        feed_with(&[(Key::A, None, egui::Modifiers::NONE)]);
+        let release = Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::Q),
+            pressed: false,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput { events: vec![release], ..Default::default() },
+            |ui| capture(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        assert_eq!(take_detected_layout(), None);
+    }
+
+    #[test]
+    fn a_key_without_a_physical_key_falls_back_to_the_logical_one() {
+        feed(&[(Key::G, None, true)]);
+        assert_eq!(piano_keys(true).0, [Key::G]);
+        feed(&[(Key::G, None, false)]);
+        assert_eq!(piano_keys(true).1, [Key::G]);
+    }
 }
 
 #[cfg(test)]

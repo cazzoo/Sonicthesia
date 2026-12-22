@@ -213,7 +213,7 @@ pub fn row_parts(row: Rect, wide: bool) -> RowParts {
     let col = |right: f32, w: f32, h: f32| Rect::new(right - w, mid - h / 2.0, w, h);
     let more = col(row.right() - ROW_PAD, size::HIT_MIN, size::HIT_MIN);
     let action = col(more.x - COL_GAP, action_w(), size::HIT_MIN);
-    let downloads = col(action.x - COL_GAP, DOWNLOADS_W, TextStyle::Small.spec().line_height);
+    let downloads = col(action.x - COL_GAP, downloads_w(), TextStyle::Small.spec().line_height);
     let stars = col(downloads.x - COL_GAP, STARS_W, STAR_SIZE);
     let (tags, tags_x) = if wide {
         let r = col(stars.x - COL_GAP, TAGS_W, TAG_H);
@@ -224,12 +224,26 @@ pub fn row_parts(row: Rect, wide: bool) -> RowParts {
     let uploader = col(tags_x - COL_GAP, UPLOADER_W, UPLOADER_AVATAR);
     let cover = Rect::new(row.x + ROW_PAD, mid - COVER / 2.0, COVER, COVER);
     let text_x = cover.right() + COL_GAP;
-    let text = Rect::new(text_x, mid - 26.0, (uploader.x - COL_GAP - text_x).max(0.0), 52.0);
+    let text = Rect::new(text_x, mid - text_h() / 2.0, (uploader.x - COL_GAP - text_x).max(0.0), text_h());
     RowParts { cover, text, uploader, tags, stars, downloads, action, more }
 }
 
+/// A row holds its title over its subtitle at the active text size.
+fn row_h() -> f32 {
+    ROW_H.max(text_h() + 24.0)
+}
+
+fn text_h() -> f32 {
+    TextStyle::BodyStrong.spec().line_height + TextStyle::Small.spec().line_height
+}
+
+/// The downloads column grows with the text, so "2,418 downloads" stays whole.
+fn downloads_w() -> f32 {
+    DOWNLOADS_W * neothesia_core::design::studio::text_scale()
+}
+
 fn rows_height(n: usize) -> f32 {
-    if n == 0 { 0.0 } else { n as f32 * ROW_H + (n - 1) as f32 * ROW_GAP }
+    if n == 0 { 0.0 } else { n as f32 * row_h() + (n - 1) as f32 * ROW_GAP }
 }
 
 /// The footer's parts: the rights contact, then Prev, "Page n" and Next on the right.
@@ -429,7 +443,7 @@ fn rows(ui: &mut CommunityUi, list: &mut ListState, banner: Option<&str>, inner:
     let items = &list.items;
     scroll_area_on(scroll_id, view, content_h, p.surface, |content| {
         for (i, row) in views.iter().enumerate() {
-            let rect = Rect::new(content.x, content.y + i as f32 * (ROW_H + ROW_GAP), w, ROW_H);
+            let rect = Rect::new(content.x, content.y + i as f32 * (row_h() + ROW_GAP), w, row_h());
             draw_row(ui, &items[i], row, rect, wide, out);
         }
     });
@@ -1373,7 +1387,7 @@ pub fn report_dialog(form: &mut ReportForm) -> DialogAction {
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::community::Request;
     use crate::gfx::KeyCode;
@@ -1495,6 +1509,45 @@ mod tests {
 
     fn mid(r: Rect) -> (f32, f32) {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    /// At every text size each row's text stays inside it, and the downloads count stays whole.
+    #[test]
+    fn community_rows_hold_their_text_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
+        let signed = account();
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for window in [1920.0, 1440.0] {
+                for (name, kind, tab) in [("songs", ItemKind::Song, Tab::Songs), ("courses", ItemKind::Course, Tab::Courses)] {
+                    let mut l = list(kind);
+                    let n = l.items.len();
+                    let mut boxes = Vec::new();
+                    let texts = drawn_at_scale(pct, || {
+                        let body = list_body(true, l.loaded, n, None);
+                        let lay = page_layout(content(window), tab, &body);
+                        let inner = lay.card.inset(CARD_PAD);
+                        let w = if rows_height(n) > inner.h { inner.w - SCROLL_GUTTER } else { inner.w };
+                        // Rows scrolled out of the card are clipped; only the shown ones are checked.
+                        boxes = (0..n)
+                            .map(|i| ("row", Rect::new(inner.x, inner.y + i as f32 * (row_h() + ROW_GAP), w, row_h())))
+                            .filter(|(_, r)| r.bottom() <= inner.bottom())
+                            .collect();
+                        let mut ui = CommunityUi::default();
+                        draw(&mut ui, &mut l, &mut PlayersState::new(), &ProfileState::default(), tab, &props(Some(&signed), None), content(window));
+                    });
+                    for p in texts_crossing(&texts, &boxes) {
+                        problems.push(format!("{name} at {pct}% and {window}: {p}"));
+                    }
+                    for t in texts.iter().filter(|t| t.text.contains("down") && t.text.starts_with(|c: char| c.is_ascii_digit())) {
+                        if t.text.ends_with('\u{2026}') {
+                            problems.push(format!("{name} at {pct}% and {window}: {:?} is cut", t.text));
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Community", problems);
     }
 
     fn rows_of(l: &ListState, window: f32) -> Vec<RowParts> {
@@ -2253,5 +2306,16 @@ mod tests {
         over("community-report-dark.png", &mut || {
             report_dialog(&mut report);
         });
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let signed = account();
+        let mut songs = list(ItemKind::Song);
+        let mut courses = list(ItemKind::Course);
+        vec![
+            ("community-130-dark.png", render_png(&mut songs, Tab::Songs, &props(Some(&signed), None), ThemeKind::Dark, 1920.0)),
+            ("community-130-rail-dark.png", render_png(&mut courses, Tab::Courses, &props(Some(&signed), None), ThemeKind::Dark, 1440.0)),
+        ]
     }
 }

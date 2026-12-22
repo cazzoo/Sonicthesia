@@ -88,15 +88,12 @@ fn btn(label: &str, kind: ButtonKind, size: ButtonSize, icon: Option<Icon>) -> B
 }
 
 /// Draw Home inside `content` and return the player's choice, if any.
-pub fn draw(data: &HomeData, ui: &mut HomeUi, content: Rect, rail: bool) -> Option<HomeAction> {
-    // Nothing outside the content area gets the pointer (the sidebar owns its own).
-    push_pointer_clip(content);
+/// The hero and the three cards below it.
+fn page_rects(content: Rect) -> (Rect, Vec<Rect>) {
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
-    let mut action = header(data, ui, Rect::new(x, top, w, HEADER_H), rail);
     let hero = Rect::new(x, top + HEADER_H + PAGE_GAP, w, HERO_H);
-    action = hero_section(data, hero, rail).or(action);
     let cards_y = hero.bottom() + PAGE_GAP;
     let cards = Rect::new(
         x,
@@ -104,7 +101,18 @@ pub fn draw(data: &HomeData, ui: &mut HomeUi, content: Rect, rail: bool) -> Opti
         w,
         (content.bottom() - space::PAGE_TOP - cards_y).max(0.0),
     );
-    let cols = cards.columns(&[1.1, 0.9, 1.0], space::CARD_GAP);
+    (hero, cards.columns(&[1.1, 0.9, 1.0], space::CARD_GAP))
+}
+
+pub fn draw(data: &HomeData, ui: &mut HomeUi, content: Rect, rail: bool) -> Option<HomeAction> {
+    // Nothing outside the content area gets the pointer (the sidebar owns its own).
+    push_pointer_clip(content);
+    let x = content.x + space::PAGE_X;
+    let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
+    let top = content.y + space::PAGE_TOP;
+    let mut action = header(data, ui, Rect::new(x, top, w, HEADER_H), rail);
+    let (hero, cols) = page_rects(content);
+    action = hero_section(data, hero, rail).or(action);
     action = today_card(&data.today, cols[0], rail).or(action);
     week_card(&data.week, cols[1], rail);
     action = recent_card(&data.recent, cols[2]).or(action);
@@ -501,15 +509,32 @@ fn pick_hero(
             "A few short pieces to get your hands moving again.",
         )
     };
-    let title_lines = crate::gfx::wrap_lines(title, TextStyle::Display, col_w, Some(3));
-    let body_lines = crate::gfx::wrap_lines(body, TextStyle::Body, col_w.min(520.0), Some(4));
-    let block = 20.0
-        + space::S16
-        + title_lines.len() as f32 * 74.0
-        + space::S16
-        + body_lines.len() as f32 * 28.0
-        + 28.0
-        + BUTTON_H;
+    // The text block must fit the hero: at larger text sizes the body, then the title, give up
+    // lines (ellipsized) before the button leaves the card.
+    let overline_h = TextStyle::Overline.spec().line_height;
+    let title_lh = TextStyle::Display.spec().line_height;
+    let body_lh = TextStyle::Body.spec().line_height;
+    let (mut title_max, mut body_max) = (3, 4);
+    let block = loop {
+        let title_lines = crate::gfx::wrap_lines(title, TextStyle::Display, col_w, Some(title_max));
+        let body_lines =
+            crate::gfx::wrap_lines(body, TextStyle::Body, col_w.min(520.0), Some(body_max));
+        let block = overline_h
+            + space::S16
+            + title_lines.len() as f32 * title_lh
+            + space::S16
+            + body_lines.len() as f32 * body_lh
+            + 28.0
+            + BUTTON_H;
+        if block <= hero.h - 2.0 * space::S16 || (title_max == 1 && body_max == 1) {
+            break block;
+        }
+        if body_max > 1 {
+            body_max -= 1;
+        } else {
+            title_max -= 1;
+        }
+    };
     let mut y = hero.y + ((hero.h - block) / 2.0).max(space::S16);
     draw_styled_ellipsized(
         "Start here",
@@ -519,8 +544,16 @@ fn pick_hero(
         TextStyle::Overline,
         c(p.accent_text),
     );
-    y += 20.0 + space::S16;
-    y += draw_wrapped(title, x, y, col_w, TextStyle::Display, c(p.text), Some(3)) + space::S16;
+    y += overline_h + space::S16;
+    y += draw_wrapped(
+        title,
+        x,
+        y,
+        col_w,
+        TextStyle::Display,
+        c(p.text),
+        Some(title_max),
+    ) + space::S16;
     y += draw_wrapped(
         body,
         x,
@@ -528,7 +561,7 @@ fn pick_hero(
         col_w.min(520.0),
         TextStyle::Body,
         c(p.text_muted),
-        Some(4),
+        Some(body_max),
     ) + 28.0;
     let browse = btn(
         "Browse the library",
@@ -547,13 +580,18 @@ fn pick_hero(
 
 /// Paints a card with its title row; returns the inner rect below the header.
 fn card_with_header(rect: Rect, title: &str, right: &str) -> Rect {
+    card_with_header_reserving(rect, title, right, 0.0)
+}
+
+/// [`card_with_header`], keeping `reserved` px at the right free for a link drawn by the caller.
+fn card_with_header_reserving(rect: Rect, title: &str, right: &str, reserved: f32) -> Rect {
     let p = theme();
     paint_card(rect, true);
     let inner = rect.inset(space::CARD_PAD);
     let right_w = text_width(right, TextStyle::Small);
     let title_w = (inner.w
         - if right.is_empty() {
-            0.0
+            reserved + if reserved > 0.0 { space::S12 } else { 0.0 }
         } else {
             right_w + space::S12
         })
@@ -741,7 +779,7 @@ fn recent_card(rows: &[RecentRow], rect: Rect) -> Option<HomeAction> {
     }
     let link = "Open library";
     let link_w = text_width(link, TextStyle::Small);
-    let body = card_with_header(rect, "Recently played", "");
+    let body = card_with_header_reserving(rect, "Recently played", "", link_w);
     let head_y = rect.y + space::CARD_PAD;
     let link_rect = Rect::new(
         rect.right() - space::CARD_PAD - link_w,
@@ -847,7 +885,7 @@ mod tests {
     fn frames(
         inputs: &[FrameInput],
         data: &HomeData,
-    ) -> (Vec<Option<SidebarItem>>, Vec<Option<HomeAction>>) {
+    ) -> (Vec<Option<crate::ui::shell::SidebarHit>>, Vec<Option<HomeAction>>) {
         let layout = shell_layout(1920.0);
         let device = DeviceStatus::none();
         let mut ui = HomeUi::new();
@@ -869,7 +907,7 @@ mod tests {
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let data = returning();
         let (clicks, actions) = frames(&[at(x, y), press(x, y), release(x, y)], &data);
-        assert_eq!(clicks.last().copied().flatten(), Some(SidebarItem::Library));
+        assert_eq!(clicks.last().copied().flatten(), Some(crate::ui::shell::SidebarHit::Item(SidebarItem::Library)));
         assert!(actions.iter().all(Option::is_none), "{actions:?}");
     }
 
@@ -1031,6 +1069,32 @@ mod tests {
         }
     }
 
+    /// At every text size the hero's and the cards' text stays inside them and clear of its
+    /// neighbours.
+    #[test]
+    fn home_text_stays_inside_its_boxes_at_every_text_size() {
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for (name, data) in page_states() {
+                    let layout = shell_layout(w);
+                    let (hero, cards) = page_rects(layout.content);
+                    let mut ui = HomeUi::new();
+                    let texts = drawn_at_scale(pct, || {
+                        draw(&data, &mut ui, layout.content, layout.rail);
+                    });
+                    let boxes = [("hero", hero), ("today", cards[0]), ("week", cards[1]), ("recent", cards[2])];
+                    let state = format!("{name} at {pct}% and {w}");
+                    for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)) {
+                        problems.push(format!("{state}: {p}"));
+                    }
+                }
+            }
+        }
+        assert_no_problems("Home", problems);
+    }
+
     #[test]
     fn home_draws_with_reduce_motion() {
         let total = crate::ui::theme::with_reduce_motion(true, || {
@@ -1044,7 +1108,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod snapshot {
+pub(crate) mod snapshot {
     use super::*;
     use crate::gfx;
     use crate::scene::home::data::tests::{at, first_visit, returning};
@@ -1111,5 +1175,16 @@ mod snapshot {
         render_png(&returning_data, ThemeKind::HighContrast, 1440.0)
             .save(out.join("home-rail-high_contrast.png"))
             .unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let data = HomeData::build(&returning(), &at(20));
+        let first = HomeData::build(&first_visit(), &at(9));
+        vec![
+            ("home-130-dark.png", render_png(&data, ThemeKind::Dark, 1920.0)),
+            ("home-130-rail-dark.png", render_png(&data, ThemeKind::Dark, 1440.0)),
+            ("home-130-first-dark.png", render_png(&first, ThemeKind::Dark, 1920.0)),
+        ]
     }
 }

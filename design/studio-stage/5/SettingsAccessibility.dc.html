@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>5 · Settings — Accessibility, high contrast</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+button{font-family:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;background:#000000;color:#FFFFFF;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden;position:relative}
+.side{width:300px;flex-shrink:0;background:#000000;border-right:1px solid #FFF;display:flex;flex-direction:column;padding:36px 20px 28px;box-sizing:border-box;gap:6px}
+.logo{display:flex;align-items:center;gap:14px;padding:0 16px 36px;font:700 26px Sora,sans-serif;letter-spacing:-.02em}
+.nav{display:flex;align-items:center;gap:16px;height:52px;padding:0 16px;border-radius:12px;color:#E0E0E0;font-weight:500;text-decoration:none}
+.nav svg{width:22px;height:22px;flex-shrink:0}
+.nav.on{background:#3D2E00;color:#FFFFFF;font-weight:600}
+.dev{display:flex;align-items:center;gap:14px;margin:0 0 14px;padding:16px;border-radius:18px;background:#1A1A1A}
+.dot{width:10px;height:10px;border-radius:50%;background:#66FF99;flex-shrink:0;margin:0 6px}
+.rail{width:104px;flex-shrink:0;background:#000000;border-right:1px solid #FFF;display:flex;flex-direction:column;align-items:center;padding:36px 0 28px;box-sizing:border-box;gap:8px}
+.ri{width:72px;height:56px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#E0E0E0;position:relative}
+.ri svg{width:24px;height:24px}
+.ri.on{background:#3D2E00;color:#FFC233}
+.muted{color:#E0E0E0}
+.faint{color:#E0E0E0}
+.sm{font-size:18px;line-height:24px}
+.cap{font-size:16px;line-height:20px;font-weight:500}
+.main{flex:1;min-width:0;padding:44px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:28px}
+.h1{margin:0;font:800 44px/52px Sora,sans-serif;letter-spacing:-.02em}
+h2{margin:0;font:700 26px/32px Sora,sans-serif}
+h3{margin:0;font:600 22px/28px Sora,sans-serif}
+.lbl{font-size:16px;line-height:20px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#E0E0E0}
+.pill{display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:999px;background:#0D0D0D;font-size:18px;font-weight:600;box-shadow:none;border:1px solid #FFF;white-space:nowrap}
+.btn{height:48px;padding:0 22px;border-radius:12px;font-size:20px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:10px;border:2px solid #FFF;background:none;color:#FFFFFF;white-space:nowrap;box-sizing:border-box;flex-shrink:0}
+.btn.p{height:56px;padding:0 30px;border:0;background:#FFC233;color:#000000}
+.btn.d{border:0;background:#FF6666;color:#000000}
+.btn.g{border:0;background:none;color:#FFFFFF}
+.btn.s{height:44px;padding:0 16px;font-size:18px}
+.btn.lg{height:56px;padding:0 26px}
+.btn.xl{height:64px;padding:0 36px;font-size:22px;border-radius:14px}
+.btn.ic{width:48px;padding:0}
+.btn.dis{opacity:.4}
+.link{color:#FFC233;font-size:18px;font-weight:600;text-decoration:none;white-space:nowrap}
+.card{background:#0D0D0D;border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:12px;min-width:0;box-shadow:none;border:1px solid #FFF;box-sizing:border-box}
+.ch{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.row{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 16px;border-radius:12px;background:#1A1A1A;box-sizing:border-box}
+.sub{background:#1A1A1A;border-radius:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:8px;font-size:16px;font-weight:600;background:#1A1A1A;color:#FFFFFF;white-space:nowrap}
+.chip.a{background:#3D2E00;color:#FFC233}
+.chip.i{background:rgba(153,187,255,.16);color:#99BBFF}
+.chip.g{background:rgba(102,255,153,.16);color:#66FF99}
+.chip.w{background:rgba(255,225,77,.16);color:#FFE14D}
+.chip.d{background:rgba(255,102,102,.16);color:#FF6666}
+.seg{display:flex;padding:4px;border-radius:12px;background:#0D0D0D;gap:2px;flex-shrink:0;border:1px solid #FFF}
+.seg>span{height:44px;padding:0 20px;border-radius:9px;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#E0E0E0;white-space:nowrap}
+.seg>span.on{background:#3D2E00;color:#FFFFFF;font-weight:600;box-shadow:inset 0 0 0 1px rgba(242,169,59,.5)}
+.bar{height:8px;border-radius:4px;background:#4D4D4D;overflow:hidden}
+.bar>span{display:block;height:100%;border-radius:4px;background:#FFC233}
+.stars{color:#FFC233;letter-spacing:2px;white-space:nowrap}
+.kbd{display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:6px;background:#1A1A1A;font-size:14px;font-weight:600;color:#FFFFFF;border:1px solid #FFF}
+.field{display:flex;align-items:center;gap:12px;height:52px;padding:0 16px;border-radius:12px;background:#1A1A1A;border:1px solid #FFFFFF;box-sizing:border-box;color:#FFFFFF;min-width:0}
+.field.ph{color:#E0E0E0}
+.field.f{border:2px solid #FFC233;box-shadow:0 0 0 3px rgba(242,169,59,.18)}
+.field.e{border:2px solid #FF6666}
+.flabel{font-size:18px;line-height:24px;font-weight:600}
+.err{color:#FF6666;font-size:16px;line-height:20px;font-weight:500;display:flex;gap:8px;align-items:center}
+.dd{height:48px;padding:0 16px;border-radius:12px;border:2px solid #FFF;background:none;display:flex;align-items:center;gap:8px;font-size:18px;font-weight:500;color:#FFFFFF;white-space:nowrap;box-sizing:border-box}
+.dd i{font-style:normal;color:#E0E0E0}
+.tg{width:52px;height:30px;border-radius:15px;background:#4D4D4D;position:relative;flex-shrink:0}
+.tg::after{content:"";position:absolute;left:4px;top:4px;width:22px;height:22px;border-radius:50%;background:#E0E0E0}
+.tg.on{background:#FFC233}
+.tg.on::after{left:26px;background:#000000}
+.cb{width:26px;height:26px;border-radius:8px;border:2px solid #FFFFFF;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.cb.on{background:#FFC233;border-color:#FFC233;color:#000000}
+.rd{width:26px;height:26px;border-radius:50%;border:2px solid #FFFFFF;box-sizing:border-box;flex-shrink:0;position:relative}
+.rd.on{border-color:#FFC233}
+.rd.on::after{content:"";position:absolute;inset:5px;border-radius:50%;background:#FFC233}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;color:#1A1200}
+.cv{border-radius:12px;flex-shrink:0;position:relative;overflow:hidden;display:flex;align-items:flex-end;padding:0 0 6px 10px;box-sizing:border-box;font:800 26px/26px Sora,sans-serif;color:#1A1200}
+.dlg{background:#1A1A1A;border-radius:24px;padding:32px;box-shadow:0 16px 48px rgba(0,0,0,.5),0 0 0 1px #FFF;display:flex;flex-direction:column;gap:16px;box-sizing:border-box}
+.toast{display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 16px 10px 0;border-radius:14px;background:#262626;box-shadow:0 8px 24px rgba(0,0,0,.25);overflow:hidden;font-size:18px;border:1px solid #FFF}
+.toast>.st{width:4px;align-self:stretch}
+.skel{border-radius:8px;background:#4D4D4D}
+.ring{box-shadow:0 0 0 2px #0D0D0D,0 0 0 4px #FFC233}
+.num{font-variant-numeric:tabular-nums}
+
+</style>
+</helmet>
+<div class="app" style="width:1920px">
+<nav class="side" aria-label="Main">
+<div class="logo"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#FFC233"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#FFFFFF"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#FFFFFF" opacity=".6"/></svg>Sonicthesia</div>
+<a class="nav" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+<a class="nav" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Library</a>
+<a class="nav" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7l10-4 10 4-10 4z"/><path d="M6 9v5c3 2 9 2 12 0V9"/></svg>Learn</a>
+<a class="nav" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg>Create</a>
+<a class="nav" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>Community</a>
+<div style="flex:1"></div>
+<div class="dev"><span class="dot"></span><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:18px;line-height:24px">Digital Piano</div><div class="cap muted">USB MIDI · ready</div></div><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></div>
+<a class="nav" href="#"><span class="av" style="width:30px;height:30px;background:#3D2E00;color:#FFC233;font-size:14px">MK</span>Profile</a>
+<a class="nav on" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</a>
+</nav>
+<main class="main" style="">
+<header style="display:flex;align-items:flex-end;gap:24px;flex-shrink:0">
+<div style="flex:1"><h1 class="h1">Settings</h1><div class="muted" style="margin-top:6px">Changes apply right away.</div></div>
+</header>
+<div style="flex:1;min-height:0;display:flex;gap:40px">
+<nav class="card" aria-label="Settings sections" style="width:280px;flex-shrink:0;padding:12px;gap:4px;align-self:flex-start"><a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">General</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2 0-1.5-1-2-1-3s.8-2 2-2h2a4 4 0 0 0 4-4c0-4-4-7-9-7z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Appearance</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M7 6v7M12 6v7M17 6v7"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Devices</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">MIDI</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Audio</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="15" r="3"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Piano sound</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Song folders</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Community</span></a>
+<a href="#" aria-current="page" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;background:#3D2E00;color:#FFFFFF;font-weight:600"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFC233" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M4 8l8 2 8-2M12 10v5l-3 6M12 15l3 6"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Accessibility</span></a>
+<a href="#" style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:12px;text-decoration:none;color:#E0E0E0;font-weight:500"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E0E0E0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">About</span></a></nav>
+<div style="flex:1;min-width:0;position:relative;overflow:hidden">
+<div style="max-width:1080px;display:flex;flex-direction:column;gap:24px;padding-right:20px;margin-top:0px">
+<div style="flex-shrink:0"><h2>Accessibility</h2><div class="muted" style="margin-top:6px">Make Sonicthesia easier to see and use.</div></div><section class="card" style="padding:20px 28px 12px;gap:4px;flex-shrink:0"><div style="display:flex;align-items:center;gap:12px;min-height:44px"><span class="lbl">Seeing</span></div><div style="display:flex;align-items:center;gap:24px;padding:16px 0;"><span style="width:48px;height:48px;border-radius:12px;background:#3D2E00;color:#FFC233;display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span><div style="flex:1;min-width:0"><div style="font-weight:600;display:flex;align-items:center;gap:10px">High contrast</div><div class="sm muted" style="margin-top:2px">Black background, white text and strong outlines. The same as the High contrast theme in Appearance.</div></div><span class="tg on" role="switch" aria-checked="true"></span></div>
+<div style="display:flex;align-items:center;gap:24px;padding:16px 0;border-top:1px solid #FFFFFF;"><span style="width:48px;height:48px;border-radius:12px;background:#3D2E00;color:#FFC233;display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg></span><div style="flex:1;min-width:0"><div style="font-weight:600;display:flex;align-items:center;gap:10px">Text size</div><div class="sm muted" style="margin-top:2px">Makes all text bigger. Pages grow to fit and scroll where needed.<div style="margin-top:12px;padding:20px 24px;border-radius:14px;background:#1A1A1A;display:flex;flex-direction:column;gap:6px"><span class="lbl">Preview</span><span style="font:700 30px/38px Sora,sans-serif">Für Elise</span><span style="font-size:23px;line-height:32px" class="muted">Ludwig van Beethoven · 2:55 · Learn, both hands</span></div></div></div><div class="seg" role="radiogroup" style=""><span class="">100%</span><span class="on">115%</span><span class="">130%</span></div></div></section><section class="card" style="padding:20px 28px 12px;gap:4px;flex-shrink:0"><div style="display:flex;align-items:center;gap:12px;min-height:44px"><span class="lbl">Motion</span></div><div style="display:flex;align-items:center;gap:24px;padding:16px 0;"><span style="width:48px;height:48px;border-radius:12px;background:#3D2E00;color:#FFC233;display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4M5 7h6M5 17h6"/><circle cx="17" cy="12" r="4"/></svg></span><div style="flex:1;min-width:0"><div style="font-weight:600;display:flex;align-items:center;gap:10px">Reduce motion</div><div class="sm muted" style="margin-top:2px">Turn off slides, zooms and screen shake. The same switch is in Appearance.</div></div><span class="tg on" role="switch" aria-checked="true"></span></div></section><div class="sm muted" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Every page works from the keyboard: <span class="kbd">Tab</span> and the arrow keys move, <span class="kbd">Enter</span> selects, <span class="kbd">Esc</span> goes back.</div>
+</div>
+
+</div>
+</div>
+</main>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -176,7 +176,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 
 | Component | Call | Use for |
 |---|---|---|
-| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger; sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
+| Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger, DangerOutline (a Secondary with a danger-tone label: the entry point of a destructive flow that then asks to confirm); sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
@@ -196,19 +196,31 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
 | List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
+| Tone colours | `tone_color(tone)` (text, dot, ring) and `tone_fill(tone)` (raised or soft surface, else the token at 14 %) | Anything that must match a chip's tone: bars, meters, tinted tiles |
+| Icon pill | `icon_pill(Some(id) \| None, (x, y), label, Option<(Icon, Color)>, fill, text) -> (Rect, Response)`; `icon_pill_width(label, icon)` | A 44 px pill with an optional icon: a streak or a follow toggle. With an `id` it is a button |
 | Key cap | `kbd((x, y), "⌘ Z") -> Rect`; `kbd_width(label)` | A shortcut legend (Space, Delete, key combinations) |
+| Logo mark | `logo_mark(x, y, size)` | The three-bar Sonicthesia mark in a `size` square (About's hero at 52 px) |
 | Badge | `badge_count(cx, cy, n)` / `badge_label(x, y, text)` | Counts and "NEW" markers |
 | Avatar | `avatar(cx, cy, d, initials, palette_index, ring)`; the initials grow with the diameter (Caption to 40 px, BodyStrong to 64, H2 to 100, Display above; one step down when two wide letters do not fit) | Learners |
 | Nickname avatar | `nickname_avatar(cx, cy, d, nickname, ring)`; `initials(nickname)`, `nickname_palette_index(nickname)` | A player on any screen: the same initials and colour everywhere (the own row on a board uses `avatar(.., 0, ..)`) |
 | Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
 | Star picker | `star_picker(id, rect, &mut u8, of, enabled) -> Response` | Rating input: a click sets it, Left and Right change it when focused; each star is a 44 px hit target; `clicked` means the value changed |
 | Level meter | `level_meter(rect, level)`; `level_segments(level)` | A microphone level: 20 segments, `success` to 55 %, `warning` to 70 %, `danger` above, `track` unlit |
+| Keys highlight | `keys_highlight(rect, white_keys, lit, label)`; `keys_highlight_rects(rect, n)` | A keyboard of `n` white keys starting on a C, white key `lit` (0-based) in the `accent` with `label` on it: "Find C4" in mic calibration (14 keys, key 7) |
+| Notice | `notice(rect, &NoticeProps{tone, lead: NoticeLead::Icon(Icon) \| Spinner, title, body})`; `notice_height(w, &props)` | A tinted message inside a page (the Audio page's "MIDI output chosen", the microphone's "unavailable" and "starting"): title and wrapped body in the tone's colour; Neutral is a raised surface |
 | Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |
 | Progress ring | `progress_ring(cx, cy, d, value, ChipTone, center_text, caption)` | Goals and scores |
+| Hero ring | `progress_ring_with(cx, cy, d, value, ChipTone, thickness, center_text, caption)` | A ring with a chosen stroke; thicker than the default, its text takes the largest of Display, H1, H3 that fits |
 | Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
+| Bar series | `bar_series(rect, &values, gap, radius, \|i, v\| Color)` | Bottom-aligned bars of 0..=1 values (at least 3 px high), coloured per bar: charts and histograms |
+| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
+| Setting row | `setting_row(id, rect, &SettingRow{title, help, leading, lead, control_w, first, enabled, extra_h}) -> control Rect`; `setting_row_height(&props, w)`; `setting_row_extra(rect, &props) -> Rect`; `setting_row_lead(rect) -> Rect` | A row of a settings card: 48 px icon box (`lead`: `Accent` by default, `Neutral` for a raised grey tile, `Reserved` for the room of the box with nothing painted, so the caller can paint an avatar in the `setting_row_lead` rect), `BodyStrong` title, wrapped `Small` help, a hairline above unless `first`. Min height 72 with 16 px padding; the returned rect is the right-aligned, 44 px high, centred slot for the toggle, select or segmented. `extra_h` reserves room under the help (12 px gap) for content the caller paints in the `setting_row_extra` rect, such as the Text size preview; the row grows by it. Not interactive itself; disabled draws at 40 % |
+| Settings card | `settings_card(rect, "OVERLINE") -> content Rect`; `settings_card_height(content_h)`, `settings_card_content(rect)`, `settings_card_content_w(card_w)` | The card of a settings page: padding 20 / 28 / 12, the overline in a 44 px header. Put `setting_row`s or `choice_tile`s in the returned rect. The three helpers are the pure geometry (card height for a content height, the content rect of a card, its width) for laying cards out before drawing |
+| Choice tile | `choice_tile(id, rect, label, tag, selected, \|preview_rect\| ...) -> Response`; `choice_tile_height(preview_h)`, `paint_choice_tile(..)` | A radio tile with a drawn preview (app and piano themes): 2 px `accent` border and a 28 px check badge when selected, 1 px `border` otherwise, a focus ring, an optional neutral tag chip. `clicked` means chosen; the caller sets the selection |
+| Step strip | `step_strip(rect, current, total)`; `step_strip_idle(rect, total)` | The segments of a multi-step flow (mic calibration): 8 px high, gap 6, `accent` up to and including `current` (0-based), `track` after; the idle strip has every segment unlit (a step that is not part of the flow) |
 | Media card | `media_card(id, rect, &MediaCardProps{cover, seed, title, subtitle, meta, trailing, progress, aspect})` | Songs and courses with a cover |
 | Cover images | `ImageCache::new(max).request(path) -> &CoverState` and `poll()`; `find_cover(midi_path)` | Loading covers off-thread. A missing, unreadable or huge file shows the generated cover; images are downscaled to 1024 px on the long side |
 
@@ -240,13 +252,12 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings). PageUp and PageDown change page, T
   changes theme, Esc goes back.
-- `SONICTHESIA_THEME` overrides the configured theme at start (`dark`, `light`, `high_contrast`). Light and High contrast take effect only together with `SONICTHESIA_DEV_THEMES=1`; otherwise the app stays Dark.
-- `SONICTHESIA_DEV_THEMES=1` allows Light and High contrast (they are dev-only until the theme settings ship).
-- `SONICTHESIA_REDUCE_MOTION=1` starts with reduce motion on.
+- `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
+- Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
-  `design/studio-stage/0b/gallery-<page>-<theme>.png` (4 pages x 3 themes). See
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (5 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.
@@ -412,3 +423,39 @@ Nickname avatars
 
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
+
+## Settings and mic calibration
+
+Settings is `neothesia/src/scene/settings/` and sits in the shell (`SidebarItem::Settings`). It follows the `mod.rs` / `data.rs` / `view.rs` split, with one file per section for the cards. The page state and the interactions are pure (`data.rs`, `settings/interaction.rs`); `render` only draws and queues `SettingsInteraction`s, and `update` applies them to the config and the devices. Mic calibration is `neothesia/src/scene/mic_calibration/`, a full-screen flow with the same split.
+
+Sections and deep links
+
+- The inner list has ten sections: General, Appearance, Devices, MIDI, Audio, Piano sound, Song folders, Community, Accessibility and About. General is a glance at the setup, and each row opens its section.
+- `NeothesiaEvent::ShowSettingsSection(section)` is the deep link. `app.rs` stores the section in `Context::settings_section` before the scene is built, and the scene opens on the section last shown this session. Create and the mic calibration page use it to open Devices and MIDI.
+- Audio shows Main volume and Song. "Your playing" stays hidden until player notes use the keyboard connection. Leaving Settings keeps the main volume; the song volume applies only when a paused song resumes.
+- Devices and MIDI list the audio and MIDI hardware when the scene is built and when the section is shown, never in `render`. Bank import runs on a worker thread.
+- Escape closes an open dialog or select first, then the LUMI options, then goes Back. Back shows only when a song was paused into Settings, and it resumes the song.
+- Reset all settings asks first, in a confirm dialog. Destructive actions (remove a folder, delete the account) use `open_confirm` too.
+
+`setting_row`
+
+- Every row of every card is a kit `setting_row` inside a `settings_card` (see the kit index). The caller draws the control in the returned rect. A row that needs more room under its help uses `extra_h` and `setting_row_extra` (the Text size preview does). Pure sections compute card heights with `settings_card_height` before drawing.
+- Choice tiles (`choice_tile`) hold the app theme and piano theme pickers. The piano tile shows the real `KeyboardTheme` colours, so a row reflects the setting.
+- Two cards sit side by side when the card area is 1100 px wide or more (about an 1850 px window); below that they stack in one column.
+
+Theme and text scale
+
+- The theme, reduce motion and text scale are read from the config and the start overrides into `UiPrefs`, and resolved every frame by `frame_prefs` (`ui/theme.rs`). Changing them in Settings shows at once, with no restart.
+- Follow system picks Dark or Light from the system theme, but High contrast is never replaced. Turning High contrast off brings back the theme it replaced.
+- Text scale is 100, 115 or 130 %. Shell and full-flex scenes use it through `with_text_scale`; letterbox scenes (the play view and Free Play) stay at 100 % until batch 6. Layouts must hold at 130 %: the text-scale snapshots in `design/studio-stage/5/` are the check, and the shell scenes have containment tests.
+
+Computer keyboard
+
+- "Use the computer keyboard as a piano" is a Devices row and a first-run card. It plays through the MIDI routing like any device, by key positions (QWERTY layout), so QWERTZ and AZERTY keyboards get the same physical layout: A to K are the white keys from middle C, W E T Y U the sharps, and Z and X shift the octave (up to three either way).
+- The keys play notes only while no text field has focus. The sidebar device card does not show the computer keyboard (out of scope).
+
+Mic calibration
+
+- Four steps on the kit `step_strip`: Get ready, Quiet, Timing and Result. Get ready shows Find C4 and Microphone cards, and warns when the sound output plays nothing ("No Output"), because the clicks must be heard.
+- Starting opens the microphone. If it cannot open, the Unavailable page shows the reason, Retry and "Open MIDI settings". Quiet measures about two seconds of silence for the noise floor, and Timing plays clicks that the player plays along with, to measure the latency.
+- Result shows the latency and noise floor. Accept saves them to the config. Cancel, Escape and "Back to Devices" go back and save nothing; an Accept queued when Escape arrives is dropped.

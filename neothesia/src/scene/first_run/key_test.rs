@@ -116,16 +116,28 @@ pub fn key_fills(p: &Palette) -> (Rgba, Rgba) {
 const KEYS_H: f32 = 160.0;
 const KEY_GAP: f32 = 3.0;
 
-/// Draw the panel's keyboard at the bottom of `rect` and the last-note label at its top
-/// right. `lit` holds the notes held right now.
-pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>) {
+/// Where the last-note label goes: at the top right, level with a title `title_w` wide at the
+/// top left; or, when the two would meet, left-aligned under the title (`title_h` tall).
+pub fn label_origin(rect: Rect, label_w: f32, title_w: f32, title_h: f32) -> (f32, f32) {
+    const GAP: f32 = 16.0;
+    if title_w + GAP + label_w <= rect.w {
+        (rect.right() - label_w, rect.y + 4.0)
+    } else {
+        (rect.x, rect.y + title_h + 4.0)
+    }
+}
+
+/// Draw the panel's keyboard at the bottom of `rect` and the last-note label (see
+/// [`label_origin`]; the title is `title` wide and tall). `lit` holds the notes held right now.
+pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>, title: (f32, f32)) {
     let p = theme();
     let label = last_note_text(last);
     let w = text_width(&label, TextStyle::Small);
+    let (label_x, label_y) = label_origin(rect, w, title.0, title.1);
     draw_styled(
         &label,
-        rect.right() - w,
-        rect.y + 4.0,
+        label_x,
+        label_y,
         TextStyle::Small,
         if last.is_some() {
             c(p.text)
@@ -264,6 +276,15 @@ mod tests {
             // Clearly apart, not merely ordered.
             assert!(luma(white) - luma(black) > 128.0, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn the_last_note_label_drops_under_a_title_it_would_meet() {
+        let panel = Rect::new(100.0, 50.0, 400.0, 300.0);
+        // Room for both: right-aligned, level with the title.
+        assert_eq!(label_origin(panel, 150.0, 120.0, 28.0), (350.0, 54.0));
+        // 200 + 16 + 200 > 400: left-aligned below the title.
+        assert_eq!(label_origin(panel, 200.0, 200.0, 36.0), (100.0, 90.0));
     }
 
     #[test]

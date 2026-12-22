@@ -950,7 +950,7 @@ fn list_view(
 // ---------------------------------------------------------------- tests
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gfx::KeyCode;
     use crate::scene::library::data::tests::entry;
@@ -1634,5 +1634,33 @@ mod tests {
         scanning.catalog = Catalog { songs: [184, 184, 0, 0], folders: [3, 3, 0, 0] };
         (scanning.info, _) = scanning_info(2);
         render_png(&scanning, ThemeKind::Dark, 1920.0).save(out.join("library-scanning-dark.png")).unwrap();
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let covers = tempfile::tempdir().unwrap();
+        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        let mut grid = showcase();
+        with_covers(&mut grid, covers.path(), 3);
+        let mut grid_scene = Scene::of(grid);
+        grid_scene.catalog = catalog.clone();
+        let mut rows = bach();
+        with_covers(&mut rows, covers.path(), 2);
+        let mut list_scene = Scene::of(rows);
+        list_scene.catalog = catalog;
+        list_scene.q = LibraryQuery {
+            search: "bach".into(),
+            source: Source::MyFolders,
+            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium],
+            sort: LibrarySort::Title,
+            view: LibraryView::List,
+            ..LibraryQuery::default()
+        };
+        vec![
+            ("library-130-dark.png", render_png(&grid_scene, ThemeKind::Dark, 1920.0)),
+            ("library-130-rail-dark.png", render_png(&grid_scene, ThemeKind::Dark, 1440.0)),
+            ("library-130-list-dark.png", render_png(&list_scene, ThemeKind::Dark, 1920.0)),
+            ("library-130-list-rail-dark.png", render_png(&list_scene, ThemeKind::Dark, 1440.0)),
+        ]
     }
 }

@@ -39,7 +39,7 @@ const FADE_STEP: f32 = 2.0;
 const BAR_W: f32 = 6.0;
 const BAR_INSET: f32 = 4.0;
 /// Width taken from the content when the scrollbar is needed.
-const BAR_GUTTER: f32 = 14.0;
+pub(crate) const BAR_GUTTER: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollState {
@@ -66,12 +66,31 @@ struct Scroll {
     seen: bool,
 }
 
+/// The scrollable areas of the last frame and of this one, with how deeply each is nested, so
+/// the wheel over an inner area does not also scroll the area around it.
+#[derive(Default)]
+struct WheelAreas {
+    prev: Vec<(Rect, usize)>,
+    cur: Vec<(Rect, usize)>,
+    depth: usize,
+}
+
 thread_local! {
     static SCROLLS: RefCell<HashMap<WidgetId, Scroll>> = RefCell::new(HashMap::new());
+    static WHEEL_AREAS: RefCell<WheelAreas> = RefCell::new(WheelAreas::default());
+}
+
+/// Whether the pointer was over a scrollable area nested deeper than `depth` last frame.
+fn inner_area_under(pos: (f32, f32), depth: usize) -> bool {
+    WHEEL_AREAS.with_borrow(|w| w.prev.iter().any(|(r, d)| *d > depth && r.contains(pos.0, pos.1)))
 }
 
 pub(super) fn begin_frame() {
     SCROLLS.with_borrow_mut(|m| m.values_mut().for_each(|s| s.seen = false));
+    WHEEL_AREAS.with_borrow_mut(|w| {
+        w.prev = std::mem::take(&mut w.cur);
+        w.depth = 0;
+    });
 }
 
 /// Forget offsets of areas that were not drawn this frame.
@@ -81,6 +100,7 @@ pub(super) fn end_frame() {
 
 pub(super) fn reset() {
     SCROLLS.with_borrow_mut(|m| m.clear());
+    WHEEL_AREAS.with_borrow_mut(|w| *w = WheelAreas::default());
 }
 
 /// Jump the scroll area `id` to `offset` (clamped on its next draw). Unknown areas are ignored.
@@ -102,7 +122,8 @@ pub fn scroll_start_at(id: WidgetId, offset: f32) {
 
 /// A vertically scrolling viewport. `f` draws the content into the rect it is given: already
 /// shifted by the scroll offset and `content_h` tall. It is clipped to `rect` (nesting inside
-/// outer clips), and pointer input reaches its widgets only inside `rect`. The fade at the
+/// outer clips), and pointer input reaches its widgets only inside `rect`. An area inside
+/// another one takes the wheel while the pointer is over it and it has room to scroll. The fade at the
 /// edges blends into `surface`; use [`scroll_area_on`] on another background.
 pub fn scroll_area(id: WidgetId, rect: Rect, content_h: f32, f: impl FnOnce(Rect)) -> ScrollState {
     scroll_area_on(id, rect, content_h, theme().surface, f)
@@ -119,6 +140,8 @@ pub fn scroll_area_on(
     let max = (content_h - view.h).max(0.0);
     let ptr = input::pointer();
     let hovered = pointer_over(view);
+    let depth = WHEEL_AREAS.with_borrow(|w| w.depth);
+    let wheel_free = !inner_area_under(ptr.pos, depth);
 
     let (target, dragging) = SCROLLS.with_borrow_mut(|m| {
         let st = m.entry(id).or_default();
@@ -142,7 +165,7 @@ pub fn scroll_area_on(
                     st.target = (d.start_target - (ptr.pos.1 - d.start_y)).clamp(0.0, max);
                 }
             }
-            if hovered && input::wheel().1 != 0.0 {
+            if hovered && wheel_free && input::wheel().1 != 0.0 {
                 st.target = (st.target - input::wheel().1 * WHEEL_PX).clamp(0.0, max);
             }
             if focus::focused_in_scope(id)
@@ -187,7 +210,14 @@ pub fn scroll_area_on(
     gfx::push_clip(view.x, view.y, view.w, view.h);
     push_pointer_clip(view);
     focus::push_scope(id);
+    WHEEL_AREAS.with_borrow_mut(|w| {
+        if max > 0.0 {
+            w.cur.push((view, w.depth));
+        }
+        w.depth += 1;
+    });
     f(content);
+    WHEEL_AREAS.with_borrow_mut(|w| w.depth -= 1);
     focus::pop_scope();
     pop_pointer_clip();
     // After the children, so a slider or text field that claimed or consumed a key keeps it.
@@ -356,6 +386,11 @@ pub struct NavLayout {
     pub label: Option<(f32, Cow<'static, str>)>,
     /// Badge centre, when there is a count.
     pub badge: Option<(f32, f32)>,
+}
+
+/// The narrowest a full (not rail) nav item can be and still show `label` whole.
+pub fn nav_item_min_width(label: &str) -> f32 {
+    2.0 * NAV_PAD + NAV_ICON + NAV_GAP + crate::gfx::text_width(label, TextStyle::BodyStrong)
 }
 
 pub fn nav_layout(rect: Rect, label: &str, badge: Option<u32>) -> NavLayout {
@@ -596,6 +631,43 @@ mod tests {
             assert_eq!((st.offset, st.max), (800.0, 800.0));
             let st = area(at_wheel(200.0, 200.0, 100.0), 1000.0);
             assert_eq!(st.offset, 0.0);
+        });
+    }
+
+    #[test]
+    fn the_wheel_over_an_inner_area_does_not_scroll_the_outer_one() {
+        with_reduce_motion(true, || {
+            let inner = Rect::new(150.0, 150.0, 200.0, 100.0);
+            let run = |input: FrameInput| {
+                let mut offsets = (0.0, 0.0);
+                frame(input, || {
+                    let outer = scroll_area(WidgetId::new("outer"), VIEW, 1000.0, |_| {
+                        offsets.1 = scroll_area(WidgetId::new("inner"), inner, 400.0, |_| {}).offset;
+                    });
+                    offsets.0 = outer.offset;
+                });
+                offsets
+            };
+            run(FrameInput::default());
+            // The first wheel frame only learns where the inner area is; its claim then holds.
+            run(at(200.0, 200.0));
+            assert_eq!(run(at_wheel(200.0, 200.0, -1.0)), (0.0, 60.0));
+            // Beside the inner area the outer one scrolls.
+            assert_eq!(run(at_wheel(450.0, 200.0, -1.0)), (60.0, 60.0));
+            // An inner area with nothing to scroll leaves the wheel to the outer one.
+            crate::ui::kit::reset();
+            let short = |input: FrameInput| {
+                let mut outer_offset = 0.0;
+                frame(input, || {
+                    outer_offset = scroll_area(WidgetId::new("outer"), VIEW, 1000.0, |_| {
+                        scroll_area(WidgetId::new("inner"), inner, 80.0, |_| {});
+                    })
+                    .offset;
+                });
+                outer_offset
+            };
+            short(FrameInput::default());
+            assert_eq!(short(at_wheel(200.0, 200.0, -1.0)), 60.0);
         });
     }
 
