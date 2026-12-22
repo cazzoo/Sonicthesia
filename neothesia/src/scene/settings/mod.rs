@@ -261,8 +261,12 @@ impl SettingsScene {
                 ctx.config.set_output(Some(device));
                 ctx.config.save();
             }
-            SettingsInteraction::AudioGainChanged(gain) => {
-                ctx.config.set_audio_gain(gain);
+            SettingsInteraction::AudioGainChanged(_) => {
+                data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction);
+                // Heard at once, not at the next start.
+                if let Some(gain) = data::live_audio_gain(&interaction, &ctx.config) {
+                    ctx.output_manager.connection().set_gain(gain);
+                }
                 ctx.config.save();
             }
             SettingsInteraction::PlaybackGainChanged(gain) => {

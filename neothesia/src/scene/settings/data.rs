@@ -555,6 +555,7 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
         }
         SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
         SettingsInteraction::KeyboardGainChanged(gain) => config.set_keyboard_gain(*gain),
+        SettingsInteraction::AudioGainChanged(gain) => config.set_audio_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
             *replaced = None;
@@ -562,6 +563,12 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
         _ => return false,
     }
     true
+}
+
+/// The gain the output connection takes right away after `interaction` was applied to
+/// `config`: the stored main volume, for a change of it.
+pub fn live_audio_gain(interaction: &SettingsInteraction, config: &Config) -> Option<f32> {
+    matches!(interaction, SettingsInteraction::AudioGainChanged(_)).then(|| config.audio_gain())
 }
 
 /// The web pages About opens.
@@ -706,7 +713,7 @@ mod tests {
         assert_eq!(config.piano_theme_name(), "Neon");
         assert!(apply(&mut config, &mut replaced, &SettingsInteraction::ReduceMotion(true)));
         assert!(config.reduce_motion());
-        assert!(!apply(&mut config, &mut replaced, &SettingsInteraction::AudioGainChanged(0.5)));
+        assert!(!apply(&mut config, &mut replaced, &SettingsInteraction::PlaybackGainChanged(0.5)));
     }
 
     #[test]
@@ -938,6 +945,23 @@ mod tests {
         assert_eq!(colour_from_index(3), Some(ColourModeV1::Piano));
         assert_eq!((octave_index(OctaveModeV1::Manual), octave_from_index(0)), (1, OctaveModeV1::Auto));
         assert_eq!(hint_lead_label(1500), "1.5 s");
+    }
+
+    #[test]
+    fn the_main_volume_is_stored_and_asked_for_live_while_the_song_volume_is_not() {
+        let mut config = Config::for_tests();
+        let mut none = None;
+        let main = SettingsInteraction::AudioGainChanged(0.6);
+        assert!(apply(&mut config, &mut none, &main));
+        assert_eq!(config.audio_gain(), 0.6);
+        assert_eq!(live_audio_gain(&main, &config), Some(0.6));
+        // The connection takes what was stored, which is never negative.
+        let below = SettingsInteraction::AudioGainChanged(-0.3);
+        apply(&mut config, &mut none, &below);
+        assert_eq!(live_audio_gain(&below, &config), Some(0.0));
+        for other in [SettingsInteraction::PlaybackGainChanged(0.5), SettingsInteraction::KeyboardGainChanged(0.5)] {
+            assert_eq!(live_audio_gain(&other, &config), None);
+        }
     }
 
     #[test]
