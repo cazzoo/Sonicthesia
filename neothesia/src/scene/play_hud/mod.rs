@@ -222,6 +222,15 @@ impl Hud {
         }
     }
 
+    /// Put the HUD in a state the snapshot writers draw: an opacity, a control hovered for
+    /// `hover_secs` (a tooltip shows from 0.4 s) and the Wait cue's clock.
+    #[cfg(test)]
+    pub(crate) fn pose(&mut self, alpha: f32, hover: Option<(Control, f32)>, clock: f32) {
+        self.fade.set_alpha(alpha);
+        self.hover = hover;
+        self.clock = clock;
+    }
+
     /// The player is dragging the timeline (the song holds still).
     pub fn is_scrubbing(&self) -> bool {
         self.timeline.is_scrubbing()

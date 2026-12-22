@@ -1,6 +1,8 @@
 //! Free Play: the keyboard on its own, with the sound picker and the Main volume.
 
 mod data;
+#[cfg(test)]
+mod snapshots;
 mod view;
 
 use crate::{context::Context, song::Song, NeothesiaEvent};

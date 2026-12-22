@@ -230,6 +230,12 @@ impl HudFade {
     pub fn alpha(&self) -> f32 {
         self.alpha
     }
+
+    /// A fixed opacity, for the snapshot writers.
+    #[cfg(test)]
+    pub fn set_alpha(&mut self, alpha: f32) {
+        self.alpha = alpha;
+    }
 }
 
 /// What is on screen on top of the song.

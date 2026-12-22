@@ -21,6 +21,8 @@ use piano_layout::KeyboardLayout;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 
 mod score;
+#[cfg(test)]
+pub(crate) mod snapshots;
 
 /// PLY Playing Scene — full top bar with playback controls
 /// How long a LUMI key flashes after a press, in real seconds.
@@ -333,6 +335,10 @@ impl PlyPlayingScene {
     }
 
     fn initialize_waterfall(&mut self, ctx: &mut Context) {
+        self.build_waterfall(&ctx.config);
+    }
+
+    fn build_waterfall(&mut self, config: &Config) {
         use crate::render::ply::waterfall::PlyWaterfallRenderer;
         use neothesia_core::waterfall::TrackChannelConfig;
 
@@ -341,7 +347,7 @@ impl PlyPlayingScene {
         let hidden_tracks: Vec<usize> = Vec::new();
         let track_channel_configs: Vec<TrackChannelConfig> = Vec::new();
 
-        let range = ctx.config.piano_range();
+        let range = config.piano_range();
         let keyboard_range = piano_layout::KeyboardRange::new(range);
         let sizing = piano_layout::Sizing::new(40.0, 120.0);
         let layout = KeyboardLayout::from_range(sizing, keyboard_range);
@@ -350,7 +356,7 @@ impl PlyPlayingScene {
             tracks,
             &hidden_tracks,
             &track_channel_configs,
-            &ctx.config,
+            config,
             &layout,
         );
         if let Some(focus) = self.focus() {
@@ -946,13 +952,20 @@ impl PlyScene for PlyPlayingScene {
     }
 
     fn render(&mut self, _ctx: &mut Context) {
+        self.draw(&self.hud_view());
+    }
+}
+
+impl PlyPlayingScene {
+    /// The song and the HUD over it, with the HUD showing `view`.
+    fn draw(&self, view: &HudView) {
         clear_background(crate::ui::theme::c(crate::ui::theme::theme().bg));
 
         // A few pixels of shake on the song only; the HUD stays steady and so does the pointer.
         let (shake_x, shake_y) = self.effects.shake().offset();
         crate::gfx::set_shake(shake_x * 5.0, shake_y * 5.0);
 
-        if let Some(waterfall) = &mut self.waterfall {
+        if let Some(waterfall) = &self.waterfall {
             let sw = vw();
             let sh = vh();
             waterfall.render_ply(0.0, 0.0, sw, sh);
@@ -969,8 +982,7 @@ impl PlyScene for PlyPlayingScene {
         }
 
         crate::gfx::set_shake(0.0, 0.0);
-        let view = self.hud_view();
-        self.hud.render(&view);
+        self.hud.render(view);
     }
 }
 
