@@ -6,6 +6,8 @@
 mod key_test;
 mod steps;
 mod view;
+#[cfg(test)]
+pub(crate) use tests::text_scale_shots;
 
 use std::time::{Duration, Instant};
 
@@ -390,6 +392,69 @@ mod tests {
         kit::reset();
     }
 
+    /// A real wgpu render of `vm` at `w` virtual pixels wide.
+    fn render_png(vm: &ViewModel, kind: ThemeKind, w: f32) -> image::RgbaImage {
+        let mut overlays = Overlays::default();
+        crate::ui::theme::with_theme(kind, || {
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(w, gfx::VIRTUAL_H))
+                .with_pixels_per_point(1.0)
+                .wgpu()
+                .build_ui(|ui| {
+                    let ctx = ui.ctx().clone();
+                    ctx.set_fonts(gfx::font_definitions());
+                    gfx::begin_frame(&ctx);
+                    gfx::set_virtual_camera(w);
+                    kit::begin_frame_with(FrameInput::default());
+                    let canvas = Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H);
+                    // The app clears to the page colour before the scene draws.
+                    gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, crate::ui::theme::c(crate::ui::theme::theme().bg));
+                    view::draw(vm, canvas, &mut overlays);
+                    kit::end_frame();
+                    gfx::end_frame();
+                });
+            harness.run();
+            harness.render().expect("offscreen render")
+        })
+    }
+
+    /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
+    pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
+        let devices = rows();
+        let (folders, outputs) = (fixture_folders(), fixture_outputs());
+        let lit = [60u8, 64, 67];
+        let shot = |step, w| {
+            kit::reset();
+            let vm = ViewModel {
+                step,
+                devices: &devices,
+                mic_on: false,
+                keyboard_on: false,
+                lit: &lit,
+                last: Some((60, 82)),
+                folders: &folders[..2],
+                outputs: &outputs,
+                output_selected: 0,
+            };
+            render_png(&vm, ThemeKind::Dark, w)
+        };
+        const SHOTS: [(Step, f32, &str); 10] = [
+            (Step::Welcome, 1920.0, "first-run-130-welcome-1920-dark.png"),
+            (Step::Keyboard, 1920.0, "first-run-130-dark.png"),
+            (Step::Songs, 1920.0, "first-run-130-songs-1920-dark.png"),
+            (Step::SoundCheck, 1920.0, "first-run-130-sound-1920-dark.png"),
+            (Step::Done, 1920.0, "first-run-130-done-1920-dark.png"),
+            (Step::Welcome, 1440.0, "first-run-130-welcome-1440-dark.png"),
+            (Step::Keyboard, 1440.0, "first-run-130-keyboard-1440-dark.png"),
+            (Step::Songs, 1440.0, "first-run-130-songs-1440-dark.png"),
+            (Step::SoundCheck, 1440.0, "first-run-130-sound-1440-dark.png"),
+            (Step::Done, 1440.0, "first-run-130-done-1440-dark.png"),
+        ];
+        let shots = SHOTS.iter().map(|(step, w, name)| (*name, shot(*step, *w))).collect();
+        kit::reset();
+        shots
+    }
+
     /// Writes `design/studio-stage/0c/first-run-*.png` through a real wgpu render. Ignored by
     /// default (needs a GPU or software Vulkan adapter); see
     /// docs/superpowers/notes/2026-12-20-screenshot-harness.md.
@@ -438,34 +503,7 @@ mod tests {
                 outputs: &outputs,
                 output_selected: 0,
             };
-            let mut overlays = Overlays::default();
-            let image = crate::ui::theme::with_theme(kind, || {
-                let mut harness = egui_kittest::Harness::builder()
-                    .with_size(egui::vec2(gfx::VIRTUAL_W, gfx::VIRTUAL_H))
-                    .with_pixels_per_point(1.0)
-                    .wgpu()
-                    .build_ui(|ui| {
-                        let ctx = ui.ctx().clone();
-                        ctx.set_fonts(gfx::font_definitions());
-                        gfx::begin_frame(&ctx);
-                        gfx::set_virtual_camera(gfx::VIRTUAL_W);
-                        kit::begin_frame_with(FrameInput::default());
-                        let canvas = Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H);
-                        // The app clears to the page colour before the scene draws.
-                        gfx::draw_rectangle(
-                            0.0,
-                            0.0,
-                            gfx::VIRTUAL_W,
-                            gfx::VIRTUAL_H,
-                            crate::ui::theme::c(crate::ui::theme::theme().bg),
-                        );
-                        view::draw(&vm, canvas, &mut overlays);
-                        kit::end_frame();
-                        gfx::end_frame();
-                    });
-                harness.run();
-                harness.render().expect("offscreen render")
-            });
+            let image = render_png(&vm, kind, gfx::VIRTUAL_W);
             image
                 .save(out.join(format!("first-run-{name}.png")))
                 .unwrap();

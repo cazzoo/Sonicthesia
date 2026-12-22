@@ -33,6 +33,8 @@ const MAX_DEVICE_ROWS: usize = 4;
 const MAX_FOLDER_ROWS: usize = 3;
 const ROW_H_FOLDER: f32 = 64.0;
 const LOGO_MARK: f32 = 32.0;
+/// The least room between the wordmark, the step strip and "Skip setup".
+const HEADER_GAP: f32 = 24.0;
 
 /// What the screen shows this frame.
 pub struct ViewModel<'a> {
@@ -124,19 +126,24 @@ fn header(step: Step, row: Rect) -> Option<Action> {
     bar(10.5, 2.0, 5.0, 22.0, c(p.text));
     bar(19.0, 10.0, 5.0, 14.0, with_alpha(c(p.text), 0.55));
     let lh = TextStyle::H2.spec().line_height;
+    let name_x = x + LOGO_MARK + 14.0;
     draw_styled(
         "Sonicthesia",
-        x + LOGO_MARK + 14.0,
+        name_x,
         row.y + (row.h - lh) / 2.0,
         TextStyle::H2,
         c(p.text),
     );
 
-    step_indicator(step, row);
-
     let label = "Skip setup";
     let skip = props(label, ButtonKind::Ghost, ButtonSize::Medium, None);
     let w = button_width(&skip);
+    // The step strip lives between the wordmark and "Skip setup".
+    let free = (
+        name_x + text_width("Sonicthesia", TextStyle::H2) + HEADER_GAP,
+        row.right() - space::PAGE_X - w - HEADER_GAP,
+    );
+    step_indicator(step, row, free);
     let rect = Rect::new(
         row.right() - space::PAGE_X - w,
         row.y + (row.h - size::CONTROL) / 2.0,
@@ -148,26 +155,35 @@ fn header(step: Step, row: Rect) -> Option<Action> {
         .then_some(Action::SkipAll)
 }
 
-/// Five numbered dots with their names, joined by lines; done steps get a check.
-fn step_indicator(current: Step, row: Rect) {
+/// Five numbered dots with their names, joined by lines; done steps get a check. `free` is the
+/// span of the row the strip may use; when the names do not fit in it (large text on a narrow
+/// window) only the current step keeps its name.
+fn step_indicator(current: Step, row: Rect, free: (f32, f32)) {
     let p = theme();
-    let labels: Vec<f32> = Step::ALL
-        .iter()
-        .map(|s| {
-            // Measured in the style it is drawn in: the current step's label is bolder.
-            let style = if *s == current {
-                TextStyle::BodyStrong
-            } else {
-                TextStyle::Small
-            };
-            text_width(s.label(), style)
-        })
-        .collect();
-    let item_w = |i: usize| DOT + 10.0 + labels[i];
+    let label_w = |s: &Step| {
+        // Measured in the style it is drawn in: the current step's label is bolder.
+        let style = if *s == current {
+            TextStyle::BodyStrong
+        } else {
+            TextStyle::Small
+        };
+        text_width(s.label(), style)
+    };
     let gap = 14.0;
-    let total: f32 = (0..Step::ALL.len()).map(item_w).sum::<f32>()
-        + (Step::ALL.len() - 1) as f32 * (2.0 * gap + STEP_LINE_W);
-    let mut x = row.x + (row.w - total) / 2.0;
+    let joints = (Step::ALL.len() - 1) as f32 * (2.0 * gap + STEP_LINE_W);
+    let total_with = |named: &dyn Fn(&Step) -> bool| -> f32 {
+        Step::ALL
+            .iter()
+            .map(|s| DOT + if named(s) { 10.0 + label_w(s) } else { 0.0 })
+            .sum::<f32>()
+            + joints
+    };
+    let all_named = total_with(&|_| true) <= free.1 - free.0;
+    let named = |s: &Step| all_named || *s == current;
+    let item_w = |i: usize| DOT + if named(&Step::ALL[i]) { 10.0 + label_w(&Step::ALL[i]) } else { 0.0 };
+    let total = total_with(&named);
+    let centred = row.x + (row.w - total) / 2.0;
+    let mut x = centred.min(free.1 - total).max(free.0);
     let cy = row.y + row.h / 2.0;
     for (i, step) in Step::ALL.iter().enumerate() {
         let (cx, is_current, done) = (
@@ -190,13 +206,15 @@ fn step_indicator(current: Step, row: Rect) {
             };
             draw_styled(&n, cx - nw / 2.0, cy - 10.0, TextStyle::Caption, ink);
         }
-        let (style, ink) = if is_current {
-            (TextStyle::BodyStrong, c(p.text))
-        } else {
-            (TextStyle::Small, c(p.text_muted))
-        };
-        let lh = style.spec().line_height;
-        draw_styled(step.label(), x + DOT + 10.0, cy - lh / 2.0, style, ink);
+        if named(step) {
+            let (style, ink) = if is_current {
+                (TextStyle::BodyStrong, c(p.text))
+            } else {
+                (TextStyle::Small, c(p.text_muted))
+            };
+            let lh = style.spec().line_height;
+            draw_styled(step.label(), x + DOT + 10.0, cy - lh / 2.0, style, ink);
+        }
         x += item_w(i);
         if i + 1 < Step::ALL.len() {
             let line = if done { c(p.accent) } else { c(p.border) };
@@ -524,6 +542,27 @@ fn done(main: Rect) -> Option<Action> {
     None
 }
 
+const KEYBOARD_TITLE: &str = "Connect your keyboard";
+const KEYBOARD_BODY: &str = "Plug in a USB or Bluetooth MIDI keyboard. It shows up here as soon as it's connected. Press any key to check it works.";
+
+/// This step stacks the most; when its title at Display size would push the last card out of
+/// the column (large text), the title is set in H1, which keeps it whole on one line.
+fn keyboard_title_style(vm: &ViewModel, left: Rect) -> TextStyle {
+    let height = |title: TextStyle| {
+        let title_lines = crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
+        let body_lines = crate::gfx::wrap_lines(KEYBOARD_BODY, TextStyle::Body, left.w.min(680.0), Some(3)).len() as f32;
+        let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
+        (20.0 + 20.0)
+            + title_lines * title.spec().line_height + 20.0
+            + body_lines * TextStyle::Body.spec().line_height + 12.0
+            + rows * (ROW_H + ROW_GAP)
+            + (64.0 + 12.0 + ROW_GAP)
+            + (24.0 + 12.0)
+            + 2.0 * ROW_H + ROW_GAP
+    };
+    if height(TextStyle::Display) <= left.h { TextStyle::Display } else { TextStyle::H1 }
+}
+
 fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
     let p = theme();
     let area = Rect::new(
@@ -541,17 +580,18 @@ fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
     let mut y = left.y;
     overline("Step 2 of 5", left.x, y);
     y += 20.0 + 20.0;
+    let title_style = keyboard_title_style(vm, left);
     y += draw_wrapped(
-        "Connect your keyboard",
+        KEYBOARD_TITLE,
         left.x,
         y,
         left.w,
-        TextStyle::Display,
+        title_style,
         c(p.text),
         Some(2),
     ) + 20.0;
     y += draw_wrapped(
-        "Plug in a USB or Bluetooth MIDI keyboard. It shows up here as soon as it's connected. Press any key to check it works.",
+        KEYBOARD_BODY,
         left.x,
         y,
         left.w.min(680.0),
@@ -629,7 +669,8 @@ fn device_row(row: &DeviceRow, rect: Rect) -> bool {
     let chip_w = chip_width(label, dot);
     let text_x = cx + 12.0 + 18.0;
     let text_w = (rect.right() - 22.0 - chip_w - 16.0 - text_x).max(0.0);
-    let top = rect.y + (rect.h - 28.0 - 20.0) / 2.0;
+    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     crate::gfx::draw_styled_ellipsized(
         &row.name,
         text_x,
@@ -641,7 +682,7 @@ fn device_row(row: &DeviceRow, rect: Rect) -> bool {
     draw_styled(
         row.detail,
         text_x,
-        top + 28.0,
+        top + title_h,
         TextStyle::Caption,
         c(p.text_muted),
     );
@@ -716,7 +757,8 @@ fn mic_card(on: bool, rect: Rect) -> bool {
         26.0,
         c(p.text),
     );
-    let top = rect.y + (rect.h - 28.0 - 20.0) / 2.0;
+    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     let x = rect.x + 22.0 + 26.0 + 16.0;
     draw_styled("Use microphone", x, top, TextStyle::BodyStrong, c(p.text));
     let sub = if on {
@@ -727,7 +769,7 @@ fn mic_card(on: bool, rect: Rect) -> bool {
     crate::gfx::draw_styled_ellipsized(
         sub,
         x,
-        top + 28.0,
+        top + title_h,
         (rect.right() - 16.0 - x).max(0.0),
         TextStyle::Caption,
         c(p.text_muted),
@@ -761,7 +803,8 @@ fn keyboard_card(on: bool, rect: Rect) -> bool {
         26.0,
         c(p.text),
     );
-    let top = rect.y + (rect.h - 28.0 - 20.0) / 2.0;
+    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     let x = rect.x + 22.0 + 26.0 + 16.0;
     draw_styled(
         "Use computer keyboard",
@@ -778,7 +821,7 @@ fn keyboard_card(on: bool, rect: Rect) -> bool {
     crate::gfx::draw_styled_ellipsized(
         sub,
         x,
-        top + 28.0,
+        top + title_h,
         (rect.right() - 16.0 - x).max(0.0),
         TextStyle::Caption,
         c(p.text_muted),
@@ -799,6 +842,7 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
         (rect.h - 36.0 - 40.0).max(0.0),
     );
     draw_styled("Play any key", inner.x, inner.y, TextStyle::H3, c(p.text));
+    let title = (text_width("Play any key", TextStyle::H3), TextStyle::H3.spec().line_height);
     if vm.last.is_none() {
         let hint = "Press a key on your keyboard";
         let w = text_width(hint, TextStyle::Body);
@@ -810,5 +854,58 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
             c(p.text_muted),
         );
     }
-    key_test::paint(inner, vm.lit, vm.last);
+    key_test::paint(inner, vm.lit, vm.last, title);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+
+    fn devices() -> Vec<DeviceRow> {
+        vec![
+            DeviceRow { index: 0, name: "Digital Piano".into(), detail: "MIDI keyboard", selected: true, status: DeviceStatus::ReceivingNotes },
+            DeviceRow { index: 1, name: "Stage 61".into(), detail: "MIDI keyboard", selected: false, status: DeviceStatus::Connected },
+        ]
+    }
+
+    /// At every text size no two texts overlap, and the header and footer keep their own text.
+    #[test]
+    fn first_run_text_stays_clear_at_every_text_size() {
+        let (devices, lit) = (devices(), [60u8, 64]);
+        let folders = vec![("Hymns".to_string(), "/home/player/Songs/Hymns".to_string())];
+        let outputs = vec!["Buildin Synth".to_string(), "No Output".to_string()];
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for w in [1920.0, 1440.0] {
+                for step in Step::ALL {
+                    for played in [None, Some((60, 82))] {
+                        let vm = ViewModel {
+                            step,
+                            devices: &devices,
+                            mic_on: false,
+                            keyboard_on: false,
+                            lit: &lit,
+                            last: played,
+                            folders: &folders,
+                            outputs: &outputs,
+                            output_selected: 0,
+                        };
+                        let canvas = Rect::new(0.0, 0.0, w, crate::gfx::VIRTUAL_H);
+                        let texts = drawn_at_scale(pct, || {
+                            draw(&vm, canvas, &mut Overlays::default());
+                        });
+                        let (head, rest) = canvas.split_top(HEADER_H);
+                        let (foot, _) = rest.split_bottom(FOOTER_H);
+                        let boxes = [("header", head), ("footer", foot)];
+                        let state = format!("{step:?} at {pct}% and {w}");
+                        for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)) {
+                            problems.push(format!("{state}: {p}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("First-run", problems);
+    }
 }
