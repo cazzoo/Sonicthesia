@@ -103,6 +103,10 @@ struct Input {
     shift: bool,
     command: bool,
     ctrl: bool,
+    /// Learns the keyboard layout from the presses; it only observes them.
+    layout_detector: crate::computer_keyboard::LayoutDetector,
+    /// A layout decided and not yet taken by [`take_detected_layout`].
+    detected_layout: Option<neothesia_core::config::ComputerKeyboardLayout>,
 }
 
 thread_local! {
@@ -125,6 +129,17 @@ pub(super) fn capture(ctx: &egui::Context) {
             s.typed.clear();
             s.backspaces = 0;
             for event in &i.events {
+                if let Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                } = event
+                    && let Some(layout) = s.layout_detector.observe_press(*physical_key, *key, *modifiers)
+                {
+                    s.detected_layout = Some(layout);
+                }
                 match event {
                     Event::Key {
                         key: Key::Backspace,
@@ -233,6 +248,12 @@ pub fn piano_keys(consume: bool) -> (Vec<Key>, Vec<Key>) {
         }
         (pressed, released)
     })
+}
+
+/// The layout that key presses decided since the last call, when it is a new one. Every press
+/// counts, typing in a text field included.
+pub fn take_detected_layout() -> Option<neothesia_core::config::ComputerKeyboardLayout> {
+    INPUT.with_borrow_mut(|s| s.detected_layout.take())
 }
 
 /// The key is held down right now (key repeat does not matter).
@@ -473,6 +494,57 @@ mod piano_tests {
             }
             assert_eq!(octave, [format!("{:?}", typed(Key::Z)), format!("{:?}", typed(Key::X))]);
         }
+    }
+
+    /// One pass with these key presses (logical, position, modifiers); `Context::run_ui` and
+    /// `capture` as in `feed`.
+    fn feed_with(keys: &[(Key, Option<Key>, egui::Modifiers)]) {
+        let events = keys
+            .iter()
+            .map(|&(key, physical_key, modifiers)| Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn every_key_press_feeds_the_layout_detector_without_consuming_it() {
+        use neothesia_core::config::ComputerKeyboardLayout::{Azerty, Qwertz};
+        // The first key is not a piano key by position and the second is.
+        feed(&[(Key::A, Some(Key::Q), true), (Key::Q, Some(Key::A), true)]);
+        assert_eq!(take_detected_layout(), Some(Azerty));
+        assert_eq!(take_detected_layout(), None, "reported once");
+        assert_eq!(piano_keys(false).0, [Key::A], "observing does not consume");
+        feed(&[(Key::Z, Some(Key::Y), true)]);
+        assert_eq!(take_detected_layout(), Some(Qwertz));
+    }
+
+    #[test]
+    fn releases_shortcuts_and_keys_without_a_position_do_not_feed_the_detector() {
+        let cmd = egui::Modifiers::COMMAND;
+        feed_with(&[(Key::A, Some(Key::Q), cmd), (Key::A, Some(Key::Q), egui::Modifiers::ALT)]);
+        feed_with(&[(Key::A, None, egui::Modifiers::NONE)]);
+        let release = Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::Q),
+            pressed: false,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput { events: vec![release], ..Default::default() },
+            |ui| capture(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        assert_eq!(take_detected_layout(), None);
     }
 
     #[test]

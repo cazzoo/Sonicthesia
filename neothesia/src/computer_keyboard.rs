@@ -51,6 +51,62 @@ pub fn key_labels(layout: ComputerKeyboardLayout) -> ([&'static str; 13], [&'sta
     }
 }
 
+/// Learns the layout printed on the keyboard from the key positions and the letters they type.
+#[derive(Default)]
+pub struct LayoutDetector {
+    decided: Option<ComputerKeyboardLayout>,
+    /// A position seen typing its QWERTY or QWERTZ letter (so not AZERTY): Q, A or W.
+    not_azerty: bool,
+    /// A position seen typing its QWERTY or AZERTY letter (so not QWERTZ): Y.
+    not_qwertz: bool,
+}
+
+impl LayoutDetector {
+    /// A key press, from the egui event. Presses with Command, Ctrl or Option held and presses
+    /// without a physical key are ignored: they say nothing about the layout.
+    pub fn observe_press(
+        &mut self,
+        physical: Option<Key>,
+        logical: Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<ComputerKeyboardLayout> {
+        if modifiers.command || modifiers.mac_cmd || modifiers.ctrl || modifiers.alt {
+            return None;
+        }
+        self.observe(physical?, logical)
+    }
+
+    /// One key press: the key at `physical` (a QWERTY position) typed `logical`. The layout
+    /// decided by it, when that is not the one decided before.
+    pub fn observe(&mut self, physical: Key, logical: Key) -> Option<ComputerKeyboardLayout> {
+        use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
+        let direct = match (physical, logical) {
+            (Key::Q, Key::A) | (Key::A, Key::Q) | (Key::W, Key::Z) | (Key::Z, Key::W) => Some(Azerty),
+            (Key::Y, Key::Z) | (Key::Z, Key::Y) => Some(Qwertz),
+            (Key::Z, Key::Z) => Some(Qwerty),
+            (Key::Q, Key::Q) | (Key::A, Key::A) | (Key::W, Key::W) => {
+                self.not_azerty = true;
+                None
+            }
+            (Key::Y, Key::Y) => {
+                self.not_qwertz = true;
+                None
+            }
+            _ => return None,
+        };
+        if direct.is_some() {
+            // A direct sign starts over: the layout may have been switched.
+            self.not_azerty = false;
+            self.not_qwertz = false;
+        }
+        let layout = direct.or_else(|| (self.not_azerty && self.not_qwertz).then_some(Qwerty))?;
+        (self.decided != Some(layout)).then(|| {
+            self.decided = Some(layout);
+            layout
+        })
+    }
+}
+
 /// A key this module owns: a piano letter, or Z and X for the octave.
 pub fn is_piano_key(key: Key) -> bool {
     matches!(key, Key::Z | Key::X) || key_note(key, 0).is_some()
@@ -156,6 +212,75 @@ mod tests {
             key_labels(Qwertz),
             (["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"], ["Y", "X"])
         );
+    }
+
+    fn detected(pairs: &[(Key, Key)]) -> Vec<Option<ComputerKeyboardLayout>> {
+        let mut d = LayoutDetector::default();
+        pairs.iter().map(|&(pos, typed)| d.observe(pos, typed)).collect()
+    }
+
+    #[test]
+    fn each_azerty_sign_decides_azerty() {
+        use ComputerKeyboardLayout::Azerty;
+        for pair in [(Key::Q, Key::A), (Key::A, Key::Q), (Key::W, Key::Z), (Key::Z, Key::W)] {
+            assert_eq!(detected(&[pair]), [Some(Azerty)], "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn each_qwertz_sign_decides_qwertz() {
+        use ComputerKeyboardLayout::Qwertz;
+        for pair in [(Key::Y, Key::Z), (Key::Z, Key::Y)] {
+            assert_eq!(detected(&[pair]), [Some(Qwertz)], "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn z_typing_z_decides_qwerty() {
+        assert_eq!(detected(&[(Key::Z, Key::Z)]), [Some(ComputerKeyboardLayout::Qwerty)]);
+    }
+
+    #[test]
+    fn qwerty_needs_both_a_non_azerty_and_a_non_qwertz_sign_without_a_z() {
+        // Q, A and W type the same on QWERTY and QWERTZ; Y types the same on QWERTY and AZERTY.
+        assert_eq!(detected(&[(Key::Q, Key::Q), (Key::A, Key::A), (Key::W, Key::W)]), [None, None, None]);
+        assert_eq!(detected(&[(Key::Y, Key::Y), (Key::Y, Key::Y)]), [None, None]);
+        assert_eq!(
+            detected(&[(Key::Q, Key::Q), (Key::Y, Key::Y), (Key::A, Key::A)]),
+            [None, Some(ComputerKeyboardLayout::Qwerty), None]
+        );
+    }
+
+    #[test]
+    fn only_a_new_layout_is_reported_and_other_keys_say_nothing() {
+        use ComputerKeyboardLayout::{Azerty, Qwertz};
+        assert_eq!(
+            detected(&[(Key::Q, Key::A), (Key::A, Key::Q), (Key::S, Key::S), (Key::Y, Key::Z), (Key::Y, Key::Z)]),
+            [Some(Azerty), None, None, Some(Qwertz), None]
+        );
+    }
+
+    #[test]
+    fn presses_with_command_ctrl_or_option_or_without_a_position_are_ignored() {
+        let held = |f: fn(&mut egui::Modifiers)| {
+            let mut m = egui::Modifiers::NONE;
+            f(&mut m);
+            m
+        };
+        for modifiers in [
+            held(|m| m.command = true),
+            held(|m| m.mac_cmd = true),
+            held(|m| m.ctrl = true),
+            held(|m| m.alt = true),
+        ] {
+            let mut d = LayoutDetector::default();
+            assert_eq!(d.observe_press(Some(Key::Q), Key::A, modifiers), None);
+        }
+        let mut d = LayoutDetector::default();
+        assert_eq!(d.observe_press(None, Key::A, egui::Modifiers::NONE), None);
+        // Shift only changes the case.
+        let shift = held(|m| m.shift = true);
+        assert_eq!(d.observe_press(Some(Key::Q), Key::A, shift), Some(ComputerKeyboardLayout::Azerty));
     }
 
     #[test]
