@@ -127,12 +127,29 @@ impl Drop for Context {
     }
 }
 
-/// Where the library database goes when the real one cannot be opened.
+/// Where the library database goes when the real one cannot be opened: the test root while
+/// testing, else the same fixed path as ever.
 pub(crate) fn disabled_library_path() -> std::path::PathBuf {
-    crate::utils::resources::test_root()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("neothesia_song_library_disabled.db")
+    disabled_library_path_in(crate::utils::resources::test_root())
+}
+
+fn disabled_library_path_in(test_root: Option<&std::path::Path>) -> std::path::PathBuf {
+    match test_root {
+        Some(root) => root.join("neothesia_song_library_disabled.db"),
+        None => std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
+        assert_eq!(disabled_library_path_in(None), std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"));
+        let root = std::path::Path::new("/root");
+        assert_eq!(disabled_library_path_in(Some(root)), root.join("neothesia_song_library_disabled.db"));
+    }
 }
 
 impl Context {
