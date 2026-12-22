@@ -145,6 +145,30 @@ impl TranscribePanel {
         self.credits.as_ref().map(|c| (c.balance_secs.max(0) / 60) as u32)
     }
 
+    /// The landing's "Buy minutes": the Transcribe page opens with the packs showing.
+    pub(super) fn open_packs(&mut self) {
+        self.packs_open = true;
+    }
+
+    /// On the landing: ask for the balance once (when an account exists) and take its answer.
+    /// Nothing else of the panel runs there, and no other answer is taken.
+    pub fn update_balance(&mut self, ctx: &mut Context) {
+        if server_url().is_none() {
+            return;
+        }
+        let answers = ctx
+            .community
+            .poll_where(|r| matches!(r, Response::Credits(_) | Response::Failed { op: Op::TranscribeCredits, .. }));
+        for r in answers {
+            self.apply(r);
+        }
+        if Self::has_account(ctx) && !self.credits_in_flight && self.last_credits.is_none() {
+            self.credits_in_flight = true;
+            self.last_credits = Some(Instant::now());
+            ctx.community.submit(Request::Credits);
+        }
+    }
+
     /// Stop listening to the microphone (leaving the page, or stopping the recording).
     pub fn stop_listening(&mut self) {
         self.tap.detach();

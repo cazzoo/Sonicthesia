@@ -5,23 +5,16 @@ use std::time::{Duration, Instant};
 use devices::mic::MicStatus;
 use devices::{DeviceInfo, DeviceSettings, MIC_ID};
 use midi_file::midly::MidiMessage;
-use neothesia_core::design::colors;
 
-use crate::create::doc::{MAX_BPM, MIN_BPM};
-use crate::create::metronome::{clicks_between, count_in_duration, interval_secs};
 use crate::create::doc::EditDoc;
+use crate::create::metronome::{clicks_between, count_in_duration, interval_secs};
 use crate::create::take::{Metre, Recorder};
-use crate::gfx::prelude::*;
-use crate::scene::courses::ui::{self, hit, rgb};
-use crate::scene::ply_fonts;
 
 /// Synth channel reserved for the metronome click.
 pub const CLICK_CHANNEL: u8 = 14;
 pub const CLICK_LEN: Duration = Duration::from_millis(50);
 const MIC_VELOCITY: u8 = 80;
 const CLICK_SLACK: Duration = Duration::from_micros(1);
-/// Seconds of history the live strip shows.
-const STRIP_SECS: f32 = 8.0;
 
 pub const NO_INPUT_HINT: &str = "Connect a keyboard or set up the microphone in Settings";
 
@@ -101,13 +94,6 @@ pub fn clock(elapsed: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// One note shown on the live strip.
-struct LiveNote {
-    pitch: u8,
-    on: Instant,
-    off: Option<Instant>,
-}
-
 /// The settings before a take.
 pub struct RecordSettings {
     pub input: Input,
@@ -131,7 +117,6 @@ pub struct Take {
     start: Instant,
     last_clicks: Instant,
     click_offs: Vec<(Instant, u8)>,
-    live: Vec<LiveNote>,
     bpm: f32,
     metre: Metre,
     metronome: bool,
@@ -160,7 +145,6 @@ impl Take {
             // A microsecond of slack so a click scheduled at `now` is never lost to rounding.
             last_clicks: now.checked_sub(CLICK_SLACK).unwrap_or(now),
             click_offs: Vec::new(),
-            live: Vec::new(),
             bpm: s.bpm,
             metre: s.metre,
             metronome: s.metronome,
@@ -194,22 +178,6 @@ impl Take {
             _ => *msg,
         };
         self.recorder.on_event(&msg, at, offset_secs);
-        match msg {
-            MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
-                self.live.push(LiveNote { pitch: key.as_int(), on: at, off: None });
-            }
-            MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
-                if let Some(n) = self
-                    .live
-                    .iter_mut()
-                    .rev()
-                    .find(|n| n.pitch == key.as_int() && n.off.is_none())
-                {
-                    n.off = Some(at);
-                }
-            }
-            _ => {}
-        }
     }
 
     pub fn elapsed(&self, now: Instant) -> Duration {
@@ -271,7 +239,6 @@ impl Take {
 
     /// `(click, clicks in the bar)` while the count-in runs, counting down: 4 of 4 first, 1 of
     /// 4 last. `None` once the take has started.
-    #[allow(dead_code)] // drawn by the Create landing in the next tasks
     pub fn count_in_click(&self, now: Instant) -> Option<(u32, u32)> {
         if !self.counting_in(now) {
             return None;
@@ -283,7 +250,6 @@ impl Take {
     }
 
     /// "bar:beat" of a running take, both from 1; `None` during the count-in.
-    #[allow(dead_code)] // drawn by the Create landing in the next tasks
     pub fn bar_beat_at(&self, now: Instant) -> Option<(u32, u32)> {
         if self.counting_in(now) {
             return None;
@@ -294,149 +260,14 @@ impl Take {
     }
 
     /// The take's clock, "m:ss".
-    #[allow(dead_code)] // drawn by the Create landing in the next tasks
     pub fn clock_at(&self, now: Instant) -> String {
         clock(self.elapsed(now))
-    }
-
-    /// Strip, clock and meter for the running take.
-    pub fn draw(&self, x: f32, y: f32, w: f32, now: Instant, mic_level: Option<f32>) {
-        let h = 260.0;
-        draw_rectangle(x, y, w, h, rgb(colors::SURFACE_CONTAINER_LOW));
-        let status = if self.counting_in(now) {
-            let left = self.start.saturating_duration_since(now).as_secs_f32();
-            let beat = (left * self.bpm / 60.0).ceil() as u32;
-            format!("Count-in {beat}")
-        } else {
-            let secs = now.saturating_duration_since(self.start).as_secs_f32();
-            let (bar, beat) = bar_beat(secs, self.bpm, self.metre);
-            format!("{}   bar {bar}  beat {beat}", clock(self.elapsed(now)))
-        };
-        ply_fonts::draw_headline(&status, x + 20.0, y + 44.0, 32.0, rgb(colors::ON_SURFACE));
-
-        // Notes of the last few seconds, newest at the right edge.
-        let (sx, sy, sw, sh) = (x + 20.0, y + 70.0, w - 40.0, 170.0);
-        draw_rectangle(sx, sy, sw, sh, rgb(colors::SURFACE_CONTAINER));
-        let row = sh / 61.0;
-        for n in &self.live {
-            let end = n.off.unwrap_or(now);
-            let age_end = now.saturating_duration_since(end).as_secs_f32();
-            let age_start = now.saturating_duration_since(n.on).as_secs_f32();
-            if age_end > STRIP_SECS {
-                continue;
-            }
-            let x1 = sx + sw - age_end / STRIP_SECS * sw;
-            let x0 = (sx + sw - age_start.min(STRIP_SECS) / STRIP_SECS * sw).max(sx);
-            let ry = sy + sh - ((n.pitch as f32 - 36.0).clamp(0.0, 60.0) + 1.0) * row;
-            draw_rectangle(x0, ry, (x1 - x0).max(3.0), row.max(3.0), rgb(if n.pitch < 60 { colors::SECONDARY } else { colors::PRIMARY }));
-        }
-
-        if let Some(level) = mic_level {
-            let (mx, my, mw) = (x + w - 260.0, y + 24.0, 220.0);
-            ply_fonts::draw_body("Microphone", mx - 100.0, my + 14.0, 14.0, rgb(colors::ON_SURFACE_VARIANT));
-            draw_rectangle(mx, my, mw, 14.0, rgb(colors::SURFACE_CONTAINER_HIGHEST));
-            draw_rectangle(mx, my, mw * level.clamp(0.0, 1.0), 14.0, rgb(colors::PRIMARY));
-        }
     }
 }
 
 /// Meter fill (0 to 1) for a microphone level in dBFS.
 pub fn mic_meter(db: f32) -> f32 {
     ((db + 60.0) / 60.0).clamp(0.0, 1.0)
-}
-
-/// What the player did on the controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    None,
-    Record,
-    Stop,
-}
-
-/// Draw the pre-take controls. Returns Record when it was clicked.
-pub fn draw_controls(
-    s: &mut RecordSettings,
-    inputs: Inputs,
-    x: f32,
-    y: f32,
-    input: (f32, f32, bool),
-) -> Action {
-    let (mx, my, pressed) = input;
-    let mut action = Action::None;
-    let mut cx = x;
-    let click = |label: &str, bx: f32, by: f32, w: f32, on: bool| {
-        ui::button(label, bx, by, w, 44.0, on, (mx, my, pressed))
-    };
-
-    ui::body("Input", cx, y - 6.0, 16.0);
-    for (label, which) in [("Keyboard", Input::Keyboard), ("Microphone", Input::Microphone)] {
-        let w = if which == Input::Keyboard { 130.0 } else { 150.0 };
-        if click(label, cx, y, w, s.input == which) && inputs.usable(which) {
-            s.input = which;
-        }
-        if !inputs.usable(which) {
-            draw_rectangle(cx, y, w, 44.0, Color::new(0.0, 0.0, 0.0, 0.5));
-        }
-        cx += w + 8.0;
-    }
-    cx += 24.0;
-
-    // Tempo.
-    ui::body("Tempo", cx, y - 6.0, 16.0);
-    if click("-", cx, y, 44.0, false) {
-        s.bpm = (s.bpm - if crate::gfx::shift_down() { 10.0 } else { 1.0 }).clamp(MIN_BPM, MAX_BPM);
-    }
-    ply_fonts::draw_body_centered(&format!("{}", s.bpm.round() as i32), cx + 44.0 + 36.0, y + 30.0, 22.0, rgb(colors::ON_SURFACE));
-    if click("+", cx + 44.0 + 72.0, y, 44.0, false) {
-        s.bpm = (s.bpm + if crate::gfx::shift_down() { 10.0 } else { 1.0 }).clamp(MIN_BPM, MAX_BPM);
-    }
-    cx += 44.0 * 2.0 + 72.0 + 24.0;
-
-    // Metre.
-    ui::body("Metre", cx, y - 6.0, 16.0);
-    for m in Metre::ALL {
-        let label = format!("{}/{}", m.numerator(), m.denominator());
-        if click(&label, cx, y, 60.0, s.metre == m) {
-            s.metre = m;
-        }
-        cx += 64.0;
-    }
-    cx += 20.0;
-
-    let on_off = |b: bool| if b { "on" } else { "off" };
-    if click(&format!("Metronome {}", on_off(s.metronome)), cx, y, 170.0, s.metronome) {
-        s.metronome = !s.metronome;
-    }
-    cx += 178.0;
-    if click(&format!("Count-in {}", on_off(s.count_in)), cx, y, 160.0, s.count_in) {
-        s.count_in = !s.count_in;
-    }
-
-    // Record.
-    let ry = y + 90.0;
-    let blocked = inputs.blocked();
-    let (bw, bh) = (220.0, 64.0);
-    let hovered = hit(mx, my, x, ry, bw, bh) && blocked.is_none();
-    let fill = if blocked.is_some() {
-        rgb(colors::SURFACE_CONTAINER_HIGH)
-    } else if hovered {
-        rgb(colors::TERTIARY)
-    } else {
-        rgb(colors::TERTIARY_CONTAINER)
-    };
-    draw_rectangle(x, ry, bw, bh, fill);
-    ply_fonts::draw_body_centered("Record", x + bw / 2.0, ry + 40.0, 24.0, rgb(colors::ON_SURFACE));
-    if let Some(hint) = blocked {
-        ui::body(hint, x + bw + 20.0, ry + 38.0, 18.0);
-    } else if hovered && pressed {
-        action = Action::Record;
-    }
-    action
-}
-
-/// The Stop button under a running take.
-pub fn draw_stop(x: f32, y: f32, input: (f32, f32, bool)) -> Action {
-    if ui::button("Stop", x, y, 220.0, 64.0, true, input) { Action::Stop } else { Action::None }
 }
 
 #[cfg(test)]

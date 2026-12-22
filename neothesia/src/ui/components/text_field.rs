@@ -30,6 +30,7 @@ impl TextField {
         self
     }
 
+    #[allow(dead_code)] // the Create save form moved to the kit field; the legacy type goes with the last legacy form
     pub fn with_text(mut self, text: &str) -> Self {
         self.text = text.chars().filter(|c| (self.allow)(*c)).take(self.max_chars).collect();
         self

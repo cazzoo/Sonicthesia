@@ -72,6 +72,12 @@ fn fit_weights(options: &[&str], pad: f32) -> Vec<f32> {
     options.iter().map(|o| text_width(o, SEG_TEXT) + 2.0 * pad).collect()
 }
 
+/// Each segment's rect in a [`segmented_fit`] control at `rect`, for a screen that dims one
+/// option it cannot offer.
+pub fn segmented_fit_rects(rect: Rect, options: &[&str], compact: bool) -> Vec<Rect> {
+    segment_rects_by(rect, &fit_weights(options, fit_pad(compact)))
+}
+
 /// The width of a segmented control whose segments fit their labels.
 pub fn segmented_fit_width(options: &[&str], compact: bool) -> f32 {
     fit_weights(options, fit_pad(compact)).iter().sum::<f32>() + 2.0 * SEG_PAD
@@ -546,6 +552,7 @@ mod tests {
             let mut sel = 0;
             let id = WidgetId::new("fit");
             let segs = segment_rects_by(rect, &fit_weights(&opts, FIT_PAD));
+            assert_eq!(segs, segmented_fit_rects(rect, &opts, false), "the public rects are the ones that take the clicks");
             assert!(segs[1].w > segs[0].w, "the longer label gets the wider segment");
             let (x, y) = (segs[1].x + 10.0, 24.0);
             for input in [FrameInput::default(), press(x, y), release(x, y)] {
