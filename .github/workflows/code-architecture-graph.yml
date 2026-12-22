@@ -1,0 +1,95 @@
+name: Code architecture graph
+
+on:
+  push:
+    branches:
+      - master
+      - chore/graphify-code-intelligence
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-architecture-graph-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Rust code graph
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Graphify
+        run: |
+          uv python install 3.13
+          uv tool install --python 3.13 "graphifyy==0.9.132"
+
+      - name: Extract code graph
+        run: graphify extract . --code-only
+        env:
+          GRAPHIFY_BACKEND: none
+          GRAPHIFY_QUERY_LOG_DISABLE: "1"
+
+      - name: Build architecture report
+        run: graphify cluster-only .
+
+      - name: Validate graph outputs
+        run: |
+          test -s graphify-out/graph.json
+          test -s graphify-out/GRAPH_REPORT.md
+
+      - name: Upload graph artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonicthesia-code-graph
+          path: graphify-out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish graph snapshot
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Download graph artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: sonicthesia-code-graph
+          path: graphify-out/
+
+      - name: Update tracked architecture context
+        run: |
+          mkdir -p .graphify
+          cp graphify-out/graph.json .graphify/graph.json
+          cp graphify-out/GRAPH_REPORT.md .graphify/GRAPH_REPORT.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .graphify/graph.json .graphify/GRAPH_REPORT.md
+
+          if git diff --cached --quiet; then
+            echo "Architecture graph is already up to date."
+            exit 0
+          fi
+
+          git commit -m "chore: refresh code architecture graph"
+          git push
