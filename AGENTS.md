@@ -67,7 +67,8 @@ Never skip the user's approval of the mockups, or their approval before merging 
 - Run the tests with `cargo test --workspace`. It must pass.
 - Lint with `cargo clippy -p neothesia`. The neothesia binary must stay at or below **178** warnings, and a change must add no new warnings.
 - Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
-  `SCORE_PNG_DIR=design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
+  `SCORE_PNG_DIR=$PWD/design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
+  The directory must be absolute, because tests run inside `neothesia/` and a relative path would write there.
   The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Look at every PNG you commit and compare it with the mockup.
 
 ## Current state (2026-12-22)
