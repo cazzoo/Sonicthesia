@@ -6,10 +6,10 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 use super::data::{BinTone, HardestView, NO_XP_TEXT, RankIcon, ScoreView, SideCards, Stripe, TIMELINE_WEAK, XpView, avg_offset_text, bin_tone, hist_values};
 use crate::gfx::{
     KeyCode, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
-    draw_styled_ellipsized, drop_parts, ellipsize, text_width, wrap_lines, wrap_parts,
+    draw_styled_ellipsized, drop_parts, ellipsize, text_width, wrap_lines, wrap_parts, wrap_whole,
 };
 use crate::ui::kit::WidgetId;
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
+use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, link_lines, link_lines_height, link_lines_text_w, with_alpha};
 use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating, tone_color, tone_fill};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::{Icon, draw_icon};
@@ -419,8 +419,9 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     let (label_h, small_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Small.spec().line_height);
     let tip_text_w = (inner.w - 2.0 * 16.0 - 24.0 - 14.0).max(0.0);
     let tip_lines = view.tip.as_ref().map(|t| wrap_lines(&t.text, TextStyle::Small, tip_text_w, Some(3)));
-    let tip_h = view.tip.as_ref().zip(tip_lines.as_ref()).map_or(0.0, |(t, lines)| {
-        16.0 * 2.0 + lines.len().max(1) as f32 * small_h + if t.lesson.is_some() { 8.0 + size::CONTROL_COMPACT } else { 0.0 }
+    let link = view.tip.as_ref().and_then(|t| t.lesson.as_ref()).map(|(_, _, title)| lesson_link(title, inner.x, inner.w));
+    let tip_h = tip_lines.as_ref().map_or(0.0, |lines| {
+        16.0 * 2.0 + lines.len().max(1) as f32 * small_h + link.as_ref().map_or(0.0, |l| 8.0 + l.rect.h)
     });
     // The rows share one height. A reason wraps to two lines while the rows and the tip still fit
     // the card; otherwise it keeps its first parts on one line, and then the last rows that do not
@@ -479,23 +480,47 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
         for (i, line) in tip_lines.iter().enumerate() {
             draw_styled(line, tx, r.y + 16.0 + i as f32 * small_h, TextStyle::Small, c(p.text));
         }
-        if let Some((course, lesson, title)) = &tip.lesson {
-            let props = |label: &str| button_width(&ButtonProps { label, kind: ButtonKind::InfoLink, size: ButtonSize::Small, ..ButtonProps::default() });
-            let room = |lx: f32| (r.right() - 8.0 - (lx - 14.0)).max(0.0);
-            // A long lesson title starts under the icon instead of under the text, and then loses
-            // its end, not the arrow.
-            let full = format!("Lesson: {title} \u{2192}");
-            let lx = if props(&full) > room(tx) { r.x + 16.0 } else { tx };
-            let budget = (room(lx) - props("Lesson:  \u{2192}")).max(0.0);
-            let label = format!("Lesson: {} \u{2192}", ellipsize(title, TextStyle::Small, budget));
-            let link = ButtonProps { label: &label, kind: ButtonKind::InfoLink, size: ButtonSize::Small, ..ButtonProps::default() };
-            let lw = button_width(&link).min(room(lx));
-            let lr = Rect::new(lx - 14.0, r.bottom() - 16.0 - link_h + 4.0, lw, link_h);
-            if button(id("lesson"), lr, &link).clicked {
+        if let (Some((course, lesson, _)), Some(link)) = (&tip.lesson, &link) {
+            let lr = Rect::new(link.rect.x, r.bottom() - 16.0 - link.rect.h + 4.0, link.rect.w, link.rect.h);
+            if link_lines(id("lesson"), lr, ButtonKind::InfoLink, &link.lines).clicked {
                 out.lesson = Some((course.clone(), lesson.clone()));
             }
         }
     }
+}
+
+/// The tip's lesson link: its lines and its box (the height only; the caller sets its top).
+struct LessonLink {
+    lines: Vec<String>,
+    rect: Rect,
+}
+
+/// The link "Lesson: <title> →" for a tip in a card `inner_w` wide starting at `inner_x`. It
+/// starts under the tip's text and wraps to two lines; one that is still too long starts under the
+/// icon, and loses the end of its title, never the arrow.
+fn lesson_link(title: &str, inner_x: f32, inner_w: f32) -> LessonLink {
+    let arrow = " \u{2192}";
+    let arrow_w = text_width(arrow, TextStyle::Small);
+    let text = format!("Lesson: {title}");
+    let at = |lx: f32| {
+        let w = (inner_x + inner_w - 8.0 - (lx - 14.0)).max(0.0);
+        (Rect::new(lx - 14.0, 0.0, w, 0.0), (link_lines_text_w(w) - arrow_w).max(0.0))
+    };
+    let under_text = at(inner_x + 16.0 + 24.0 + 14.0);
+    let under_icon = at(inner_x + 16.0);
+    let (mut rect, mut lines) = match wrap_whole(&text, TextStyle::Small, under_text.1, 2) {
+        Some(lines) => (under_text.0, lines),
+        None => {
+            let lines = wrap_whole(&text, TextStyle::Small, under_icon.1, 2)
+                .unwrap_or_else(|| wrap_lines(&text, TextStyle::Small, under_icon.1, Some(2)));
+            (under_icon.0, lines)
+        }
+    };
+    if let Some(last) = lines.last_mut() {
+        last.push_str(arrow);
+    }
+    rect.h = link_lines_height(lines.len());
+    LessonLink { lines, rect }
 }
 
 // ---------------------------------------------------------------- XP, ranking, streak
@@ -714,6 +739,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_lesson_link_wraps_and_keeps_its_arrow_after_the_last_word() {
+        for pct in [100, 115, 130] {
+            neothesia_core::design::studio::with_text_scale(pct, || {
+                for w in [420.0, 560.0, 640.0] {
+                    for title in ["Leaps across the keyboard", "A long lesson title about leaps and stretches across the whole keyboard and back again"] {
+                        let link = lesson_link(title, 0.0, w);
+                        assert!((1..=2).contains(&link.lines.len()), "{pct}% {w}: {:?}", link.lines);
+                        assert!(link.lines.last().unwrap().ends_with(" \u{2192}"));
+                        assert!(link.lines[0].starts_with("Lesson: "));
+                        let text_w = link_lines_text_w(link.rect.w);
+                        for line in &link.lines {
+                            assert!(text_width(line, TextStyle::Small) <= text_w + 0.5, "{pct}% {w}: {line:?} is wider than {text_w}");
+                        }
+                        assert!(link.rect.h >= size::CONTROL_COMPACT);
+                        assert!(link.rect.right() <= w - 8.0 + 0.5);
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
     fn the_link_kinds_are_accent_and_info_with_a_44px_hit_area() {
         use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize};
         let p = crate::ui::theme::theme();
@@ -826,8 +873,7 @@ pub(crate) mod tests {
                         draw(&v, &cards, "F\u{fc}r Elise", Some("Ludwig van Beethoven"), content(w));
                     });
                     // The title and composer are the song file's.
-                    // The lesson's title is the course's.
-                    let cut = texts_cut(&texts, &["F\u{fc}r Elise", " \u{b7} Ludwig van Beethoven", "Lesson: Leaps across the keyboard \u{2192}"]);
+                    let cut = texts_cut(&texts, &["F\u{fc}r Elise", " \u{b7} Ludwig van Beethoven"]);
                     for p in texts_crossing(&texts, &boxes).into_iter().chain(cut).chain(texts_overlapping(&texts)) {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }

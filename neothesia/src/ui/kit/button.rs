@@ -2,7 +2,7 @@
 
 use std::f32::consts::TAU;
 
-use neothesia_core::design::studio::{Rgba, TextStyle, contrast_ratio, motion, radius, size};
+use neothesia_core::design::studio::{Rgba, TextStyle, contrast_ratio, motion, radius, size, space};
 
 use super::anim::tween;
 use super::icon::{Icon, draw_icon};
@@ -248,6 +248,30 @@ fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps)
     );
 }
 
+/// The width a text line of a [`link_lines`] link of width `w` can use.
+pub fn link_lines_text_w(w: f32) -> f32 {
+    (w - 2.0 * PAD_X).max(0.0)
+}
+
+/// The height of a link of `n` lines of Small text: a compact control, or taller for more lines.
+pub fn link_lines_height(n: usize) -> f32 {
+    size::CONTROL_COMPACT.max(n as f32 * TextStyle::Small.spec().line_height + 2.0 * space::S12)
+}
+
+/// A link of Small text that wraps over several lines, `lines` as the caller has wrapped them to
+/// [`link_lines_text_w`]. The whole `rect` is its hit area, hover fill and focus ring.
+pub fn link_lines(id: WidgetId, rect: Rect, kind: ButtonKind, lines: &[String]) -> Response {
+    let res = interact(id, rect, true, true);
+    let press = tween(id.with("press"), res.visual.pressed as u32 as f32, motion::PRESS_MS);
+    let (r, fg) = paint_shape(rect, res.visual, press, kind, radius::CONTROL);
+    let line_h = TextStyle::Small.spec().line_height;
+    let y = r.y + (r.h - lines.len() as f32 * line_h) / 2.0;
+    for (i, line) in lines.iter().enumerate() {
+        draw_styled(line, r.x + PAD_X, y + i as f32 * line_h, TextStyle::Small, fg);
+    }
+    res
+}
+
 /// Draw a button in the given visual state (the paint-only half of [`button`]).
 pub fn paint_button(rect: Rect, props: &ButtonProps, visual: Visual) {
     paint_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, props);
@@ -386,6 +410,29 @@ mod tests {
         assert!(!live.is_empty());
         let key = |d: &crate::gfx::record::Drawn| (d.text.clone(), d.x, d.y, d.w, d.h);
         assert_eq!(live.iter().map(key).collect::<Vec<_>>(), painted.iter().map(key).collect::<Vec<_>>());
+    }
+
+    /// A wrapped link is one control: a press on its second line clicks it.
+    #[test]
+    fn a_link_of_two_lines_is_one_hit_area() {
+        let rect = Rect::new(100.0, 100.0, 300.0, link_lines_height(2));
+        let lines = ["Lesson: Leaps across".to_string(), "the keyboard \u{2192}".to_string()];
+        let (x, y) = (rect.x + 40.0, rect.bottom() - 4.0);
+        let id = WidgetId::new("l");
+        reset();
+        frame(FrameInput::default(), || {
+            link_lines(id, rect, ButtonKind::InfoLink, &lines);
+        });
+        frame(press(x, y), || {
+            link_lines(id, rect, ButtonKind::InfoLink, &lines);
+        });
+        let mut clicked = false;
+        let drawn = crate::gfx::record::capture(|| {
+            frame(release(x, y), || clicked = link_lines(id, rect, ButtonKind::InfoLink, &lines).clicked);
+        });
+        assert!(clicked);
+        assert_eq!(drawn.len(), 2);
+        reset();
     }
 
     #[test]

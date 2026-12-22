@@ -963,7 +963,7 @@ mod tests {
                         let boxes = [("header", head), ("footer", foot)];
                         let state = format!("{step:?} at {pct}% and {w}");
                         // Folder, output and device names come from the machine.
-                        let allowed = ["/home/player/Songs/Hymns", "Hymns", "Buildin Synth", "No Output", "Digital Piano", "Stage 61"];
+                        let allowed = ["/home/player/Songs/Hymns", "Hymns", "Digital Piano", "Stage 61"];
                         let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)).chain(texts_cut(&texts, &allowed));
                         for p in found {
                             problems.push(format!("{state}: {p}"));
