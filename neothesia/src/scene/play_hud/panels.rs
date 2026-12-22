@@ -162,7 +162,7 @@ fn draw_score_card(card: Rect, view: &HudView) {
 }
 
 /// `text` drawn centred on `cx`, trimmed with an ellipsis to fit `max_w`.
-fn draw_centered(text: &str, cx: f32, top: f32, max_w: f32, style: TextStyle, color: Color) {
+pub(crate) fn draw_centered(text: &str, cx: f32, top: f32, max_w: f32, style: TextStyle, color: Color) {
     let shown = logic::truncate_to_width(text, max_w, |s| text_width(s, style));
     draw_styled(&shown, cx - text_width(&shown, style) / 2.0, top, style, color);
 }

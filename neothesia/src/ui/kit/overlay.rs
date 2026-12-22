@@ -997,6 +997,15 @@ pub fn tooltip(id: WidgetId, anchor: Rect, text: &str) -> bool {
     shown
 }
 
+/// [`tooltip`] with the bubble below the anchor (above when there is no room below).
+pub fn tooltip_below(id: WidgetId, anchor: Rect, text: &str) -> bool {
+    let shown = tooltip_due(id, anchor);
+    if shown {
+        paint_tooltip_below(anchor, text, None);
+    }
+    shown
+}
+
 /// Like [`tooltip`], but the bubble is painted at the end of the frame (`draw_deferred`),
 /// above everything drawn after this call. Use it from widgets that draw inside lists.
 pub fn tooltip_deferred(id: WidgetId, anchor: Rect, text: &str) -> bool {
@@ -1407,6 +1416,22 @@ mod tests {
         }
         let r = tooltip_rect_keyed(anchor, "Loop this section of the song", Some("Shift L"));
         assert!(r.right() <= VIRTUAL_W && r.bottom() <= VIRTUAL_H);
+    }
+
+    #[test]
+    fn tooltip_below_draws_under_its_anchor_after_the_hover_delay() {
+        let id = WidgetId::new("tip-below");
+        let anchor = Rect::new(500.0, 100.0, 44.0, 44.0);
+        let mut drawn = Vec::new();
+        for now in [10.0, 10.2, 10.4, 10.55] {
+            drawn = crate::gfx::record::capture(|| {
+                frame(timed(at(510.0, 110.0), now), || {
+                    tooltip_below(id, anchor, "Next sound");
+                });
+            });
+        }
+        let text = drawn.iter().find(|d| d.text == "Next sound").expect("shown after 500 ms");
+        assert!(text.y >= anchor.bottom(), "under the anchor: {text:?}");
     }
 
     #[test]
