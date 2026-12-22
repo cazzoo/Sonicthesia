@@ -68,6 +68,12 @@ pub fn suppress_legacy_pointer_if_blocked(pos: (f32, f32)) {
     }
 }
 
+/// Paint the tooltips queued so far. Call after the scene and before the toasts, so a toast
+/// covers a tooltip. [`end_frame`] still paints any tooltip queued after this call.
+pub fn draw_deferred_tooltips() {
+    overlay::draw_deferred();
+}
+
 /// Resolve focus keys, drop state of widgets that were not drawn, and commit the pointer
 /// layers for the next frame.
 pub fn end_frame() {
