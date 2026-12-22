@@ -35,8 +35,12 @@ impl ProfileStore {
                 .map_err(|e| format!("cannot initialise profile registry: {e}"))?;
         }
 
-        let contents = std::fs::read_to_string(&registry)
-            .map_err(|e| format!("cannot read profile registry: {e}"))?;
+        let contents = match std::fs::read_to_string(&registry) {
+            Ok(contents) => contents,
+            Err(error) => {
+                return Err(format!("cannot read profile registry: {error}"));
+            }
+        };
         let mut profiles = Vec::new();
         for (line_no, line) in contents.lines().enumerate() {
             if line.trim().is_empty() { continue; }
@@ -52,15 +56,27 @@ impl ProfileStore {
             let data_dir = if id == "default" { root.clone() } else { root.join("profiles").join(id) };
             profiles.push(Profile { id: id.to_string(), name: name.to_string(), data_dir });
         }
-        if profiles.is_empty() {
-            return Err("profile registry is empty".into());
+        // Default is the compatibility anchor for pre-profile installations. Never
+        // silently promote another profile when a registry is incomplete.
+        if !profiles.iter().any(|p| p.id == "default") {
+            profiles.insert(0, Profile {
+                id: "default".to_string(),
+                name: "Default".to_string(),
+                data_dir: root.clone(),
+            });
+            let mut text = String::new();
+            for profile in &profiles {
+                text.push_str(&format!("{}\\t{}\\n", profile.id, profile.name));
+            }
+            std::fs::write(&registry, text)
+                .map_err(|e| format!("cannot restore Default profile entry: {e}"))?;
         }
 
         let active_path = root.join(ACTIVE_FILE);
         let active_id = std::fs::read_to_string(active_path)
             .ok().map(|s| s.trim().to_string())
             .filter(|id| profiles.iter().any(|p| &p.id == id))
-            .unwrap_or_else(|| profiles[0].id.clone());
+            .unwrap_or_else(|| "default".to_string());
 
         Ok(Self { root, profiles, active_id })
     }
@@ -84,8 +100,7 @@ impl ProfileStore {
 
     pub fn create(&mut self, name: &str) -> Result<&Profile, String> {
         let name = name.trim();
-        if name.is_empty() { return Err("profile name cannot be empty".into()); }
-        if name.chars().count() > 40 { return Err("profile name is longer than 40 characters".into()); }
+        validate_name(name)?;
         let base = slug(name);
         let mut id = base.clone();
         let mut suffix = 2;
@@ -105,9 +120,7 @@ impl ProfileStore {
 
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
-        if name.is_empty() || name.chars().count() > 40 {
-            return Err("profile name must contain 1 to 40 characters".into());
-        }
+        validate_name(name)?;
         let profile = self.profiles.iter_mut().find(|p| p.id == id)
             .ok_or_else(|| format!("unknown profile: {id}"))?;
         profile.name = name.to_string();
@@ -135,6 +148,16 @@ impl ProfileStore {
         std::fs::write(self.root.join(REGISTRY_FILE), text)
             .map_err(|e| format!("cannot save profile registry: {e}"))
     }
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("profile name must contain 1 to 40 characters".into());
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err("profile name cannot contain control characters".into());
+    }
+    Ok(())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -180,6 +203,43 @@ mod tests {
         assert!(p.data_dir.starts_with(dir.path().join("profiles")));
         store.select(&p.id).unwrap();
         assert_eq!(store.active().id, p.id);
+    }
+
+    #[test]
+    fn registry_without_default_restores_legacy_default() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("profiles/alice")).unwrap();
+        std::fs::write(dir.path().join(REGISTRY_FILE), "alice\\tAlice\\n").unwrap();
+        let store = ProfileStore::open(dir.path()).unwrap();
+        assert_eq!(store.active().id, "default");
+        assert_eq!(store.profiles()[0].data_dir, dir.path());
+        assert!(dir.path().join("profiles/alice").exists());
+    }
+
+    #[test]
+    fn profile_names_reject_tsv_control_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        for bad in ["Alice\\tAdmin", "Alice\\nBob", "Alice\\rBob"] {
+            assert!(store.create(bad).is_err(), "{bad:?}");
+        }
+        let profile = store.create("Alice").unwrap().clone();
+        for bad in ["Alice\\tAdmin", "Alice\\nBob", ""] {
+            assert!(store.rename(&profile.id, bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn renamed_profile_round_trips_without_changing_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let profile = store.create("Alice").unwrap().clone();
+        store.rename(&profile.id, "Alice & Bob").unwrap();
+        let reopened = ProfileStore::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened.profiles().iter().find(|p| p.id == profile.id).unwrap().name,
+            "Alice & Bob"
+        );
     }
 
     #[test]
