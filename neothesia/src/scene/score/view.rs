@@ -13,7 +13,7 @@ use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button
 use crate::ui::kit::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, paint_card, pill, pill_width, star_rating, tone_color, tone_fill};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::{Icon, draw_icon};
-use crate::ui::kit::progress::{bar_series, progress_bar, progress_ring_with};
+use crate::ui::kit::progress::{bar_series, hero_ring_diameter, progress_bar, progress_ring_with};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
 use neothesia_core::design::studio::ThemeKind;
@@ -61,13 +61,16 @@ pub struct Layout {
     pub cards: [Rect; 3],
 }
 
-/// The page layout for `content`; below the rail width the hero is smaller.
-pub fn layout(content: Rect) -> Layout {
+/// The page layout for `content` with the accuracy text the ring shows; below the rail width the
+/// hero is smaller.
+pub fn layout(content: Rect, accuracy: &str) -> Layout {
     let rail = content.w < size::RAIL_BELOW_WIDTH;
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let (hero_h, ring_d, actions_w, hero_gap): (f32, f32, f32, f32) = if rail { (240.0, 200.0, 260.0, 36.0) } else { (300.0, 260.0, 300.0, 56.0) };
-    let hero_h = hero_h.max(actions_h(caption_lines(actions_w).len()));
+    // The ring grows with the text size until its number and caption clear the stroke.
+    let ring_d = hero_ring_diameter(ring_d, RING_THICKNESS, accuracy, "Accuracy");
+    let hero_h = hero_h.max(actions_h(caption_lines(actions_w).len())).max(ring_d + 2.0 * 12.0);
     let header = Rect::new(x, content.y + PAGE_GAP + 10.0, w, HEADER_H);
     let hero = Rect::new(x, header.bottom() + PAGE_GAP, w, hero_h);
     let inset = 12.0;
@@ -105,7 +108,7 @@ fn wrap_text(text: &str, style: TextStyle, w: f32, max_lines: usize) -> Vec<Stri
 
 /// Draw the page inside `content` and say what the player chose.
 pub fn draw(view: &ScoreView, cards: &SideCards, title: &str, composer: Option<&str>, content: Rect) -> Outcome {
-    let l = layout(content);
+    let l = layout(content, &view.accuracy_text());
     let mut out = Outcome::default();
     hero(view, &l, &mut out);
     header(view, title, composer, &l, &mut out);
@@ -670,6 +673,10 @@ pub(crate) mod tests {
         score_view(&full_run(), &VsBest::Delta(4))
     }
 
+    fn acc() -> String {
+        view().accuracy_text()
+    }
+
     fn weak(a: u32, b: u32, rate: f32, tag: &'static str) -> crate::coach::analysis::WeakSection {
         crate::coach::analysis::WeakSection { first_bar: a, last_bar: b, error_rate: rate, main_tags: vec![tag], mostly_hand: None }
     }
@@ -710,7 +717,7 @@ pub(crate) mod tests {
     #[test]
     fn practice_these_bars_reports_the_row_s_bars() {
         let cards = full_cards();
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let inner = l.cards[1].inset(space::CARD_PAD);
         let y0 = inner.y + TextStyle::H2.spec().line_height + SECTION_GAP;
         for (i, want) in [(12, 16), (24, 24), (31, 34)].into_iter().enumerate() {
@@ -727,7 +734,7 @@ pub(crate) mod tests {
     #[test]
     fn the_lesson_link_reports_the_lesson() {
         let cards = full_cards();
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let inner = l.cards[1].inset(space::CARD_PAD);
         // The link sits at the bottom of the tip, inside the card's padding.
         let (x, y) = (inner.x + 16.0 + 24.0 + 14.0 + 40.0, inner.bottom() - 16.0 - 22.0 + 4.0);
@@ -775,7 +782,7 @@ pub(crate) mod tests {
     #[test]
     fn the_side_cards_never_overlap_and_stay_in_the_column() {
         for w in [1920.0, 1440.0] {
-            let slot = layout(content(w)).cards[2];
+            let slot = layout(content(w), &acc()).cards[2];
             for rows in 0..=2 {
                 let (xp, rest) = side_layout(slot, &vec![ICON_BOX; rows]);
                 assert!(xp.y >= slot.y - 0.01 && xp.bottom() <= slot.bottom() + 0.01);
@@ -840,8 +847,11 @@ pub(crate) mod tests {
             streak: streak_row(1, 0),
             ..full_cards()
         };
+        let mut perfect = full_run();
+        perfect.accuracy = 100.0;
         vec![
             ("full", view(), full_cards()),
+            ("perfect", score_view(&perfect, &VsBest::Delta(4)), full_cards()),
             ("first run", first, first_cards),
             ("no side cards", view(), SideCards::default()),
             ("pending rank", view(), pending),
@@ -858,7 +868,7 @@ pub(crate) mod tests {
                 for w in [1920.0, 1440.0] {
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
-                        let l = layout(content(w));
+                        let l = layout(content(w), &v.accuracy_text());
                         let ring = Rect::new(l.hero.x + 12.0, l.hero.y + (l.hero.h - l.ring_d) / 2.0, l.ring_d, l.ring_d);
                         // The key caption closes the actions column and may use the gap above the cards.
                         let actions = Rect::new(l.actions.x, l.actions.y, l.actions.w, l.cards[0].y - l.actions.y);
@@ -898,7 +908,7 @@ pub(crate) mod tests {
     fn the_layout_fits_in_both_widths_with_three_equal_columns() {
         for w in [1920.0, 1600.0, 1440.0] {
             let c = content(w);
-            let l = layout(c);
+            let l = layout(c, &acc());
             for r in [l.header, l.hero, l.actions, l.summary, l.cards[0], l.cards[1], l.cards[2]] {
                 assert!(r.x >= 0.0 && r.right() <= c.right() + 0.01, "w {w}: {r:?}");
                 assert!(r.y >= 0.0 && r.bottom() <= c.bottom() + 0.01, "w {w}: {r:?}");
@@ -907,15 +917,16 @@ pub(crate) mod tests {
             assert!(l.summary.w > 400.0, "w {w}: summary {}", l.summary.w);
             assert!(l.cards[0].h > 400.0, "w {w}: card {}", l.cards[0].h);
         }
-        let wide = layout(content(1920.0));
+        let wide = layout(content(1920.0), &acc());
         assert_eq!((wide.ring_d, wide.actions.w), (260.0, 300.0));
-        let rail = layout(content(1440.0));
-        assert_eq!((rail.ring_d, rail.actions.w), (200.0, 260.0));
+        let rail = layout(content(1440.0), &acc());
+        // The narrow page's ring is larger than its base 200: the number touched the stroke.
+        assert_eq!((rail.ring_d, rail.actions.w), (240.0, 260.0));
     }
 
     #[test]
     fn the_buttons_say_what_the_player_chose() {
-        let l = layout(content(1920.0));
+        let l = layout(content(1920.0), &acc());
         let btn = |i: usize| {
             // Retry, Back to song and Library stack in the actions column.
             let gap = 14.0;
