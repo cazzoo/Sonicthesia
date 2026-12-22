@@ -1,8 +1,11 @@
 //! The Settings page's pure state: the sections, their copy, and which interactions leave the page.
 
+use std::ops::RangeInclusive;
 use std::path::Path;
 
-use neothesia_core::config::Config;
+use ::devices::mic::MicStatus;
+use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
+use neothesia_core::config::{ColourModeV1, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1};
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -205,6 +208,248 @@ pub fn glance_rows(
     ]
 }
 
+/// A keyboard as the Devices list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceRowView {
+    pub id: DeviceId,
+    pub name: String,
+    /// The connection under the name. The backend does not say USB or Bluetooth, so this is
+    /// "MIDI" for now.
+    pub kind: String,
+    /// "Lights" and "Pressure", for the keyboards that have them.
+    pub caps: Vec<&'static str>,
+    pub connected: bool,
+    pub enabled: bool,
+    /// The Game sound toggle; shown only while the keyboard is used.
+    pub game_sound: Option<bool>,
+    pub lumi: bool,
+    /// The stored settings, so a toggle changes one flag and keeps the other.
+    pub settings: DeviceSettings,
+}
+
+/// The keyboards of the Devices list: connected ones first, then the absent ones, each by
+/// name. The microphone has its own card.
+pub fn device_rows(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> Vec<DeviceRowView> {
+    let mut sorted: Vec<_> = devices.iter().filter(|(info, _, _)| info.kind != DeviceKind::Microphone).collect();
+    sorted.sort_by(|a, b| (!a.2, &a.0.name, &a.0.id.0).cmp(&(!b.2, &b.0.name, &b.0.id.0)));
+    sorted
+        .into_iter()
+        .map(|(info, settings, connected)| {
+            let mut caps = Vec::new();
+            if info.capabilities.lights {
+                caps.push("Lights");
+            }
+            if info.capabilities.pressure {
+                caps.push("Pressure");
+            }
+            DeviceRowView {
+                id: info.id.clone(),
+                name: info.name.clone(),
+                kind: "MIDI".to_string(),
+                caps,
+                connected: *connected,
+                enabled: settings.enabled,
+                game_sound: settings.enabled.then_some(settings.game_sound),
+                lumi: info.kind == DeviceKind::Lumi,
+                settings: *settings,
+            }
+        })
+        .collect()
+}
+
+/// Where a level of `db` dBFS stands on the -60..0 dB meter, as 0..=1.
+pub fn meter_level(db: f32) -> f32 {
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+/// A decibel value with a real minus sign and an explicit plus: "-18 dB", "+2 dB", "0 dB".
+pub fn signed_db(db: f32) -> String {
+    match db.round() as i32 {
+        0 => "0 dB".to_string(),
+        n if n < 0 => format!("\u{2212}{} dB", -n),
+        n => format!("+{n} dB"),
+    }
+}
+
+/// What the microphone's calibration says: its delay and noise level, or that there is none.
+pub fn calibration_label(mic: &MicSettingsV1) -> String {
+    if mic.calibrated {
+        format!("Delay {:.0} ms \u{b7} noise {}", mic.latency_ms, signed_db(mic.noise_floor_db))
+    } else {
+        "Not calibrated".to_string()
+    }
+}
+
+/// The stored name of the built-in synth.
+pub const SYNTH_OUTPUT: &str = "Buildin Synth";
+const NO_OUTPUT: &str = "No Output";
+
+/// A stored output name as Settings shows it. The stored string never changes.
+pub fn output_label(name: &str) -> String {
+    if name == SYNTH_OUTPUT { "Built-in synth".to_string() } else { name.to_string() }
+}
+
+/// The chosen output when it is a MIDI port: not the synth and not "No Output".
+pub fn midi_output(output: Option<&str>) -> Option<&str> {
+    output.filter(|o| *o != SYNTH_OUTPUT && *o != NO_OUTPUT)
+}
+
+/// The piano range presets: lowest note, highest note and the segment label.
+pub const RANGE_PRESETS: [(u8, u8, &str); 4] = [(21, 108, "88"), (28, 103, "76"), (36, 96, "61"), (36, 84, "49")];
+
+/// The segment of a preset range; `None` for any other.
+pub fn range_preset(range: RangeInclusive<u8>) -> Option<usize> {
+    RANGE_PRESETS.iter().position(|(lo, hi, _)| *range.start() == *lo && *range.end() == *hi)
+}
+
+fn note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{}", NAMES[(note % 12) as usize], i32::from(note / 12) - 1)
+}
+
+/// "A0 to C8 \u{b7} 88 keys" for a preset, "Custom: E1\u{2013}G7" for anything else.
+pub fn range_caption(range: &RangeInclusive<u8>) -> String {
+    let (lo, hi) = (*range.start(), *range.end());
+    if range_preset(range.clone()).is_some() {
+        format!("{} to {} \u{b7} {} keys", note_name(lo), note_name(hi), u16::from(hi) - u16::from(lo) + 1)
+    } else {
+        format!("Custom: {}\u{2013}{}", note_name(lo), note_name(hi))
+    }
+}
+
+/// The options of the microphone input select: "System default", the inputs, and the stored
+/// input when it is not plugged in. With the index of the one in use.
+pub fn mic_input_options(inputs: &[String], current: Option<&str>) -> (Vec<String>, usize) {
+    let mut names = vec!["System default".to_string()];
+    names.extend(inputs.iter().cloned());
+    let selected = match current {
+        None => 0,
+        Some(c) => names.iter().position(|n| n == c).unwrap_or_else(|| {
+            names.push(c.to_string());
+            names.len() - 1
+        }),
+    };
+    (names, selected)
+}
+
+/// The stored input for option `index` of [`mic_input_options`]: `None` is the system default.
+pub fn mic_input_value(names: &[String], index: usize) -> Option<String> {
+    if index == 0 { None } else { names.get(index).cloned() }
+}
+
+/// The options of the output select, as labels, with the index of the chosen one. `outputs`
+/// are the stored names; a stored output that is not found is still shown, last.
+pub fn output_options(outputs: &[String], current: Option<&str>) -> (Vec<String>, usize) {
+    let mut labels: Vec<String> = outputs.iter().map(|o| output_label(o)).collect();
+    let chosen = current.unwrap_or(SYNTH_OUTPUT);
+    let selected = outputs.iter().position(|o| o == chosen).unwrap_or_else(|| {
+        labels.push(output_label(chosen));
+        labels.len() - 1
+    });
+    (labels, selected)
+}
+
+pub fn octave_labels() -> [&'static str; 2] {
+    ["Auto (follows the music)", "Manual (shift on the LUMI)"]
+}
+
+pub fn octave_index(mode: OctaveModeV1) -> usize {
+    match mode {
+        OctaveModeV1::Auto => 0,
+        OctaveModeV1::Manual => 1,
+    }
+}
+
+pub fn octave_from_index(index: usize) -> OctaveModeV1 {
+    if index == 1 { OctaveModeV1::Manual } else { OctaveModeV1::Auto }
+}
+
+/// The light colour choices; the first leaves the device's own colours alone.
+pub fn colour_labels() -> [&'static str; 5] {
+    ["Device default", "Rainbow", "Single colour", "Piano", "Night"]
+}
+
+pub fn colour_index(mode: Option<ColourModeV1>) -> usize {
+    match mode {
+        None => 0,
+        Some(ColourModeV1::Rainbow) => 1,
+        Some(ColourModeV1::Single) => 2,
+        Some(ColourModeV1::Piano) => 3,
+        Some(ColourModeV1::Night) => 4,
+    }
+}
+
+pub fn colour_from_index(index: usize) -> Option<ColourModeV1> {
+    [None, Some(ColourModeV1::Rainbow), Some(ColourModeV1::Single), Some(ColourModeV1::Piano), Some(ColourModeV1::Night)]
+        .get(index)
+        .copied()
+        .flatten()
+}
+
+/// "1.5 s" for the LUMI hint lead time.
+pub fn hint_lead_label(ms: u16) -> String {
+    format!("{:.1} s", f32::from(ms) / 1000.0)
+}
+
+/// The microphone card's state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MicView {
+    /// Whether the microphone is used (its game sound flag is kept as stored).
+    pub device: DeviceSettings,
+    pub settings: MicSettingsV1,
+    pub status: MicStatus,
+    pub level_db: f32,
+    /// The input devices found when the section was shown.
+    pub inputs: Vec<String>,
+}
+
+impl Default for MicView {
+    fn default() -> Self {
+        Self {
+            device: DeviceSettings { enabled: false, game_sound: true },
+            settings: MicSettingsV1::default(),
+            status: MicStatus::Off,
+            level_db: -90.0,
+            inputs: Vec::new(),
+        }
+    }
+}
+
+/// An enabled LUMI whose options are open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LumiView {
+    pub id: DeviceId,
+    pub name: String,
+    pub settings: LumiSettingsV1,
+}
+
+/// What the scene reads from the hardware (outside `render`) for the Devices, MIDI and
+/// Audio sections.
+#[derive(Clone, Debug)]
+pub struct Live {
+    pub devices: Vec<(DeviceInfo, DeviceSettings, bool)>,
+    pub mic_status: MicStatus,
+    pub mic_level_db: f32,
+    pub mic_inputs: Vec<String>,
+    /// The stored names of the sound outputs.
+    pub outputs: Vec<String>,
+    /// The LUMI whose options the page shows, if any.
+    pub lumi_open: Option<DeviceId>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            devices: Vec::new(),
+            mic_status: MicStatus::Off,
+            mic_level_db: -90.0,
+            mic_inputs: Vec::new(),
+            outputs: Vec::new(),
+            lumi_open: None,
+        }
+    }
+}
+
 /// What the sections show, read from the config and the devices outside `render`.
 #[derive(Clone, Debug, Default)]
 pub struct Values {
@@ -217,10 +462,36 @@ pub struct Values {
     pub glance: Vec<GlanceRow>,
     /// Where the settings file is, with `~` for the home folder.
     pub settings_file: String,
+    pub devices: Vec<DeviceRowView>,
+    pub mic: MicView,
+    /// The LUMI whose options are open; the Devices section shows them instead of the list.
+    pub lumi: Option<LumiView>,
+    pub use_computer_keyboard: bool,
+    /// The stored sound output; `None` is the built-in synth.
+    pub output: Option<String>,
+    pub outputs: Vec<String>,
+    pub audio_gain: f32,
+    pub playback_gain: f32,
+    pub keyboard_gain: f32,
+    pub velocity_enabled: bool,
+    pub velocity_min: f32,
+    pub pressure_sensitivity: f32,
+    /// The lowest and highest note of the piano range.
+    pub piano_range: (u8, u8),
 }
 
 impl Values {
-    pub fn read(config: &Config, glance: Vec<GlanceRow>, settings_file: String) -> Self {
+    pub fn read(config: &Config, glance: Vec<GlanceRow>, settings_file: String, live: Live) -> Self {
+        let mic_device = live
+            .devices
+            .iter()
+            .find(|(info, _, _)| info.kind == DeviceKind::Microphone)
+            .map_or(DeviceSettings { enabled: false, game_sound: true }, |(_, s, _)| *s);
+        let lumi = live.lumi_open.as_ref().and_then(|id| {
+            let (info, _, _) = live.devices.iter().find(|(info, s, _)| info.id == *id && info.kind == DeviceKind::Lumi && s.enabled)?;
+            Some(LumiView { id: id.clone(), name: info.name.clone(), settings: config.lumi_settings(&id.0).cloned().unwrap_or_default() })
+        });
+        let range = config.piano_range();
         Self {
             theme: chosen_theme(config),
             follow_system: config.follow_system_theme(),
@@ -229,6 +500,25 @@ impl Values {
             text_scale: config.text_scale(),
             glance,
             settings_file,
+            devices: device_rows(&live.devices),
+            mic: MicView {
+                device: mic_device,
+                settings: config.mic_settings(MIC_ID).cloned().unwrap_or_default(),
+                status: live.mic_status,
+                level_db: live.mic_level_db,
+                inputs: live.mic_inputs,
+            },
+            lumi,
+            use_computer_keyboard: config.use_computer_keyboard(),
+            output: config.output().map(str::to_string),
+            outputs: live.outputs,
+            audio_gain: config.audio_gain(),
+            playback_gain: config.playback_gain(),
+            keyboard_gain: config.keyboard_gain(),
+            velocity_enabled: config.velocity_enabled(),
+            velocity_min: config.velocity_min(),
+            pressure_sensitivity: config.pressure_sensitivity(),
+            piano_range: (*range.start(), *range.end()),
         }
     }
 }
@@ -259,6 +549,12 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
         SettingsInteraction::ReduceMotion(on) => config.set_reduce_motion(*on),
         SettingsInteraction::TextScale(pct) => config.set_text_scale(*pct),
         SettingsInteraction::PianoThemeSelected(name) => config.set_piano_theme_name(name.clone()),
+        SettingsInteraction::PianoRangeChanged(lo, hi) => {
+            config.set_piano_range_start(*lo);
+            config.set_piano_range_end(*hi);
+        }
+        SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
+        SettingsInteraction::KeyboardGainChanged(gain) => config.set_keyboard_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
             *replaced = None;
@@ -275,6 +571,8 @@ pub const PROJECT_URL: &str = "https://github.com/cazzoo/Sonicthesia";
 
 #[cfg(test)]
 mod tests {
+    use ::devices::Capabilities;
+
     use super::*;
 
     #[test]
@@ -457,5 +755,200 @@ mod tests {
         assert!(!config.reduce_motion());
         assert_eq!(config.song_directories(), [std::path::PathBuf::from("/music/practice")]);
         assert_eq!(replaced, None);
+    }
+
+    fn dev(name: &str, kind: DeviceKind, caps: bool, enabled: bool, connected: bool) -> (DeviceInfo, DeviceSettings, bool) {
+        (
+            DeviceInfo {
+                id: DeviceId(name.into()),
+                name: name.into(),
+                kind,
+                capabilities: Capabilities { lights: caps, pressure: caps },
+            },
+            DeviceSettings { enabled, game_sound: true },
+            connected,
+        )
+    }
+
+    #[test]
+    fn rows_list_connected_keyboards_first_then_by_name_and_leave_the_microphone_out() {
+        let rows = device_rows(&[
+            dev("Zeta", DeviceKind::Midi, false, true, false),
+            dev("Microphone", DeviceKind::Microphone, false, true, true),
+            dev("Beta", DeviceKind::Midi, false, true, true),
+            dev("Alpha", DeviceKind::Midi, false, true, false),
+            dev("Gamma", DeviceKind::Midi, false, true, true),
+        ]);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Beta", "Gamma", "Alpha", "Zeta"]);
+        assert!(rows.iter().all(|r| r.id.0 == r.name));
+    }
+
+    #[test]
+    fn a_row_carries_its_chips_and_toggles() {
+        let rows = device_rows(&[dev("LUMI Keys BLOCK", DeviceKind::Lumi, true, true, true)]);
+        let r = &rows[0];
+        assert_eq!((r.kind.as_str(), r.caps.as_slice()), ("MIDI", ["Lights", "Pressure"].as_slice()));
+        assert!(r.connected && r.enabled && r.lumi);
+        assert_eq!(r.game_sound, Some(true));
+        let off = device_rows(&[dev("Midi Through", DeviceKind::Midi, false, false, false)]);
+        assert!(off[0].caps.is_empty() && !off[0].lumi && !off[0].connected);
+        assert_eq!(off[0].game_sound, None, "Game sound shows only while the keyboard is used");
+        assert_eq!(off[0].settings, DeviceSettings { enabled: false, game_sound: true });
+    }
+
+    #[test]
+    fn the_meter_maps_minus_60_to_0_db_onto_0_to_1() {
+        assert_eq!(meter_level(-60.0), 0.0);
+        assert_eq!(meter_level(-30.0), 0.5);
+        assert_eq!(meter_level(0.0), 1.0);
+        assert_eq!((meter_level(-90.0), meter_level(6.0)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_calibration_label_reads_the_settings() {
+        let mut m = MicSettingsV1::default();
+        assert_eq!(calibration_label(&m), "Not calibrated");
+        m.latency_ms = 38.0;
+        m.noise_floor_db = -52.0;
+        m.calibrated = true;
+        assert_eq!(calibration_label(&m), "Delay 38 ms \u{b7} noise \u{2212}52 dB");
+        m.latency_ms = 0.0;
+        assert_eq!(calibration_label(&m), "Delay 0 ms \u{b7} noise \u{2212}52 dB");
+    }
+
+    #[test]
+    fn decibels_use_a_real_minus_sign() {
+        assert_eq!(signed_db(-18.4), "\u{2212}18 dB");
+        assert_eq!(signed_db(2.0), "+2 dB");
+        assert_eq!(signed_db(0.0), "0 dB");
+    }
+
+    #[test]
+    fn the_stored_synth_name_reads_built_in_synth() {
+        assert_eq!(output_label("Buildin Synth"), "Built-in synth");
+        assert_eq!(output_label("IAC Bus 1"), "IAC Bus 1");
+        assert_eq!(output_label("No Output"), "No Output");
+    }
+
+    #[test]
+    fn only_a_midi_port_is_a_midi_output() {
+        assert_eq!(midi_output(None), None);
+        assert_eq!(midi_output(Some("Buildin Synth")), None);
+        assert_eq!(midi_output(Some("No Output")), None);
+        assert_eq!(midi_output(Some("IAC Bus 1")), Some("IAC Bus 1"));
+    }
+
+    #[test]
+    fn the_four_range_presets_select_their_segment_and_anything_else_is_custom() {
+        for (i, (lo, hi, _)) in RANGE_PRESETS.iter().enumerate() {
+            assert_eq!(range_preset(*lo..=*hi), Some(i));
+        }
+        assert_eq!(RANGE_PRESETS.map(|p| p.2), ["88", "76", "61", "49"]);
+        assert_eq!(range_preset(40..=90), None);
+        assert_eq!(range_preset(21..=107), None);
+    }
+
+    #[test]
+    fn the_range_caption_names_the_notes_and_the_key_count() {
+        assert_eq!(range_caption(&(21..=108)), "A0 to C8 \u{b7} 88 keys");
+        assert_eq!(range_caption(&(28..=103)), "E1 to G7 \u{b7} 76 keys");
+        assert_eq!(range_caption(&(36..=96)), "C2 to C7 \u{b7} 61 keys");
+        assert_eq!(range_caption(&(36..=84)), "C2 to C6 \u{b7} 49 keys");
+        assert_eq!(range_caption(&(28..=100)), "Custom: E1\u{2013}E7");
+        assert_eq!(range_caption(&(22..=104)), "Custom: A#0\u{2013}G#7");
+    }
+
+    #[test]
+    fn the_values_read_the_devices_the_gains_and_the_open_lumi() {
+        let mut config = Config::for_tests();
+        config.set_use_computer_keyboard(true);
+        config.set_keyboard_gain(0.5);
+        config.set_lumi_settings("LUMI Keys", LumiSettingsV1 { hint_lead_ms: 1500, ..Default::default() });
+        let live = Live {
+            devices: vec![
+                dev("LUMI Keys", DeviceKind::Lumi, true, true, true),
+                dev(MIC_ID, DeviceKind::Microphone, false, true, true),
+                dev("Stage Piano", DeviceKind::Midi, false, true, false),
+            ],
+            mic_status: MicStatus::Running,
+            mic_level_db: -18.0,
+            mic_inputs: vec!["Built-in".into()],
+            outputs: vec!["Buildin Synth".into(), "No Output".into()],
+            lumi_open: Some(DeviceId("LUMI Keys".into())),
+        };
+        let v = Values::read(&config, Vec::new(), String::new(), live);
+        assert_eq!(v.devices.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["LUMI Keys", "Stage Piano"]);
+        assert!(v.mic.device.enabled && v.mic.status == MicStatus::Running);
+        assert_eq!(v.mic.level_db, -18.0);
+        assert!(v.use_computer_keyboard);
+        assert_eq!((v.keyboard_gain, v.audio_gain, v.playback_gain), (0.5, config.audio_gain(), config.playback_gain()));
+        assert_eq!(v.piano_range, (*config.piano_range().start(), *config.piano_range().end()));
+        let open = v.lumi.expect("an enabled LUMI is open");
+        assert_eq!((open.name.as_str(), open.settings.hint_lead_ms), ("LUMI Keys", 1500));
+
+        // A LUMI that was switched off or unplugged closes its options.
+        let off = Live {
+            devices: vec![dev("LUMI Keys", DeviceKind::Lumi, true, false, true)],
+            lumi_open: Some(DeviceId("LUMI Keys".into())),
+            ..Live::default()
+        };
+        assert!(Values::read(&config, Vec::new(), String::new(), off).lumi.is_none());
+    }
+
+    #[test]
+    fn a_missing_microphone_row_reads_as_off() {
+        let v = Values::read(&Config::for_tests(), Vec::new(), String::new(), Live::default());
+        assert!(!v.mic.device.enabled);
+        assert_eq!(v.mic.status, MicStatus::Off);
+    }
+
+    #[test]
+    fn the_input_choice_lists_the_system_default_then_the_inputs() {
+        let inputs = vec!["Built-in".to_string(), "USB Mic".to_string()];
+        let (names, sel) = mic_input_options(&inputs, None);
+        assert_eq!((names.as_slice(), sel), (["System default", "Built-in", "USB Mic"].map(String::from).as_slice(), 0));
+        assert_eq!(mic_input_options(&inputs, Some("USB Mic")).1, 2);
+        // A stored input that is not plugged in is still shown, last.
+        let (names, sel) = mic_input_options(&inputs, Some("Studio Mic"));
+        assert_eq!((names.last().map(String::as_str), sel), (Some("Studio Mic"), 3));
+        let (names, _) = mic_input_options(&inputs, None);
+        assert_eq!(mic_input_value(&names, 0), None);
+        assert_eq!(mic_input_value(&names, 2).as_deref(), Some("USB Mic"));
+    }
+
+    #[test]
+    fn the_output_choice_shows_labels_and_keeps_the_stored_names() {
+        let outputs = vec!["Buildin Synth".to_string(), "IAC Bus 1".to_string(), "No Output".to_string()];
+        let (labels, sel) = output_options(&outputs, None);
+        assert_eq!(labels, ["Built-in synth", "IAC Bus 1", "No Output"]);
+        assert_eq!(sel, 0, "no stored output is the synth");
+        assert_eq!(output_options(&outputs, Some("IAC Bus 1")).1, 1);
+        let (labels, sel) = output_options(&outputs, Some("Gone Port"));
+        assert_eq!((labels.last().map(String::as_str), sel), (Some("Gone Port"), 3));
+    }
+
+    #[test]
+    fn the_lumi_choices_keep_the_names_players_know() {
+        assert_eq!(octave_labels(), ["Auto (follows the music)", "Manual (shift on the LUMI)"]);
+        assert_eq!(colour_labels(), ["Device default", "Rainbow", "Single colour", "Piano", "Night"]);
+        assert_eq!(colour_index(None), 0);
+        assert_eq!(colour_index(Some(ColourModeV1::Night)), 4);
+        assert_eq!(colour_from_index(0), None);
+        assert_eq!(colour_from_index(3), Some(ColourModeV1::Piano));
+        assert_eq!((octave_index(OctaveModeV1::Manual), octave_from_index(0)), (1, OctaveModeV1::Auto));
+        assert_eq!(hint_lead_label(1500), "1.5 s");
+    }
+
+    #[test]
+    fn applying_range_gains_and_the_computer_keyboard_changes_the_config() {
+        let mut config = Config::for_tests();
+        let mut none = None;
+        assert!(apply(&mut config, &mut none, &SettingsInteraction::PianoRangeChanged(36, 96)));
+        assert_eq!(config.piano_range(), 36..=96);
+        assert!(apply(&mut config, &mut none, &SettingsInteraction::UseComputerKeyboard(true)));
+        assert!(config.use_computer_keyboard());
+        assert!(apply(&mut config, &mut none, &SettingsInteraction::KeyboardGainChanged(0.5)));
+        assert_eq!(config.keyboard_gain(), 0.5);
     }
 }

@@ -206,6 +206,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Stars | `star_rating(x, y, size, filled, of)` | Song difficulty and scores |
 | Star picker | `star_picker(id, rect, &mut u8, of, enabled) -> Response` | Rating input: a click sets it, Left and Right change it when focused; each star is a 44 px hit target; `clicked` means the value changed |
 | Level meter | `level_meter(rect, level)`; `level_segments(level)` | A microphone level: 20 segments, `success` to 55 %, `warning` to 70 %, `danger` above, `track` unlit |
+| Notice | `notice(rect, &NoticeProps{tone, lead: NoticeLead::Icon(Icon) \| Spinner, title, body})`; `notice_height(w, &props)` | A tinted message inside a page (the Audio page's "MIDI output chosen", the microphone's "unavailable" and "starting"): title and wrapped body in the tone's colour; Neutral is a raised surface |
 | Empty state | `empty_state(id, rect, Icon, title, body, primary, secondary) -> EmptyStateResponse` | Lists with nothing in them, with up to two actions |
 | Skeleton | `skeleton_row(rect, (w1, w2))` | Loading placeholders |
 | Progress bar | `progress_bar(rect, value, ChipTone, label, value_text)` | Lesson and course progress |

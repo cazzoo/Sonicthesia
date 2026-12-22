@@ -33,11 +33,15 @@ pub enum SettingsInteraction {
     OutputDeviceSelected(String),
     AudioGainChanged(f32),
     PlaybackGainChanged(f32),
-    PianoRangeStartChanged(u8),
-    PianoRangeEndChanged(u8),
+    /// The lowest and highest note of the piano range.
+    PianoRangeChanged(u8, u8),
+    /// The "Your playing" volume.
+    KeyboardGainChanged(f32),
+    UseComputerKeyboard(bool),
+    /// Open the options of a LUMI, or go back to the list (`None`).
+    ShowLumiOptions(Option<DeviceId>),
     VelocityEnabledToggled(bool),
     VelocityMinChanged(f32),
-    VelocityMaxChanged(f32),
     PressureSensitivityChanged(f32),
     UiThemeSelected(neothesia_core::design::studio::ThemeKind),
     FollowSystemTheme(bool),

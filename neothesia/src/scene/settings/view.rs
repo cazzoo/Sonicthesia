@@ -5,7 +5,7 @@
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{SettingsSection, Values, section_description};
-use super::{about, appearance, general};
+use super::{about, appearance, audio, devices, general, midi};
 use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::containers::{nav_item, page_header, scroll_area_on};
@@ -86,6 +86,8 @@ pub struct SettingsUi {
     pub overlays: Overlays,
     /// What the open dialog, if any, is for.
     pub confirm: Option<Confirm>,
+    /// The microphone sensitivity slider moved and has not been released: its release saves.
+    pub sensitivity_dragging: bool,
 }
 
 impl SettingsUi {
@@ -184,6 +186,9 @@ fn body_height(section: SettingsSection, values: &Values, w: f32) -> f32 {
         SettingsSection::Appearance => appearance::height(values, w),
         SettingsSection::Accessibility => appearance::accessibility_height(values, w),
         SettingsSection::About => about::height(values, w),
+        SettingsSection::Devices => devices::height(values, w),
+        SettingsSection::Midi => midi::height(w),
+        SettingsSection::Audio => audio::height(values, w),
         _ => 0.0,
     }
 }
@@ -195,6 +200,9 @@ fn draw_body(section: SettingsSection, ui: &mut SettingsUi, values: &Values, rec
         SettingsSection::Appearance => appearance::draw(values, rect, out),
         SettingsSection::Accessibility => appearance::draw_accessibility(values, rect, out),
         SettingsSection::About => about::draw(values, rect, out),
+        SettingsSection::Devices => devices::draw(ui, values, rect, out),
+        SettingsSection::Midi => midi::draw(ui, values, rect, out),
+        SettingsSection::Audio => audio::draw(values, rect, out),
         _ => {}
     }
 }
@@ -251,15 +259,24 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
         _ => {}
     }
     pop_pointer_clip();
-    // Last, so an open overlay or a focused widget that claimed Escape keeps it.
+    // Last, so an open overlay or a focused widget that claimed Escape keeps it. The LUMI
+    // options take it before the page goes Back.
     if focus::consume_unclaimed(KeyCode::Escape) {
-        out.interactions.push(SettingsInteraction::Back);
+        out.interactions.push(if p.values.lumi.is_some() {
+            SettingsInteraction::ShowLumiOptions(None)
+        } else {
+            SettingsInteraction::Back
+        });
     }
     out
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::controls;
+    use ::devices::mic::MicStatus;
+    use ::devices::{Capabilities, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
+    use neothesia_core::config::{ColourModeV1, LumiSettingsV1, MicSettingsV1};
     use neothesia_core::design::studio::{ThemeKind, size};
 
     use super::*;
@@ -271,17 +288,72 @@ pub(crate) mod tests {
         Rect::new(0.0, 0.0, window - side, crate::gfx::VIRTUAL_H)
     }
 
-    /// A setup with every row filled: public-domain pieces, an invented keyboard.
+    fn fixture(name: &str, kind: DeviceKind, caps: bool, enabled: bool, connected: bool) -> (DeviceInfo, DeviceSettings, bool) {
+        (
+            DeviceInfo {
+                id: DeviceId(name.into()),
+                name: name.into(),
+                kind,
+                capabilities: Capabilities { lights: caps, pressure: caps },
+            },
+            DeviceSettings { enabled, game_sound: true },
+            connected,
+        )
+    }
+
+    /// A setup with every row filled: public-domain pieces, invented keyboards.
     pub(crate) fn sample_values() -> Values {
-        use super::super::data::glance_rows;
+        use super::super::data::{MicView, device_rows, glance_rows};
         let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: String::new(), connected: true };
+        let mic = MicSettingsV1 { latency_ms: 38.0, noise_floor_db: -52.0, sensitivity_db: 2.0, calibrated: true, ..Default::default() };
         Values {
             glance: glance_rows(&device, None, Some("Concert Grand"), ThemeKind::Dark, "Modern", 2, Some(148)),
             piano_theme: "Modern".into(),
             text_scale: 100,
             settings_file: "~/Library/Application Support/neothesia/settings.ron".into(),
+            devices: device_rows(&[
+                fixture("Digital Piano", DeviceKind::Midi, false, true, true),
+                fixture("LUMI Keys", DeviceKind::Lumi, true, true, true),
+                fixture("Stage Piano 88", DeviceKind::Midi, false, true, false),
+            ]),
+            mic: MicView {
+                device: DeviceSettings { enabled: true, game_sound: true },
+                settings: mic,
+                status: MicStatus::Running,
+                level_db: -18.0,
+                inputs: vec!["Built-in microphone".into(), "USB audio interface".into()],
+            },
+            outputs: vec!["Buildin Synth".into(), "IAC Bus 1".into(), "No Output".into()],
+            audio_gain: 0.2,
+            playback_gain: 1.0,
+            keyboard_gain: 1.0,
+            velocity_enabled: true,
+            velocity_min: 0.8,
+            pressure_sensitivity: 1.0,
+            piano_range: (21, 108),
             ..Values::default()
         }
+    }
+
+    /// The LUMI Keys options open, with a few device-side settings touched.
+    fn lumi_values() -> Values {
+        use super::super::data::LumiView;
+        let settings = LumiSettingsV1 {
+            light_brightness: Some(100),
+            hint_lead_ms: 1500,
+            menu_colour_mode: Some(ColourModeV1::Piano),
+            strike_sensitivity: Some(64),
+            ..Default::default()
+        };
+        Values { lumi: Some(LumiView { id: DeviceId("LUMI Keys".into()), name: "LUMI Keys".into(), settings }), ..sample_values() }
+    }
+
+    fn no_keyboards() -> Values {
+        Values { devices: Vec::new(), ..sample_values() }
+    }
+
+    fn midi_output_values() -> Values {
+        Values { output: Some("IAC Bus 1".into()), ..sample_values() }
     }
 
     fn props(section: SettingsSection, window: f32) -> Props {
@@ -294,16 +366,37 @@ pub(crate) mod tests {
         out
     }
 
-    fn click(p: &Props, r: Rect, window: f32) -> Outcome {
-        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    /// How far the page must scroll to bring the bottom of `r` (laid out unscrolled) into view.
+    fn scroll_for(p: &Props, window: f32, r: Rect) -> f32 {
+        let lay = layout(content(window), p.rail);
+        let w = body_width(lay.body.w);
+        let content_h = title_height(p.section, w) + BODY_GAP + body_height(p.section, &p.values, w) + END_PAD;
+        (r.bottom() + 20.0 - lay.body.bottom()).clamp(0.0, (content_h - lay.body.h).max(0.0))
+    }
+
+    /// The outcomes of the hover, press and release frames of a click at the centre of `r`,
+    /// scrolling the page first when `r` is below the fold.
+    fn click_frames(p: &Props, r: Rect, window: f32) -> [Outcome; 3] {
+        let off = scroll_for(p, window, r);
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 - off);
         crate::ui::kit::reset();
+        crate::ui::kit::containers::scroll_start_at(scroll_id(p.section), off);
         let mut ui = SettingsUi::default();
-        for input in [at(x, y), press(x, y)] {
-            run(&mut ui, p, input, window);
-        }
-        let out = run(&mut ui, p, release(x, y), window);
+        let outs = [at(x, y), press(x, y), release(x, y)].map(|input| run(&mut ui, p, input, window));
         crate::ui::kit::reset();
-        out
+        outs
+    }
+
+    /// What a click chose (buttons and switches act on the release).
+    fn click(p: &Props, r: Rect, window: f32) -> Outcome {
+        let [_, _, release] = click_frames(p, r, window);
+        release
+    }
+
+    /// What a press on a slider chose (a slider moves on the press).
+    fn press_on(p: &Props, r: Rect, window: f32) -> Outcome {
+        let [_, press, _] = click_frames(p, r, window);
+        press
     }
 
     fn draw_headless(p: &Props, kind: ThemeKind, window: f32) -> usize {
@@ -595,6 +688,382 @@ pub(crate) mod tests {
         assert_eq!(about::height(&v, body.w), about::layout(&v, body).cards[1].bottom() - body.y);
     }
 
+    fn devices_layout(values: &Values, window: f32) -> Box<devices::ListLayout> {
+        match devices::layout(values, section_body(SettingsSection::Devices, window)) {
+            devices::Layout::List(l) => l,
+            devices::Layout::Lumi(_) => panic!("the list, not the LUMI options"),
+        }
+    }
+
+    fn with_values(section: SettingsSection, window: f32, values: Values) -> Props {
+        Props { values, ..props(section, window) }
+    }
+
+    /// The control slot of a row: right-aligned, `w` wide, 44 high and centred.
+    fn slot(row: Rect, w: f32) -> Rect {
+        Rect::new(row.right() - w, row.y + (row.h - size::HIT_MIN) / 2.0, w, size::HIT_MIN)
+    }
+
+    /// Where a slider row's track is, and the point at `fraction` of it.
+    fn track_point(row: Rect, fraction: f32) -> Rect {
+        let (track, _) = controls::slider_parts(slot(row, controls::SLIDER_W));
+        Rect::new(track.x + 12.0 + (track.w - 24.0) * fraction - 1.0, track.y, 2.0, track.h)
+    }
+
+    #[test]
+    fn devices_midi_and_audio_draw_in_every_theme_at_both_widths_and_text_sizes() {
+        use neothesia_core::design::studio::with_text_scale;
+        let unavailable = Values {
+            mic: super::super::data::MicView { status: MicStatus::Unavailable("No input device was found".into()), ..sample_values().mic },
+            ..sample_values()
+        };
+        let starting = Values {
+            mic: super::super::data::MicView { status: MicStatus::Starting, ..sample_values().mic },
+            ..sample_values()
+        };
+        let cases: [(&str, SettingsSection, Values); 8] = [
+            ("keyboards", SettingsSection::Devices, sample_values()),
+            ("no keyboards", SettingsSection::Devices, no_keyboards()),
+            ("lumi options", SettingsSection::Devices, lumi_values()),
+            ("mic unavailable", SettingsSection::Devices, unavailable),
+            ("mic starting", SettingsSection::Devices, starting),
+            ("midi", SettingsSection::Midi, sample_values()),
+            ("audio", SettingsSection::Audio, sample_values()),
+            ("audio with a midi output", SettingsSection::Audio, midi_output_values()),
+        ];
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for w in [1920.0, 1440.0] {
+                for (name, section, values) in &cases {
+                    let p = with_values(*section, w, values.clone());
+                    assert!(draw_headless(&p, kind, w) > 30, "{name} {kind:?} {w}");
+                }
+            }
+        }
+        for pct in [115, 130] {
+            for (name, section, values) in &cases {
+                let mut p = with_values(*section, 1440.0, values.clone());
+                p.values.text_scale = pct;
+                assert!(with_text_scale(pct, || draw_headless(&p, ThemeKind::Dark, 1440.0)) > 30, "{name} {pct}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_rows_of_devices_fit_their_cards_and_keep_44px_controls_at_both_widths() {
+        for w in [1920.0, 1440.0] {
+            let body = section_body(SettingsSection::Devices, w);
+            let l = devices_layout(&sample_values(), w);
+            assert_eq!(devices::height(&sample_values(), body.w), l.cards[2].bottom() - body.y, "{w}");
+            for pair in l.cards.windows(2) {
+                assert!(pair[1].y >= pair[0].bottom(), "{w}: cards do not overlap");
+            }
+            assert_eq!(l.keys.len(), 3);
+            for (i, k) in l.keys.iter().enumerate() {
+                assert!(k.use_toggle.h >= size::HIT_MIN && k.use_toggle.w >= size::HIT_MIN, "{w} {i}");
+                assert!(k.rect.x >= l.cards[0].x && k.rect.right() <= l.cards[0].right(), "{w} {i}");
+                assert!(k.rect.bottom() <= l.cards[0].bottom(), "{w} {i}");
+                let first_control = [k.options.map(|r| r.x), k.game.map(|(x, _)| x), Some(k.use_label_x)].into_iter().flatten().fold(f32::MAX, f32::min);
+                assert!(k.text_w > 200.0 && k.text_x + k.text_w <= first_control, "{w} {i}: the name keeps room");
+                if let Some((label_x, t)) = k.game {
+                    assert!(t.h >= size::HIT_MIN && label_x + 10.0 < t.x, "{w} {i}");
+                }
+            }
+            assert!(l.keys[1].options.is_some_and(|r| r.h >= size::HIT_MIN), "the enabled LUMI has Options");
+            assert!(l.keys[0].options.is_none() && l.keys[2].options.is_none());
+            let m = &l.mic;
+            for r in [Some(m.use_row), m.input, m.level, m.sensitivity, Some(m.calibration)].into_iter().flatten() {
+                assert!(r.x >= l.cards[2].x && r.right() <= l.cards[2].right() && r.bottom() <= l.cards[2].bottom(), "{w}");
+            }
+            let (_, calibrate) = devices::calibration_parts(&sample_values().mic, m.calibration);
+            assert!(calibrate.h >= size::HIT_MIN && calibrate.right() <= l.cards[2].right(), "{w}");
+        }
+    }
+
+    #[test]
+    fn a_disabled_lumi_has_no_options_and_the_microphone_rows_follow_its_state() {
+        let mut v = sample_values();
+        v.devices[1].enabled = false;
+        v.devices[1].game_sound = None;
+        assert!(devices_layout(&v, 1920.0).keys[1].options.is_none());
+
+        let rows = |status: MicStatus| {
+            let mut v = sample_values();
+            v.mic.status = status;
+            let l = devices_layout(&v, 1920.0).mic;
+            (l.notice.is_some(), l.input.is_some(), l.level.is_some(), l.sensitivity.is_some())
+        };
+        assert_eq!(rows(MicStatus::Running), (false, true, true, true));
+        assert_eq!(rows(MicStatus::Off), (false, true, true, true));
+        assert_eq!(rows(MicStatus::Starting), (true, false, false, false));
+        assert_eq!(rows(MicStatus::Unavailable("No input device".into())), (true, false, false, false));
+    }
+
+    #[test]
+    fn the_key_legend_shows_the_thirteen_keys_and_octave_keys_and_wraps_when_narrow() {
+        use super::super::devices::Piece;
+        let (wide, h) = devices::legend_flow(1000.0);
+        let keys: Vec<_> = wide.iter().filter_map(|(p, _, _)| if let Piece::Key(k) = p { Some(*k) } else { None }).collect();
+        assert_eq!(keys, ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K", "Z", "X"]);
+        let rows: std::collections::BTreeSet<_> = wide.iter().map(|(_, _, y)| *y as i32).collect();
+        assert_eq!(rows.len(), 2, "the piano keys, then the octave keys");
+        assert_eq!(h, 2.0 * crate::ui::kit::display::KBD_H + 8.0);
+        let (narrow, narrow_h) = devices::legend_flow(200.0);
+        assert!(narrow_h > h && narrow.len() == wide.len());
+        for (p, x, _) in &narrow {
+            let w = match p {
+                Piece::Key(k) => crate::ui::kit::display::kbd_width(k),
+                Piece::Caption(t) => crate::gfx::text_width(t, TextStyle::Caption),
+                Piece::Break => 0.0,
+            };
+            assert!(*x + w <= 200.0 + 14.0, "{p:?} stays inside the line");
+        }
+    }
+
+    #[test]
+    fn the_use_and_game_sound_switches_change_one_flag_each() {
+        let p = props(SettingsSection::Devices, 1920.0);
+        let l = devices_layout(&p.values, 1920.0);
+        let id = DeviceId("Digital Piano".into());
+        let out = click(&p, l.keys[0].use_toggle, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::DeviceSettingsChanged(i, s) if i == id && s == DeviceSettings { enabled: false, game_sound: true }));
+        let out = click(&p, l.keys[0].game.unwrap().1, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::DeviceSettingsChanged(i, s) if i == id && s == DeviceSettings { enabled: true, game_sound: false }));
+        // Turning a keyboard back on keeps the game sound it had.
+        let mut off = p.values.clone();
+        off.devices[0].enabled = false;
+        off.devices[0].game_sound = None;
+        off.devices[0].settings = DeviceSettings { enabled: false, game_sound: false };
+        let p = Props { values: off, ..p };
+        let l = devices_layout(&p.values, 1920.0);
+        assert!(l.keys[0].game.is_none());
+        let out = click(&p, l.keys[0].use_toggle, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::DeviceSettingsChanged(_, s) if s == DeviceSettings { enabled: true, game_sound: false }));
+    }
+
+    #[test]
+    fn the_computer_keyboard_switch_and_the_microphone_switch_send_their_choice() {
+        let p = props(SettingsSection::Devices, 1920.0);
+        let l = devices_layout(&p.values, 1920.0);
+        assert!(l.legend.h > 0.0 && l.computer_toggle.h >= size::HIT_MIN);
+        assert!(matches!(only(click(&p, l.computer_toggle, 1920.0)), SettingsInteraction::UseComputerKeyboard(true)));
+        let mic_switch = controls::toggle_rect(slot(l.mic.use_row, controls::TOGGLE_W));
+        let out = click(&p, mic_switch, 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::DeviceSettingsChanged(i, s) if i.0 == "Microphone" && !s.enabled));
+    }
+
+    #[test]
+    fn calibrate_is_enabled_only_while_the_microphone_runs() {
+        for (status, sends) in [(MicStatus::Running, true), (MicStatus::Off, false), (MicStatus::Starting, false), (MicStatus::Unavailable("No input".into()), false)] {
+            let mut v = sample_values();
+            v.mic.status = status.clone();
+            let p = Props { values: v, ..props(SettingsSection::Devices, 1920.0) };
+            let l = devices_layout(&p.values, 1920.0);
+            let (_, button) = devices::calibration_parts(&p.values.mic, l.mic.calibration);
+            let out = click(&p, button, 1920.0);
+            assert_eq!(!out.interactions.is_empty(), sends, "{status:?}");
+            if sends {
+                assert!(matches!(only(out), SettingsInteraction::CalibrateMicrophone));
+            }
+        }
+    }
+
+    #[test]
+    fn the_sensitivity_slider_applies_while_dragging_and_saves_once_on_release() {
+        let p = props(SettingsSection::Devices, 1920.0);
+        let l = devices_layout(&p.values, 1920.0);
+        let track = devices::sensitivity_track(l.mic.sensitivity.unwrap());
+        let off = scroll_for(&p, 1920.0, track);
+        let (x, y) = (track.x + 12.0 + (track.w - 24.0) * 0.8, track.y + track.h / 2.0 - off);
+        crate::ui::kit::reset();
+        crate::ui::kit::containers::scroll_start_at(scroll_id(SettingsSection::Devices), off);
+        let mut ui = SettingsUi::default();
+        run(&mut ui, &p, at(x, y), 1920.0);
+        let pressed = run(&mut ui, &p, press(x, y), 1920.0);
+        let mic = pressed.interactions.iter().find_map(|i| match i {
+            SettingsInteraction::MicrophoneSensitivityChanged(m) => Some(m.clone()),
+            _ => None,
+        });
+        let mic = mic.expect("a press on the track moves it");
+        assert_eq!(mic.sensitivity_db, 7.0);
+        assert!(mic.calibrated && mic.latency_ms == 38.0, "the other fields are kept");
+        assert!(!pressed.interactions.iter().any(|i| matches!(i, SettingsInteraction::MicrophoneSensitivityCommitted)));
+        let mut commits = 0;
+        for input in [release(x, y), at(x, y), at(x, y)] {
+            let out = run(&mut ui, &p, input, 1920.0);
+            commits += out.interactions.iter().filter(|i| matches!(i, SettingsInteraction::MicrophoneSensitivityCommitted)).count();
+        }
+        assert_eq!(commits, 1, "the release saves once");
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn options_opens_the_lumi_and_back_and_escape_return_to_the_list_without_leaving() {
+        let p = props(SettingsSection::Devices, 1920.0);
+        let l = devices_layout(&p.values, 1920.0);
+        let out = click(&p, l.keys[1].options.unwrap(), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::ShowLumiOptions(Some(i)) if i.0 == "LUMI Keys"));
+
+        let open = with_values(SettingsSection::Devices, 1920.0, lumi_values());
+        let devices::Layout::Lumi(lumi) = devices::layout(&open.values, section_body(SettingsSection::Devices, 1920.0)) else {
+            panic!("the options are open");
+        };
+        assert!(lumi.back.w >= size::HIT_MIN && lumi.back.h >= size::HIT_MIN);
+        assert!(matches!(only(click(&open, lumi.back, 1920.0)), SettingsInteraction::ShowLumiOptions(None)));
+
+        // Escape closes the options first, and only the next one goes Back.
+        crate::ui::kit::reset();
+        let mut ui = SettingsUi::default();
+        let out = run(&mut ui, &open, keys(&[KeyCode::Escape]), 1920.0);
+        assert!(matches!(out.interactions.as_slice(), [SettingsInteraction::ShowLumiOptions(None)]), "not Back");
+        let out = run(&mut ui, &p, keys(&[KeyCode::Escape]), 1920.0);
+        assert!(matches!(out.interactions.as_slice(), [SettingsInteraction::Back]));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn an_open_select_takes_escape_before_the_lumi_options() {
+        let open = with_values(SettingsSection::Devices, 1920.0, lumi_values());
+        let devices::Layout::Lumi(lumi) = devices::layout(&open.values, section_body(SettingsSection::Devices, 1920.0)) else {
+            panic!("the options are open");
+        };
+        crate::ui::kit::reset();
+        let mut ui = SettingsUi::default();
+        let octave = slot(lumi.rows[0], 320.0);
+        let (x, y) = (octave.x + octave.w / 2.0, octave.y + octave.h / 2.0);
+        for input in [at(x, y), press(x, y), release(x, y)] {
+            run(&mut ui, &open, input, 1920.0);
+        }
+        assert!(ui.overlays.is_open(), "the octave menu is open");
+        let out = run(&mut ui, &open, keys(&[KeyCode::Escape]), 1920.0);
+        assert!(out.interactions.is_empty() && !ui.overlays.is_open(), "the menu took Escape");
+        let out = run(&mut ui, &open, keys(&[KeyCode::Escape]), 1920.0);
+        assert!(matches!(out.interactions.as_slice(), [SettingsInteraction::ShowLumiOptions(None)]));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_lumi_options_change_one_setting_and_a_fixed_velocity_adds_its_slider() {
+        let open = with_values(SettingsSection::Devices, 1920.0, lumi_values());
+        let body = section_body(SettingsSection::Devices, 1920.0);
+        let devices::Layout::Lumi(lumi) = devices::layout(&open.values, body) else { panic!("open") };
+        assert_eq!(lumi.rows.len(), 7, "no velocity slider while fixed velocity is off");
+        let out = click(&open, controls::toggle_rect(slot(lumi.rows[6], controls::TOGGLE_W)), 1920.0);
+        match only(out) {
+            SettingsInteraction::LumiSettingsChanged(id, s) => {
+                assert_eq!(id.0, "LUMI Keys");
+                assert_eq!(s.fixed_velocity, Some(100));
+                assert_eq!((s.light_brightness, s.hint_lead_ms), (Some(100), 1500), "the rest is kept");
+            }
+            _ => panic!("a LUMI setting"),
+        }
+        let mut on = lumi_values();
+        on.lumi.as_mut().unwrap().settings.fixed_velocity = Some(100);
+        let on = with_values(SettingsSection::Devices, 1920.0, on);
+        let devices::Layout::Lumi(lumi) = devices::layout(&on.values, body) else { panic!("open") };
+        assert_eq!(lumi.rows.len(), 8);
+        // Hint lead time snaps to 100 ms steps.
+        let out = press_on(&open, track_point(lumi.rows[3], 1.0), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::LumiSettingsChanged(_, s) if s.hint_lead_ms == 3000));
+        assert!(lumi.card.bottom() <= body.y + devices::height(&on.values, body.w) + 0.5);
+        for r in &lumi.rows {
+            assert!(r.h >= size::HIT_MIN && r.right() <= lumi.card.right());
+        }
+    }
+
+    #[test]
+    fn no_keyboards_shows_the_empty_state_with_the_other_ways_to_play() {
+        let l = devices_layout(&no_keyboards(), 1920.0);
+        assert!(l.keys.is_empty());
+        let empty = l.empty.expect("the empty state");
+        assert!(empty.y >= l.cards[0].y && empty.bottom() <= l.cards[0].bottom());
+        assert!(devices_layout(&sample_values(), 1920.0).empty.is_none());
+    }
+
+    #[test]
+    fn the_pressure_switch_and_its_sliders_send_their_choice_and_dim_together() {
+        let p = props(SettingsSection::Midi, 1920.0);
+        let l = midi::layout(section_body(SettingsSection::Midi, 1920.0));
+        let out = click(&p, controls::toggle_rect(slot(l.pressure, controls::TOGGLE_W)), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::VelocityEnabledToggled(false)));
+        let out = press_on(&p, track_point(l.base, 0.5), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::VelocityMinChanged(v) if (v - 0.5).abs() < 0.03));
+        let out = press_on(&p, track_point(l.sensitivity, 0.25), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PressureSensitivityChanged(v) if (v - 0.5).abs() < 0.06));
+        let mut off = p.values.clone();
+        off.velocity_enabled = false;
+        let off = Props { values: off, ..props(SettingsSection::Midi, 1920.0) };
+        assert!(press_on(&off, track_point(l.base, 0.5), 1920.0).interactions.is_empty(), "off: the sliders do nothing");
+        assert!(press_on(&off, track_point(l.sensitivity, 0.5), 1920.0).interactions.is_empty());
+    }
+
+    #[test]
+    fn the_range_segments_pick_a_preset_and_the_current_one_sends_nothing() {
+        use crate::ui::kit::segmented::segmented_fit_rects;
+        let body = section_body(SettingsSection::Midi, 1920.0);
+        let l = midi::layout(body);
+        let labels = super::super::data::RANGE_PRESETS.map(|p| p.2);
+        let segs = segmented_fit_rects(l.segments, &labels, false);
+        assert!(l.segments.h >= size::HIT_MIN, "the group's hit area");
+        let p = props(SettingsSection::Midi, 1920.0);
+        assert!(matches!(only(click(&p, segs[2], 1920.0)), SettingsInteraction::PianoRangeChanged(36, 96)));
+        assert!(matches!(only(click(&p, segs[3], 1920.0)), SettingsInteraction::PianoRangeChanged(36, 84)));
+        assert!(click(&p, segs[0], 1920.0).interactions.is_empty(), "88 is already chosen");
+        // A custom range has no segment chosen: every segment sends.
+        let custom = Props { values: Values { piano_range: (40, 90), ..sample_values() }, ..props(SettingsSection::Midi, 1920.0) };
+        assert!(matches!(only(click(&custom, segs[0], 1920.0)), SettingsInteraction::PianoRangeChanged(21, 108)));
+        assert!(devices::height(&sample_values(), body.w) > 0.0 && midi::height(body.w) == l.cards[2].bottom() - body.y);
+    }
+
+    #[test]
+    fn the_sound_output_select_sends_the_stored_name() {
+        let p = props(SettingsSection::Midi, 1920.0);
+        let l = midi::layout(section_body(SettingsSection::Midi, 1920.0));
+        crate::ui::kit::reset();
+        let mut ui = SettingsUi::default();
+        let s = slot(l.output, 340.0);
+        let (x, y) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
+        for input in [at(x, y), press(x, y), release(x, y)] {
+            run(&mut ui, &p, input, 1920.0);
+        }
+        assert!(ui.overlays.is_open());
+        // The menu starts on the chosen one; Down then Enter picks the next: IAC Bus 1.
+        run(&mut ui, &p, keys(&[KeyCode::Down]), 1920.0);
+        run(&mut ui, &p, keys(&[KeyCode::Enter]), 1920.0);
+        let out = run(&mut ui, &p, FrameInput::default(), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::OutputDeviceSelected(n) if n == "IAC Bus 1"));
+        crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_three_volumes_send_their_own_choice() {
+        let p = props(SettingsSection::Audio, 1920.0);
+        let l = audio::layout(&p.values, section_body(SettingsSection::Audio, 1920.0));
+        assert!(l.notice.is_none() && l.link.is_none());
+        let out = press_on(&p, track_point(l.rows[0], 0.5), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::AudioGainChanged(v) if (v - 0.5).abs() < 0.03));
+        let out = press_on(&p, track_point(l.rows[1], 0.5), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::PlaybackGainChanged(v) if (v - 0.5).abs() < 0.03));
+        let out = press_on(&p, track_point(l.rows[2], 0.5), 1920.0);
+        assert!(matches!(only(out), SettingsInteraction::KeyboardGainChanged(v) if (v - 0.5).abs() < 0.03));
+    }
+
+    #[test]
+    fn a_midi_output_shows_the_note_dims_the_volumes_and_links_to_midi() {
+        let p = with_values(SettingsSection::Audio, 1920.0, midi_output_values());
+        let body = section_body(SettingsSection::Audio, 1920.0);
+        let l = audio::layout(&p.values, body);
+        let notice = l.notice.expect("the info note");
+        assert!(notice.bottom() <= l.rows[0].y, "the note is above the volumes");
+        for row in l.rows {
+            assert!(press_on(&p, track_point(row, 0.5), 1920.0).interactions.is_empty(), "the volumes are disabled");
+        }
+        let link = l.link.expect("the link to MIDI");
+        assert!(link.h >= size::HIT_MIN && link.y >= l.rows[2].bottom());
+        assert!(matches!(only(click(&p, link, 1920.0)), SettingsInteraction::ShowSection(SettingsSection::Midi)));
+        assert_eq!(audio::height(&p.values, body.w), l.cards[1].bottom() - body.y);
+        assert!(audio::height(&p.values, body.w) > audio::height(&sample_values(), body.w));
+    }
+
     /// One snapshot of the page: its file name, what it shows, the theme, and whether the reset
     /// confirm is open over it. Later sections add their cases here.
     struct Shot {
@@ -603,10 +1072,26 @@ pub(crate) mod tests {
         kind: ThemeKind,
         window: f32,
         confirm: bool,
+        /// How far the page is scrolled.
+        scroll: f32,
     }
 
     fn shot(name: &'static str, section: SettingsSection, kind: ThemeKind, values: Values) -> Shot {
-        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: false }
+        Shot { name, props: Props { values, ..props(section, 1920.0) }, kind, window: 1920.0, confirm: false, scroll: 0.0 }
+    }
+
+    /// Devices at 1440 wide, scrolled so the computer keyboard and the microphone fill the page.
+    fn devices_rail_shot(values: Values) -> Shot {
+        let body = section_body(SettingsSection::Devices, 1440.0);
+        let computer = devices_layout(&values, 1440.0).cards[1];
+        Shot {
+            name: "settings-devices-rail-light.png",
+            props: Props { rail: true, values, ..props(SettingsSection::Devices, 1440.0) },
+            kind: ThemeKind::Light,
+            window: 1440.0,
+            confirm: false,
+            scroll: computer.y - body.y - 80.0,
+        }
     }
 
     fn settings_shots() -> Vec<Shot> {
@@ -617,8 +1102,13 @@ pub(crate) mod tests {
             shot("settings-general-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()),
             shot("settings-appearance-light.png", SettingsSection::Appearance, ThemeKind::Light, light.clone()),
             shot("settings-accessibility-high_contrast.png", SettingsSection::Accessibility, ThemeKind::HighContrast, contrast),
-            shot("settings-about-light.png", SettingsSection::About, ThemeKind::Light, light),
-            Shot { confirm: true, ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark) },
+            shot("settings-about-light.png", SettingsSection::About, ThemeKind::Light, light.clone()),
+            Shot { confirm: true, ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()) },
+            shot("settings-devices-dark.png", SettingsSection::Devices, ThemeKind::Dark, dark.clone()),
+            devices_rail_shot(Values { theme: ThemeKind::Light, ..sample_values() }),
+            shot("settings-midi-light.png", SettingsSection::Midi, ThemeKind::Light, light),
+            shot("settings-audio-dark.png", SettingsSection::Audio, ThemeKind::Dark, dark.clone()),
+            shot("settings-no-keyboards-dark.png", SettingsSection::Devices, ThemeKind::Dark, Values { devices: Vec::new(), ..dark }),
         ]
     }
 
@@ -636,6 +1126,7 @@ pub(crate) mod tests {
         if shot.confirm {
             ui.ask_reset();
         }
+        crate::ui::kit::containers::scroll_start_at(scroll_id(shot.props.section), shot.scroll);
         let image = crate::ui::theme::with_theme(shot.kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(window, gfx::VIRTUAL_H))

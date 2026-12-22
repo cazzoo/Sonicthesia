@@ -5,8 +5,12 @@
 
 mod about;
 mod appearance;
+mod audio;
+mod controls;
 pub mod data;
+mod devices;
 mod general;
+mod midi;
 pub mod view;
 
 use std::path::PathBuf;
@@ -26,10 +30,8 @@ pub use data::SettingsSection;
 #[derive(Default)]
 struct Enumerations {
     /// Microphone inputs, for the Devices section.
-    #[allow(dead_code)] // read by Devices (batch 5, Task 7)
     mic_inputs: Vec<String>,
-    /// Sound outputs, for the MIDI section.
-    #[allow(dead_code)] // read by MIDI (batch 5, Task 8)
+    /// Sound outputs (their stored names), for the MIDI section.
     outputs: Vec<String>,
 }
 
@@ -61,6 +63,8 @@ pub struct SettingsScene {
     pending_section: Option<SettingsSection>,
     pending: Vec<SettingsInteraction>,
     enumerated: Enumerations,
+    /// The LUMI whose options Devices shows instead of the list.
+    lumi_open: Option<::devices::DeviceId>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
@@ -83,6 +87,7 @@ impl SettingsScene {
             pending_section: None,
             pending: Vec::new(),
             enumerated: Enumerations::read(ctx),
+            lumi_open: None,
             import_rx: None,
         };
         scene.read_song_count(ctx);
@@ -109,7 +114,8 @@ impl SettingsScene {
     }
 
     fn refresh_values(&mut self, ctx: &Context) {
-        let device = crate::ui::shell::device_status(&ctx.midi_input.devices());
+        let devices = ctx.midi_input.devices();
+        let device = crate::ui::shell::device_status(&devices);
         let bank = self.bank_label(ctx);
         let glance = data::glance_rows(
             &device,
@@ -120,7 +126,19 @@ impl SettingsScene {
             ctx.config.song_directories().len(),
             self.songs,
         );
-        self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone());
+        let live = data::Live {
+            devices,
+            mic_status: ctx.midi_input.microphone_status(),
+            mic_level_db: ctx.midi_input.microphone_level_db(),
+            mic_inputs: self.enumerated.mic_inputs.clone(),
+            outputs: self.enumerated.outputs.clone(),
+            lumi_open: self.lumi_open.clone(),
+        };
+        self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
+        // A LUMI that was switched off or unplugged takes its options with it.
+        if self.values.lumi.is_none() {
+            self.lumi_open = None;
+        }
     }
 
     /// Back to the defaults, then the output, volumes and tone follow the new settings.
@@ -138,6 +156,7 @@ impl SettingsScene {
 
     fn select(&mut self, ctx: &mut Context, section: SettingsSection) {
         self.section = section;
+        self.lumi_open = None;
         ctx.settings_section = section;
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
@@ -250,13 +269,19 @@ impl SettingsScene {
                 ctx.config.set_playback_gain(gain);
                 ctx.config.save();
             }
-            SettingsInteraction::PianoRangeStartChanged(start) => {
-                ctx.config.set_piano_range_start(start);
+            SettingsInteraction::PianoRangeChanged(..) | SettingsInteraction::UseComputerKeyboard(_) => {
+                if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
+                    ctx.config.save();
+                }
+            }
+            SettingsInteraction::KeyboardGainChanged(gain) => {
+                data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction);
+                ctx.output_manager.set_keyboard_gain(gain);
                 ctx.config.save();
             }
-            SettingsInteraction::PianoRangeEndChanged(end) => {
-                ctx.config.set_piano_range_end(end);
-                ctx.config.save();
+            SettingsInteraction::ShowLumiOptions(device) => {
+                self.lumi_open = device;
+                crate::ui::kit::containers::scroll_to(view::scroll_id(SettingsSection::Devices), 0.0);
             }
             SettingsInteraction::VelocityEnabledToggled(enabled) => {
                 ctx.config.set_velocity_enabled(enabled);
@@ -264,10 +289,6 @@ impl SettingsScene {
             }
             SettingsInteraction::VelocityMinChanged(val) => {
                 ctx.config.set_velocity_min(val);
-                ctx.config.save();
-            }
-            SettingsInteraction::VelocityMaxChanged(val) => {
-                ctx.config.set_velocity_max(val);
                 ctx.config.save();
             }
             SettingsInteraction::PressureSensitivityChanged(val) => {
@@ -372,7 +393,6 @@ impl PlyScene for SettingsScene {
             self.select(ctx, ctx.settings_section);
         }
         self.poll_import(ctx);
-        self.refresh_values(ctx);
 
         let mut event = None;
         for interaction in std::mem::take(&mut self.pending) {
@@ -381,6 +401,8 @@ impl PlyScene for SettingsScene {
                 None => self.handle_interaction(ctx, interaction),
             }
         }
+        // After the choices, so the next frame draws what they changed.
+        self.refresh_values(ctx);
         event
     }
 

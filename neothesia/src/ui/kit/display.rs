@@ -691,6 +691,68 @@ pub fn empty_state(
     out
 }
 
+// ---------------------------------------------------------------- notice
+
+/// What a [`notice`] shows before its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLead {
+    Icon(Icon),
+    /// A busy ring, for something that is starting.
+    Spinner,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NoticeProps<'a> {
+    pub tone: ChipTone,
+    pub lead: NoticeLead,
+    pub title: Option<&'a str>,
+    pub body: &'a str,
+}
+
+const NOTICE_PAD_X: f32 = 16.0;
+const NOTICE_PAD_Y: f32 = 14.0;
+const NOTICE_LEAD: f32 = 22.0;
+const NOTICE_GAP: f32 = 12.0;
+
+fn notice_text_w(w: f32) -> f32 {
+    (w - 2.0 * NOTICE_PAD_X - NOTICE_LEAD - NOTICE_GAP).max(0.0)
+}
+
+fn notice_title_h(props: &NoticeProps) -> f32 {
+    props.title.map_or(0.0, |_| TextStyle::BodyStrong.spec().line_height)
+}
+
+/// The height of a notice `w` wide: the title and the wrapped body between the padding.
+pub fn notice_height(w: f32, props: &NoticeProps) -> f32 {
+    let lines = wrap_lines(props.body, TextStyle::Small, notice_text_w(w), None).len() as f32;
+    2.0 * NOTICE_PAD_Y + notice_title_h(props) + lines * TextStyle::Small.spec().line_height
+}
+
+/// A tinted, rounded message inside a page: an icon or spinner, an optional title and a
+/// wrapped body. The text takes the tone's colour; a Neutral notice is a raised surface with
+/// normal text.
+pub fn notice(rect: Rect, props: &NoticeProps) {
+    let p = theme();
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, tone_fill(props.tone));
+    let fg = if props.tone == ChipTone::Neutral { c(p.text) } else { tone_color(props.tone) };
+    let first_line = if props.title.is_some() { TextStyle::BodyStrong } else { TextStyle::Small };
+    let cx = rect.x + NOTICE_PAD_X + NOTICE_LEAD / 2.0;
+    let cy = rect.y + NOTICE_PAD_Y + first_line.spec().line_height / 2.0;
+    match props.lead {
+        NoticeLead::Icon(icon) => draw_icon(icon, cx, cy, 20.0, fg),
+        NoticeLead::Spinner => super::progress::spinner(cx, cy, NOTICE_LEAD, ChipTone::Accent),
+    }
+    let text_x = rect.x + NOTICE_PAD_X + NOTICE_LEAD + NOTICE_GAP;
+    let text_w = notice_text_w(rect.w);
+    let mut y = rect.y + NOTICE_PAD_Y;
+    if let Some(title) = props.title {
+        let title = ellipsize(title, TextStyle::BodyStrong, text_w);
+        draw_styled(&title, text_x, y, TextStyle::BodyStrong, fg);
+        y += notice_title_h(props);
+    }
+    crate::gfx::draw_wrapped(props.body, text_x, y, text_w, TextStyle::Small, fg, None);
+}
+
 // ---------------------------------------------------------------- key stripes
 
 const STRIPE_KEYS: usize = 24;
@@ -821,6 +883,27 @@ mod tests {
         assert_eq!(r.w, kbd_width("Space"));
         assert!(kbd_width("\u{2318} \u{21e7} Z") > kbd_width("Z"));
         assert!(KBD_H >= TextStyle::Caption.spec().line_height);
+    }
+
+    #[test]
+    fn a_notice_grows_with_its_title_and_wrapped_body_and_paints_inside_its_rect() {
+        let short = NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body: "One line." };
+        let long = NoticeProps { body: "A much longer message that has to wrap onto several lines in a narrow notice, again and again.", ..short };
+        let titled = NoticeProps { title: Some("Microphone unavailable"), ..short };
+        let line = TextStyle::Small.spec().line_height;
+        assert_eq!(notice_height(600.0, &short), 28.0 + line);
+        assert!(notice_height(300.0, &long) >= notice_height(300.0, &short) + 2.0 * line);
+        assert_eq!(notice_height(600.0, &titled), notice_height(600.0, &short) + TextStyle::BodyStrong.spec().line_height);
+        for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
+            for props in [short, long, titled, NoticeProps { lead: NoticeLead::Spinner, tone: ChipTone::Neutral, ..short }] {
+                let r = Rect::new(40.0, 30.0, 300.0, notice_height(300.0, &props));
+                let shapes = painted(kind, || notice(r, &props));
+                assert!(shapes.len() >= 3, "{kind:?}: a tinted panel, a lead and text");
+                for s in &shapes {
+                    assert!(s.min.x >= r.x - 1.0 && s.max.x <= r.right() + 1.0 && s.min.y >= r.y - 1.0 && s.max.y <= r.bottom() + 1.0, "{kind:?}: {s:?} leaves {r:?}");
+                }
+            }
+        }
     }
 
     #[test]
