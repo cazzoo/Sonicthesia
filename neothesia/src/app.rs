@@ -8,7 +8,7 @@ use crate::gfx::prelude::*;
 use crate::context::Context;
 use crate::song::Song;
 use crate::nav::{History, Route, RouteKey};
-use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySettingsScene, PlySongLibraryScene, PlySongSelectedScene};
+use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
 
 struct Sonicthesia {
@@ -45,7 +45,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
         E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
-        E::ShowSettings => Some(RouteKey::Settings),
+        E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
         | E::StartLesson { .. }
@@ -56,6 +56,13 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::ShowScore { .. } => None,
         E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::ShowFirstRun | E::MidiInput { .. } => return None,
     })
+}
+
+/// A deep link to a Settings section sets the section Settings shows.
+fn apply_deep_link(event: &NeothesiaEvent, section: &mut crate::scene::settings::SettingsSection) {
+    if let NeothesiaEvent::ShowSettingsSection(s) = event {
+        *section = *s;
+    }
 }
 
 /// The page Back leads to: the most recent history entry that is not `current`, or Home when
@@ -419,11 +426,7 @@ impl Sonicthesia {
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
-            Route::Settings => {
-                let mut scene = PlySettingsScene::new();
-                scene.initialize(ctx);
-                Box::new(scene)
-            }
+            Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
         let mut scene = scene;
@@ -481,6 +484,8 @@ impl Sonicthesia {
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
+        // Before the repeat check: a deep link on the open Settings page still switches section.
+        apply_deep_link(&event, &mut self.context.settings_section);
         if !self.record_navigation(&event) {
             return;
         }
@@ -535,7 +540,7 @@ impl Sonicthesia {
                 self.context.config.save();
                 self.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
-            NeothesiaEvent::ShowSettings => self.open(Route::Settings),
+            NeothesiaEvent::ShowSettings | NeothesiaEvent::ShowSettingsSection(_) => self.open(Route::Settings),
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
             NeothesiaEvent::ShowCourse(id) => self.open(Route::Courses { course: Some(id) }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
@@ -667,12 +672,18 @@ impl Sonicthesia {
             let shell = crate::ui::shell::shell_layout(self.frame_virtual_w());
             crate::ui::shell::set_content_rect(Some(shell.content));
             let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
-            if let Some(item) = crate::ui::shell::sidebar(&shell, active, &device) {
-                if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
-                    self.current_scene.on_reselect();
-                } else {
-                    self.event_queue.push(item.event());
+            match crate::ui::shell::sidebar(&shell, active, &device) {
+                Some(crate::ui::shell::SidebarHit::Item(item)) => {
+                    if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
+                        self.current_scene.on_reselect();
+                    } else {
+                        self.event_queue.push(item.event());
+                    }
                 }
+                Some(crate::ui::shell::SidebarHit::DeviceCard) => {
+                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices));
+                }
+                None => {}
             }
         } else {
             crate::ui::shell::set_content_rect(None);
@@ -1072,5 +1083,19 @@ mod tests {
         assert_eq!(destination(&E::LessonRungDone { accuracy: 1.0 }), Some(None));
         assert_eq!(destination(&E::Back), None, "Back is resolved by the history");
         assert_eq!(destination(&E::ResumeFromSettings), None);
+    }
+
+    #[test]
+    fn a_settings_deep_link_sets_the_section_and_opens_the_settings_page() {
+        use crate::scene::settings::SettingsSection;
+        let mut section = SettingsSection::General;
+        super::apply_deep_link(&E::ShowSettingsSection(SettingsSection::Devices), &mut section);
+        assert_eq!(section, SettingsSection::Devices);
+        assert_eq!(destination(&E::ShowSettingsSection(SettingsSection::Devices)), Some(Some(RouteKey::Settings)));
+        // Plain Settings opens the remembered section, and other events leave it alone.
+        super::apply_deep_link(&E::ShowSettings, &mut section);
+        super::apply_deep_link(&E::ShowHome, &mut section);
+        assert_eq!(section, SettingsSection::Devices);
+        assert_eq!(destination(&E::ShowSettings), Some(Some(RouteKey::Settings)));
     }
 }

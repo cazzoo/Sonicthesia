@@ -847,7 +847,7 @@ mod tests {
     fn frames(
         inputs: &[FrameInput],
         data: &HomeData,
-    ) -> (Vec<Option<SidebarItem>>, Vec<Option<HomeAction>>) {
+    ) -> (Vec<Option<crate::ui::shell::SidebarHit>>, Vec<Option<HomeAction>>) {
         let layout = shell_layout(1920.0);
         let device = DeviceStatus::none();
         let mut ui = HomeUi::new();
@@ -869,7 +869,7 @@ mod tests {
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let data = returning();
         let (clicks, actions) = frames(&[at(x, y), press(x, y), release(x, y)], &data);
-        assert_eq!(clicks.last().copied().flatten(), Some(SidebarItem::Library));
+        assert_eq!(clicks.last().copied().flatten(), Some(crate::ui::shell::SidebarHit::Item(SidebarItem::Library)));
         assert!(actions.iter().all(Option::is_none), "{actions:?}");
     }
 

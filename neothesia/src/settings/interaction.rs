@@ -4,7 +4,6 @@ use ::devices::{DeviceId, DeviceSettings};
 
 pub enum SettingsInteraction {
     None,
-    ThemeSelected(String),
     AddSongDirectory,
     RemoveSongDirectory(usize),
     AddSoundFontFolder,
@@ -36,17 +35,12 @@ pub enum SettingsInteraction {
     PlaybackGainChanged(f32),
     PianoRangeStartChanged(u8),
     PianoRangeEndChanged(u8),
-    VerticalGuidelinesToggled(bool),
-    HorizontalGuidelinesToggled(bool),
-    GlowToggled(bool),
-    NoteLabelsToggled(bool),
-    SeparateChannelsToggled(bool),
     VelocityEnabledToggled(bool),
     VelocityMinChanged(f32),
     VelocityMaxChanged(f32),
     PressureSensitivityChanged(f32),
     ResetToDefaults,
-    SaveChanges,
+    /// "Run setup again": open first-run.
+    RunSetup,
     Back,
-    OpenPopup(String),
 }

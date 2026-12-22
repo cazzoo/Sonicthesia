@@ -106,6 +106,9 @@ pub struct Context {
     /// At least one part of today's practice was played to completion with a star.
     pub practice_passed: bool,
 
+    /// The Settings section shown last this session; Settings reopens on it.
+    pub settings_section: crate::scene::settings::SettingsSection,
+
     /// `SONICTHESIA_THEME`, read once at start: it overrides the saved theme for the session.
     pub theme_env: Option<neothesia_core::design::studio::ThemeKind>,
     /// `SONICTHESIA_REDUCE_MOTION=1` was set at start.
@@ -209,6 +212,7 @@ impl Context {
             lesson_leave: None,
             practice_size: 0,
             practice_passed: false,
+            settings_section: Default::default(),
             theme_env,
             reduce_motion_env,
             library_scan: None,

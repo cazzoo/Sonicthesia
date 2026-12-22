@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
-use super::{DeviceStatus, ShellLayout, SidebarItem};
+use super::{DeviceStatus, ShellLayout, SidebarHit, SidebarItem};
 use crate::gfx::{draw_circle, draw_rounded_rectangle, draw_styled, ellipsize};
 use crate::ui::kit::button::{lerp, with_alpha};
 use crate::ui::kit::containers::{nav_item_enabled, paint_sidebar_panel};
@@ -232,13 +232,13 @@ fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bo
 }
 
 /// Draw the sidebar. Returns the item that was clicked this frame (the active one included, so
-/// the caller can scroll to top); a click on the keyboard card opens Settings. While the nav is
-/// locked the items draw disabled and nothing is returned.
+/// the caller can scroll to top); a click on the keyboard card is reported apart, since it opens
+/// Settings on Devices. While the nav is locked the items draw disabled and nothing is returned.
 pub fn sidebar(
     layout: &ShellLayout,
     active: SidebarItem,
     device: &DeviceStatus,
-) -> Option<SidebarItem> {
+) -> Option<SidebarHit> {
     paint_sidebar_panel(layout.sidebar);
     paint_logo(layout);
     let enabled = !super::nav_locked();
@@ -254,14 +254,14 @@ pub fn sidebar(
             enabled,
         )
         .clicked
-        .then_some(it)
+        .then_some(SidebarHit::Item(it))
     };
     let mut clicked = None;
     for it in TOP_ITEMS {
         clicked = item(it).or(clicked);
     }
     if device_card(layout, device, enabled) {
-        clicked = Some(SidebarItem::Settings);
+        clicked = Some(SidebarHit::DeviceCard);
     }
     clicked = item(SidebarItem::Profile).or(clicked);
     clicked = item(SidebarItem::Settings).or(clicked);

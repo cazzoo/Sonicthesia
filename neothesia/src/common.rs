@@ -143,7 +143,10 @@ pub enum NeothesiaEvent {
     FinishFirstRun,
     /// "Run setup again" in Settings: mark setup unfinished and open first-run.
     ShowFirstRun,
+    /// Open Settings on the section last shown.
     ShowSettings,
+    /// Open Settings on this section.
+    ShowSettingsSection(crate::scene::settings::SettingsSection),
     ShowCourses,
     /// Open one course's page, by course id.
     ShowCourse(String),
