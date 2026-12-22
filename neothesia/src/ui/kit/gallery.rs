@@ -12,11 +12,11 @@ use super::button::{
 };
 use super::display::{
     ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
-    NoticeLead, NoticeProps, empty_state, level_meter, logo_mark, notice, notice_height, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
+    NoticeLead, NoticeProps, empty_state, keys_highlight, level_meter, logo_mark, notice, notice_height, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::{Icon, draw_icon};
-use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, setting_row_lead, settings_card, step_strip};
+use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, setting_row_lead, settings_card, step_strip, step_strip_idle};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
     paint_select, paint_tooltip, tooltip_rect,
@@ -337,6 +337,8 @@ fn tiles_section(body: Rect) {
         step_strip(Rect::new(body.x + 200.0, y + 4.0, 380.0, 8.0), current, 4);
         y += 36.0;
     }
+    heading("Not started", body.x, y);
+    step_strip_idle(Rect::new(body.x + 200.0, y + 4.0, 380.0, 8.0), 4);
 }
 
 /// The settings icons at 24 px in their accent tile and at 48 px.
@@ -939,6 +941,8 @@ fn chips_section(body: Rect) {
     let half = (body.w - space::S24) / 2.0;
     level_meter(Rect::new(body.x, y, half, 22.0), 0.5);
     level_meter(Rect::new(body.x + half + space::S24, y, half, 22.0), 0.8);
+    y += 22.0 + space::S16;
+    keys_highlight(Rect::new(body.x, y, 520.0, 120.0), 14, 7, "C4");
 }
 
 fn empty_section(body: Rect) {

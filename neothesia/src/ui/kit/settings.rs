@@ -320,6 +320,13 @@ pub fn step_strip(rect: Rect, current: usize, total: usize) {
     }
 }
 
+/// A step strip with no step reached yet: every segment unlit.
+pub fn step_strip_idle(rect: Rect, total: usize) {
+    for s in step_segments(rect, total) {
+        draw_rounded_rectangle(s.x, s.y, s.w, s.h, STEP_H / 2.0, c(theme().track));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
@@ -460,6 +467,7 @@ mod tests {
             setting_row(WidgetId::new("r"), rect, &p);
         }
         step_strip(rect, 1, 4);
+        step_strip_idle(rect, 4);
         paint_choice_tile(
             Rect::new(0.0, 0.0, 300.0, 240.0),
             Visual { focused: true, hover: 1.0, ..Visual::default() },

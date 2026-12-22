@@ -796,6 +796,58 @@ pub fn key_stripes(rect: Rect, tone: ChipTone) {
     }
 }
 
+// ---------------------------------------------------------------- keys highlight
+
+/// A black key sits after these white keys of an octave (C, D, F, G, A).
+const HIGHLIGHT_BLACK_AFTER: [usize; 5] = [0, 1, 3, 4, 5];
+const HIGHLIGHT_BLACK_W: f32 = 0.6;
+const HIGHLIGHT_BLACK_H: f32 = 0.62;
+const HIGHLIGHT_KEY_RADIUS: f32 = 6.0;
+const HIGHLIGHT_BLACK_RADIUS: f32 = 4.0;
+
+/// The keys of [`keys_highlight`] in `rect`: `n` white keys starting on a C, then the black
+/// keys over them, as `(key, is_black)`. A 1 px frame is left around the keys.
+pub fn keys_highlight_rects(rect: Rect, n: usize) -> Vec<(Rect, bool)> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let inner = rect.inset(1.0);
+    let kw = inner.w / n as f32;
+    let mut keys: Vec<(Rect, bool)> =
+        (0..n).map(|i| (Rect::new(inner.x + i as f32 * kw, inner.y, kw, inner.h), false)).collect();
+    let bw = kw * HIGHLIGHT_BLACK_W;
+    for i in (0..n.saturating_sub(1)).filter(|i| HIGHLIGHT_BLACK_AFTER.contains(&(i % 7))) {
+        let cx = inner.x + (i + 1) as f32 * kw;
+        keys.push((Rect::new(cx - bw / 2.0, inner.y, bw, inner.h * HIGHLIGHT_BLACK_H), true));
+    }
+    keys
+}
+
+/// A piano keyboard of `n` white keys starting on a C, with white key `lit` (0-based) in the
+/// accent and `label` on it: "where is C4".
+pub fn keys_highlight(rect: Rect, n: usize, lit: usize, label: &str) {
+    let p = theme();
+    let (white, black) = if theme_kind() == ThemeKind::Light { (p.surface, p.text) } else { (p.text, p.bg) };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, 10.0, c(p.border));
+    for (i, (key, is_black)) in keys_highlight_rects(rect, n).into_iter().enumerate() {
+        let r = if is_black { HIGHLIGHT_BLACK_RADIUS } else { HIGHLIGHT_KEY_RADIUS };
+        let fill = if is_black {
+            c(black)
+        } else if i == lit {
+            c(p.accent)
+        } else {
+            c(white)
+        };
+        let w = if is_black { key.w } else { (key.w - 1.0).max(0.0) };
+        draw_rounded_rectangle_corners(key.x, key.y, w, key.h, [0.0, 0.0, r, r], fill);
+    }
+    if let Some((key, _)) = keys_highlight_rects(rect, n).get(lit).filter(|_| lit < n) {
+        let style = TextStyle::Caption;
+        let x = key.x + (key.w - text_width(label, style)) / 2.0;
+        draw_styled(label, x, key.bottom() - 8.0 - style.spec().line_height, style, c(p.on_accent));
+    }
+}
+
 // ---------------------------------------------------------------- skeleton
 
 /// Skeleton opacity at `now` seconds: 0.55..=1.0, once per second; 1.0 when reduce motion is on.
@@ -1008,6 +1060,27 @@ mod tests {
         assert!((skeleton_alpha(0.0) - 1.0).abs() < 1e-3);
         assert!((skeleton_alpha(0.5) - 0.55).abs() < 1e-3);
         with_reduce_motion(true, || assert_eq!(skeleton_alpha(0.5), 1.0));
+    }
+
+    #[test]
+    fn keys_highlight_has_two_octaves_of_white_and_black_keys() {
+        let rect = Rect::new(10.0, 20.0, 522.0, 120.0);
+        let keys = keys_highlight_rects(rect, 14);
+        assert_eq!(keys.iter().filter(|(_, black)| !*black).count(), 14);
+        assert_eq!(keys.iter().filter(|(_, black)| *black).count(), 10);
+        let (kw, black_h) = (keys[0].0.w, keys[0].0.h * 0.62);
+        for (k, is_black) in &keys {
+            assert!(k.x >= rect.x && k.right() <= rect.right() && k.bottom() <= rect.bottom());
+            assert_eq!(*is_black, k.h < keys[0].0.h);
+        }
+        // The first black key is centred on the line between C and D, and is 62 % tall.
+        let first_black = keys.iter().find(|(_, b)| *b).unwrap().0;
+        assert!((first_black.x + first_black.w / 2.0 - (keys[1].0.x)).abs() < 0.01);
+        assert!((first_black.h - black_h).abs() < 0.01 && (first_black.w - kw * 0.6).abs() < 0.01);
+        assert!(keys_highlight_rects(rect, 0).is_empty());
+        // Drawing, with the lit key out of range or not, never panics.
+        keys_highlight(rect, 14, 7, "C4");
+        keys_highlight(rect, 14, 99, "C4");
     }
 
     #[test]
