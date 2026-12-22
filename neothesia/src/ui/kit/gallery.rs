@@ -16,7 +16,7 @@ use super::display::{
 };
 use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
 use super::icon::{Icon, draw_icon};
-use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, settings_card, step_strip};
+use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, setting_row_lead, settings_card, step_strip};
 use super::overlay::{
     DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
     paint_select, paint_tooltip, tooltip_rect,
@@ -278,9 +278,10 @@ fn setting_rows_section(card: Rect) {
     let rows = [
         SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), lead: LeadStyle::Accent, control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
         SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Metronome click", help: None, leading: None, lead: LeadStyle::Accent, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
         SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
         SettingRow { title: "Text size", help: Some("Content under the help is painted by the caller."), leading: Some(Icon::TextSize), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 48.0 },
+        SettingRow { title: "Community downloads", help: Some("A neutral lead, for what is not the player's own."), leading: Some(Icon::Download), lead: LeadStyle::Neutral, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow { title: "moonlit_keys", help: Some("A reserved lead: the caller paints an avatar in its box."), leading: Some(Icon::Profile), lead: LeadStyle::Reserved, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
     ];
     let mut y = body.y;
     for (i, props) in rows.iter().enumerate() {
@@ -289,6 +290,10 @@ fn setting_rows_section(card: Rect) {
         let ctl = setting_row(WidgetId::new("gallery-setting-row").with(i), r, props);
         let ctl = ctl.centered(ctl.w, 44.0);
         draw_rounded_rectangle(ctl.x, ctl.y, ctl.w, ctl.h, radius::CONTROL, with_alpha(c(p.surface_raised), if props.enabled { 1.0 } else { 0.4 }));
+        if props.lead == LeadStyle::Reserved {
+            let lead = setting_row_lead(r);
+            nickname_avatar(lead.x + lead.w / 2.0, lead.y + lead.h / 2.0, lead.w, props.title, None);
+        }
         if props.extra_h > 0.0 {
             let e = setting_row_extra(r, props);
             draw_rounded_rectangle(e.x, e.y, e.w, e.h, radius::CONTROL, c(p.surface_raised));
