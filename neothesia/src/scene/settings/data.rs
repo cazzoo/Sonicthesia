@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
-use neothesia_core::config::{ColourModeV1, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
+use neothesia_core::config::{ColourModeV1, ComputerKeyboardLayout, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -600,6 +600,8 @@ pub struct Values {
     /// The LUMI whose options are open; the Devices section shows them instead of the list.
     pub lumi: Option<LumiView>,
     pub use_computer_keyboard: bool,
+    /// The layout printed on the computer keyboard's keys.
+    pub computer_layout: ComputerKeyboardLayout,
     /// The stored sound output; `None` is the built-in synth.
     pub output: Option<String>,
     pub outputs: Vec<String>,
@@ -647,6 +649,7 @@ impl Values {
             },
             lumi,
             use_computer_keyboard: config.use_computer_keyboard(),
+            computer_layout: config.computer_keyboard_layout(),
             output: config.output().map(str::to_string),
             outputs: live.outputs,
             audio_gain: config.audio_gain(),
@@ -695,6 +698,7 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
             config.set_piano_range_end(*hi);
         }
         SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
+        SettingsInteraction::ComputerKeyboardLayout(layout) => config.set_computer_keyboard_layout(*layout),
         SettingsInteraction::AudioGainChanged(gain) => config.set_audio_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
@@ -1111,6 +1115,10 @@ mod tests {
         assert_eq!(config.piano_range(), 36..=96);
         assert!(apply(&mut config, &mut none, &SettingsInteraction::UseComputerKeyboard(true)));
         assert!(config.use_computer_keyboard());
+        let azerty = SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Azerty);
+        assert!(apply(&mut config, &mut none, &azerty));
+        assert_eq!(config.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
+        assert_eq!(Values::read(&config, Vec::new(), String::new(), Live::default()).computer_layout, ComputerKeyboardLayout::Azerty);
     }
 
     #[test]

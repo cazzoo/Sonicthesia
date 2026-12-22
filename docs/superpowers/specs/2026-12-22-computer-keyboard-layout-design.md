@@ -1,5 +1,7 @@
 # Computer keyboard layout (design)
 
+Approved by the user 2026-12-22 (approach A; open questions answered as proposed).
+
 ## Acceptance criteria
 
 The user asked (verbatim): "For the 'computer keyboard', allow one to change the keyboard layout".

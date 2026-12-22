@@ -160,6 +160,7 @@ impl PlyScene for FirstRunScene {
             devices: &rows,
             mic_on: mic_enabled(&devices),
             keyboard_on: ctx.config.use_computer_keyboard(),
+            computer_layout: ctx.config.computer_keyboard_layout(),
             lit: &self.played.lit,
             last: self.played.last,
             folders: &folders,
@@ -189,6 +190,7 @@ mod tests {
     use crate::gfx;
     use crate::ui::kit::{self, FrameInput};
     use crate::ui::layout::Rect;
+    use neothesia_core::config::ComputerKeyboardLayout;
     use neothesia_core::design::studio::ThemeKind;
     use steps::{DeviceRow, DeviceStatus, Step};
 
@@ -254,6 +256,7 @@ mod tests {
                             devices: if empty { &[] } else { &devices },
                             mic_on: empty,
                             keyboard_on: !empty,
+                            computer_layout: ComputerKeyboardLayout::Qwerty,
                             lit: &lit,
                             last: (!empty).then_some((60, 82)),
                             folders: if empty { &[] } else { &folders },
@@ -310,6 +313,7 @@ mod tests {
             devices: &devices,
             mic_on: false,
             keyboard_on: false,
+            computer_layout: ComputerKeyboardLayout::Qwerty,
             lit: &[],
             last: None,
             folders: &folders,
@@ -430,6 +434,7 @@ mod tests {
                 devices: &devices,
                 mic_on: false,
                 keyboard_on: false,
+                computer_layout: ComputerKeyboardLayout::Qwerty,
                 lit: &lit,
                 last: Some((60, 82)),
                 folders: &folders[..2],
@@ -482,21 +487,24 @@ mod tests {
         ];
         let (folders, outputs) = (fixture_folders(), fixture_outputs());
         let lit = [60u8, 64, 67];
+        let qwerty = ComputerKeyboardLayout::Qwerty;
         let shots = [
-            (Step::Welcome, ThemeKind::Dark, "welcome-dark"),
-            (Step::Keyboard, ThemeKind::Dark, "keyboard-dark"),
-            (Step::Keyboard, ThemeKind::Light, "keyboard-light"),
-            (Step::Songs, ThemeKind::Dark, "songs-dark"),
-            (Step::SoundCheck, ThemeKind::Dark, "sound-dark"),
-            (Step::Done, ThemeKind::Dark, "done-dark"),
+            (Step::Welcome, ThemeKind::Dark, "welcome-dark", false, qwerty),
+            (Step::Keyboard, ThemeKind::Dark, "keyboard-dark", false, qwerty),
+            (Step::Keyboard, ThemeKind::Light, "keyboard-light", false, qwerty),
+            (Step::Keyboard, ThemeKind::Dark, "keyboard-azerty-dark", true, ComputerKeyboardLayout::Azerty),
+            (Step::Songs, ThemeKind::Dark, "songs-dark", false, qwerty),
+            (Step::SoundCheck, ThemeKind::Dark, "sound-dark", false, qwerty),
+            (Step::Done, ThemeKind::Dark, "done-dark", false, qwerty),
         ];
-        for (step, kind, name) in shots {
+        for (step, kind, name, keyboard_on, layout) in shots {
             kit::reset();
             let vm = ViewModel {
                 step,
                 devices: &devices,
                 mic_on: false,
-            keyboard_on: false,
+                keyboard_on,
+                computer_layout: layout,
                 lit: &lit,
                 last: Some((64, 82)),
                 folders: &folders[..2],

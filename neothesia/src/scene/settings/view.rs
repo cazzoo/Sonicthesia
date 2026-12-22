@@ -353,7 +353,7 @@ pub(crate) mod tests {
     use super::super::controls;
     use ::devices::mic::MicStatus;
     use ::devices::{Capabilities, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
-    use neothesia_core::config::{ColourModeV1, LumiSettingsV1, MicSettingsV1};
+    use neothesia_core::config::{ColourModeV1, ComputerKeyboardLayout, LumiSettingsV1, MicSettingsV1};
     use neothesia_core::design::studio::{ThemeKind, size};
 
     use super::super::data::{AccountView, BuiltIn, CommunityView, FolderRowView, ScanView};
@@ -936,16 +936,21 @@ pub(crate) mod tests {
         assert_eq!(rows(MicStatus::Unavailable("No input device".into())), (true, false, false, false));
     }
 
+    fn legend_keys(layout: ComputerKeyboardLayout, w: f32) -> (Vec<&'static str>, Vec<(devices::Piece, f32, f32)>, f32) {
+        let (placed, h) = devices::legend_flow(layout, w);
+        let keys = placed.iter().filter_map(|(p, _, _)| if let devices::Piece::Key(k) = p { Some(*k) } else { None }).collect();
+        (keys, placed, h)
+    }
+
     #[test]
     fn the_key_legend_shows_the_thirteen_keys_and_octave_keys_and_wraps_when_narrow() {
         use super::super::devices::Piece;
-        let (wide, h) = devices::legend_flow(1000.0);
-        let keys: Vec<_> = wide.iter().filter_map(|(p, _, _)| if let Piece::Key(k) = p { Some(*k) } else { None }).collect();
+        let (keys, wide, h) = legend_keys(ComputerKeyboardLayout::Qwerty, 1000.0);
         assert_eq!(keys, ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K", "Z", "X"]);
         let rows: std::collections::BTreeSet<_> = wide.iter().map(|(_, _, y)| *y as i32).collect();
         assert_eq!(rows.len(), 2, "the piano keys, then the octave keys");
         assert_eq!(h, 2.0 * crate::ui::kit::display::KBD_H + 8.0);
-        let (narrow, narrow_h) = devices::legend_flow(200.0);
+        let (narrow, narrow_h) = devices::legend_flow(ComputerKeyboardLayout::Qwerty, 200.0);
         assert!(narrow_h > h && narrow.len() == wide.len());
         for (p, x, _) in &narrow {
             let w = match p {
@@ -954,6 +959,50 @@ pub(crate) mod tests {
                 Piece::Break => 0.0,
             };
             assert!(*x + w <= 200.0 + 14.0, "{p:?} stays inside the line");
+        }
+    }
+
+    #[test]
+    fn the_key_legend_shows_the_letters_of_the_chosen_layout() {
+        let (azerty, _, _) = legend_keys(ComputerKeyboardLayout::Azerty, 1000.0);
+        assert_eq!(azerty, ["Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K", "W", "X"]);
+        let (qwertz, _, _) = legend_keys(ComputerKeyboardLayout::Qwertz, 1000.0);
+        assert_eq!(qwertz, ["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K", "Y", "X"]);
+    }
+
+    #[test]
+    fn the_devices_page_draws_the_caps_of_the_saved_layout() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        for (layout, expected) in [
+            (ComputerKeyboardLayout::Qwerty, "AWSEDFTGYHUJKZX"),
+            (ComputerKeyboardLayout::Azerty, "QZSEDFTGYHUJKWX"),
+            (ComputerKeyboardLayout::Qwertz, "AWSEDFTGZHUJKYX"),
+        ] {
+            let p = Props { values: Values { computer_layout: layout, ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
+            let mut ui = SettingsUi::default();
+            let texts = drawn_at_scale(100, || {
+                draw(&mut ui, &p, content(1920.0));
+            });
+            let caps: String = texts.iter().filter(|t| t.text.len() == 1 && t.text.chars().all(|c| c.is_ascii_uppercase())).map(|t| t.text.as_str()).collect();
+            assert_eq!(caps, expected, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn the_layout_picker_sits_under_the_computer_keyboard_row_and_sends_the_choice() {
+        use crate::ui::kit::segmented::segmented_fit_rects;
+        for on in [false, true] {
+            let p = Props { values: Values { use_computer_keyboard: on, ..sample_values() }, ..props(SettingsSection::Devices, 1920.0) };
+            let l = devices_layout(&p.values, 1920.0);
+            assert!(l.layout_row.y >= l.computer_row.bottom() && l.layout_segments.h >= size::HIT_MIN);
+            let segs = segmented_fit_rects(l.layout_segments, &["QWERTY", "AZERTY", "QWERTZ"], false);
+            assert_eq!(segs.len(), 3);
+            let out = click(&p, segs[1], 1920.0);
+            assert!(matches!(only(out), SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Azerty)), "keyboard on: {on}");
+            let out = click(&p, segs[2], 1920.0);
+            assert!(matches!(only(out), SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::Qwertz)));
+            // The layout already chosen sends nothing.
+            assert!(click(&p, segs[0], 1920.0).interactions.is_empty());
         }
     }
 
@@ -1746,6 +1795,12 @@ pub(crate) mod tests {
             shot("settings-about-light.png", SettingsSection::About, ThemeKind::Light, light.clone()),
             Shot { confirm: Some(SettingsUi::ask_reset), ..shot("settings-reset-confirm-dark.png", SettingsSection::General, ThemeKind::Dark, dark.clone()) },
             shot("settings-devices-dark.png", SettingsSection::Devices, ThemeKind::Dark, dark.clone()),
+            shot(
+                "settings-devices-azerty-dark.png",
+                SettingsSection::Devices,
+                ThemeKind::Dark,
+                Values { computer_layout: ComputerKeyboardLayout::Azerty, use_computer_keyboard: true, ..sample_values() },
+            ),
             devices_rail_shot(Values { theme: ThemeKind::Light, ..sample_values() }),
             shot("settings-midi-light.png", SettingsSection::Midi, ThemeKind::Light, light),
             shot("settings-audio-dark.png", SettingsSection::Audio, ThemeKind::Dark, dark.clone()),

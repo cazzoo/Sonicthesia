@@ -1,7 +1,7 @@
 //! Devices: the keyboards, the computer keyboard and the microphone, and the options of an
 //! enabled LUMI in place of the list.
 
-use neothesia_core::config::{LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1, MicSettingsV1};
+use neothesia_core::config::{ComputerKeyboardLayout, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1, MicSettingsV1};
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use ::devices::mic::MicStatus;
@@ -13,6 +13,7 @@ use super::data::{
     meter_level, mic_input_options, mic_input_value, octave_from_index, octave_index, octave_labels, signed_db,
 };
 use super::view::{Cards, Outcome, SettingsUi, id};
+use crate::computer_keyboard::key_labels;
 use crate::gfx::{draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, with_alpha};
@@ -26,6 +27,7 @@ use crate::ui::kit::settings::{
     SettingRow, setting_row, setting_row_control, setting_row_extra, setting_row_height, settings_card, settings_card_content,
     settings_card_content_w, settings_card_height,
 };
+use crate::ui::kit::segmented::{segmented_fit_pick, segmented_fit_width};
 use crate::ui::kit::toggle::toggle;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -129,7 +131,7 @@ fn keyboards_content_h(values: &Values, w: f32) -> f32 {
 const KEYS_HELP: &str = "Play with the letter keys when no piano is near.";
 const KEYS_GAP_LINES: f32 = space::S8;
 const CAPTION_GAP: f32 = 14.0;
-const PIANO_KEYS: [&str; 13] = ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"];
+const LAYOUT_HELP: &str = "Match the letters printed on your keys.";
 
 /// One piece of the key legend.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,9 +142,12 @@ pub(super) enum Piece {
     Break,
 }
 
-fn legend_pieces() -> Vec<Piece> {
-    let mut pieces: Vec<Piece> = PIANO_KEYS.iter().map(|k| Piece::Key(k)).collect();
-    pieces.extend([Piece::Caption("C to C"), Piece::Break, Piece::Key("Z"), Piece::Key("X"), Piece::Caption("octave down, octave up")]);
+fn legend_pieces(layout: ComputerKeyboardLayout) -> Vec<Piece> {
+    let (piano, octave) = key_labels(layout);
+    let mut pieces: Vec<Piece> = piano.into_iter().map(Piece::Key).collect();
+    pieces.extend([Piece::Caption("C to C"), Piece::Break]);
+    pieces.extend(octave.into_iter().map(Piece::Key));
+    pieces.push(Piece::Caption("octave down, octave up"));
     pieces
 }
 
@@ -156,11 +161,11 @@ fn piece_w(piece: Piece) -> f32 {
 
 /// The legend placed in lines no wider than `w`: each piece's offset from the top-left, and
 /// the height of the legend.
-pub(super) fn legend_flow(w: f32) -> (Vec<(Piece, f32, f32)>, f32) {
+pub(super) fn legend_flow(layout: ComputerKeyboardLayout, w: f32) -> (Vec<(Piece, f32, f32)>, f32) {
     let (mut x, mut line) = (0.0, 0usize);
     let mut placed = Vec::new();
     let mut after_key = false;
-    for piece in legend_pieces() {
+    for piece in legend_pieces(layout) {
         if piece == Piece::Break {
             x = 0.0;
             line += 1;
@@ -190,6 +195,14 @@ fn keys_row(legend_h: f32) -> SettingRow<'static> {
         extra_h: legend_h,
         ..Default::default()
     }
+}
+
+fn layout_labels() -> [&'static str; 3] {
+    ComputerKeyboardLayout::ALL.map(ComputerKeyboardLayout::label)
+}
+
+fn layout_row() -> SettingRow<'static> {
+    SettingRow { title: "Keyboard layout", help: Some(LAYOUT_HELP), control_w: segmented_fit_width(&layout_labels(), false), ..Default::default() }
 }
 
 // ---------------------------------------------------------------- microphone
@@ -354,6 +367,9 @@ pub(super) struct ListLayout {
     pub computer_row: Rect,
     pub computer_toggle: Rect,
     pub legend: Rect,
+    pub layout_row: Rect,
+    /// The segmented control of the keyboard layout row.
+    pub layout_segments: Rect,
     pub mic: MicLayout,
 }
 
@@ -435,11 +451,12 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         return Layout::Lumi(lumi_layout(lumi, rect));
     }
     let inner = settings_card_content_w(rect.w);
-    let keys_row_props = keys_row(legend_flow(legend_width(inner)).1);
+    let keys_row_props = keys_row(legend_flow(values.computer_layout, legend_width(inner)).1);
     let keys_h = setting_row_height(&keys_row_props, inner);
+    let layout_h = setting_row_height(&layout_row(), inner);
     let mut stack = Cards::new(rect);
     let keyboards = stack.next(settings_card_height(keyboards_content_h(values, inner)));
-    let computer = stack.next(settings_card_height(keys_h));
+    let computer = stack.next(settings_card_height(keys_h + layout_h));
     let mic_content = Rect::new(0.0, 0.0, inner, 0.0);
     let mic_h = mic_layout(&values.mic, mic_content).content_h;
     let mic_card = stack.next(settings_card_height(mic_h));
@@ -454,6 +471,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     };
     let body = settings_card_content(computer);
     let computer_row = Rect::new(body.x, body.y, body.w, keys_h);
+    let layout_rect = Rect::new(body.x, computer_row.bottom(), body.w, layout_h);
     let legend = setting_row_extra(computer_row, &keys_row_props);
     let mic = mic_layout(&values.mic, settings_card_content(mic_card));
     Layout::List(Box::new(ListLayout {
@@ -463,6 +481,8 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         computer_row,
         computer_toggle: toggle_rect(setting_row_control(computer_row, &keys_row_props)),
         legend,
+        layout_row: layout_rect,
+        layout_segments: setting_row_control(layout_rect, &layout_row()),
         mic,
     }))
 }
@@ -561,9 +581,9 @@ fn draw_empty(rect: Rect) {
     }
 }
 
-fn draw_legend(rect: Rect) {
+fn draw_legend(layout: ComputerKeyboardLayout, rect: Rect) {
     let p = theme();
-    for (piece, dx, dy) in legend_flow(rect.w).0 {
+    for (piece, dx, dy) in legend_flow(layout, rect.w).0 {
         match piece {
             Piece::Key(k) => {
                 kbd((rect.x + dx, rect.y + dy), k);
@@ -747,10 +767,17 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
 
             settings_card(l.cards[1], "Computer keyboard");
             setting_row(id("computer_keyboard"), l.computer_row, &keys_row(l.legend.h));
-            draw_legend(l.legend);
+            draw_legend(values.computer_layout, l.legend);
             let mut on = values.use_computer_keyboard;
             if toggle(id("computer_keyboard_switch"), l.computer_toggle, &mut on, "", true).clicked {
                 out.interactions.push(SettingsInteraction::UseComputerKeyboard(on));
+            }
+            setting_row(id("keyboard_layout"), l.layout_row, &layout_row());
+            let current = ComputerKeyboardLayout::ALL.iter().position(|k| *k == values.computer_layout);
+            if let Some(i) = segmented_fit_pick(id("keyboard_layout_seg"), l.layout_segments, &layout_labels(), current, false, true)
+                && current != Some(i)
+            {
+                out.interactions.push(SettingsInteraction::ComputerKeyboardLayout(ComputerKeyboardLayout::ALL[i]));
             }
 
             settings_card(l.cards[2], "Microphone");

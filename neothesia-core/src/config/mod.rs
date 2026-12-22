@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 mod model;
 
 pub use model::{
-    resolve_selection, BankSelectionV1, RoomV1, SoundConfigV1, ToneV1, TouchV1,
+    ComputerKeyboardLayout, resolve_selection, BankSelectionV1, RoomV1, SoundConfigV1, ToneV1, TouchV1,
     ColorSchemaV1, ColourModeV1, KnownDeviceV1, LumiSettingsV1, MicSettingsV1, OctaveModeV1, LUMI_UI_BRIGHTNESS,
     LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY,
 };
@@ -89,6 +89,7 @@ impl Model {
             text_scale,
             follow_system_theme,
             use_computer_keyboard,
+            computer_keyboard_layout,
         } = config;
 
         Self {
@@ -112,6 +113,7 @@ impl Model {
             text_scale,
             follow_system_theme,
             use_computer_keyboard,
+            computer_keyboard_layout,
         }
     }
 
@@ -131,6 +133,7 @@ impl Model {
             text_scale: self.text_scale,
             follow_system_theme: self.follow_system_theme,
             use_computer_keyboard: self.use_computer_keyboard,
+            computer_keyboard_layout: self.computer_keyboard_layout,
             playback: match self.playback {
                 PlaybackConfig::V1(v) => v,
             },
@@ -178,6 +181,7 @@ pub struct Config {
     text_scale: u16,
     follow_system_theme: bool,
     use_computer_keyboard: bool,
+    computer_keyboard_layout: String,
 }
 
 /// Decision behind `Config::settings_file_exists`: the writable settings file counts,
@@ -255,6 +259,16 @@ impl Config {
 
     pub fn set_use_computer_keyboard(&mut self, on: bool) {
         self.use_computer_keyboard = on;
+    }
+
+    /// The layout printed on the computer keyboard's keys (default QWERTY; an unknown stored
+    /// value reads as QWERTY).
+    pub fn computer_keyboard_layout(&self) -> ComputerKeyboardLayout {
+        ComputerKeyboardLayout::from_id(&self.computer_keyboard_layout)
+    }
+
+    pub fn set_computer_keyboard_layout(&mut self, layout: ComputerKeyboardLayout) {
+        self.computer_keyboard_layout = layout.id().to_string();
     }
 
     /// Whether ranked scores are sent to the community server (default on).
@@ -1146,6 +1160,29 @@ mod tests {
     }
 
     #[test]
+    fn computer_keyboard_layout_defaults_to_qwerty_and_unknown_ids_read_as_qwerty() {
+        assert_eq!(parse("(share_scores: true)").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+        assert_eq!(Config::for_tests().computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+        assert_eq!(parse("(computer_keyboard_layout: \"azerty\")").computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
+        assert_eq!(parse("(computer_keyboard_layout: \"qwertz\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
+        assert_eq!(parse("(computer_keyboard_layout: \"dvorak\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+        assert_eq!(parse("(computer_keyboard_layout: \"\")").computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
+    }
+
+    #[test]
+    fn computer_keyboard_layout_round_trips_with_its_stored_id() {
+        let dir = temp_dir("kb_layout");
+        let path = dir.join("settings.ron");
+        let mut cfg = Config::for_tests();
+        cfg.set_computer_keyboard_layout(ComputerKeyboardLayout::Azerty);
+        cfg.save_to(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("computer_keyboard_layout: \"azerty\""));
+        let back = Model::load_from(&path, true).build();
+        assert_eq!(back.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn text_scale_accepts_only_known_steps() {
         assert_eq!(parse("(text_scale: 120)").text_scale(), 100);
         assert_eq!(parse("(text_scale: 115)").text_scale(), 115);
@@ -1200,6 +1237,7 @@ mod tests {
         cfg.set_reduce_motion(true);
         cfg.set_follow_system_theme(true);
         cfg.set_use_computer_keyboard(true);
+        cfg.set_computer_keyboard_layout(ComputerKeyboardLayout::Qwertz);
         cfg.set_audio_gain(2.5);
         cfg.set_piano_range_start(30);
         cfg.set_piano_range_end(100);
@@ -1228,6 +1266,7 @@ mod tests {
         assert!(!cfg.reduce_motion());
         assert!(!cfg.follow_system_theme());
         assert!(!cfg.use_computer_keyboard());
+        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty);
         assert_eq!(cfg.audio_gain(), defaults.audio_gain());
         assert_eq!(cfg.piano_range(), defaults.piano_range());
         assert_eq!(cfg.output(), defaults.output());

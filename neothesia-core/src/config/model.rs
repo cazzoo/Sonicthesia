@@ -58,6 +58,50 @@ pub struct Model {
     /// Play the piano from the computer keyboard.
     #[serde(default)]
     pub use_computer_keyboard: bool,
+    /// The layout printed on the computer keyboard's keys: the stored id of a
+    /// [`ComputerKeyboardLayout`]. It only changes the letters shown, not the keys that play.
+    #[serde(default = "default_computer_keyboard_layout")]
+    pub computer_keyboard_layout: String,
+}
+
+/// The layout of the letters printed on the computer keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComputerKeyboardLayout {
+    #[default]
+    Qwerty,
+    Azerty,
+    Qwertz,
+}
+
+impl ComputerKeyboardLayout {
+    pub const ALL: [Self; 3] = [Self::Qwerty, Self::Azerty, Self::Qwertz];
+
+    /// The id stored in `settings.ron`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Qwerty => "qwerty",
+            Self::Azerty => "azerty",
+            Self::Qwertz => "qwertz",
+        }
+    }
+
+    /// The layout with this stored id; an unknown id is QWERTY.
+    pub fn from_id(id: &str) -> Self {
+        Self::ALL.into_iter().find(|l| l.id() == id).unwrap_or_default()
+    }
+
+    /// The name on the Settings control.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Qwerty => "QWERTY",
+            Self::Azerty => "AZERTY",
+            Self::Qwertz => "QWERTZ",
+        }
+    }
+}
+
+fn default_computer_keyboard_layout() -> String {
+    ComputerKeyboardLayout::default().id().to_string()
 }
 
 fn default_text_scale() -> u16 {
@@ -95,6 +139,7 @@ impl Default for Model {
             text_scale: default_text_scale(),
             follow_system_theme: false,
             use_computer_keyboard: false,
+            computer_keyboard_layout: default_computer_keyboard_layout(),
         }
     }
 }

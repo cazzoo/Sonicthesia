@@ -353,7 +353,9 @@ impl SettingsScene {
                 ctx.config.set_playback_gain(gain);
                 ctx.config.save();
             }
-            SettingsInteraction::PianoRangeChanged(..) | SettingsInteraction::UseComputerKeyboard(_) => {
+            SettingsInteraction::PianoRangeChanged(..)
+            | SettingsInteraction::UseComputerKeyboard(_)
+            | SettingsInteraction::ComputerKeyboardLayout(_) => {
                 if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
                     ctx.config.save();
                 }

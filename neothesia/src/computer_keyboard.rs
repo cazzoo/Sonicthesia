@@ -2,6 +2,7 @@
 
 use egui::Key;
 use midly::{MidiMessage, num::u7};
+use neothesia_core::config::ComputerKeyboardLayout;
 
 pub const COMPUTER_KEYBOARD_ID: &str = "Computer keyboard";
 
@@ -28,6 +29,26 @@ pub fn key_note(key: Key, octave: i8) -> Option<u8> {
         _ => return None,
     };
     Some((base + 12 * i16::from(octave)).clamp(0, 127) as u8)
+}
+
+/// The letters printed on the keys that play C to C and on the octave keys (down, up) in
+/// `layout`. The keys are found by position (see [`key_note`]), so only these labels follow
+/// the layout.
+pub fn key_labels(layout: ComputerKeyboardLayout) -> ([&'static str; 13], [&'static str; 2]) {
+    match layout {
+        ComputerKeyboardLayout::Qwerty => (
+            ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"],
+            ["Z", "X"],
+        ),
+        ComputerKeyboardLayout::Azerty => (
+            ["Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"],
+            ["W", "X"],
+        ),
+        ComputerKeyboardLayout::Qwertz => (
+            ["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"],
+            ["Y", "X"],
+        ),
+    }
 }
 
 /// A key this module owns: a piano letter, or Z and X for the octave.
@@ -118,6 +139,23 @@ mod tests {
         assert_eq!(key_note(Key::W, 1), Some(73));
         assert_eq!(key_note(Key::Q, 0), None);
         assert_eq!(key_note(Key::Z, 0), None);
+    }
+
+    #[test]
+    fn key_labels_follow_the_layout_by_position() {
+        use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
+        assert_eq!(
+            key_labels(Qwerty),
+            (["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"], ["Z", "X"])
+        );
+        assert_eq!(
+            key_labels(Azerty),
+            (["Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"], ["W", "X"])
+        );
+        assert_eq!(
+            key_labels(Qwertz),
+            (["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"], ["Y", "X"])
+        );
     }
 
     #[test]

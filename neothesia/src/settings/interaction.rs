@@ -37,6 +37,8 @@ pub enum SettingsInteraction {
     /// The lowest and highest note of the piano range.
     PianoRangeChanged(u8, u8),
     UseComputerKeyboard(bool),
+    /// The layout printed on the computer keyboard's keys.
+    ComputerKeyboardLayout(neothesia_core::config::ComputerKeyboardLayout),
     /// Open the options of a LUMI, or go back to the list (`None`).
     ShowLumiOptions(Option<DeviceId>),
     VelocityEnabledToggled(bool),

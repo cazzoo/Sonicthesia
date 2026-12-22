@@ -1,9 +1,11 @@
 //! First-run's painting and widgets. Pure of `Context`: it reads a [`ViewModel`] and returns
 //! the action the player chose, so tests can drive it without the app.
 
+use neothesia_core::config::ComputerKeyboardLayout;
 use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, radius, size, space};
 
 use super::key_test;
+use crate::computer_keyboard::key_labels;
 use super::steps::{DeviceRow, DeviceStatus, Step};
 use crate::gfx::{
     KeyCode, draw_circle, draw_circle_lines, draw_line, draw_rectangle, draw_rounded_rectangle,
@@ -42,6 +44,8 @@ pub struct ViewModel<'a> {
     pub devices: &'a [DeviceRow],
     pub mic_on: bool,
     pub keyboard_on: bool,
+    /// The saved computer keyboard layout, for the letters the card names.
+    pub computer_layout: ComputerKeyboardLayout,
     /// Notes held right now.
     pub lit: &'a [u8],
     /// The last note played and its velocity.
@@ -624,6 +628,7 @@ fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
     y += ROW_H + ROW_GAP;
     if keyboard_card(
         vm.keyboard_on,
+        vm.computer_layout,
         Rect::new(left.x, y, left.w.min(420.0), ROW_H),
     ) {
         action = Some(Action::ToggleComputerKeyboard);
@@ -780,7 +785,7 @@ fn mic_card(on: bool, rect: Rect) -> bool {
     res.clicked
 }
 
-fn keyboard_card(on: bool, rect: Rect) -> bool {
+fn keyboard_card(on: bool, layout: ComputerKeyboardLayout, rect: Rect) -> bool {
     let p = theme();
     let res = interact(id("computer_keyboard"), rect, true, true);
     let fill = if res.visual.hover > 0.0 {
@@ -814,12 +819,13 @@ fn keyboard_card(on: bool, rect: Rect) -> bool {
         c(p.text),
     );
     let sub = if on {
-        "On \u{b7} A to K play C to C"
+        let (piano, _) = key_labels(layout);
+        format!("On \u{b7} {} to {} play C to C", piano[0], piano[12])
     } else {
-        "Play with the letter keys"
+        "Play with the letter keys".to_string()
     };
     crate::gfx::draw_styled_ellipsized(
-        sub,
+        &sub,
         x,
         top + title_h,
         (rect.right() - 16.0 - x).max(0.0),
@@ -869,6 +875,41 @@ mod tests {
         ]
     }
 
+    /// The text of the computer keyboard card at step 2.
+    fn keyboard_card_text(layout: ComputerKeyboardLayout, on: bool) -> Vec<String> {
+        let (devices, folders, outputs) = (devices(), Vec::new(), Vec::new());
+        let vm = ViewModel {
+            step: Step::Keyboard,
+            devices: &devices,
+            mic_on: false,
+            keyboard_on: on,
+            computer_layout: layout,
+            lit: &[],
+            last: None,
+            folders: &folders,
+            outputs: &outputs,
+            output_selected: 0,
+        };
+        let canvas = Rect::new(0.0, 0.0, 1920.0, crate::gfx::VIRTUAL_H);
+        drawn_at_scale(100, || {
+            draw(&vm, canvas, &mut Overlays::default());
+        })
+        .into_iter()
+        .map(|t| t.text)
+        .filter(|t| t.starts_with("On \u{b7}") || t.starts_with("Play with the letter"))
+        .collect()
+    }
+
+    #[test]
+    fn the_keyboard_card_names_the_first_and_last_letter_of_the_saved_layout() {
+        use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
+        assert_eq!(keyboard_card_text(Qwerty, true), ["On \u{b7} A to K play C to C"]);
+        assert_eq!(keyboard_card_text(Azerty, true), ["On \u{b7} Q to K play C to C"]);
+        assert_eq!(keyboard_card_text(Qwertz, true), ["On \u{b7} A to K play C to C"]);
+        // Off, the card names no letters.
+        assert_eq!(keyboard_card_text(Azerty, false), ["Play with the letter keys"]);
+    }
+
     /// At every text size no two texts overlap, and the header and footer keep their own text.
     #[test]
     fn first_run_text_stays_clear_at_every_text_size() {
@@ -885,6 +926,7 @@ mod tests {
                             devices: &devices,
                             mic_on: false,
                             keyboard_on: false,
+                            computer_layout: ComputerKeyboardLayout::Qwerty,
                             lit: &lit,
                             last: played,
                             folders: &folders,
