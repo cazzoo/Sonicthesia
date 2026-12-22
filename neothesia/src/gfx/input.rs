@@ -404,6 +404,77 @@ mod piano_tests {
         assert!(is_key_pressed(KeyCode::W));
     }
 
+    /// What one press of `logical` at `position` sounds, through capture, `piano_keys` and the
+    /// computer keyboard, after the octave keys in `before` (positions) were pressed.
+    fn sounds(before: &[Key], logical: Key, position: Key) -> Vec<u8> {
+        use crate::computer_keyboard::ComputerKeyboard;
+        let mut kb = ComputerKeyboard::default();
+        for &pos in before {
+            feed(&[(pos, Some(pos), true)]);
+            let (pressed, released) = piano_keys(true);
+            kb.frame(&pressed, &released, false, true);
+        }
+        feed(&[(logical, Some(position), true)]);
+        let (pressed, released) = piano_keys(true);
+        kb.frame(&pressed, &released, false, true)
+            .into_iter()
+            .filter_map(|m| match m {
+                midly::MidiMessage::NoteOn { key, .. } => Some(key.as_int()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // The tests below pin what the player's layout does: the notes follow the key position,
+    // whatever letter the layout prints there. They passed when written.
+
+    #[test]
+    fn azerty_keys_play_by_position_not_by_letter() {
+        // On AZERTY the key at the QWERTY Q position types A, the one at A types Q.
+        assert!(sounds(&[], Key::A, Key::Q).is_empty(), "the A letter is not a piano key");
+        assert_eq!(sounds(&[], Key::Q, Key::A), [60]);
+        assert_eq!(sounds(&[], Key::Z, Key::W), [61]);
+        // The key at the Z position types W: the octave key.
+        assert!(sounds(&[Key::Z], Key::W, Key::Z).is_empty());
+        assert_eq!(sounds(&[Key::Z], Key::Q, Key::A), [48]);
+    }
+
+    #[test]
+    fn qwertz_keys_play_by_position_not_by_letter() {
+        // The key at the Y position types Z on QWERTZ; the one at Z types Y.
+        assert_eq!(sounds(&[], Key::Z, Key::Y), [68]);
+        assert!(sounds(&[], Key::Y, Key::Z).is_empty());
+        assert_eq!(sounds(&[Key::Z], Key::A, Key::A), [48], "the key at Z is the octave-down key");
+    }
+
+    #[test]
+    fn qwerty_keys_play_where_they_are_printed() {
+        assert_eq!(sounds(&[], Key::A, Key::A), [60]);
+    }
+
+    #[test]
+    fn the_labels_of_every_layout_are_the_letters_on_the_keys_that_play() {
+        use crate::computer_keyboard::key_labels;
+        use neothesia_core::config::ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
+        let piano = [
+            Key::A, Key::W, Key::S, Key::E, Key::D, Key::F, Key::T, Key::G, Key::Y, Key::H, Key::U, Key::J, Key::K,
+        ];
+        for (layout, swaps) in [
+            (Qwerty, &[][..]),
+            (Azerty, &[(Key::Q, Key::A), (Key::A, Key::Q), (Key::W, Key::Z), (Key::Z, Key::W)][..]),
+            (Qwertz, &[(Key::Y, Key::Z), (Key::Z, Key::Y)][..]),
+        ] {
+            // The letter the layout types at a position.
+            let typed = |pos: Key| swaps.iter().find(|(p, _)| *p == pos).map_or(pos, |(_, l)| *l);
+            let (labels, octave) = key_labels(layout);
+            for (i, pos) in piano.into_iter().enumerate() {
+                assert_eq!(labels[i], format!("{:?}", typed(pos)), "{layout:?} at {pos:?}");
+                assert_eq!(sounds(&[], typed(pos), pos), [60 + i as u8]);
+            }
+            assert_eq!(octave, [format!("{:?}", typed(Key::Z)), format!("{:?}", typed(Key::X))]);
+        }
+    }
+
     #[test]
     fn a_key_without_a_physical_key_falls_back_to_the_logical_one() {
         feed(&[(Key::G, None, true)]);
