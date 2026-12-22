@@ -90,6 +90,25 @@ pub struct PlyPlayingScene {
     /// Whether the song was paused before a popover opened, to restore on close.
     paused_before_modal: bool,
     muted: bool,
+    mode: crate::common::PlayMode,
+    hand_selection: crate::common::HandSelection,
+    /// The song has two hand tracks, so the subtitle can name the hand in play.
+    has_hand_tracks: bool,
+    /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
+    subtitle: String,
+}
+
+/// The HUD subtitle: the parts that are present, joined with " \u{b7} ".
+pub(crate) fn play_subtitle(composer: Option<&str>, mode_label: &str, hands: Option<&str>) -> String {
+    [composer, Some(mode_label), hands].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+fn hands_label(selection: crate::common::HandSelection) -> &'static str {
+    match selection {
+        crate::common::HandSelection::Left => "Left hand",
+        crate::common::HandSelection::Right => "Right hand",
+        crate::common::HandSelection::Both => "Both hands",
+    }
 }
 
 /// Lesson rung state: which hand is scored and the presses recorded so far.
@@ -133,7 +152,7 @@ impl PlyPlayingScene {
         // Initialize gain from config
         let runtime_gain = logic::step_gain(config.playback_gain(), 0);
 
-        Self {
+        let mut scene = Self {
             song,
             paused: false,
             piano_keyboard,
@@ -170,7 +189,20 @@ impl PlyPlayingScene {
             modal: Modal::None,
             paused_before_modal: false,
             muted: false,
-        }
+            mode: session.mode,
+            hand_selection: crate::common::HandSelection::Both,
+            has_hand_tracks: false,
+            subtitle: String::new(),
+        };
+        scene.refresh_subtitle();
+        scene
+    }
+
+    fn refresh_subtitle(&mut self) {
+        let stem = crate::scoring::run_summary::song_title(&self.song.file.name);
+        let (_, composer) = crate::song_library::models::split_title_composer(stem);
+        let hands = self.has_hand_tracks.then(|| hands_label(self.hand_selection));
+        self.subtitle = play_subtitle(composer.as_deref(), self.mode.label(), hands);
     }
 
     /// Play one rung of a lesson: only the active hand's track is scored and waited for;
@@ -206,6 +238,9 @@ impl PlyPlayingScene {
     /// the chosen hand's track is scored and waited for, and the game plays the other one.
     pub fn set_hands(&mut self, selection: crate::common::HandSelection, tracks: Option<(usize, usize)>) {
         self.hands = crate::scene::courses::HandFocus::for_selection(selection, tracks);
+        self.hand_selection = selection;
+        self.has_hand_tracks = tracks.is_some();
+        self.refresh_subtitle();
         let scored = self
             .song
             .file
@@ -351,10 +386,12 @@ impl PlyPlayingScene {
             looper: self.looper_active.then_some((self.looper_start, self.looper_end)),
             locked: self.lesson.is_some(),
             title: crate::scoring::run_summary::song_title(&self.song.file.name),
-            subtitle: self
-                .lesson
-                .as_ref()
-                .map_or("MIDI Performance", |l| l.play.label.as_str()),
+            subtitle: self.lesson.as_ref().map_or(self.subtitle.as_str(), |l| l.play.label.as_str()),
+            mode_label: self.mode.label(),
+            hands_label: self
+                .has_hand_tracks
+                .then(|| hands_label(self.hand_selection))
+                .filter(|_| self.lesson.is_none()),
             score: self.live_score.score(),
             streak: self.live_score.streak().current(),
             streak_scale: self.feedback.streak_scale(),
@@ -1080,7 +1117,7 @@ mod hit_once_tests {
 mod behaviour_tests {
     use super::test_support::two_hand_song;
     use super::*;
-    use crate::common::SessionConfig;
+    use crate::common::{HandSelection, SessionConfig};
     use crate::render::ply::waterfall::PlyWaterfallRenderer;
 
     fn scene(session: &SessionConfig) -> PlyPlayingScene {
@@ -1181,13 +1218,39 @@ mod behaviour_tests {
         assert!(!hud.wait_mode, "Practice does not wait");
         assert_eq!(hud.lead_in, 3.0);
         assert_eq!(hud.playback_time, -3.0);
-        assert_eq!(hud.subtitle, "MIDI Performance");
+        assert_eq!(hud.subtitle, "Practice", "the mode, with no composer or hands to name");
+        assert_eq!(hud.mode_label, "Practice");
+        assert_eq!(hud.hands_label, None);
 
         scene.set_loop(1.0, 2.0);
         assert_eq!(scene.hud_view().looper, Some((1.0, 2.0)));
 
         let learn = SessionConfig { mode: crate::common::PlayMode::Learn, ..SessionConfig::default() };
         assert!(self::scene(&learn).hud_view().wait_mode, "Learn waits");
+    }
+
+    #[test]
+    fn play_subtitle_joins_present_parts() {
+        assert_eq!(
+            play_subtitle(Some("Erik Satie"), "Practice", Some("Right hand")),
+            "Erik Satie \u{b7} Practice \u{b7} Right hand"
+        );
+        assert_eq!(play_subtitle(None, "Play", None), "Play");
+        assert_eq!(play_subtitle(Some("Erik Satie"), "Learn", None), "Erik Satie \u{b7} Learn");
+    }
+
+    #[test]
+    fn the_subtitle_names_the_hand_only_when_the_song_has_two() {
+        let mut scene = scene(&SessionConfig::default());
+        scene.set_hands(HandSelection::Right, midi_file::hand_tracks(&scene.song.file));
+        let hud = scene.hud_view();
+        assert_eq!(hud.subtitle, "Practice \u{b7} Right hand");
+        assert_eq!(hud.hands_label, Some("Right hand"));
+        scene.set_hands(HandSelection::Both, midi_file::hand_tracks(&scene.song.file));
+        assert_eq!(scene.hud_view().subtitle, "Practice \u{b7} Both hands");
+        scene.set_hands(HandSelection::Left, None);
+        let hud = scene.hud_view();
+        assert_eq!((hud.subtitle, hud.hands_label), ("Practice", None));
     }
 
     #[test]
@@ -1208,6 +1271,7 @@ mod behaviour_tests {
         assert!(hud.wait_mode);
         assert_eq!(hud.speed, 0.7);
         assert_eq!(hud.subtitle, "Rung 1/3 \u{00b7} 70 % speed \u{00b7} Right hand");
+        assert_eq!(hud.hands_label, None, "a lesson names its hand in its own label");
         assert_eq!(scene.live_score.total_song_notes(), 3, "only the active hand is scored");
     }
 }

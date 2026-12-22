@@ -44,6 +44,14 @@ pub fn paint_popover_panel(rect: Rect) {
     draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CARD, 1.0, c(p.border));
 }
 
+/// A small round lock badge centred at (`cx`, `cy`): marks a control a lesson fixes.
+pub fn paint_lock_badge(cx: f32, cy: f32) {
+    let p = theme();
+    draw_circle(cx, cy, LOCK_BADGE / 2.0, c(p.surface));
+    draw_circle_lines(cx, cy, LOCK_BADGE / 2.0, 1.0, c(p.border));
+    draw_icon(Icon::Lock, cx, cy, 14.0, c(p.text_muted));
+}
+
 /// The width of a toggle chip with this label.
 pub fn toggle_chip_width(label: &str) -> f32 {
     (CHIP_ICON + CHIP_GAP + text_width(label, CHIP_LABEL) + 2.0 * CHIP_PAD).max(CHIP_MIN_W)
@@ -79,10 +87,7 @@ pub fn paint_toggle_chip(rect: Rect, icon: Icon, label: &str, on: bool, locked: 
     };
     if locked {
         with_opacity(LOCKED_ALPHA, paint_chip);
-        let (cx, cy) = (rect.right() - LOCK_INSET, rect.y + LOCK_INSET);
-        draw_circle(cx, cy, LOCK_BADGE / 2.0, c(p.surface));
-        draw_circle_lines(cx, cy, LOCK_BADGE / 2.0, 1.0, c(p.border));
-        draw_icon(Icon::Lock, cx, cy, 14.0, c(p.text_muted));
+        paint_lock_badge(rect.right() - LOCK_INSET, rect.y + LOCK_INSET);
     } else {
         paint_chip();
     }

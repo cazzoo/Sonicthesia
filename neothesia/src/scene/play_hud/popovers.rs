@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn popover_rect_stays_on_canvas() {
-        let l = hud_layout(1920.0, 1080.0, 844.0);
+        let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
         for anchor in [l.popover_anchor_volume, l.popover_anchor_settings] {
             let r = popover_rect(anchor, 320.0, 220.0, 1920.0, 1080.0);
             assert!(inside(&r, 1920.0, 1080.0), "{r:?} leaves the canvas");

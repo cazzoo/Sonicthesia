@@ -8,6 +8,7 @@ pub mod layout;
 pub mod logic;
 pub mod overlays;
 pub mod panels;
+pub mod pointer;
 pub mod popovers;
 pub mod timeline;
 pub mod widgets;
@@ -22,9 +23,10 @@ use panels::{Control, action_for_click, control_at, render_top};
 use overlays::{pause_action_at, pause_layout};
 use popovers::{Popovers, pop_layout};
 use timeline::Timeline;
-use widgets::Pointer;
+use pointer::Pointer;
 
 use crate::virtual_resolution::{vh, vw};
+use neothesia_core::design::studio::text_scale;
 
 /// Everything the HUD needs to know about the song each frame.
 #[derive(Default)]
@@ -43,6 +45,13 @@ pub struct HudView<'a> {
     pub locked: bool,
     pub title: &'a str,
     pub subtitle: &'a str,
+    /// The play mode's name, for the subtitle and the pause card.
+    #[allow(dead_code)] // the pause card reads it from Task 6
+    pub mode_label: &'a str,
+    /// "Right hand", "Left hand" or "Both hands"; `None` for a song without two hand tracks
+    /// and in a lesson.
+    #[allow(dead_code)] // the pause card reads it from Task 6
+    pub hands_label: Option<&'a str>,
     pub score: u64,
     pub streak: u32,
     /// Scale of the streak number (pulses when it grows; 0 means unset).
@@ -134,7 +143,7 @@ impl Hud {
         let mut actions = Vec::new();
         self.clock += dt;
         let p = Pointer::now();
-        let layout = hud_layout(vw(), vh(), view.keyboard_top);
+        let layout = hud_layout(vw(), vh(), view.keyboard_top, text_scale());
 
         // Fade: any pointer movement or press wakes the HUD; pause, countdown and popovers
         // keep it fully visible.
@@ -199,7 +208,7 @@ impl Hud {
 
     /// Draw the HUD over the song.
     pub fn render(&self, view: &HudView) {
-        let layout = hud_layout(vw(), vh(), view.keyboard_top);
+        let layout = hud_layout(vw(), vh(), view.keyboard_top, text_scale());
         let tip = self
             .hover
             .filter(|(_, t)| *t >= TOOLTIP_DELAY_SECS && view.modal == Modal::None)

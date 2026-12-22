@@ -1,15 +1,13 @@
 //! Drawing and interaction helpers shared by the play-screen controls.
 
 use crate::gfx::{
-    BODY, Color, MouseButton, Vec2, draw_circle, draw_circle_lines, draw_line,
-    draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_triangle, is_mouse_button_down,
-    is_mouse_button_pressed, measure_text,
+    Color, Vec2, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_triangle,
 };
-use crate::scene::ply_fonts::draw_body;
-use crate::virtual_resolution::{vh, vmouse, vw};
 use neothesia_core::design::{colors, radius};
 
 use super::layout::Rect;
+pub use super::pointer::{Interaction, Pointer, interact};
 
 /// A design-system colour with an opacity.
 pub fn token(c: (u8, u8, u8), alpha: f32) -> Color {
@@ -17,58 +15,13 @@ pub fn token(c: (u8, u8, u8), alpha: f32) -> Color {
     Color::new(r, g, b, alpha.clamp(0.0, 1.0))
 }
 
-/// The pointer on the virtual canvas for this frame.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Pointer {
-    pub x: f32,
-    pub y: f32,
-    pub down: bool,
-    pub just_pressed: bool,
-}
-
-impl Pointer {
-    pub fn now() -> Pointer {
-        let (x, y) = vmouse();
-        Pointer {
-            x,
-            y,
-            down: is_mouse_button_down(MouseButton::Left),
-            just_pressed: is_mouse_button_pressed(MouseButton::Left),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Interaction {
-    pub hovered: bool,
-    pub pressed: bool,
-    pub clicked: bool,
-}
-
-/// What the pointer does to `rect`. A click is the press itself (like the old controls);
-/// a disabled control ignores the pointer completely.
-pub fn interact(rect: Rect, p: &Pointer, enabled: bool) -> Interaction {
-    let hovered = enabled && rect.contains(p.x, p.y);
-    Interaction {
-        hovered,
-        pressed: hovered && p.down,
-        clicked: hovered && p.just_pressed,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Play,
-    Pause,
-    Minus,
-    Plus,
-    Wait,
-    Loop,
     /// Loudness bars, 0 to 3.
     Volume(u8),
     Muted,
     Gear,
-    Close,
     Restart,
     Leave,
 }
@@ -93,29 +46,6 @@ pub fn draw_icon(icon: Icon, r: Rect, color: Color) {
             Vec2::new(cx + 10.0 * u, cy),
             color,
         ),
-        Icon::Pause => {
-            draw_rounded_rectangle(cx - 8.0 * u, cy - 8.0 * u, 5.0 * u, 16.0 * u, 1.5 * u, color);
-            draw_rounded_rectangle(cx + 3.0 * u, cy - 8.0 * u, 5.0 * u, 16.0 * u, 1.5 * u, color);
-        }
-        Icon::Minus => draw_rounded_rectangle(cx - 8.0 * u, cy - t / 2.0, 16.0 * u, t, t / 2.0, color),
-        Icon::Plus => {
-            draw_rounded_rectangle(cx - 8.0 * u, cy - t / 2.0, 16.0 * u, t, t / 2.0, color);
-            draw_rounded_rectangle(cx - t / 2.0, cy - 8.0 * u, t, 16.0 * u, t / 2.0, color);
-        }
-        Icon::Wait => {
-            draw_circle_lines(cx, cy, 10.0 * u, 2.0 * u, color);
-            draw_line(cx, cy, cx, cy - 6.0 * u, 2.0 * u, color);
-            draw_line(cx, cy, cx + 4.0 * u, cy + 2.0 * u, 2.0 * u, color);
-        }
-        Icon::Loop => {
-            draw_rounded_rectangle_lines(cx - 10.0 * u, cy - 6.0 * u, 20.0 * u, 12.0 * u, 6.0 * u, 2.0 * u, color);
-            draw_triangle(
-                Vec2::new(cx + 1.0 * u, cy - 11.0 * u),
-                Vec2::new(cx + 1.0 * u, cy - 1.0 * u),
-                Vec2::new(cx + 8.0 * u, cy - 6.0 * u),
-                color,
-            );
-        }
         Icon::Volume(level) => {
             speaker(cx - 3.0 * u, cy, u, color);
             for i in 0..level.min(3) as usize {
@@ -136,10 +66,6 @@ pub fn draw_icon(icon: Icon, r: Rect, color: Color) {
                 let (s, c) = a.sin_cos();
                 draw_line(cx + 8.0 * u * c, cy + 8.0 * u * s, cx + 11.5 * u * c, cy + 11.5 * u * s, 3.0 * u, color);
             }
-        }
-        Icon::Close => {
-            draw_line(cx - 7.0 * u, cy - 7.0 * u, cx + 7.0 * u, cy + 7.0 * u, t, color);
-            draw_line(cx + 7.0 * u, cy - 7.0 * u, cx - 7.0 * u, cy + 7.0 * u, t, color);
         }
         Icon::Restart => {
             draw_circle_lines(cx, cy, 9.0 * u, 2.5 * u, color);
@@ -185,23 +111,6 @@ pub fn draw_button(r: Rect, i: Interaction, active: bool, enabled: bool, alpha: 
     }
 }
 
-/// An inverse-surface tooltip below `anchor` (above it near the bottom edge), kept inside the
-/// canvas. `shortcut` is shown after the text.
-pub fn draw_tooltip(text: &str, shortcut: Option<&str>, anchor: Rect, alpha: f32) {
-    let size = 14.0;
-    let label = match shortcut {
-        Some(k) => format!("{text}   {k}"),
-        None => text.to_string(),
-    };
-    let w = measure_text(&label, Some(&BODY), size as u16, 1.0).width + 24.0;
-    let h = 30.0;
-    let x = (anchor.center().0 - w / 2.0).clamp(8.0, (vw() - w - 8.0).max(8.0));
-    let below = anchor.bottom() + 8.0;
-    let y = if below + h > vh() - 8.0 { anchor.y - 8.0 - h } else { below };
-    draw_rounded_rectangle(x, y, w, h, 6.0, token((251, 248, 255), 0.96 * alpha));
-    draw_body(&label, x + 12.0, y + 20.0, size, token((49, 47, 54), alpha));
-}
-
 /// A horizontal slider on `r`. Returns the new value (0–1) while the pointer is down on it.
 pub fn slider(r: Rect, value: f32, p: &Pointer, alpha: f32) -> Option<f32> {
     let v = value.clamp(0.0, 1.0);
@@ -219,39 +128,14 @@ mod tests {
     use super::*;
     use crate::gfx::{WHITE, begin_frame, end_frame, set_virtual_camera};
 
-    fn ptr(x: f32, y: f32, down: bool, just_pressed: bool) -> Pointer {
-        Pointer { x, y, down, just_pressed }
-    }
-
-    #[test]
-    fn interact_click_needs_press_inside_and_enabled() {
-        let r = Rect::new(100.0, 100.0, 50.0, 50.0);
-        let i = interact(r, &ptr(120.0, 120.0, true, true), true);
-        assert!(i.hovered && i.pressed && i.clicked);
-        let i = interact(r, &ptr(120.0, 120.0, true, false), true);
-        assert!(i.hovered && i.pressed && !i.clicked, "holding is not a new click");
-        let i = interact(r, &ptr(120.0, 120.0, false, false), true);
-        assert!(i.hovered && !i.pressed && !i.clicked);
-        let i = interact(r, &ptr(10.0, 10.0, true, true), true);
-        assert!(!i.hovered && !i.pressed && !i.clicked);
-        let i = interact(r, &ptr(120.0, 120.0, true, true), false);
-        assert!(!i.hovered && !i.pressed && !i.clicked, "disabled controls ignore the pointer");
-    }
-
     #[test]
     fn every_icon_draws_something() {
         let icons = [
             Icon::Play,
-            Icon::Pause,
-            Icon::Minus,
-            Icon::Plus,
-            Icon::Wait,
-            Icon::Loop,
             Icon::Volume(0),
             Icon::Volume(3),
             Icon::Muted,
             Icon::Gear,
-            Icon::Close,
             Icon::Restart,
             Icon::Leave,
         ];

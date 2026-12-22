@@ -923,14 +923,31 @@ fn tooltip_key_w(key: Option<&str>) -> f32 {
 
 /// [`tooltip_rect`] with room for a `key` cap after the text.
 pub fn tooltip_rect_keyed(anchor: Rect, text: &str, key: Option<&str>) -> Rect {
+    tooltip_rect_side(anchor, text, key, false)
+}
+
+/// [`tooltip_rect_keyed`] that prefers the side below the anchor, and goes above when there is
+/// no room below.
+pub fn tooltip_rect_below(anchor: Rect, text: &str, key: Option<&str>) -> Rect {
+    tooltip_rect_side(anchor, text, key, true)
+}
+
+fn tooltip_rect_side(anchor: Rect, text: &str, key: Option<&str>, prefer_below: bool) -> Rect {
     let key_w = tooltip_key_w(key);
     let lines = wrap_lines(text, TextStyle::Caption, TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X - key_w, Some(TOOLTIP_LINES));
     let widest = lines.iter().map(|l| text_width(l, TextStyle::Caption)).fold(0.0, f32::max);
     let w = (widest + key_w + 2.0 * TOOLTIP_PAD_X).min(TOOLTIP_MAX_W);
     let h = lines.len() as f32 * TextStyle::Caption.spec().line_height + 2.0 * TOOLTIP_PAD_Y;
     let above = anchor.y - TOOLTIP_GAP - h;
-    let y = if above >= 0.0 { above } else { anchor.bottom() + TOOLTIP_GAP };
+    let below = anchor.bottom() + TOOLTIP_GAP;
     let (vw, vh) = crate::gfx::virtual_size();
+    let y = if prefer_below {
+        if below + h <= vh { below } else { above }
+    } else if above >= 0.0 {
+        above
+    } else {
+        below
+    };
     let x = (anchor.x + (anchor.w - w) / 2.0).clamp(0.0, vw - w);
     Rect::new(x, y.clamp(0.0, vh - h), w, h)
 }
@@ -961,6 +978,12 @@ pub fn paint_tooltip_at(rect: Rect, text: &str, key: Option<&str>) {
 /// below when there is no room, kept on the canvas. What [`tooltip`] draws when it is due.
 pub fn paint_tooltip(anchor: Rect, text: &str, key: Option<&str>) {
     paint_tooltip_at(tooltip_rect_keyed(anchor, text, key), text, key);
+}
+
+/// [`paint_tooltip`] below the anchor (above when there is no room below): the play HUD's
+/// controls sit at the top of the canvas and their tips hang under them.
+pub fn paint_tooltip_below(anchor: Rect, text: &str, key: Option<&str>) {
+    paint_tooltip_at(tooltip_rect_below(anchor, text, key), text, key);
 }
 
 /// Show `text` for the widget `id` drawn at `anchor`: after 500 ms of hover, or at once
@@ -1384,6 +1407,19 @@ mod tests {
         }
         let r = tooltip_rect_keyed(anchor, "Loop this section of the song", Some("Shift L"));
         assert!(r.right() <= VIRTUAL_W && r.bottom() <= VIRTUAL_H);
+    }
+
+    #[test]
+    fn a_tooltip_below_hangs_under_its_anchor_and_stays_on_canvas() {
+        let anchor = Rect::new(500.0, 100.0, 100.0, 44.0);
+        let r = tooltip_rect_below(anchor, "Wait for my notes", Some("W"));
+        assert!(r.y >= anchor.bottom(), "below the anchor: {r:?}");
+        let drawn = crate::gfx::record::capture(|| paint_tooltip_below(anchor, "Wait for my notes", Some("W")));
+        assert!(drawn.iter().any(|d| d.text == "W"), "the key cap is drawn");
+        // No room below: it goes above, and an edge anchor is clamped into the canvas.
+        let low = Rect::new(VIRTUAL_W - 48.0, VIRTUAL_H - 48.0, 48.0, 48.0);
+        let r = tooltip_rect_below(low, "Settings", None);
+        assert!(r.bottom() <= low.y && r.right() <= VIRTUAL_W && r.x >= 0.0, "{r:?}");
     }
 
     #[test]
