@@ -113,10 +113,15 @@ impl ProfileStore {
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
         validate_name(name)?;
-        let profile = self.profiles.iter_mut().find(|p| p.id == id)
+        let index = self.profiles.iter().position(|p| p.id == id)
             .ok_or_else(|| format!("unknown profile: {id}"))?;
-        profile.name = name.to_string();
-        self.save_registry()
+        let previous = self.profiles[index].name.clone();
+        self.profiles[index].name = name.to_string();
+        if let Err(error) = self.save_registry() {
+            self.profiles[index].name = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
@@ -125,7 +130,10 @@ impl ProfileStore {
         let index = self.profiles.iter().position(|p| p.id == id)
             .ok_or_else(|| format!("unknown profile: {id}"))?;
         let profile = self.profiles.remove(index);
-        self.save_registry()?;
+        if let Err(error) = self.save_registry() {
+            self.profiles.insert(index, profile);
+            return Err(error);
+        }
         // The profile directory is intentionally retained: deleting a profile must not
         // irreversibly erase a player's data without a separate, explicit data-removal flow.
         log::info!("Profile '{}' removed; data retained at {}", profile.name, profile.data_dir.display());
@@ -137,8 +145,12 @@ impl ProfileStore {
         for p in &self.profiles {
             text.push_str(&format!("{}\t{}\n", p.id, p.name));
         }
-        std::fs::write(self.root.join(REGISTRY_FILE), text)
-            .map_err(|e| format!("cannot save profile registry: {e}"))
+        let registry = self.root.join(REGISTRY_FILE);
+        let temporary = self.root.join(format!("{REGISTRY_FILE}.tmp"));
+        std::fs::write(&temporary, text)
+            .map_err(|e| format!("cannot write temporary profile registry: {e}"))?;
+        std::fs::rename(&temporary, &registry)
+            .map_err(|e| format!("cannot replace profile registry: {e}"))
     }
 }
 
