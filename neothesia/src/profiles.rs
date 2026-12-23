@@ -145,12 +145,10 @@ impl ProfileStore {
         for p in &self.profiles {
             text.push_str(&format!("{}\t{}\n", p.id, p.name));
         }
-        let registry = self.root.join(REGISTRY_FILE);
-        let temporary = self.root.join(format!("{REGISTRY_FILE}.tmp"));
-        std::fs::write(&temporary, text)
-            .map_err(|e| format!("cannot write temporary profile registry: {e}"))?;
-        std::fs::rename(&temporary, &registry)
-            .map_err(|e| format!("cannot replace profile registry: {e}"))
+        // Write in place for Windows compatibility: std::fs::rename does not replace an
+        // existing destination there. Callers roll back their in-memory mutation on error.
+        std::fs::write(self.root.join(REGISTRY_FILE), text)
+            .map_err(|e| format!("cannot save profile registry: {e}"))
     }
 }
 
