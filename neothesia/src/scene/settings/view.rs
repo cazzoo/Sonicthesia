@@ -12,6 +12,8 @@ use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::containers::{nav_item, nav_item_min_width, page_header, scroll_area_on};
 use crate::ui::kit::display::paint_card;
+use crate::ui::kit::button::{button, ButtonKind, ButtonProps, ButtonSize};
+use crate::ui::kit::text_input::{text_field, TextInput};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{ConfirmSpec, OverlayResult, Overlays};
@@ -96,6 +98,7 @@ pub enum Confirm {
     /// Forgetting the account on this computer.
     Forget,
     DeleteAccount,
+    DeleteProfile(String),
 }
 
 /// State the page keeps between frames.
@@ -110,6 +113,9 @@ pub struct SettingsUi {
     pub piano: piano_sound::PianoSound,
     /// The Community section's restore field.
     pub community: community::CommunityUi,
+    /// Local profile creation and rename fields.
+    pub profile_create: Option<TextInput>,
+    pub profile_rename: Option<(String, TextInput)>,
 }
 
 impl SettingsUi {
@@ -159,6 +165,11 @@ impl SettingsUi {
             "Forget",
             Icon::Logout,
         );
+    }
+
+    /// Asks before a non-active local profile is removed from the registry (its data stays).
+    pub fn ask_delete_profile(&mut self, id: &str, name: &str) {
+        self.ask(Confirm::DeleteProfile(id.to_string()), format!("Remove {name}?"), "The profile will be removed from this list. Its local data is kept on disk.", "Remove", Icon::Trash);
     }
 
     /// Asks before the account is deleted from the server.
@@ -260,6 +271,77 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
         SettingsSection::PianoSound => piano_sound::height(&ui.piano, values, w),
         SettingsSection::SongFolders => folders::height(values, w),
         SettingsSection::Community => community::height(values, w),
+        SettingsSection::Profiles => values.profiles.len() as f32 * 84.0 + 180.0,
+    }
+}
+
+/// Draw the local profile manager. Profile directories are retained when an entry is removed.
+fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
+    use crate::gfx::{draw_styled, draw_wrapped};
+    use neothesia_core::design::studio::{TextStyle, space};
+    use crate::ui::theme::{c, theme};
+
+    let row_h = 72.0;
+    for (index, profile) in values.profiles.iter().enumerate() {
+        let row = Rect::new(rect.x, rect.y + index as f32 * 84.0, rect.w, row_h);
+        paint_card(row, true);
+        let name_y = row.y + 13.0;
+        draw_styled(&profile.name, row.x + 20.0, name_y, TextStyle::BodyStrong, c(theme().text));
+        let detail = if profile.id == values.active_profile_id {
+            "In use for the next launch"
+        } else if profile.id == "default" {
+            "Legacy profile"
+        } else {
+            "Local profile"
+        };
+        draw_styled(detail, row.x + 20.0, name_y + 25.0, TextStyle::Caption, c(theme().text_muted));
+
+        let mut x = row.right() - 16.0;
+        let button_y = row.y + 18.0;
+        let select_w = 112.0;
+        x -= select_w;
+        let selected = profile.id == values.active_profile_id;
+        if button( id("profile-select").with(&profile.id), Rect::new(x, button_y, select_w, 36.0),
+            &ButtonProps { label: if selected { "Selected" } else { "Use profile" }, kind: if selected { ButtonKind::Secondary } else { ButtonKind::Primary }, size: ButtonSize::Small, enabled: !selected, ..ButtonProps::default() }).clicked {
+            out.interactions.push(SettingsInteraction::SelectLocalProfile(profile.id.clone()));
+        }
+        x -= 8.0 + 92.0;
+        if button(id("profile-rename").with(&profile.id), Rect::new(x, button_y, 92.0, 36.0),
+            &ButtonProps { label: "Rename", kind: ButtonKind::Secondary, size: ButtonSize::Small, ..ButtonProps::default() }).clicked {
+            ui.profile_rename = Some((profile.id.clone(), TextInput::new(40, "New profile name").with_text(&profile.name)));
+        }
+        if profile.id != "default" && !selected {
+            x -= 8.0 + 84.0;
+            if button(id("profile-delete").with(&profile.id), Rect::new(x, button_y, 84.0, 36.0),
+                &ButtonProps { label: "Delete", kind: ButtonKind::DangerOutline, size: ButtonSize::Small, ..ButtonProps::default() }).clicked {
+                ui.ask_delete_profile(&profile.id, &profile.name);
+            }
+        }
+    }
+
+    let create_y = rect.y + values.profiles.len() as f32 * 84.0 + 8.0;
+    let create = ui.profile_create.get_or_insert_with(|| TextInput::new(40, "Player name"));
+    let field_w = (rect.w - 180.0).clamp(180.0, 420.0);
+    text_field(id("profile-create-name"), Rect::new(rect.x, create_y, field_w, 48.0), create, None, true);
+    if button(id("profile-create"), Rect::new(rect.x + field_w + 12.0, create_y + 6.0, 148.0, 36.0),
+        &ButtonProps { label: "Create profile", kind: ButtonKind::Primary, size: ButtonSize::Small, enabled: !create.text.trim().is_empty(), ..ButtonProps::default() }).clicked {
+        out.interactions.push(SettingsInteraction::CreateLocalProfile(create.text.trim().to_string()));
+        create.text.clear();
+    }
+    draw_wrapped("Each profile has its own settings, library, progress and recordings. MIDI instrument banks and SF2/SF3 sound banks remain shared.", rect.x, create_y + 62.0, rect.w, TextStyle::Caption, c(theme().text_muted), None);
+
+    if let Some((profile_id, field)) = ui.profile_rename.as_mut() {
+        let profile_name = values.profiles.iter().find(|p| p.id == *profile_id).map(|p| p.name.as_str()).unwrap_or("profile");
+        let modal = crate::ui::kit::form::FormModal { title: format!("Rename {profile_name}"), width: 520.0, dismissable: true };
+        let response = crate::ui::kit::form::form_modal(id("profile-rename-modal"), &modal, 112.0, |body| {
+            text_field(id("profile-rename-field"), Rect::new(body.x, body.y, body.w, 48.0), field, None, true);
+            if button(id("profile-rename-save"), Rect::new(body.right() - 132.0, body.y + 60.0, 132.0, 36.0),
+                &ButtonProps { label: "Save name", kind: ButtonKind::Primary, size: ButtonSize::Small, enabled: !field.text.trim().is_empty(), ..ButtonProps::default() }).clicked {
+                out.interactions.push(SettingsInteraction::RenameLocalProfile(profile_id.clone(), field.text.trim().to_string()));
+                ui.profile_rename = None;
+            }
+        });
+        if response.dismissed { ui.profile_rename = None; }
     }
 }
 
@@ -276,6 +358,7 @@ fn draw_body(section: SettingsSection, ui: &mut SettingsUi, values: &Values, rec
         SettingsSection::PianoSound => piano_sound::draw(ui, values, rect, out),
         SettingsSection::SongFolders => folders::draw(ui, values, rect, out),
         SettingsSection::Community => community::draw(ui, values, rect, out),
+        SettingsSection::Profiles => draw_profiles(ui, values, rect, out),
     }
 }
 
@@ -329,6 +412,7 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
                 Some(Confirm::RemoveFolder(i)) => out.interactions.push(SettingsInteraction::RemoveSongDirectory(i)),
                 Some(Confirm::Forget) => out.interactions.push(SettingsInteraction::ForgetAccount),
                 Some(Confirm::DeleteAccount) => out.interactions.push(SettingsInteraction::DeleteAccount),
+                Some(Confirm::DeleteProfile(id)) => out.interactions.push(SettingsInteraction::DeleteLocalProfile(id)),
                 None => {}
             }
         }
