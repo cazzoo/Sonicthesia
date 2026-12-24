@@ -329,6 +329,10 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
         create.text.clear();
     }
     draw_wrapped("Each profile has its own settings, library, progress and recordings. MIDI instrument banks and SF2/SF3 sound banks remain shared.", rect.x, create_y + 62.0, rect.w, TextStyle::Caption, c(theme().text_muted), None);
+    if button(id("profile-quit-apply"), Rect::new(rect.x, create_y + 94.0, 220.0, 36.0),
+        &ButtonProps { label: "Quit and apply profile", kind: ButtonKind::Secondary, size: ButtonSize::Small, enabled: true, ..ButtonProps::default() }).clicked {
+        out.interactions.push(SettingsInteraction::QuitToApplyProfile);
+    }
 
     let mut rename_result = None;
     let mut dismiss_rename = false;
