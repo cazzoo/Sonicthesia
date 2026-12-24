@@ -4,7 +4,7 @@ This audit records the storage ownership used by the local-profile implementatio
 
 ## Per-profile data
 
-The active profile root is selected once, before `Context::new()`, by setting `SONICTHESIA_PROFILE_DIR` to `ProfileStore::active().data_dir` in `Sonicthesia::new`. `neothesia_core::utils::resources::user_config_dir()` and `settings_ron()` then resolve against that root.
+The active profile root is selected once, before `Context::new()`, by setting `SONICTHESIA_PROFILE_DIR` to `ProfileStore::active().data_dir` in `Sonicthesia::new`. `neothesia_core::utils::resources::user_config_dir()` and `settings_ron()` then resolve against that root. On Windows, the legacy `./settings.ron` location is retained for Default because the pre-profile application stored settings in the working directory while its other user data lived under `%APPDATA%/neothesia`; additional profiles keep their settings inside their own profile directory.
 
 | Data | Path / owner | Isolation |
 |---|---|---|
