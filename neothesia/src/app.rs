@@ -844,6 +844,10 @@ impl eframe::App for EguiApp {
         self.frame(cpu);
         crate::gfx::end_frame();
 
+        if self.app.context.quit_to_apply_profile {
+            self.shutdown();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.shutdown();
         }
