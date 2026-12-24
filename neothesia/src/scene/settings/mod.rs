@@ -86,7 +86,7 @@ impl SettingsScene {
     /// Opens on the section last shown this session (a deep link sets it first).
     pub fn new(ctx: &mut Context) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let profile_root = neothesia_core::utils::resources::user_config_dir()
+        let profile_root = neothesia_core::utils::resources::installation_data_dir()
             .expect("could not resolve the Sonicthesia config directory");
         let profiles = crate::profiles::ProfileStore::open(profile_root)
             .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
