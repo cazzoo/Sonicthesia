@@ -280,6 +280,10 @@ impl SettingsScene {
                     Err(error) => ctx.toast.error(format!("Could not rename profile: {error}")),
                 }
             }
+            SettingsInteraction::QuitToApplyProfile => {
+                ctx.quit_to_apply_profile = true;
+                ctx.toast.show("Closing Sonicthesia. Reopen it to use the selected profile.".to_string());
+            }
             SettingsInteraction::DeleteLocalProfile(id) => {
                 match self.profiles.delete(&id) {
                     Ok(()) => ctx.toast.success("Profile removed. Its data is kept on disk."),
