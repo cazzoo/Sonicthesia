@@ -36,7 +36,11 @@ fn summary(r: &Row) -> rusqlite::Result<ItemSummary> {
     let kind: String = r.get(0)?;
     let tags_json: String = r.get(5)?;
     Ok(ItemSummary {
-        kind: if kind == "course" { ItemKind::Course } else { ItemKind::Song },
+        kind: if kind == "course" {
+            ItemKind::Course
+        } else {
+            ItemKind::Song
+        },
         id: r.get(1)?,
         title: r.get(2)?,
         subtitle: r.get(3)?,
@@ -75,7 +79,10 @@ fn like_pattern(q: &str) -> String {
 }
 
 fn list(state: &AppState, kind: ItemKind, q: ListQuery) -> ApiResult<Json<ListPage>> {
-    let pattern = q.q.as_deref().filter(|s| !s.trim().is_empty()).map(like_pattern);
+    let pattern =
+        q.q.as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(like_pattern);
     let order = match q.sort {
         Sort::New => "i.uploaded_at DESC, i.rowid DESC",
         Sort::Popular => "i.downloads DESC, i.uploaded_at DESC, i.rowid DESC",
@@ -90,21 +97,36 @@ fn list(state: &AppState, kind: ItemKind, q: ListQuery) -> ApiResult<Json<ListPa
     let mut items = state.with_db(|c| {
         let mut st = c.prepare(&sql)?;
         let rows = st.query_map(
-            params![kind_str(kind), pattern, PAGE_SIZE + 1, q.page as i64 * PAGE_SIZE as i64],
+            params![
+                kind_str(kind),
+                pattern,
+                PAGE_SIZE + 1,
+                q.page as i64 * PAGE_SIZE as i64
+            ],
             summary,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     })?;
     let has_more = items.len() > PAGE_SIZE as usize;
     items.truncate(PAGE_SIZE as usize);
-    Ok(Json(ListPage { items, page: q.page, has_more }))
+    Ok(Json(ListPage {
+        items,
+        page: q.page,
+        has_more,
+    }))
 }
 
-pub async fn list_songs(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Json<ListPage>> {
+pub async fn list_songs(
+    State(s): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<ListPage>> {
     list(&s, ItemKind::Song, q)
 }
 
-pub async fn list_courses(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Json<ListPage>> {
+pub async fn list_courses(
+    State(s): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<ListPage>> {
     list(&s, ItemKind::Course, q)
 }
 
@@ -116,9 +138,13 @@ fn course_path_id(nick: &str, course: &str) -> String {
     course_server_id(&nick.to_ascii_lowercase(), course)
 }
 
-pub async fn get_song(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<ItemSummary>> {
+pub async fn get_song(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ItemSummary>> {
     let id = song_path_id(id);
-    s.with_db(|c| find_visible(c, ItemKind::Song, &id)).map(Json)
+    s.with_db(|c| find_visible(c, ItemKind::Song, &id))
+        .map(Json)
 }
 
 pub async fn get_course(
@@ -126,10 +152,16 @@ pub async fn get_course(
     Path((nick, course)): Path<(String, String)>,
 ) -> ApiResult<Json<ItemSummary>> {
     let id = course_path_id(&nick, &course);
-    s.with_db(|c| find_visible(c, ItemKind::Course, &id)).map(Json)
+    s.with_db(|c| find_visible(c, ItemKind::Course, &id))
+        .map(Json)
 }
 
-async fn download(state: &AppState, parts: &Parts, kind: ItemKind, id: &str) -> ApiResult<Response> {
+async fn download(
+    state: &AppState,
+    parts: &Parts,
+    kind: ItemKind,
+    id: &str,
+) -> ApiResult<Response> {
     // Dedupe by salted IP hash only: a client-chosen key would let anyone inflate the counter.
     let who = client_ip_hash(state, parts);
     let day = state.now().div_euclid(DAY);
@@ -140,7 +172,10 @@ async fn download(state: &AppState, parts: &Parts, kind: ItemKind, id: &str) -> 
             params![kind_str(kind), id],
             |r| r.get(0),
         )?;
-        c.execute("DELETE FROM download_marks WHERE day < ?1", params![day - 1])?;
+        c.execute(
+            "DELETE FROM download_marks WHERE day < ?1",
+            params![day - 1],
+        )?;
         let fresh = c.execute(
             "INSERT OR IGNORE INTO download_marks(kind, item_id, who, day) VALUES (?1, ?2, ?3, ?4)",
             params![kind_str(kind), id, who, day],
@@ -161,7 +196,11 @@ async fn download(state: &AppState, parts: &Parts, kind: ItemKind, id: &str) -> 
     Ok(([(CONTENT_TYPE, ct)], bytes).into_response())
 }
 
-pub async fn song_file(State(s): State<AppState>, parts: Parts, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn song_file(
+    State(s): State<AppState>,
+    parts: Parts,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
     download(&s, &parts, ItemKind::Song, &song_path_id(id)).await
 }
 
@@ -170,7 +209,13 @@ pub async fn course_file(
     parts: Parts,
     Path((nick, course)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    download(&s, &parts, ItemKind::Course, &course_path_id(&nick, &course)).await
+    download(
+        &s,
+        &parts,
+        ItemKind::Course,
+        &course_path_id(&nick, &course),
+    )
+    .await
 }
 
 /// Split a signed multipart body into its `meta` JSON and `file` bytes.
@@ -181,12 +226,20 @@ async fn read_multipart(s: &Signed) -> ApiResult<(ShareMeta, Vec<u8>)> {
         .as_deref()
         .and_then(|ct| multer::parse_boundary(ct).ok())
         .ok_or_else(|| bad("expected a multipart upload"))?;
-    let stream = futures_util::stream::once(std::future::ready(Ok::<_, std::io::Error>(s.body.clone())));
+    let stream =
+        futures_util::stream::once(std::future::ready(Ok::<_, std::io::Error>(s.body.clone())));
     let mut mp = multer::Multipart::new(stream, boundary);
     let (mut meta, mut file) = (None, None);
-    while let Some(field) = mp.next_field().await.map_err(|_| bad("malformed multipart body"))? {
+    while let Some(field) = mp
+        .next_field()
+        .await
+        .map_err(|_| bad("malformed multipart body"))?
+    {
         let name = field.name().unwrap_or("").to_string();
-        let data = field.bytes().await.map_err(|_| bad("malformed multipart body"))?;
+        let data = field
+            .bytes()
+            .await
+            .map_err(|_| bad("malformed multipart body"))?;
         match name.as_str() {
             "meta" => meta = Some(data),
             "file" => file = Some(data.to_vec()),
@@ -219,7 +272,12 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     let acct = state.with_db(|c| Ok(db::account_by_key(c, &s.key)?))?;
     let acct = match acct {
         Some(a) if a.deleted_at.is_none() => a,
-        _ => return Err(ApiFail::new(ApiErrorCode::NotFound, "create an account first")),
+        _ => {
+            return Err(ApiFail::new(
+                ApiErrorCode::NotFound,
+                "create an account first",
+            ));
+        }
     };
     if acct.upload_blocked {
         return Err(ApiFail::new(
@@ -230,7 +288,10 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     let (meta, bytes) = read_multipart(&s).await?;
     // 2. rights
     if !meta.rights_confirmed {
-        return Err(ApiFail::new(ApiErrorCode::RightsRequired, "confirm you have the right to share this"));
+        return Err(ApiFail::new(
+            ApiErrorCode::RightsRequired,
+            "confirm you have the right to share this",
+        ));
     }
     validate::check_meta(&meta, kind, limits)?;
     // 3 + 4. size and parse
@@ -250,7 +311,11 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             let sha = song_id(&bytes);
             (sha.clone(), sha, Vec::new())
         }
-        Some(cf) => (song_id(&bytes), course_server_id(&acct.nickname, &cf.course.id), cf.song_ids),
+        Some(cf) => (
+            song_id(&bytes),
+            course_server_id(&acct.nickname, &cf.course.id),
+            cf.song_ids,
+        ),
     };
     let tags_json = serde_json::to_string(&meta.tags).unwrap_or_else(|_| "[]".into());
     let key = s.key.clone();
@@ -414,7 +479,11 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         Ok((sum, created))
     })?;
     state.limiter().count_upload(&key, now);
-    let status = if created { StatusCode::CREATED } else { StatusCode::OK };
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
     Ok((status, Json(summary)).into_response())
 }
 
@@ -449,7 +518,11 @@ fn owner_delete(state: &AppState, key: &str, kind: ItemKind, id: &str) -> ApiRes
     })
 }
 
-pub async fn delete_song(State(state): State<AppState>, Path(id): Path<String>, s: Signed) -> ApiResult<Json<()>> {
+pub async fn delete_song(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    s: Signed,
+) -> ApiResult<Json<()>> {
     owner_delete(&state, &s.key, ItemKind::Song, &song_path_id(id))
 }
 
@@ -458,6 +531,10 @@ pub async fn delete_course(
     Path((nick, course)): Path<(String, String)>,
     s: Signed,
 ) -> ApiResult<Json<()>> {
-    owner_delete(&state, &s.key, ItemKind::Course, &course_path_id(&nick, &course))
+    owner_delete(
+        &state,
+        &s.key,
+        ItemKind::Course,
+        &course_path_id(&nick, &course),
+    )
 }
-

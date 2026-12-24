@@ -1,9 +1,7 @@
 //! The app context shared by all scenes: devices, audio, library, progress.
 
 use crate::{
-    midi_input::MidiInputManager,
-    output_manager::OutputManager,
-    song_library::SongLibraryDatabase,
+    midi_input::MidiInputManager, output_manager::OutputManager, song_library::SongLibraryDatabase,
     ui::toast::ToastManager,
 };
 
@@ -149,9 +147,15 @@ mod tests {
 
     #[test]
     fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
-        assert_eq!(disabled_library_path_in(None), std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"));
+        assert_eq!(
+            disabled_library_path_in(None),
+            std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db")
+        );
         let root = std::path::Path::new("/root");
-        assert_eq!(disabled_library_path_in(Some(root)), root.join("neothesia_song_library_disabled.db"));
+        assert_eq!(
+            disabled_library_path_in(Some(root)),
+            root.join("neothesia_song_library_disabled.db")
+        );
     }
 }
 
@@ -225,7 +229,9 @@ impl Context {
             pending_library_source: None,
             library_session: None,
             toast: ToastManager::new(),
-            images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),
+            images: crate::ui::kit::images::ImageCache::new(
+                crate::ui::kit::images::DEFAULT_TEXTURES,
+            ),
             session: crate::common::SessionConfig::default(),
             lesson: None,
             practice_queue: Vec::new(),
@@ -346,7 +352,9 @@ impl Context {
         {
             return;
         }
-        let Some(engine) = self.progress.as_ref() else { return };
+        let Some(engine) = self.progress.as_ref() else {
+            return;
+        };
         let snap = engine.snapshot();
         let stats = community_proto::api::PlayerStats {
             level: snap.level,
@@ -354,8 +362,13 @@ impl Context {
             best_streak: snap.streak.longest,
         };
         let now = std::time::Instant::now();
-        if stats_due(self.stats_pushed.as_ref().map(|(t, s)| (*t, s)), now, &stats) {
-            self.community.submit(crate::community::Request::PushStats(stats));
+        if stats_due(
+            self.stats_pushed.as_ref().map(|(t, s)| (*t, s)),
+            now,
+            &stats,
+        ) {
+            self.community
+                .submit(crate::community::Request::PushStats(stats));
             self.stats_pushed = Some((now, stats));
         }
     }
@@ -460,5 +473,3 @@ impl FpsTicker {
         self.fps
     }
 }
-
-

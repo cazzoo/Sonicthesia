@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
-use neothesia_core::config::{ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, LumiSettingsV1, MicSettingsV1, OctaveModeV1, ToneV1};
+use neothesia_core::config::{
+    ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, LumiSettingsV1,
+    MicSettingsV1, OctaveModeV1, ToneV1,
+};
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -89,10 +92,14 @@ pub fn section_description(s: SettingsSection) -> &'static str {
         }
         SettingsSection::Midi => "Where your notes go, and how key pressure shapes the sound.",
         SettingsSection::Audio => "Volumes of the built-in synth.",
-        SettingsSection::PianoSound => "Pick a sound bank and instrument, then shape its tone. Tone is saved for each bank.",
+        SettingsSection::PianoSound => {
+            "Pick a sound bank and instrument, then shape its tone. Tone is saved for each bank."
+        }
         SettingsSection::SongFolders => "The folders Sonicthesia looks in for MIDI songs.",
         SettingsSection::Community => "Your Community account on this computer.",
-        SettingsSection::Profiles => "Separate local player data on this device. Sound banks and MIDI instrument banks are shared.",
+        SettingsSection::Profiles => {
+            "Separate local player data on this device. Sound banks and MIDI instrument banks are shared."
+        }
         SettingsSection::Accessibility => "Make Sonicthesia easier to see and use.",
         SettingsSection::About => "Version, licences and where your settings are kept.",
     }
@@ -164,8 +171,14 @@ pub struct FolderRowView {
 
 impl FolderRowView {
     pub fn new(path: &Path, home: Option<&Path>) -> Self {
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        Self { name, path: home_relative(path, home) }
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        Self {
+            name,
+            path: home_relative(path, home),
+        }
     }
 }
 
@@ -184,19 +197,30 @@ pub fn built_in_folders(
     downloads: Option<&Path>,
     recordings: Option<&Path>,
 ) -> Vec<BuiltIn> {
-    let extra = |dir: Option<&Path>| dir.is_some_and(|d| scanned.iter().any(|s| s == d) && !configured.iter().any(|c| c == d));
-    [(BuiltIn::Downloads, downloads), (BuiltIn::Recordings, recordings)]
-        .into_iter()
-        .filter(|(_, dir)| extra(*dir))
-        .map(|(kind, _)| kind)
-        .collect()
+    let extra = |dir: Option<&Path>| {
+        dir.is_some_and(|d| scanned.iter().any(|s| s == d) && !configured.iter().any(|c| c == d))
+    };
+    [
+        (BuiltIn::Downloads, downloads),
+        (BuiltIn::Recordings, recordings),
+    ]
+    .into_iter()
+    .filter(|(_, dir)| extra(*dir))
+    .map(|(kind, _)| kind)
+    .collect()
 }
 
 /// What the Library scan card shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScanView {
-    Idle { songs: Option<usize> },
-    Running { done: usize, total: usize, folder: String },
+    Idle {
+        songs: Option<usize>,
+    },
+    Running {
+        done: usize,
+        total: usize,
+        folder: String,
+    },
 }
 
 impl Default for ScanView {
@@ -207,10 +231,22 @@ impl Default for ScanView {
 
 /// The scan card's state: running when a scan is (it may not have reported yet), otherwise the
 /// song count.
-pub fn scan_view(progress: Option<&crate::song_library::ScanProgress>, running: bool, songs: Option<usize>) -> ScanView {
+pub fn scan_view(
+    progress: Option<&crate::song_library::ScanProgress>,
+    running: bool,
+    songs: Option<usize>,
+) -> ScanView {
     match progress {
-        Some(p) => ScanView::Running { done: p.done, total: p.total, folder: p.folder.clone() },
-        None if running => ScanView::Running { done: 0, total: 0, folder: String::new() },
+        Some(p) => ScanView::Running {
+            done: p.done,
+            total: p.total,
+            folder: p.folder.clone(),
+        },
+        None if running => ScanView::Running {
+            done: 0,
+            total: 0,
+            folder: String::new(),
+        },
         None => ScanView::Idle { songs },
     }
 }
@@ -219,7 +255,10 @@ pub fn scan_view(progress: Option<&crate::song_library::ScanProgress>, running: 
 pub fn songs_title(songs: Option<usize>) -> String {
     match songs {
         Some(1) => "1 song in your library".to_string(),
-        Some(n) => format!("{} songs in your library", crate::scoring::run_summary::group_thousands(n as u64)),
+        Some(n) => format!(
+            "{} songs in your library",
+            crate::scoring::run_summary::group_thousands(n as u64)
+        ),
         None => "Your library".to_string(),
     }
 }
@@ -230,13 +269,25 @@ pub fn scan_caption(done: usize, total: usize, folder: &str) -> String {
     if total == 0 {
         return "Looking for songs\u{2026}".to_string();
     }
-    let files = format!("{} of {} files", group_thousands(done as u64), group_thousands(total as u64));
-    if folder.is_empty() { files } else { format!("{files} \u{b7} {folder}") }
+    let files = format!(
+        "{} of {} files",
+        group_thousands(done as u64),
+        group_thousands(total as u64)
+    );
+    if folder.is_empty() {
+        files
+    } else {
+        format!("{files} \u{b7} {folder}")
+    }
 }
 
 /// How far the scan is, from 0 to 1.
 pub fn scan_fraction(done: usize, total: usize) -> f32 {
-    if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) }
+    if total == 0 {
+        0.0
+    } else {
+        (done as f32 / total as f32).clamp(0.0, 1.0)
+    }
 }
 
 /// What Settings > Community shows: no server in this build, or this computer's account.
@@ -286,8 +337,11 @@ pub fn glance_rows(
     folders: usize,
     songs: Option<usize>,
 ) -> Vec<GlanceRow> {
-    let keyboard =
-        if device.connected { format!("{} \u{b7} connected", device.name) } else { "No keyboard".to_string() };
+    let keyboard = if device.connected {
+        format!("{} \u{b7} connected", device.name)
+    } else {
+        "No keyboard".to_string()
+    };
     let synth = output.is_none_or(|o| o == "Buildin Synth");
     let sound = match (synth, bank, output) {
         (true, Some(bank), _) => format!("Built-in synth \u{b7} {bank}"),
@@ -298,13 +352,26 @@ pub fn glance_rows(
     let piano = piano_theme_index(piano_theme).map_or(piano_theme, |i| PIANO_THEMES[i]);
     let folder_count = match (folders, songs) {
         (0, _) => "No folders".to_string(),
-        (n, Some(m)) => format!("{} \u{b7} {}", plural(n, "folder", "folders"), plural(m, "song", "songs")),
+        (n, Some(m)) => format!(
+            "{} \u{b7} {}",
+            plural(n, "folder", "folders"),
+            plural(m, "song", "songs")
+        ),
         (n, None) => plural(n, "folder", "folders"),
     };
     vec![
-        GlanceRow { section: SettingsSection::Devices, icon: Icon::Keys, title: "Keyboard", value: keyboard },
         GlanceRow {
-            section: if synth { SettingsSection::PianoSound } else { SettingsSection::Midi },
+            section: SettingsSection::Devices,
+            icon: Icon::Keys,
+            title: "Keyboard",
+            value: keyboard,
+        },
+        GlanceRow {
+            section: if synth {
+                SettingsSection::PianoSound
+            } else {
+                SettingsSection::Midi
+            },
             icon: Icon::Music,
             title: "Sound",
             value: sound,
@@ -315,7 +382,12 @@ pub fn glance_rows(
             title: "Theme",
             value: format!("{} \u{b7} piano theme {piano}", theme_label(theme)),
         },
-        GlanceRow { section: SettingsSection::SongFolders, icon: Icon::Folder, title: "Song folders", value: folder_count },
+        GlanceRow {
+            section: SettingsSection::SongFolders,
+            icon: Icon::Folder,
+            title: "Song folders",
+            value: folder_count,
+        },
     ]
 }
 
@@ -341,7 +413,10 @@ pub struct DeviceRowView {
 /// The keyboards of the Devices list: connected ones first, then the absent ones, each by
 /// name. The microphone has its own card.
 pub fn device_rows(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> Vec<DeviceRowView> {
-    let mut sorted: Vec<_> = devices.iter().filter(|(info, _, _)| info.kind != DeviceKind::Microphone).collect();
+    let mut sorted: Vec<_> = devices
+        .iter()
+        .filter(|(info, _, _)| info.kind != DeviceKind::Microphone)
+        .collect();
     sorted.sort_by(|a, b| (!a.2, &a.0.name, &a.0.id.0).cmp(&(!b.2, &b.0.name, &b.0.id.0)));
     sorted
         .into_iter()
@@ -385,7 +460,11 @@ pub fn signed_db(db: f32) -> String {
 /// What the microphone's calibration says: its delay and noise level, or that there is none.
 pub fn calibration_label(mic: &MicSettingsV1) -> String {
     if mic.calibrated {
-        format!("Delay {:.0} ms \u{b7} noise {}", mic.latency_ms, signed_db(mic.noise_floor_db))
+        format!(
+            "Delay {:.0} ms \u{b7} noise {}",
+            mic.latency_ms,
+            signed_db(mic.noise_floor_db)
+        )
     } else {
         "Not calibrated".to_string()
     }
@@ -397,7 +476,11 @@ const NO_OUTPUT: &str = "No Output";
 
 /// A stored output name as Settings shows it. The stored string never changes.
 pub fn output_label(name: &str) -> String {
-    if name == SYNTH_OUTPUT { "Built-in synth".to_string() } else { name.to_string() }
+    if name == SYNTH_OUTPUT {
+        "Built-in synth".to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// The chosen output when it is a MIDI port: not the synth and not "No Output".
@@ -406,23 +489,41 @@ pub fn midi_output(output: Option<&str>) -> Option<&str> {
 }
 
 /// The piano range presets: lowest note, highest note and the segment label.
-pub const RANGE_PRESETS: [(u8, u8, &str); 4] = [(21, 108, "88"), (28, 103, "76"), (36, 96, "61"), (36, 84, "49")];
+pub const RANGE_PRESETS: [(u8, u8, &str); 4] = [
+    (21, 108, "88"),
+    (28, 103, "76"),
+    (36, 96, "61"),
+    (36, 84, "49"),
+];
 
 /// The segment of a preset range; `None` for any other.
 pub fn range_preset(range: RangeInclusive<u8>) -> Option<usize> {
-    RANGE_PRESETS.iter().position(|(lo, hi, _)| *range.start() == *lo && *range.end() == *hi)
+    RANGE_PRESETS
+        .iter()
+        .position(|(lo, hi, _)| *range.start() == *lo && *range.end() == *hi)
 }
 
 fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-    format!("{}{}", NAMES[(note % 12) as usize], i32::from(note / 12) - 1)
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!(
+        "{}{}",
+        NAMES[(note % 12) as usize],
+        i32::from(note / 12) - 1
+    )
 }
 
 /// "A0 to C8 \u{b7} 88 keys" for a preset, "Custom: E1\u{2013}G7" for anything else.
 pub fn range_caption(range: &RangeInclusive<u8>) -> String {
     let (lo, hi) = (*range.start(), *range.end());
     if range_preset(range.clone()).is_some() {
-        format!("{} to {} \u{b7} {} keys", note_name(lo), note_name(hi), u16::from(hi) - u16::from(lo) + 1)
+        format!(
+            "{} to {} \u{b7} {} keys",
+            note_name(lo),
+            note_name(hi),
+            u16::from(hi) - u16::from(lo) + 1
+        )
     } else {
         format!("Custom: {}\u{2013}{}", note_name(lo), note_name(hi))
     }
@@ -445,7 +546,11 @@ pub fn mic_input_options(inputs: &[String], current: Option<&str>) -> (Vec<Strin
 
 /// The stored input for option `index` of [`mic_input_options`]: `None` is the system default.
 pub fn mic_input_value(names: &[String], index: usize) -> Option<String> {
-    if index == 0 { None } else { names.get(index).cloned() }
+    if index == 0 {
+        None
+    } else {
+        names.get(index).cloned()
+    }
 }
 
 /// The options of the output select, as labels, with the index of the chosen one. `outputs`
@@ -472,12 +577,22 @@ pub fn octave_index(mode: OctaveModeV1) -> usize {
 }
 
 pub fn octave_from_index(index: usize) -> OctaveModeV1 {
-    if index == 1 { OctaveModeV1::Manual } else { OctaveModeV1::Auto }
+    if index == 1 {
+        OctaveModeV1::Manual
+    } else {
+        OctaveModeV1::Auto
+    }
 }
 
 /// The light colour choices; the first leaves the device's own colours alone.
 pub fn colour_labels() -> [&'static str; 5] {
-    ["Device default", "Rainbow", "Single colour", "Piano", "Night"]
+    [
+        "Device default",
+        "Rainbow",
+        "Single colour",
+        "Piano",
+        "Night",
+    ]
 }
 
 pub fn colour_index(mode: Option<ColourModeV1>) -> usize {
@@ -491,10 +606,16 @@ pub fn colour_index(mode: Option<ColourModeV1>) -> usize {
 }
 
 pub fn colour_from_index(index: usize) -> Option<ColourModeV1> {
-    [None, Some(ColourModeV1::Rainbow), Some(ColourModeV1::Single), Some(ColourModeV1::Piano), Some(ColourModeV1::Night)]
-        .get(index)
-        .copied()
-        .flatten()
+    [
+        None,
+        Some(ColourModeV1::Rainbow),
+        Some(ColourModeV1::Single),
+        Some(ColourModeV1::Piano),
+        Some(ColourModeV1::Night),
+    ]
+    .get(index)
+    .copied()
+    .flatten()
 }
 
 /// "1.5 s" for the LUMI hint lead time.
@@ -517,7 +638,10 @@ pub struct MicView {
 impl Default for MicView {
     fn default() -> Self {
         Self {
-            device: DeviceSettings { enabled: false, game_sound: true },
+            device: DeviceSettings {
+                enabled: false,
+                game_sound: true,
+            },
             settings: MicSettingsV1::default(),
             status: MicStatus::Off,
             level_db: -90.0,
@@ -582,9 +706,18 @@ pub struct PianoValues {
 
 impl PianoValues {
     pub fn read(config: &Config) -> Self {
-        let selection = config.bank_selection().map(|s| (s.path.clone(), s.bank, s.program));
-        let tone = selection.as_ref().map(|(path, ..)| config.tone_for(path)).unwrap_or_default();
-        Self { selection, tone, show_all: config.sound().show_all_instruments }
+        let selection = config
+            .bank_selection()
+            .map(|s| (s.path.clone(), s.bank, s.program));
+        let tone = selection
+            .as_ref()
+            .map(|(path, ..)| config.tone_for(path))
+            .unwrap_or_default();
+        Self {
+            selection,
+            tone,
+            show_all: config.sound().show_all_instruments,
+        }
     }
 }
 
@@ -636,15 +769,32 @@ impl Values {
         self.computer_choice.resolve(self.detected_layout)
     }
 
-    pub fn read(config: &Config, glance: Vec<GlanceRow>, settings_file: String, live: Live) -> Self {
+    pub fn read(
+        config: &Config,
+        glance: Vec<GlanceRow>,
+        settings_file: String,
+        live: Live,
+    ) -> Self {
         let mic_device = live
             .devices
             .iter()
             .find(|(info, _, _)| info.kind == DeviceKind::Microphone)
-            .map_or(DeviceSettings { enabled: false, game_sound: true }, |(_, s, _)| *s);
+            .map_or(
+                DeviceSettings {
+                    enabled: false,
+                    game_sound: true,
+                },
+                |(_, s, _)| *s,
+            );
         let lumi = live.lumi_open.as_ref().and_then(|id| {
-            let (info, _, _) = live.devices.iter().find(|(info, s, _)| info.id == *id && info.kind == DeviceKind::Lumi && s.enabled)?;
-            Some(LumiView { id: id.clone(), name: info.name.clone(), settings: config.lumi_settings(&id.0).cloned().unwrap_or_default() })
+            let (info, _, _) = live.devices.iter().find(|(info, s, _)| {
+                info.id == *id && info.kind == DeviceKind::Lumi && s.enabled
+            })?;
+            Some(LumiView {
+                id: id.clone(),
+                name: info.name.clone(),
+                settings: config.lumi_settings(&id.0).cloned().unwrap_or_default(),
+            })
         });
         let range = config.piano_range();
         Self {
@@ -678,7 +828,11 @@ impl Values {
             pressure_sensitivity: config.pressure_sensitivity(),
             piano_range: (*range.start(), *range.end()),
             piano: PianoValues::read(config),
-            folders: config.song_directories().iter().map(|d| FolderRowView::new(d, live.home.as_deref())).collect(),
+            folders: config
+                .song_directories()
+                .iter()
+                .map(|d| FolderRowView::new(d, live.home.as_deref()))
+                .collect(),
             built_in: live.built_in,
             scan: live.scan,
             community: live.community,
@@ -689,11 +843,16 @@ impl Values {
 /// Applies a choice of this page to the config. `replaced` is the theme High contrast took the
 /// place of, so turning it off can bring it back. Returns whether the config changed, which
 /// the caller then saves and applies to the devices.
-pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction: &SettingsInteraction) -> bool {
+pub fn apply(
+    config: &mut Config,
+    replaced: &mut Option<ThemeKind>,
+    interaction: &SettingsInteraction,
+) -> bool {
     match interaction {
         SettingsInteraction::UiThemeSelected(kind) => {
             let current = chosen_theme(config);
-            *replaced = (*kind == ThemeKind::HighContrast && current != ThemeKind::HighContrast).then_some(current);
+            *replaced = (*kind == ThemeKind::HighContrast && current != ThemeKind::HighContrast)
+                .then_some(current);
             config.set_ui_theme(kind.id().to_string());
         }
         SettingsInteraction::HighContrast(on) => {
@@ -704,7 +863,10 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
                     *replaced = Some(current);
                     ThemeKind::HighContrast
                 }
-                (false, true) => replaced.take().filter(|k| *k != ThemeKind::HighContrast).unwrap_or_default(),
+                (false, true) => replaced
+                    .take()
+                    .filter(|k| *k != ThemeKind::HighContrast)
+                    .unwrap_or_default(),
             };
             config.set_ui_theme(next.id().to_string());
         }
@@ -717,7 +879,9 @@ pub fn apply(config: &mut Config, replaced: &mut Option<ThemeKind>, interaction:
             config.set_piano_range_end(*hi);
         }
         SettingsInteraction::UseComputerKeyboard(on) => config.set_use_computer_keyboard(*on),
-        SettingsInteraction::ComputerKeyboardChoice(choice) => config.set_computer_keyboard_choice(*choice),
+        SettingsInteraction::ComputerKeyboardChoice(choice) => {
+            config.set_computer_keyboard_choice(*choice)
+        }
         SettingsInteraction::AudioGainChanged(gain) => config.set_audio_gain(*gain),
         SettingsInteraction::ResetSettings => {
             config.reset_settings();
@@ -777,19 +941,31 @@ mod tests {
         for s in SettingsSection::ALL {
             assert!(section_description(s).ends_with('.'), "{s:?}");
         }
-        assert_eq!(section_description(SettingsSection::General), "Your setup at a glance. Each row opens its section.");
+        assert_eq!(
+            section_description(SettingsSection::General),
+            "Your setup at a glance. Each row opens its section."
+        );
     }
 
     #[test]
     fn only_devices_and_midi_list_hardware() {
-        let on: Vec<_> = SettingsSection::ALL.into_iter().filter(|s| reads_hardware(*s)).collect();
+        let on: Vec<_> = SettingsSection::ALL
+            .into_iter()
+            .filter(|s| reads_hardware(*s))
+            .collect();
         assert_eq!(on, [SettingsSection::Devices, SettingsSection::Midi]);
     }
 
     #[test]
     fn back_setup_and_calibration_leave_the_page() {
-        assert!(matches!(leave_event(&SettingsInteraction::Back), Some(NeothesiaEvent::ResumeFromSettings)));
-        assert!(matches!(leave_event(&SettingsInteraction::RunSetup), Some(NeothesiaEvent::ShowFirstRun)));
+        assert!(matches!(
+            leave_event(&SettingsInteraction::Back),
+            Some(NeothesiaEvent::ResumeFromSettings)
+        ));
+        assert!(matches!(
+            leave_event(&SettingsInteraction::RunSetup),
+            Some(NeothesiaEvent::ShowFirstRun)
+        ));
         assert!(matches!(
             leave_event(&SettingsInteraction::CalibrateMicrophone),
             Some(NeothesiaEvent::ShowMicCalibration)
@@ -798,12 +974,24 @@ mod tests {
     }
 
     fn device(connected: bool) -> DeviceStatus {
-        DeviceStatus { name: "Digital Piano".into(), detail: String::new(), connected }
+        DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: String::new(),
+            connected,
+        }
     }
 
     #[test]
     fn the_glance_rows_read_the_current_setup() {
-        let rows = glance_rows(&device(true), None, Some("Concert Grand"), ThemeKind::Dark, "Modern", 2, Some(148));
+        let rows = glance_rows(
+            &device(true),
+            None,
+            Some("Concert Grand"),
+            ThemeKind::Dark,
+            "Modern",
+            2,
+            Some(148),
+        );
         let values: Vec<_> = rows.iter().map(|r| (r.title, r.value.as_str())).collect();
         assert_eq!(
             values,
@@ -817,19 +1005,40 @@ mod tests {
         let sections: Vec<_> = rows.iter().map(|r| r.section).collect();
         assert_eq!(
             sections,
-            [SettingsSection::Devices, SettingsSection::PianoSound, SettingsSection::Appearance, SettingsSection::SongFolders]
+            [
+                SettingsSection::Devices,
+                SettingsSection::PianoSound,
+                SettingsSection::Appearance,
+                SettingsSection::SongFolders
+            ]
         );
     }
 
     #[test]
     fn the_glance_rows_cover_no_keyboard_midi_out_and_one_folder() {
-        let rows = glance_rows(&device(false), Some("IAC Bus 1"), None, ThemeKind::HighContrast, "dark_pro", 1, Some(1));
+        let rows = glance_rows(
+            &device(false),
+            Some("IAC Bus 1"),
+            None,
+            ThemeKind::HighContrast,
+            "dark_pro",
+            1,
+            Some(1),
+        );
         assert_eq!(rows[0].value, "No keyboard");
         assert_eq!(rows[1].value, "IAC Bus 1");
         assert_eq!(rows[1].section, SettingsSection::Midi);
         assert_eq!(rows[2].value, "High contrast \u{b7} piano theme Modern");
         assert_eq!(rows[3].value, "1 folder \u{b7} 1 song");
-        let synth = glance_rows(&device(true), Some("Buildin Synth"), None, ThemeKind::Light, "Neon", 0, None);
+        let synth = glance_rows(
+            &device(true),
+            Some("Buildin Synth"),
+            None,
+            ThemeKind::Light,
+            "Neon",
+            0,
+            None,
+        );
         assert_eq!(synth[1].value, "Built-in synth");
         assert_eq!(synth[3].value, "No folders");
         let unknown = glance_rows(&device(true), None, None, ThemeKind::Light, "Neon", 3, None);
@@ -841,8 +1050,17 @@ mod tests {
         for (i, name) in PIANO_THEMES.iter().enumerate() {
             assert_eq!(piano_theme_index(name), Some(i), "{name}");
         }
-        for (alias, tile) in [("sonic_obsidian", "Neon"), ("classic_light", "Classic"), ("dark_pro", "Modern"), ("high_contrast", "Rainbow")] {
-            assert_eq!(piano_theme_index(alias), PIANO_THEMES.iter().position(|t| *t == tile), "{alias}");
+        for (alias, tile) in [
+            ("sonic_obsidian", "Neon"),
+            ("classic_light", "Classic"),
+            ("dark_pro", "Modern"),
+            ("high_contrast", "Rainbow"),
+        ] {
+            assert_eq!(
+                piano_theme_index(alias),
+                PIANO_THEMES.iter().position(|t| *t == tile),
+                "{alias}"
+            );
         }
         assert_eq!(piano_theme_index("Mystery"), None);
         assert_eq!(piano_theme_index(""), None);
@@ -858,50 +1076,115 @@ mod tests {
     fn paths_show_the_home_folder_as_a_tilde() {
         let home = Path::new("/Users/ada");
         let file = Path::new("/Users/ada/Library/Application Support/neothesia/settings.ron");
-        assert_eq!(home_relative(file, Some(home)), "~/Library/Application Support/neothesia/settings.ron");
+        assert_eq!(
+            home_relative(file, Some(home)),
+            "~/Library/Application Support/neothesia/settings.ron"
+        );
         assert_eq!(home_relative(home, Some(home)), "~");
-        assert_eq!(home_relative(Path::new("/etc/settings.ron"), Some(home)), "/etc/settings.ron");
+        assert_eq!(
+            home_relative(Path::new("/etc/settings.ron"), Some(home)),
+            "/etc/settings.ron"
+        );
         assert_eq!(home_relative(file, None), file.display().to_string());
-        assert_eq!(home_relative(Path::new("/Users/adam/x"), Some(home)), "/Users/adam/x");
+        assert_eq!(
+            home_relative(Path::new("/Users/adam/x"), Some(home)),
+            "/Users/adam/x"
+        );
     }
 
     #[test]
     fn choosing_a_theme_stores_its_id() {
         let mut config = Config::for_tests();
         let mut replaced = None;
-        assert!(apply(&mut config, &mut replaced, &SettingsInteraction::UiThemeSelected(ThemeKind::Light)));
+        assert!(apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::UiThemeSelected(ThemeKind::Light)
+        ));
         assert_eq!(config.ui_theme(), "light");
-        assert!(apply(&mut config, &mut replaced, &SettingsInteraction::FollowSystemTheme(true)));
+        assert!(apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::FollowSystemTheme(true)
+        ));
         assert!(config.follow_system_theme());
-        assert!(apply(&mut config, &mut replaced, &SettingsInteraction::PianoThemeSelected("Neon".into())));
+        assert!(apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::PianoThemeSelected("Neon".into())
+        ));
         assert_eq!(config.piano_theme_name(), "Neon");
-        assert!(apply(&mut config, &mut replaced, &SettingsInteraction::ReduceMotion(true)));
+        assert!(apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::ReduceMotion(true)
+        ));
         assert!(config.reduce_motion());
-        assert!(!apply(&mut config, &mut replaced, &SettingsInteraction::PlaybackGainChanged(0.5)));
+        assert!(!apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::PlaybackGainChanged(0.5)
+        ));
     }
 
     #[test]
     fn high_contrast_off_restores_the_theme_it_replaced() {
         let mut config = Config::for_tests();
         let mut replaced = None;
-        apply(&mut config, &mut replaced, &SettingsInteraction::UiThemeSelected(ThemeKind::Light));
-        apply(&mut config, &mut replaced, &SettingsInteraction::HighContrast(true));
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::UiThemeSelected(ThemeKind::Light),
+        );
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::HighContrast(true),
+        );
         assert_eq!(config.ui_theme(), "high_contrast");
-        apply(&mut config, &mut replaced, &SettingsInteraction::HighContrast(false));
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::HighContrast(false),
+        );
         assert_eq!(config.ui_theme(), "light");
         // The same through the Appearance tile.
-        apply(&mut config, &mut replaced, &SettingsInteraction::UiThemeSelected(ThemeKind::HighContrast));
-        apply(&mut config, &mut replaced, &SettingsInteraction::HighContrast(false));
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::UiThemeSelected(ThemeKind::HighContrast),
+        );
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::HighContrast(false),
+        );
         assert_eq!(config.ui_theme(), "light");
         // Nothing remembered (after a restart): back to Dark.
         let mut fresh = Config::for_tests();
         fresh.set_ui_theme("high_contrast".into());
-        apply(&mut fresh, &mut None, &SettingsInteraction::HighContrast(false));
+        apply(
+            &mut fresh,
+            &mut None,
+            &SettingsInteraction::HighContrast(false),
+        );
         assert_eq!(fresh.ui_theme(), "dark");
         // Picking another theme while High contrast is on forgets the old one.
-        apply(&mut config, &mut replaced, &SettingsInteraction::HighContrast(true));
-        apply(&mut config, &mut replaced, &SettingsInteraction::UiThemeSelected(ThemeKind::Dark));
-        apply(&mut config, &mut replaced, &SettingsInteraction::HighContrast(false));
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::HighContrast(true),
+        );
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::UiThemeSelected(ThemeKind::Dark),
+        );
+        apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::HighContrast(false),
+        );
         assert_eq!(config.ui_theme(), "dark");
     }
 
@@ -920,23 +1203,42 @@ mod tests {
         config.set_text_scale(130);
         config.set_reduce_motion(true);
         let mut replaced = Some(ThemeKind::Light);
-        assert!(apply(&mut config, &mut replaced, &SettingsInteraction::ResetSettings));
+        assert!(apply(
+            &mut config,
+            &mut replaced,
+            &SettingsInteraction::ResetSettings
+        ));
         assert_eq!(config.ui_theme(), Config::for_tests().ui_theme());
         assert_eq!(config.text_scale(), 100);
         assert!(!config.reduce_motion());
-        assert_eq!(config.song_directories(), [std::path::PathBuf::from("/music/practice")]);
+        assert_eq!(
+            config.song_directories(),
+            [std::path::PathBuf::from("/music/practice")]
+        );
         assert_eq!(replaced, None);
     }
 
-    fn dev(name: &str, kind: DeviceKind, caps: bool, enabled: bool, connected: bool) -> (DeviceInfo, DeviceSettings, bool) {
+    fn dev(
+        name: &str,
+        kind: DeviceKind,
+        caps: bool,
+        enabled: bool,
+        connected: bool,
+    ) -> (DeviceInfo, DeviceSettings, bool) {
         (
             DeviceInfo {
                 id: DeviceId(name.into()),
                 name: name.into(),
                 kind,
-                capabilities: Capabilities { lights: caps, pressure: caps },
+                capabilities: Capabilities {
+                    lights: caps,
+                    pressure: caps,
+                },
             },
-            DeviceSettings { enabled, game_sound: true },
+            DeviceSettings {
+                enabled,
+                game_sound: true,
+            },
             connected,
         )
     }
@@ -959,13 +1261,25 @@ mod tests {
     fn a_row_carries_its_chips_and_toggles() {
         let rows = device_rows(&[dev("LUMI Keys BLOCK", DeviceKind::Lumi, true, true, true)]);
         let r = &rows[0];
-        assert_eq!((r.kind.as_str(), r.caps.as_slice()), ("MIDI", ["Lights", "Pressure"].as_slice()));
+        assert_eq!(
+            (r.kind.as_str(), r.caps.as_slice()),
+            ("MIDI", ["Lights", "Pressure"].as_slice())
+        );
         assert!(r.connected && r.enabled && r.lumi);
         assert_eq!(r.game_sound, Some(true));
         let off = device_rows(&[dev("Midi Through", DeviceKind::Midi, false, false, false)]);
         assert!(off[0].caps.is_empty() && !off[0].lumi && !off[0].connected);
-        assert_eq!(off[0].game_sound, None, "Game sound shows only while the keyboard is used");
-        assert_eq!(off[0].settings, DeviceSettings { enabled: false, game_sound: true });
+        assert_eq!(
+            off[0].game_sound, None,
+            "Game sound shows only while the keyboard is used"
+        );
+        assert_eq!(
+            off[0].settings,
+            DeviceSettings {
+                enabled: false,
+                game_sound: true
+            }
+        );
     }
 
     #[test]
@@ -983,9 +1297,15 @@ mod tests {
         m.latency_ms = 38.0;
         m.noise_floor_db = -52.0;
         m.calibrated = true;
-        assert_eq!(calibration_label(&m), "Delay 38 ms \u{b7} noise \u{2212}52 dB");
+        assert_eq!(
+            calibration_label(&m),
+            "Delay 38 ms \u{b7} noise \u{2212}52 dB"
+        );
         m.latency_ms = 0.0;
-        assert_eq!(calibration_label(&m), "Delay 0 ms \u{b7} noise \u{2212}52 dB");
+        assert_eq!(
+            calibration_label(&m),
+            "Delay 0 ms \u{b7} noise \u{2212}52 dB"
+        );
     }
 
     #[test]
@@ -1034,7 +1354,13 @@ mod tests {
     fn the_values_read_the_devices_the_gains_and_the_open_lumi() {
         let mut config = Config::for_tests();
         config.set_use_computer_keyboard(true);
-        config.set_lumi_settings("LUMI Keys", LumiSettingsV1 { hint_lead_ms: 1500, ..Default::default() });
+        config.set_lumi_settings(
+            "LUMI Keys",
+            LumiSettingsV1 {
+                hint_lead_ms: 1500,
+                ..Default::default()
+            },
+        );
         let live = Live {
             devices: vec![
                 dev("LUMI Keys", DeviceKind::Lumi, true, true, true),
@@ -1049,14 +1375,29 @@ mod tests {
             ..Live::default()
         };
         let v = Values::read(&config, Vec::new(), String::new(), live);
-        assert_eq!(v.devices.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["LUMI Keys", "Stage Piano"]);
+        assert_eq!(
+            v.devices
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["LUMI Keys", "Stage Piano"]
+        );
         assert!(v.mic.device.enabled && v.mic.status == MicStatus::Running);
         assert_eq!(v.mic.level_db, -18.0);
         assert!(v.use_computer_keyboard);
-        assert_eq!((v.audio_gain, v.playback_gain), (config.audio_gain(), config.playback_gain()));
-        assert_eq!(v.piano_range, (*config.piano_range().start(), *config.piano_range().end()));
+        assert_eq!(
+            (v.audio_gain, v.playback_gain),
+            (config.audio_gain(), config.playback_gain())
+        );
+        assert_eq!(
+            v.piano_range,
+            (*config.piano_range().start(), *config.piano_range().end())
+        );
         let open = v.lumi.expect("an enabled LUMI is open");
-        assert_eq!((open.name.as_str(), open.settings.hint_lead_ms), ("LUMI Keys", 1500));
+        assert_eq!(
+            (open.name.as_str(), open.settings.hint_lead_ms),
+            ("LUMI Keys", 1500)
+        );
 
         // A LUMI that was switched off or unplugged closes its options.
         let off = Live {
@@ -1064,12 +1405,21 @@ mod tests {
             lumi_open: Some(DeviceId("LUMI Keys".into())),
             ..Live::default()
         };
-        assert!(Values::read(&config, Vec::new(), String::new(), off).lumi.is_none());
+        assert!(
+            Values::read(&config, Vec::new(), String::new(), off)
+                .lumi
+                .is_none()
+        );
     }
 
     #[test]
     fn a_missing_microphone_row_reads_as_off() {
-        let v = Values::read(&Config::for_tests(), Vec::new(), String::new(), Live::default());
+        let v = Values::read(
+            &Config::for_tests(),
+            Vec::new(),
+            String::new(),
+            Live::default(),
+        );
         assert!(!v.mic.device.enabled);
         assert_eq!(v.mic.status, MicStatus::Off);
     }
@@ -1078,11 +1428,22 @@ mod tests {
     fn the_input_choice_lists_the_system_default_then_the_inputs() {
         let inputs = vec!["Built-in".to_string(), "USB Mic".to_string()];
         let (names, sel) = mic_input_options(&inputs, None);
-        assert_eq!((names.as_slice(), sel), (["System default", "Built-in", "USB Mic"].map(String::from).as_slice(), 0));
+        assert_eq!(
+            (names.as_slice(), sel),
+            (
+                ["System default", "Built-in", "USB Mic"]
+                    .map(String::from)
+                    .as_slice(),
+                0
+            )
+        );
         assert_eq!(mic_input_options(&inputs, Some("USB Mic")).1, 2);
         // A stored input that is not plugged in is still shown, last.
         let (names, sel) = mic_input_options(&inputs, Some("Studio Mic"));
-        assert_eq!((names.last().map(String::as_str), sel), (Some("Studio Mic"), 3));
+        assert_eq!(
+            (names.last().map(String::as_str), sel),
+            (Some("Studio Mic"), 3)
+        );
         let (names, _) = mic_input_options(&inputs, None);
         assert_eq!(mic_input_value(&names, 0), None);
         assert_eq!(mic_input_value(&names, 2).as_deref(), Some("USB Mic"));
@@ -1090,24 +1451,46 @@ mod tests {
 
     #[test]
     fn the_output_choice_shows_labels_and_keeps_the_stored_names() {
-        let outputs = vec!["Buildin Synth".to_string(), "IAC Bus 1".to_string(), "No Output".to_string()];
+        let outputs = vec![
+            "Buildin Synth".to_string(),
+            "IAC Bus 1".to_string(),
+            "No Output".to_string(),
+        ];
         let (labels, sel) = output_options(&outputs, None);
         assert_eq!(labels, ["Built-in synth", "IAC Bus 1", "No Output"]);
         assert_eq!(sel, 0, "no stored output is the synth");
         assert_eq!(output_options(&outputs, Some("IAC Bus 1")).1, 1);
         let (labels, sel) = output_options(&outputs, Some("Gone Port"));
-        assert_eq!((labels.last().map(String::as_str), sel), (Some("Gone Port"), 3));
+        assert_eq!(
+            (labels.last().map(String::as_str), sel),
+            (Some("Gone Port"), 3)
+        );
     }
 
     #[test]
     fn the_lumi_choices_keep_the_names_players_know() {
-        assert_eq!(octave_labels(), ["Auto (follows the music)", "Manual (shift on the LUMI)"]);
-        assert_eq!(colour_labels(), ["Device default", "Rainbow", "Single colour", "Piano", "Night"]);
+        assert_eq!(
+            octave_labels(),
+            ["Auto (follows the music)", "Manual (shift on the LUMI)"]
+        );
+        assert_eq!(
+            colour_labels(),
+            [
+                "Device default",
+                "Rainbow",
+                "Single colour",
+                "Piano",
+                "Night"
+            ]
+        );
         assert_eq!(colour_index(None), 0);
         assert_eq!(colour_index(Some(ColourModeV1::Night)), 4);
         assert_eq!(colour_from_index(0), None);
         assert_eq!(colour_from_index(3), Some(ColourModeV1::Piano));
-        assert_eq!((octave_index(OctaveModeV1::Manual), octave_from_index(0)), (1, OctaveModeV1::Auto));
+        assert_eq!(
+            (octave_index(OctaveModeV1::Manual), octave_from_index(0)),
+            (1, OctaveModeV1::Auto)
+        );
         assert_eq!(hint_lead_label(1500), "1.5 s");
     }
 
@@ -1131,46 +1514,109 @@ mod tests {
     fn applying_range_gains_and_the_computer_keyboard_changes_the_config() {
         let mut config = Config::for_tests();
         let mut none = None;
-        assert!(apply(&mut config, &mut none, &SettingsInteraction::PianoRangeChanged(36, 96)));
+        assert!(apply(
+            &mut config,
+            &mut none,
+            &SettingsInteraction::PianoRangeChanged(36, 96)
+        ));
         assert_eq!(config.piano_range(), 36..=96);
-        assert!(apply(&mut config, &mut none, &SettingsInteraction::UseComputerKeyboard(true)));
+        assert!(apply(
+            &mut config,
+            &mut none,
+            &SettingsInteraction::UseComputerKeyboard(true)
+        ));
         assert!(config.use_computer_keyboard());
-        let azerty = SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
+        let azerty = SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Manual(
+            ComputerKeyboardLayout::Azerty,
+        ));
         assert!(apply(&mut config, &mut none, &azerty));
-        assert_eq!(config.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
-        let read = |config: &Config| Values::read(config, Vec::new(), String::new(), Live::default());
-        assert_eq!(read(&config).computer_choice, ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
-        assert_eq!(read(&config).computer_layout(), ComputerKeyboardLayout::Azerty);
+        assert_eq!(
+            config.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Azerty
+        );
+        let read =
+            |config: &Config| Values::read(config, Vec::new(), String::new(), Live::default());
+        assert_eq!(
+            read(&config).computer_choice,
+            ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty)
+        );
+        assert_eq!(
+            read(&config).computer_layout(),
+            ComputerKeyboardLayout::Azerty
+        );
         // Back to matching: the letters follow what was detected, QWERTY before anything was.
-        assert!(apply(&mut config, &mut none, &SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Match)));
-        assert_eq!(read(&config).computer_layout(), ComputerKeyboardLayout::Qwerty);
+        assert!(apply(
+            &mut config,
+            &mut none,
+            &SettingsInteraction::ComputerKeyboardChoice(ComputerKeyboardChoice::Match)
+        ));
+        assert_eq!(
+            read(&config).computer_layout(),
+            ComputerKeyboardLayout::Qwerty
+        );
         config.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz);
         let values = read(&config);
-        assert_eq!((values.computer_choice, values.detected_layout), (ComputerKeyboardChoice::Match, Some(ComputerKeyboardLayout::Qwertz)));
+        assert_eq!(
+            (values.computer_choice, values.detected_layout),
+            (
+                ComputerKeyboardChoice::Match,
+                Some(ComputerKeyboardLayout::Qwertz)
+            )
+        );
         assert_eq!(values.computer_layout(), ComputerKeyboardLayout::Qwertz);
     }
 
     #[test]
     fn a_folder_row_has_the_last_component_as_its_name_and_a_home_relative_path() {
         let home = Path::new("/Users/adam");
-        let row = FolderRowView::new(Path::new("/Users/adam/Documents/Practice pieces"), Some(home));
-        assert_eq!(row, FolderRowView { name: "Practice pieces".into(), path: "~/Documents/Practice pieces".into() });
+        let row = FolderRowView::new(
+            Path::new("/Users/adam/Documents/Practice pieces"),
+            Some(home),
+        );
+        assert_eq!(
+            row,
+            FolderRowView {
+                name: "Practice pieces".into(),
+                path: "~/Documents/Practice pieces".into()
+            }
+        );
         let outside = FolderRowView::new(Path::new("/Volumes/Scores/Piano"), Some(home));
-        assert_eq!((outside.name.as_str(), outside.path.as_str()), ("Piano", "/Volumes/Scores/Piano"));
+        assert_eq!(
+            (outside.name.as_str(), outside.path.as_str()),
+            ("Piano", "/Volumes/Scores/Piano")
+        );
         assert_eq!(FolderRowView::new(Path::new("/"), None).name, "/");
     }
 
     #[test]
     fn the_scan_card_shows_progress_while_a_scan_runs_and_the_count_otherwise() {
         use crate::song_library::ScanProgress;
-        let progress = ScanProgress { done: 312, total: 1040, folder: "Practice pieces".into() };
+        let progress = ScanProgress {
+            done: 312,
+            total: 1040,
+            folder: "Practice pieces".into(),
+        };
         assert_eq!(
             scan_view(Some(&progress), true, Some(148)),
-            ScanView::Running { done: 312, total: 1040, folder: "Practice pieces".into() }
+            ScanView::Running {
+                done: 312,
+                total: 1040,
+                folder: "Practice pieces".into()
+            }
         );
         // A scan that has not reported yet is still running.
-        assert_eq!(scan_view(None, true, Some(148)), ScanView::Running { done: 0, total: 0, folder: String::new() });
-        assert_eq!(scan_view(None, false, Some(148)), ScanView::Idle { songs: Some(148) });
+        assert_eq!(
+            scan_view(None, true, Some(148)),
+            ScanView::Running {
+                done: 0,
+                total: 0,
+                folder: String::new()
+            }
+        );
+        assert_eq!(
+            scan_view(None, false, Some(148)),
+            ScanView::Idle { songs: Some(148) }
+        );
         assert_eq!(scan_view(None, false, None), ScanView::Idle { songs: None });
     }
 
@@ -1181,19 +1627,37 @@ mod tests {
         assert_eq!(songs_title(Some(0)), "0 songs in your library");
         assert_eq!(songs_title(Some(1204)), "1,204 songs in your library");
         assert_eq!(songs_title(None), "Your library");
-        assert_eq!(scan_caption(312, 1040, "Practice pieces"), "312 of 1,040 files \u{b7} Practice pieces");
+        assert_eq!(
+            scan_caption(312, 1040, "Practice pieces"),
+            "312 of 1,040 files \u{b7} Practice pieces"
+        );
         assert_eq!(scan_caption(5, 20, ""), "5 of 20 files");
         assert_eq!(scan_caption(0, 0, ""), "Looking for songs\u{2026}");
-        assert_eq!((scan_fraction(0, 0), scan_fraction(312, 1040), scan_fraction(9, 4)), (0.0, 0.3, 1.0));
+        assert_eq!(
+            (
+                scan_fraction(0, 0),
+                scan_fraction(312, 1040),
+                scan_fraction(9, 4)
+            ),
+            (0.0, 0.3, 1.0)
+        );
     }
 
     #[test]
     fn built_in_folders_are_the_scanned_ones_the_player_did_not_add() {
-        let (downloads, recordings) = (PathBuf::from("/cfg/community/songs"), PathBuf::from("/cfg/recordings"));
+        let (downloads, recordings) = (
+            PathBuf::from("/cfg/community/songs"),
+            PathBuf::from("/cfg/recordings"),
+        );
         let mine = vec![PathBuf::from("/Users/adam/Piano")];
         let scanned = vec![mine[0].clone(), downloads.clone(), recordings.clone()];
-        let rows = |scanned: &[PathBuf], configured: &[PathBuf]| built_in_folders(scanned, configured, Some(&downloads), Some(&recordings));
-        assert_eq!(rows(&scanned, &mine), [BuiltIn::Downloads, BuiltIn::Recordings]);
+        let rows = |scanned: &[PathBuf], configured: &[PathBuf]| {
+            built_in_folders(scanned, configured, Some(&downloads), Some(&recordings))
+        };
+        assert_eq!(
+            rows(&scanned, &mine),
+            [BuiltIn::Downloads, BuiltIn::Recordings]
+        );
         // A folder the player added themselves is in "Your folders", not here.
         let added = vec![mine[0].clone(), recordings.clone()];
         assert_eq!(rows(&scanned, &added), [BuiltIn::Downloads]);
@@ -1212,8 +1676,19 @@ mod tests {
             ..Live::default()
         };
         let v = Values::read(&config, Vec::new(), String::new(), live);
-        let names: Vec<_> = v.folders.iter().map(|f| (f.name.as_str(), f.path.as_str())).collect();
+        let names: Vec<_> = v
+            .folders
+            .iter()
+            .map(|f| (f.name.as_str(), f.path.as_str()))
+            .collect();
         assert_eq!(names, [("Piano", "~/Music/Piano")]);
-        assert_eq!((v.built_in, v.scan, v.community), (vec![BuiltIn::Downloads], ScanView::Idle { songs: Some(3) }, CommunityView::Unavailable));
+        assert_eq!(
+            (v.built_in, v.scan, v.community),
+            (
+                vec![BuiltIn::Downloads],
+                ScanView::Idle { songs: Some(3) },
+                CommunityView::Unavailable
+            )
+        );
     }
 }

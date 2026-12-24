@@ -47,7 +47,9 @@ pub fn light_frame(i: &LightInputs, octave: i8, model: OctaveModel) -> [[u8; 3];
     let mut full = [false; KEY_COUNT];
 
     for n in i.notes {
-        let Some(k) = key_for_note(n.note, octave, model) else { continue };
+        let Some(k) = key_for_note(n.note, octave, model) else {
+            continue;
+        };
         if n.start <= i.now && i.now < n.end {
             out[k] = scale(n.colour, b, 1000);
             full[k] = true;
@@ -87,7 +89,12 @@ mod tests {
     use OctaveModel::*;
 
     fn n(note: u8, start: f32, end: f32) -> UpcomingNote {
-        UpcomingNote { note, start, end, colour: [200, 100, 50] }
+        UpcomingNote {
+            note,
+            start,
+            end,
+            colour: [200, 100, 50],
+        }
     }
     fn inp<'a>(
         now: f32,
@@ -96,7 +103,14 @@ mod tests {
         waiting_for: &'a [u8],
         flashes: &'a [(u8, bool, f32)],
     ) -> LightInputs<'a> {
-        LightInputs { now, lead: 2.0, brightness, notes, waiting_for, flashes }
+        LightInputs {
+            now,
+            lead: 2.0,
+            brightness,
+            notes,
+            waiting_for,
+            flashes,
+        }
     }
 
     #[test]
@@ -119,7 +133,10 @@ mod tests {
         assert_eq!(f(1.0), [200, 100, 50]);
         assert_eq!(f(2.0), [0, 0, 0]);
         let far = [n(60, 5.0, 6.0)];
-        assert_eq!(light_frame(&inp(0.0, 1.0, &far, &[], &[]), 0, NotesIncludeShift)[12], [0, 0, 0]);
+        assert_eq!(
+            light_frame(&inp(0.0, 1.0, &far, &[], &[]), 0, NotesIncludeShift)[12],
+            [0, 0, 0]
+        );
     }
 
     #[test]

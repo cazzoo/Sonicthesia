@@ -11,7 +11,10 @@ use image::RgbaImage;
 use neothesia_core::design::studio::NOTE_PALETTE;
 
 use super::button::{lerp, with_alpha};
-use crate::gfx::{self, Color, ImageHandle, draw_rounded_rectangle, draw_rounded_rectangle_corners, pop_clip, push_clip};
+use crate::gfx::{
+    self, Color, ImageHandle, draw_rounded_rectangle, draw_rounded_rectangle_corners, pop_clip,
+    push_clip,
+};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -99,7 +102,9 @@ pub fn find_cover(midi_path: &Path) -> Option<PathBuf> {
     };
     let mut best: Option<(usize, PathBuf)> = None;
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let Some(r) = entry.file_name().to_str().and_then(rank) else { continue };
+        let Some(r) = entry.file_name().to_str().and_then(rank) else {
+            continue;
+        };
         // Ties (e.g. a.png and a.JPG) break on the path so the result is stable.
         let better = best
             .as_ref()
@@ -138,7 +143,12 @@ pub fn decode(path: &Path) -> Result<RgbaImage, String> {
     let k = MAX_SIDE as f32 / long as f32;
     let nw = ((w as f32 * k).round() as u32).max(1);
     let nh = ((h as f32 * k).round() as u32).max(1);
-    Ok(image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle))
+    Ok(image::imageops::resize(
+        &rgba,
+        nw,
+        nh,
+        image::imageops::FilterType::Triangle,
+    ))
 }
 
 pub enum CoverState {
@@ -163,7 +173,11 @@ pub struct ImageCache {
 
 impl Drop for ImageCache {
     fn drop(&mut self) {
-        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed = true;
         self.shared.wake.notify_all();
     }
 }
@@ -181,35 +195,40 @@ impl ImageCache {
         let worker = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("cover-decoder".into())
-            .spawn(move || loop {
-                let (dropped, next) = {
-                    let mut q = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
-                    loop {
-                        if q.closed {
+            .spawn(move || {
+                loop {
+                    let (dropped, next) = {
+                        let mut q = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if q.closed {
+                                return;
+                            }
+                            let taken = q.take_next(worker.frame.load(Ordering::Relaxed));
+                            if taken.0.is_empty() && taken.1.is_none() {
+                                q = worker.wake.wait(q).unwrap_or_else(|e| e.into_inner());
+                            } else {
+                                break taken;
+                            }
+                        }
+                    };
+                    for path in dropped {
+                        if result_tx.send((path, Err(CANCELLED.to_string()))).is_err() {
                             return;
                         }
-                        let taken = q.take_next(worker.frame.load(Ordering::Relaxed));
-                        if taken.0.is_empty() && taken.1.is_none() {
-                            q = worker.wake.wait(q).unwrap_or_else(|e| e.into_inner());
-                        } else {
-                            break taken;
+                    }
+                    if let Some(path) = next {
+                        // A decoder panic becomes a failed cover, not a dead worker.
+                        let decoded =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                decode(&path)
+                            }))
+                            .unwrap_or_else(|_| {
+                                log::warn!("cover decoder panicked on {}", path.display());
+                                Err("decoder panicked".into())
+                            });
+                        if result_tx.send((path, decoded)).is_err() {
+                            return;
                         }
-                    }
-                };
-                for path in dropped {
-                    if result_tx.send((path, Err(CANCELLED.to_string()))).is_err() {
-                        return;
-                    }
-                }
-                if let Some(path) = next {
-                    // A decoder panic becomes a failed cover, not a dead worker.
-                    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&path)))
-                        .unwrap_or_else(|_| {
-                            log::warn!("cover decoder panicked on {}", path.display());
-                            Err("decoder panicked".into())
-                        });
-                    if result_tx.send((path, decoded)).is_err() {
-                        return;
                     }
                 }
             });
@@ -279,9 +298,13 @@ impl ImageCache {
         self.pending.extend(self.results.try_iter());
         let mut uploaded = 0;
         while uploaded < max_uploads {
-            let Some((path, decoded)) = self.pending.pop_front() else { break };
+            let Some((path, decoded)) = self.pending.pop_front() else {
+                break;
+            };
             // The entry may have been evicted while it decoded.
-            let Some(entry) = self.entries.get_mut(&path) else { continue };
+            let Some(entry) = self.entries.get_mut(&path) else {
+                continue;
+            };
             if matches!(&decoded, Err(r) if r == CANCELLED) {
                 // Dropped before decoding (scrolled away): forget it, a new request restarts it.
                 self.entries.remove(&path);
@@ -349,8 +372,9 @@ pub struct NoteBar {
 }
 
 fn fnv1a(s: &str) -> u64 {
-    s.bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The palette index and note bars of the cover for `seed`: the same every time.
@@ -364,7 +388,8 @@ pub fn cover_seed(seed: &str) -> (usize, Vec<NoteBar>) {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    let mut unit = move |lo: f32, hi: f32| lo + (next() >> 40) as f32 / (1u64 << 24) as f32 * (hi - lo);
+    let mut unit =
+        move |lo: f32, hi: f32| lo + (next() >> 40) as f32 / (1u64 << 24) as f32 * (hi - lo);
     let index = (fnv1a(seed) % NOTE_PALETTE.len() as u64) as usize;
     let count = 9 + (unit(0.0, 1.0) * 6.0) as usize % 6;
     let bars = (0..count)
@@ -552,7 +577,11 @@ mod tests {
         q.push_or_touch(&p("a"), 1);
         q.touch(&p("a"), 5);
         q.touch(&p("taken"), 5);
-        assert_eq!(q.items, vec![(p("a"), 5)], "a path not in the queue is not added");
+        assert_eq!(
+            q.items,
+            vec![(p("a"), 5)],
+            "a path not in the queue is not added"
+        );
     }
 
     #[test]
@@ -572,7 +601,10 @@ mod tests {
         }
         assert_eq!(decoded, 1);
         let q = cache.shared.queue.lock().unwrap();
-        assert!(q.items.is_empty(), "nothing re-queued after the worker took it");
+        assert!(
+            q.items.is_empty(),
+            "nothing re-queued after the worker took it"
+        );
     }
 
     #[test]
@@ -669,7 +701,11 @@ mod tests {
         // Re-requesting "a" makes it the newest.
         q.push_or_touch(&p("a"), 102);
         let (dropped, next) = q.take_next(102);
-        assert_eq!(dropped, vec![p("old")], "not requested for more than STALE_FRAMES");
+        assert_eq!(
+            dropped,
+            vec![p("old")],
+            "not requested for more than STALE_FRAMES"
+        );
         assert_eq!(next, Some(p("a")));
         assert_eq!(q.take_next(102).1, Some(p("c")));
         assert_eq!(q.take_next(102).1, Some(p("b")));
@@ -684,7 +720,10 @@ mod tests {
         let ok = d.path().join("ok.png");
         // Enqueue as `request` would, but with the frame counter already far ahead, so the
         // worker finds the request stale.
-        cache.shared.frame.store(STALE_FRAMES + 5, Ordering::Relaxed);
+        cache
+            .shared
+            .frame
+            .store(STALE_FRAMES + 5, Ordering::Relaxed);
         cache.entries.insert(ok.clone(), (CoverState::Loading, 1));
         cache.queue(&ok, 0);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -692,7 +731,10 @@ mod tests {
             cache.poll_with(1, |_, _| CoverState::Missing);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(!cache.contains(&ok), "the stale request was dropped, not decoded");
+        assert!(
+            !cache.contains(&ok),
+            "the stale request was dropped, not decoded"
+        );
         // A fresh request starts over and decodes.
         assert!(matches!(cache.request(&ok), CoverState::Loading));
         let mut decoded = 0;

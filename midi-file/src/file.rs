@@ -160,8 +160,16 @@ mod tests {
         assert_eq!(
             f.time_signatures.as_ref(),
             &[
-                TimeSignatureEvent { absolute_pulses: 0, numerator: 3, denominator: 4 },
-                TimeSignatureEvent { absolute_pulses: 480, numerator: 6, denominator: 8 },
+                TimeSignatureEvent {
+                    absolute_pulses: 0,
+                    numerator: 3,
+                    denominator: 4
+                },
+                TimeSignatureEvent {
+                    absolute_pulses: 480,
+                    numerator: 6,
+                    denominator: 8
+                },
             ]
         );
     }

@@ -345,13 +345,29 @@ pub mod shadow {
     }
 
     /// Popovers, menus and dialogs.
-    pub const POPOVER: Shadow = Shadow { y: 16.0, blur: 48.0, alpha: 0.50 };
+    pub const POPOVER: Shadow = Shadow {
+        y: 16.0,
+        blur: 48.0,
+        alpha: 0.50,
+    };
     /// Popovers, menus and dialogs in the Light theme, where 50% black is too heavy.
-    pub const POPOVER_LIGHT: Shadow = Shadow { y: 16.0, blur: 48.0, alpha: 0.16 };
+    pub const POPOVER_LIGHT: Shadow = Shadow {
+        y: 16.0,
+        blur: 48.0,
+        alpha: 0.16,
+    };
     /// Cards in the Light theme.
-    pub const CARD_LIGHT: Shadow = Shadow { y: 1.0, blur: 3.0, alpha: 0.06 };
+    pub const CARD_LIGHT: Shadow = Shadow {
+        y: 1.0,
+        blur: 3.0,
+        alpha: 0.06,
+    };
     /// Panels floating over the notes in the play view (the HUD's cards).
-    pub const FLOATING: Shadow = Shadow { y: 8.0, blur: 24.0, alpha: 0.35 };
+    pub const FLOATING: Shadow = Shadow {
+        y: 8.0,
+        blur: 24.0,
+        alpha: 0.35,
+    };
 }
 
 pub mod motion {
@@ -490,9 +506,15 @@ mod tests {
     #[test]
     fn shadow_tokens_match_spec() {
         use shadow::{CARD_LIGHT, POPOVER, POPOVER_LIGHT};
-        assert_eq!((POPOVER_LIGHT.y, POPOVER_LIGHT.blur, POPOVER_LIGHT.alpha), (16.0, 48.0, 0.16));
+        assert_eq!(
+            (POPOVER_LIGHT.y, POPOVER_LIGHT.blur, POPOVER_LIGHT.alpha),
+            (16.0, 48.0, 0.16)
+        );
         assert_eq!((POPOVER.y, POPOVER.blur, POPOVER.alpha), (16.0, 48.0, 0.50));
-        assert_eq!((CARD_LIGHT.y, CARD_LIGHT.blur, CARD_LIGHT.alpha), (1.0, 3.0, 0.06));
+        assert_eq!(
+            (CARD_LIGHT.y, CARD_LIGHT.blur, CARD_LIGHT.alpha),
+            (1.0, 3.0, 0.06)
+        );
     }
 
     #[test]

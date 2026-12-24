@@ -97,21 +97,32 @@ mod tests {
     fn notation_values_and_rests() {
         let n = parse_notation("C4/4 r/4 D4/2.", Hand::Right, 80).unwrap();
         assert_eq!(n.len(), 2);
-        assert_eq!((n[0].pitch, n[0].start_beats, n[0].len_beats), (60, 0.0, 1.0));
-        assert_eq!((n[1].pitch, n[1].start_beats, n[1].len_beats), (62, 2.0, 3.0));
+        assert_eq!(
+            (n[0].pitch, n[0].start_beats, n[0].len_beats),
+            (60, 0.0, 1.0)
+        );
+        assert_eq!(
+            (n[1].pitch, n[1].start_beats, n[1].len_beats),
+            (62, 2.0, 3.0)
+        );
     }
 
     #[test]
     fn notation_accidentals_and_chords() {
         let n = parse_notation("F#4+A4/4 Bb3/8", Hand::Left, 70).unwrap();
-        let p: Vec<_> = n.iter().map(|x| (x.pitch, x.start_beats, x.len_beats)).collect();
+        let p: Vec<_> = n
+            .iter()
+            .map(|x| (x.pitch, x.start_beats, x.len_beats))
+            .collect();
         assert_eq!(p, vec![(66, 0.0, 1.0), (69, 0.0, 1.0), (58, 1.0, 0.5)]);
         assert!(n.iter().all(|x| x.hand == Hand::Left && x.velocity == 70));
     }
 
     #[test]
     fn notation_rejects_garbage() {
-        for bad in ["H4/4", "C4/3", "C4", "C/4", "C4/", "C4/4.5", "C4+/4", "C99/4"] {
+        for bad in [
+            "H4/4", "C4/3", "C4", "C/4", "C4/", "C4/4.5", "C4+/4", "C99/4",
+        ] {
             assert!(parse_notation(bad, Hand::Right, 80).is_err(), "{bad}");
         }
         assert_eq!(parse_pitch("B#3"), Ok(60));

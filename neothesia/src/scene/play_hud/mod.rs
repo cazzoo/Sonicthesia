@@ -18,11 +18,11 @@ use crate::gfx::{KeyCode, is_key_pressed};
 
 use layout::hud_layout;
 use logic::{HudFade, Modal, Shortcut, seek_target, shortcut_for};
-use panels::{Control, action_for_click, control_at, render_top};
 use overlays::{pause_action_at, pause_layout};
+use panels::{Control, action_for_click, control_at, render_top};
+use pointer::Pointer;
 use popovers::{Popovers, pop_layout};
 use timeline::Timeline;
-use pointer::Pointer;
 
 use crate::virtual_resolution::{vh, vw};
 use neothesia_core::design::studio::text_scale;
@@ -93,9 +93,12 @@ pub fn action_for_shortcut(shortcut: Shortcut, view: &HudView) -> Option<HudActi
             Modal::Pause => HudAction::Resume,
             Modal::Volume | Modal::Settings => HudAction::SetModal(Modal::None),
         },
-        Shortcut::SeekBars(n) => {
-            HudAction::Seek(seek_target(view.measures, view.playback_time, n, view.song_length))
-        }
+        Shortcut::SeekBars(n) => HudAction::Seek(seek_target(
+            view.measures,
+            view.playback_time,
+            n,
+            view.song_length,
+        )),
         Shortcut::SpeedSteps(n) => HudAction::SpeedSteps(n),
         Shortcut::ToggleLoop => HudAction::ToggleLoop,
         Shortcut::ToggleWait => HudAction::ToggleWait,
@@ -144,12 +147,19 @@ impl Hud {
 
         // Fade: any pointer movement or press wakes the HUD; pause, countdown and popovers
         // keep it fully visible.
-        let moved = self.last_pointer.is_some_and(|(x, y)| (x - p.x).abs() + (y - p.y).abs() > 1.0);
+        let moved = self
+            .last_pointer
+            .is_some_and(|(x, y)| (x - p.x).abs() + (y - p.y).abs() > 1.0);
         self.last_pointer = Some((p.x, p.y));
         let force_full = view.paused || view.playback_time < 0.0 || view.modal != Modal::None;
         // A shortcut also wakes it, so a keyboard-only player sees what the key changed.
         let key_used = SHORTCUT_KEYS.iter().any(|k| is_key_pressed(*k));
-        self.fade.update(dt, moved || p.down || key_used, force_full, crate::ui::theme::reduce_motion());
+        self.fade.update(
+            dt,
+            moved || p.down || key_used,
+            force_full,
+            crate::ui::theme::reduce_motion(),
+        );
 
         // Tooltip hover.
         self.hover = match (control_at(&layout, p.x, p.y), self.hover) {
@@ -198,8 +208,10 @@ impl Hud {
             }
         }
 
-        self.timeline.update(&layout.timeline_track, view, &p, &mut actions);
-        self.popovers.update(&layout, view, canvas, &p, &mut actions);
+        self.timeline
+            .update(&layout.timeline_track, view, &p, &mut actions);
+        self.popovers
+            .update(&layout, view, canvas, &p, &mut actions);
         actions
     }
 
@@ -212,7 +224,8 @@ impl Hud {
             .map(|(c, _)| c);
         let p = Pointer::now();
         render_top(&layout, view, &p, self.fade.alpha(), tip);
-        self.timeline.render(&layout.timeline_track, view, &p, self.fade.alpha());
+        self.timeline
+            .render(&layout.timeline_track, view, &p, self.fade.alpha());
         self.popovers.render(&layout, view, (vw(), vh()), &p);
         let canvas = (vw(), vh());
         overlays::render_countdown(view, canvas);
@@ -247,7 +260,10 @@ mod tests {
     #[test]
     fn no_design_colors_in_the_play_view() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scene");
-        let banned = [["design::", "colors"].concat(), ["Color::from", "_hex"].concat()];
+        let banned = [
+            ["design::", "colors"].concat(),
+            ["Color::from", "_hex"].concat(),
+        ];
         let mut checked = 0;
         for dir in ["play_hud", "playing"] {
             for entry in std::fs::read_dir(root.join(dir)).unwrap() {
@@ -255,7 +271,11 @@ mod tests {
                 if path.extension().is_some_and(|e| e == "rs") {
                     let source = std::fs::read_to_string(&path).unwrap();
                     for word in &banned {
-                        assert!(!source.contains(word.as_str()), "{} uses {word}", path.display());
+                        assert!(
+                            !source.contains(word.as_str()),
+                            "{} uses {word}",
+                            path.display()
+                        );
                     }
                     checked += 1;
                 }
@@ -265,29 +285,75 @@ mod tests {
     }
 
     fn measures() -> Vec<Duration> {
-        (0..11).map(|i| Duration::from_secs_f32(i as f32 * 2.0)).collect()
+        (0..11)
+            .map(|i| Duration::from_secs_f32(i as f32 * 2.0))
+            .collect()
     }
 
     #[test]
     fn shortcuts_become_actions() {
         let m = measures();
-        let view = HudView { playback_time: 5.0, song_length: 40.0, measures: &m, ..Default::default() };
-        assert_eq!(action_for_shortcut(Shortcut::SeekBars(1), &view), Some(HudAction::Seek(6.0)));
-        assert_eq!(action_for_shortcut(Shortcut::SeekBars(-1), &view), Some(HudAction::Seek(2.0)));
-        assert_eq!(action_for_shortcut(Shortcut::SpeedSteps(-1), &view), Some(HudAction::SpeedSteps(-1)));
-        assert_eq!(action_for_shortcut(Shortcut::ToggleLoop, &view), Some(HudAction::ToggleLoop));
-        assert_eq!(action_for_shortcut(Shortcut::ToggleWait, &view), Some(HudAction::ToggleWait));
-        assert_eq!(action_for_shortcut(Shortcut::ToggleMute, &view), Some(HudAction::ToggleMute));
-        assert_eq!(action_for_shortcut(Shortcut::TogglePause, &view), Some(HudAction::TogglePause));
+        let view = HudView {
+            playback_time: 5.0,
+            song_length: 40.0,
+            measures: &m,
+            ..Default::default()
+        };
+        assert_eq!(
+            action_for_shortcut(Shortcut::SeekBars(1), &view),
+            Some(HudAction::Seek(6.0))
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::SeekBars(-1), &view),
+            Some(HudAction::Seek(2.0))
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::SpeedSteps(-1), &view),
+            Some(HudAction::SpeedSteps(-1))
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::ToggleLoop, &view),
+            Some(HudAction::ToggleLoop)
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::ToggleWait, &view),
+            Some(HudAction::ToggleWait)
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::ToggleMute, &view),
+            Some(HudAction::ToggleMute)
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::TogglePause, &view),
+            Some(HudAction::TogglePause)
+        );
 
-        let on_card = HudView { modal: Modal::Pause, ..Default::default() };
-        assert_eq!(action_for_shortcut(Shortcut::TogglePause, &on_card), Some(HudAction::Resume));
-        assert_eq!(action_for_shortcut(Shortcut::Escape, &on_card), Some(HudAction::Resume));
+        let on_card = HudView {
+            modal: Modal::Pause,
+            ..Default::default()
+        };
+        assert_eq!(
+            action_for_shortcut(Shortcut::TogglePause, &on_card),
+            Some(HudAction::Resume)
+        );
+        assert_eq!(
+            action_for_shortcut(Shortcut::Escape, &on_card),
+            Some(HudAction::Resume)
+        );
 
         let playing = HudView::default();
-        assert_eq!(action_for_shortcut(Shortcut::Escape, &playing), Some(HudAction::SetModal(Modal::Pause)));
+        assert_eq!(
+            action_for_shortcut(Shortcut::Escape, &playing),
+            Some(HudAction::SetModal(Modal::Pause))
+        );
 
-        let popover = HudView { modal: Modal::Volume, ..Default::default() };
-        assert_eq!(action_for_shortcut(Shortcut::Escape, &popover), Some(HudAction::SetModal(Modal::None)));
+        let popover = HudView {
+            modal: Modal::Volume,
+            ..Default::default()
+        };
+        assert_eq!(
+            action_for_shortcut(Shortcut::Escape, &popover),
+            Some(HudAction::SetModal(Modal::None))
+        );
     }
 }

@@ -10,9 +10,9 @@ use neothesia_core::design::studio::size;
 
 use crate::ui::layout::Rect;
 
-pub use sidebar::sidebar;
 #[cfg(test)]
 pub(crate) use sidebar::item_rect;
+pub use sidebar::sidebar;
 
 /// What a sidebar click hit: a nav item, or the keyboard card (which opens Settings on Devices).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,9 +176,15 @@ mod tests {
     fn every_sidebar_item_opens_its_page() {
         use crate::NeothesiaEvent as E;
         assert!(matches!(SidebarItem::Home.event(), E::ShowHome));
-        assert!(matches!(SidebarItem::Library.event(), E::ShowSongLibrary(None)));
+        assert!(matches!(
+            SidebarItem::Library.event(),
+            E::ShowSongLibrary(None)
+        ));
         assert!(matches!(SidebarItem::Learn.event(), E::StartPractice));
-        assert!(matches!(SidebarItem::Create.event(), E::ShowCreate { open: None }));
+        assert!(matches!(
+            SidebarItem::Create.event(),
+            E::ShowCreate { open: None }
+        ));
         assert!(matches!(SidebarItem::Community.event(), E::ShowCommunity));
         assert!(matches!(SidebarItem::Profile.event(), E::ShowProfile));
         assert!(matches!(SidebarItem::Settings.event(), E::ShowSettings));
@@ -323,17 +329,29 @@ mod tests {
     }
 
     fn status(name: &str, detail: &str) -> DeviceStatus {
-        DeviceStatus { name: name.into(), detail: detail.into(), connected: true }
+        DeviceStatus {
+            name: name.into(),
+            detail: detail.into(),
+            connected: true,
+        }
     }
 
-    fn drawn_sidebar(pct: u16, layout: &ShellLayout, device: &DeviceStatus) -> Vec<crate::gfx::record::Drawn> {
+    fn drawn_sidebar(
+        pct: u16,
+        layout: &ShellLayout,
+        device: &DeviceStatus,
+    ) -> Vec<crate::gfx::record::Drawn> {
         drawn_at_scale(pct, || {
             sidebar(layout, SidebarItem::Home, device);
         })
     }
 
     fn tall_layout(h: f32) -> ShellLayout {
-        ShellLayout { sidebar: Rect::new(0.0, 0.0, 300.0, h), content: Rect::new(300.0, 0.0, 1620.0, h), rail: false }
+        ShellLayout {
+            sidebar: Rect::new(0.0, 0.0, 300.0, h),
+            content: Rect::new(300.0, 0.0, 1620.0, h),
+            rail: false,
+        }
     }
 
     #[test]
@@ -342,13 +360,24 @@ mod tests {
         let device = status("Digital Piano", "USB MIDI \u{b7} ready");
         for pct in [100, 115, 130] {
             let texts = drawn_sidebar(pct, &layout, &device);
-            let card = texts.iter().filter(|t| t.y > 600.0 && t.x > 40.0).collect::<Vec<_>>();
-            let shown: String = card.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+            let card = texts
+                .iter()
+                .filter(|t| t.y > 600.0 && t.x > 40.0)
+                .collect::<Vec<_>>();
+            let shown: String = card
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(!shown.contains('\u{2026}'), "{pct}%: {shown}");
             for word in ["Digital", "Piano", "USB", "MIDI", "ready"] {
                 assert!(shown.contains(word), "{pct}%: {word} missing in {shown}");
             }
-            assert!(texts_cut(&texts, &[]).is_empty(), "{pct}%: {:?}", texts_cut(&texts, &[]));
+            assert!(
+                texts_cut(&texts, &[]).is_empty(),
+                "{pct}%: {:?}",
+                texts_cut(&texts, &[])
+            );
         }
     }
 
@@ -361,13 +390,25 @@ mod tests {
         let (lines, _) = sidebar::device_lines(&device, 154.0);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[1].ends_with('\u{2026}'), "{lines:?}");
-        let rect = |pct| neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(&layout, &device));
+        let rect = |pct| {
+            neothesia_core::design::studio::with_text_scale(pct, || {
+                sidebar::device_rect(&layout, &device)
+            })
+        };
         assert!(rect(130).h > rect(100).h);
         for pct in [100, 115, 130] {
             let texts = drawn_sidebar(pct, &layout, &device);
-            let r = neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(&layout, &device));
-            let inside: Vec<_> = texts.iter().filter(|t| t.x > r.x + 40.0 && t.y >= r.y && t.y < r.bottom()).collect();
-            assert!(inside.iter().any(|t| t.text.ends_with('\u{2026}')), "{pct}%");
+            let r = neothesia_core::design::studio::with_text_scale(pct, || {
+                sidebar::device_rect(&layout, &device)
+            });
+            let inside: Vec<_> = texts
+                .iter()
+                .filter(|t| t.x > r.x + 40.0 && t.y >= r.y && t.y < r.bottom())
+                .collect();
+            assert!(
+                inside.iter().any(|t| t.text.ends_with('\u{2026}')),
+                "{pct}%"
+            );
             assert_no_problems("device card", texts_crossing(&texts, &[("card", r)]));
         }
     }
@@ -377,14 +418,24 @@ mod tests {
         let tall = tall_layout(900.0);
         let layout = shell_layout(1920.0);
         let name = "Generic Professional Stage Keyboard Workstation Model 8800 MK2";
-        let device = status(name, "A very long detail line that has no break at all in it");
-        let at = |pct, l: &ShellLayout, d: &DeviceStatus| neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(l, d));
+        let device = status(
+            name,
+            "A very long detail line that has no break at all in it",
+        );
+        let at = |pct, l: &ShellLayout, d: &DeviceStatus| {
+            neothesia_core::design::studio::with_text_scale(pct, || sidebar::device_rect(l, d))
+        };
         for l in [&layout, &tall] {
             let before = at(100, l, &device);
             let after = at(130, l, &device);
             assert_eq!(before.bottom(), after.bottom(), "the card grows upward");
-            let community = neothesia_core::design::studio::with_text_scale(130, || sidebar::item_rect(l, SidebarItem::Community));
-            assert!(after.y > community.bottom(), "card {after:?} reaches Community {community:?}");
+            let community = neothesia_core::design::studio::with_text_scale(130, || {
+                sidebar::item_rect(l, SidebarItem::Community)
+            });
+            assert!(
+                after.y > community.bottom(),
+                "card {after:?} reaches Community {community:?}"
+            );
         }
     }
 
@@ -400,7 +451,10 @@ mod tests {
     #[test]
     fn a_click_on_a_grown_device_card_hits_it_at_130() {
         let layout = shell_layout(1920.0);
-        let device = status("Generic Professional Stage Keyboard Workstation Model 8800 MK2", "MIDI \u{b7} ready");
+        let device = status(
+            "Generic Professional Stage Keyboard Workstation Model 8800 MK2",
+            "MIDI \u{b7} ready",
+        );
         neothesia_core::design::studio::with_text_scale(130, || {
             crate::ui::kit::reset();
             let r = sidebar::device_rect(&layout, &device);
@@ -408,9 +462,15 @@ mod tests {
             // The top edge of the grown card, which the old fixed rect did not cover.
             let (x, y) = (r.x + r.w / 2.0, r.y + 4.0);
             let mut click = None;
-            frame(FrameInput::default(), || { sidebar(&layout, SidebarItem::Home, &device); });
-            frame(press(x, y), || { sidebar(&layout, SidebarItem::Home, &device); });
-            frame(release(x, y), || click = sidebar(&layout, SidebarItem::Home, &device));
+            frame(FrameInput::default(), || {
+                sidebar(&layout, SidebarItem::Home, &device);
+            });
+            frame(press(x, y), || {
+                sidebar(&layout, SidebarItem::Home, &device);
+            });
+            frame(release(x, y), || {
+                click = sidebar(&layout, SidebarItem::Home, &device)
+            });
             assert_eq!(click, Some(SidebarHit::DeviceCard));
         });
     }
@@ -421,14 +481,24 @@ mod tests {
             neothesia_core::design::studio::with_text_scale(pct, || {
                 let layout = shell_layout(1920.0);
                 let right = sidebar::logo_right(&layout);
-                assert!(right <= layout.sidebar.w - 20.0 + 0.01, "{pct}%: ends at {right}");
+                assert!(
+                    right <= layout.sidebar.w - 20.0 + 0.01,
+                    "{pct}%: ends at {right}"
+                );
                 let texts = drawn_sidebar(pct, &layout, &DeviceStatus::none());
                 let word = texts.iter().find(|t| t.text == "Sonicthesia").unwrap();
-                assert!(word.x + word.w <= layout.sidebar.w - 20.0 + 0.01, "{pct}%: drawn to {}", word.x + word.w);
+                assert!(
+                    word.x + word.w <= layout.sidebar.w - 20.0 + 0.01,
+                    "{pct}%: drawn to {}",
+                    word.x + word.w
+                );
             });
         }
         // At 100 % nothing moves: the mark sits 16 px in and the word 14 px after it.
         let texts = drawn_sidebar(100, &shell_layout(1920.0), &DeviceStatus::none());
-        assert_eq!(texts.iter().find(|t| t.text == "Sonicthesia").unwrap().x, 20.0 + 16.0 + 32.0 + 14.0);
+        assert_eq!(
+            texts.iter().find(|t| t.text == "Sonicthesia").unwrap().x,
+            20.0 + 16.0 + 32.0 + 14.0
+        );
     }
 }

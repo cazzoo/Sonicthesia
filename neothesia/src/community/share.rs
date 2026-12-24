@@ -18,7 +18,9 @@ pub enum ShareTarget {
 /// Courses the player made themselves, with their file text. Downloaded community courses
 /// are left out.
 pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
-    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut files: Vec<PathBuf> = read
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "ron"))
@@ -35,7 +37,9 @@ pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
 }
 
 pub fn user_courses() -> Vec<(Course, String)> {
-    crate::course::loader::user_courses_dir().map(|d| user_courses_in(&d)).unwrap_or_default()
+    crate::course::loader::user_courses_dir()
+        .map(|d| user_courses_in(&d))
+        .unwrap_or_default()
 }
 
 /// A course ready to upload: its songs (shared first) and its path-free RON text.
@@ -62,7 +66,13 @@ fn file_stem(path: &Path) -> String {
 }
 
 fn default_meta(title: String, subtitle: String) -> ShareMeta {
-    ShareMeta { title, subtitle, difficulty: 3, tags: Vec::new(), rights_confirmed: false }
+    ShareMeta {
+        title,
+        subtitle,
+        difficulty: 3,
+        tags: Vec::new(),
+        rights_confirmed: false,
+    }
 }
 
 /// Read a song file for sharing; the title is prefilled from the file name and
@@ -78,7 +88,12 @@ pub fn prepare_course_share(course: &Course, source_text: &str) -> Result<Course
     let mut course = course.clone();
     let mut songs: Vec<(PathBuf, String)> = Vec::new();
     for lesson in course.units.iter_mut().flat_map(|u| u.lessons.iter_mut()) {
-        if let NoteSource::SongFile { path, start_bar, end_bar } = &lesson.source {
+        if let NoteSource::SongFile {
+            path,
+            start_bar,
+            end_bar,
+        } = &lesson.source
+        {
             let bytes = std::fs::read(path)
                 .map_err(|e| format!("lesson '{}': cannot read its song file: {e}", lesson.id))?;
             let id = song_id(&bytes);
@@ -209,11 +224,20 @@ mod tests {
         let srv = start_server(|_| {});
         let client = Client::new(srv.url.clone(), Some(Identity::generate()));
         client.create_account("alice").unwrap();
-        match run_share(&client, ShareItem::Song(midi(60)), &share_meta("Tune", false)) {
+        match run_share(
+            &client,
+            ShareItem::Song(midi(60)),
+            &share_meta("Tune", false),
+        ) {
             Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::RightsRequired),
             other => panic!("expected RightsRequired, got {other:?}"),
         }
-        run_share(&client, ShareItem::Song(midi(60)), &share_meta("Tune", true)).unwrap();
+        run_share(
+            &client,
+            ShareItem::Song(midi(60)),
+            &share_meta("Tune", true),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -225,11 +249,18 @@ mod tests {
         let mid = dir.path().join("t.mid");
         std::fs::write(&mid, midi(65)).unwrap();
         // The song is already on the server.
-        client.share(ItemKind::Song, midi(65), &share_meta("t", true)).unwrap();
+        client
+            .share(ItemKind::Song, midi(65), &share_meta("t", true))
+            .unwrap();
         let text = course_with_song_file(&mid);
         let course: Course = ron::from_str(&text).unwrap();
         let share = prepare_course_share(&course, &text).unwrap();
-        let item = run_share(&client, ShareItem::Course(share), &share_meta("Course", true)).unwrap();
+        let item = run_share(
+            &client,
+            ShareItem::Course(share),
+            &share_meta("Course", true),
+        )
+        .unwrap();
         assert_eq!(item.id, "alice/c1");
     }
 }

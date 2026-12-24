@@ -4,35 +4,42 @@
 use neothesia_core::design::studio::{TextStyle, space};
 
 use super::data::{
-    BEST_STAR, BEST_STAR_GAP, COL_BEST_W, COL_DIFF_W, COL_PLAYS_W, COL_PAD, CardData, Catalog, Column, GridLayout, LIST_HEAD_H,
-    LIST_ROW_H, LIST_THUMB, Level, LibraryState, ListCols, PLAY_BTN, RowData, card_data, count_line, filter_bar_level, format_length,
-    highlight_ranges, library_state, list_cols_fit, no_results_body, row_data, skeleton_count, source_labels,
+    BEST_STAR, BEST_STAR_GAP, COL_BEST_W, COL_DIFF_W, COL_PAD, COL_PLAYS_W, CardData, Catalog,
+    Column, GridLayout, LIST_HEAD_H, LIST_ROW_H, LIST_THUMB, Level, LibraryState, ListCols,
+    PLAY_BTN, RowData, card_data, count_line, filter_bar_level, format_length, highlight_ranges,
+    library_state, list_cols_fit, no_results_body, row_data, skeleton_count, source_labels,
 };
 use super::query::{LibraryQuery, LibrarySort, LibraryView, Source};
 use crate::gfx::{
-    WHITE, draw_circle, draw_image_cover, draw_line, draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_styled,
-    draw_styled_ellipsized, ellipsize, text_width,
+    WHITE, draw_circle, draw_image_cover, draw_line, draw_rounded_rectangle,
+    draw_rounded_rectangle_corners, draw_styled, draw_styled_ellipsized, ellipsize, text_width,
 };
 use crate::song_library::{DifficultyBand, LengthBucket, Played, ScanProgress, SongEntry};
-use neothesia_core::design::studio::radius;
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button};
-use crate::ui::kit::containers::{scroll_area_on, scroll_start_at, scroll_to};
 use crate::ui::kit::button::with_alpha;
-use crate::ui::kit::display::{ChipTone, chip, empty_state, empty_state_height, paint_card, skeleton_alpha, star_rating};
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button,
+};
+use crate::ui::kit::containers::{scroll_area_on, scroll_start_at, scroll_to};
+use crate::ui::kit::display::{
+    ChipTone, chip, empty_state, empty_state_height, paint_card, skeleton_alpha, star_rating,
+};
+use crate::ui::kit::icon::Icon;
 use crate::ui::kit::icon::draw_icon;
+use crate::ui::kit::images::ImageCache;
 use crate::ui::kit::images::{CoverState, paint_generated_cover};
 use crate::ui::kit::interact::{interact, paint_focus_ring};
-use crate::ui::kit::progress::progress_bar;
-use crate::ui::kit::icon::Icon;
-use crate::ui::kit::images::ImageCache;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::media::{MediaCardProps, media_card, media_card_height};
-use crate::ui::kit::overlay::{FilterLook, FilterPick, Overlays, filter_select, filter_select_width, tooltip};
+use crate::ui::kit::overlay::{
+    FilterLook, FilterPick, Overlays, filter_select, filter_select_width, tooltip,
+};
+use crate::ui::kit::progress::progress_bar;
 use crate::ui::kit::segmented::{icon_segmented, segmented_fit, segmented_fit_width};
 use crate::ui::kit::text_input::{TextInput, search_field};
 use crate::ui::kit::{WidgetId, focus, input};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, reduce_motion, theme};
+use neothesia_core::design::studio::radius;
 
 const SEARCH_W: f32 = 440.0;
 const SEARCH_W_RAIL: f32 = 320.0;
@@ -107,7 +114,13 @@ pub fn id(name: &str) -> WidgetId {
 }
 
 fn btn(label: &str, kind: ButtonKind, size: ButtonSize, icon: Option<Icon>) -> ButtonProps<'_> {
-    ButtonProps { label, kind, size, icon, ..ButtonProps::default() }
+    ButtonProps {
+        label,
+        kind,
+        size,
+        icon,
+        ..ButtonProps::default()
+    }
 }
 
 /// Draw the Library inside `content`; returns what the player chose.
@@ -131,13 +144,26 @@ pub fn draw(
     let mut out = Outcome::default();
     let state = library_state(info.scan.is_some(), catalog.songs[0], list.len());
 
-    let (title_h, free_rect) = header(ui, query, catalog, list.len(), Rect::new(x, top, w, header_h()), rail);
+    let (title_h, free_rect) = header(
+        ui,
+        query,
+        catalog,
+        list.len(),
+        Rect::new(x, top, w, header_h()),
+        rail,
+    );
     let bar_y = top + title_h + HEADER_GAP;
     let mut tips = Vec::new();
     let mut body_y = bar_y;
     // An empty library has nothing to filter.
     if state != LibraryState::NoFolders {
-        tips = filter_bar(ui, query, catalog, Rect::new(x, bar_y, w, CONTROL_H), &mut out);
+        tips = filter_bar(
+            ui,
+            query,
+            catalog,
+            Rect::new(x, bar_y, w, CONTROL_H),
+            &mut out,
+        );
         body_y = bar_y + CONTROL_H + HEADER_GAP;
     }
     let body = Rect::new(x, body_y, w, (content.bottom() - body_y).max(0.0));
@@ -152,7 +178,11 @@ pub fn draw(
                     let below = body.y + SCAN_CARD_H + HEADER_GAP;
                     let view = Rect::new(body.x, below, body.w, (body.bottom() - below).max(0.0));
                     let cols = super::data::grid_columns(view.w);
-                    let skeletons = if query.view == LibraryView::Grid { skeleton_count(list.len(), cols) } else { 0 };
+                    let skeletons = if query.view == LibraryView::Grid {
+                        skeleton_count(list.len(), cols)
+                    } else {
+                        0
+                    };
                     (view, skeletons)
                 }
                 None => (body, 0),
@@ -181,7 +211,11 @@ pub fn draw(
 /// Everything but sort and view goes back (the search and the source are filters too).
 fn clear_all(ui: &mut LibraryUi, q: &mut LibraryQuery) {
     let (sort, view) = (q.sort, q.view);
-    *q = LibraryQuery { sort, view, ..LibraryQuery::default() };
+    *q = LibraryQuery {
+        sort,
+        view,
+        ..LibraryQuery::default()
+    };
     ui.search.text.clear();
 }
 
@@ -202,17 +236,28 @@ fn header(
     let p = theme();
     let free_w = button_width(&free_props());
     let mid = row.y + row.h / 2.0;
-    let free_rect = Rect::new(row.right() - free_w, mid - CONTROL_H / 2.0, free_w, CONTROL_H);
+    let free_rect = Rect::new(
+        row.right() - free_w,
+        mid - CONTROL_H / 2.0,
+        free_w,
+        CONTROL_H,
+    );
     let search_w = if rail { SEARCH_W_RAIL } else { SEARCH_W };
-    let search_rect = Rect::new(free_rect.x - space::S16 - search_w, mid - CONTROL_H / 2.0, search_w, CONTROL_H);
+    let search_rect = Rect::new(
+        free_rect.x - space::S16 - search_w,
+        mid - CONTROL_H / 2.0,
+        search_w,
+        CONTROL_H,
+    );
 
     let search_id = id("search");
     // A narrow field falls back to the shorter hint.
-    let hint = if text_width(SEARCH_PLACEHOLDER, TextStyle::Body) + SEARCH_HINT_MARGIN > search_rect.w {
-        SEARCH_PLACEHOLDER_SHORT
-    } else {
-        SEARCH_PLACEHOLDER
-    };
+    let hint =
+        if text_width(SEARCH_PLACEHOLDER, TextStyle::Body) + SEARCH_HINT_MARGIN > search_rect.w {
+            SEARCH_PLACEHOLDER_SHORT
+        } else {
+            SEARCH_PLACEHOLDER
+        };
     ui.search.set_placeholder(hint);
     search_field(search_id, search_rect, &mut ui.search, true);
     // "/" focuses the search unless a text field already has focus; the frame it is typed in
@@ -235,7 +280,12 @@ fn header(
 }
 
 fn free_props() -> ButtonProps<'static> {
-    btn("Free play", ButtonKind::Secondary, ButtonSize::Medium, Some(Icon::Keys))
+    btn(
+        "Free play",
+        ButtonKind::Secondary,
+        ButtonSize::Medium,
+        Some(Icon::Keys),
+    )
 }
 
 // ---------------------------------------------------------------- filter bar
@@ -268,8 +318,19 @@ impl Menu {
 fn menu_value(menu: Menu, q: &LibraryQuery, level: Level) -> String {
     let full = level == Level::L0;
     match menu {
-        Menu::Difficulty if q.bands.is_empty() => if full { "Any".into() } else { String::new() },
-        Menu::Difficulty if full => q.bands.iter().map(|b| b.label()).collect::<Vec<_>>().join(", "),
+        Menu::Difficulty if q.bands.is_empty() => {
+            if full {
+                "Any".into()
+            } else {
+                String::new()
+            }
+        }
+        Menu::Difficulty if full => q
+            .bands
+            .iter()
+            .map(|b| b.label())
+            .collect::<Vec<_>>()
+            .join(", "),
         Menu::Difficulty => format!("\u{b7} {}", q.bands.len()),
         Menu::Length => match q.length {
             None if full => "Any".into(),
@@ -298,15 +359,27 @@ fn source_texts(catalog: &Catalog, level: Level) -> Vec<String> {
 
 /// The look of the label menus: tighter padding at the most compact level.
 fn menu_look(level: Level) -> FilterLook {
-    if level == Level::L3 { FilterLook::Compact } else { FilterLook::Full }
+    if level == Level::L3 {
+        FilterLook::Compact
+    } else {
+        FilterLook::Full
+    }
 }
 
 fn group_gap(level: Level) -> f32 {
-    if level == Level::L3 { space::S16 } else { HEADER_GAP }
+    if level == Level::L3 {
+        space::S16
+    } else {
+        HEADER_GAP
+    }
 }
 
 fn bar_gap(level: Level) -> f32 {
-    if level == Level::L3 { space::S8 } else { BAR_GAP }
+    if level == Level::L3 {
+        space::S8
+    } else {
+        BAR_GAP
+    }
 }
 
 /// The bar's controls at one level: their rects in a single row.
@@ -332,8 +405,16 @@ fn bar_layout(q: &LibraryQuery, catalog: &Catalog, level: Level, row: Rect) -> B
         .into_iter()
         .map(|m| filter_select_width(m.name(), &[&menu_value(m, q, level)], menu_look(level)))
         .collect();
-    let clear_w = if level == Level::L3 { ICON_BTN_W } else { button_width(&clear_props()) };
-    let sort_w = if level == Level::L3 { SORT_ICON_W } else { filter_select_width("Sort", &[q.sort.label()], menu_look(level)) };
+    let clear_w = if level == Level::L3 {
+        ICON_BTN_W
+    } else {
+        button_width(&clear_props())
+    };
+    let sort_w = if level == Level::L3 {
+        SORT_ICON_W
+    } else {
+        filter_select_width("Sort", &[q.sort.label()], menu_look(level))
+    };
     let view_w = 2.0 * VIEW_ICON_W + 8.0;
 
     let mut x = row.x;
@@ -348,20 +429,45 @@ fn bar_layout(q: &LibraryQuery, catalog: &Catalog, level: Level, row: Rect) -> B
     let left_end = x - gap;
     let view = Rect::new(row.right() - view_w, row.y, view_w, CONTROL_H);
     let sort = Rect::new(view.x - gap - sort_w, row.y, sort_w, CONTROL_H);
-    BarLayout { level, source, menus, clear, sort, view, total: (left_end - row.x) + group_gap(level) + (row.right() - sort.x) }
+    BarLayout {
+        level,
+        source,
+        menus,
+        clear,
+        sort,
+        view,
+        total: (left_end - row.x) + group_gap(level) + (row.right() - sort.x),
+    }
 }
 
 /// "Clear filters" as an accent text link (44 px hit area, focus ring).
 fn clear_link(rect: Rect) -> bool {
     let p = theme();
     let res = interact(id("clear"), rect, true, true);
-    let color = if res.visual.hover > 0.5 { c(p.accent_hover) } else { c(p.accent_text) };
+    let color = if res.visual.hover > 0.5 {
+        c(p.accent_hover)
+    } else {
+        c(p.accent_text)
+    };
     let style = TextStyle::BodyStrong;
     let w = text_width("Clear filters", style);
-    draw_styled("Clear filters", rect.x + (rect.w - w) / 2.0, rect.y + (rect.h - style.spec().line_height) / 2.0, style, color);
+    draw_styled(
+        "Clear filters",
+        rect.x + (rect.w - w) / 2.0,
+        rect.y + (rect.h - style.spec().line_height) / 2.0,
+        style,
+        color,
+    );
     if res.visual.hover > 0.01 {
         let y = rect.y + (rect.h + style.spec().line_height) / 2.0;
-        draw_line(rect.x + (rect.w - w) / 2.0, y, rect.x + (rect.w + w) / 2.0, y, 1.5, color);
+        draw_line(
+            rect.x + (rect.w - w) / 2.0,
+            y,
+            rect.x + (rect.w + w) / 2.0,
+            y,
+            1.5,
+            color,
+        );
     }
     if res.visual.focused {
         paint_focus_ring(rect, radius::CONTROL, c(p.bg));
@@ -375,7 +481,10 @@ fn clear_props() -> ButtonProps<'static> {
 
 /// The level the bar needs in a row `w` wide.
 fn bar_level(q: &LibraryQuery, catalog: &Catalog, w: f32) -> Level {
-    filter_bar_level(|l| bar_layout(q, catalog, l, Rect::new(0.0, 0.0, w, CONTROL_H)).total, w)
+    filter_bar_level(
+        |l| bar_layout(q, catalog, l, Rect::new(0.0, 0.0, w, CONTROL_H)).total,
+        w,
+    )
 }
 
 /// A tooltip to draw after the page content.
@@ -400,13 +509,25 @@ fn filter_bar(
     let texts = source_texts(catalog, level);
     let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
     let mut src_idx = Source::ALL.iter().position(|s| *s == q.source).unwrap_or(0);
-    if segmented_fit(id("source"), lay.source, &refs, &mut src_idx, level >= Level::L2, true).clicked {
+    if segmented_fit(
+        id("source"),
+        lay.source,
+        &refs,
+        &mut src_idx,
+        level >= Level::L2,
+        true,
+    )
+    .clicked
+    {
         q.source = Source::ALL[src_idx];
         out.changed = Some(Change::Source);
     }
 
     // Difficulty: several bands at once.
-    let marked: Vec<bool> = DifficultyBand::ALL.iter().map(|b| q.bands.contains(b)).collect();
+    let marked: Vec<bool> = DifficultyBand::ALL
+        .iter()
+        .map(|b| q.bands.contains(b))
+        .collect();
     let band_labels: Vec<&str> = DifficultyBand::ALL.iter().map(|b| b.label()).collect();
     match filter_select(
         id("difficulty"),
@@ -427,7 +548,8 @@ fn filter_bar(
                 q.bands.retain(|b| *b != band);
             } else {
                 q.bands.push(band);
-                q.bands.sort_by_key(|b| DifficultyBand::ALL.iter().position(|a| a == b));
+                q.bands
+                    .sort_by_key(|b| DifficultyBand::ALL.iter().position(|a| a == b));
             }
             out.changed = Some(Change::Filter);
         }
@@ -439,7 +561,10 @@ fn filter_bar(
     }
 
     // Length.
-    let len_sel = q.length.and_then(|l| LengthBucket::ALL.iter().position(|b| *b == l)).map_or(0, |i| i + 1);
+    let len_sel = q
+        .length
+        .and_then(|l| LengthBucket::ALL.iter().position(|b| *b == l))
+        .map_or(0, |i| i + 1);
     let marked: Vec<bool> = (0..LENGTH_OPTIONS.len()).map(|i| i == len_sel).collect();
     match filter_select(
         id("length"),
@@ -498,8 +623,20 @@ fn filter_bar(
 
     if let Some(rect) = lay.clear {
         let clicked = if level == Level::L3 {
-            tips.push(Tip { id: id("clear"), anchor: rect, text: "Clear filters".into() });
-            icon_button(id("clear"), rect, Icon::Close, "Clear filters", ButtonKind::Ghost, true).clicked
+            tips.push(Tip {
+                id: id("clear"),
+                anchor: rect,
+                text: "Clear filters".into(),
+            });
+            icon_button(
+                id("clear"),
+                rect,
+                Icon::Close,
+                "Clear filters",
+                ButtonKind::Ghost,
+                true,
+            )
+            .clicked
         } else {
             clear_link(rect)
         };
@@ -512,9 +649,17 @@ fn filter_bar(
     // Right-hand group: sort, then the view switch.
     let sort_labels: Vec<&str> = LibrarySort::ALL.iter().map(|s| s.label()).collect();
     let marked: Vec<bool> = LibrarySort::ALL.iter().map(|s| *s == q.sort).collect();
-    let look = if level == Level::L3 { FilterLook::Icon(Icon::Sort) } else { menu_look(level) };
+    let look = if level == Level::L3 {
+        FilterLook::Icon(Icon::Sort)
+    } else {
+        menu_look(level)
+    };
     if level == Level::L3 {
-        tips.push(Tip { id: id("sort"), anchor: lay.sort, text: format!("Sort: {}", q.sort.label()) });
+        tips.push(Tip {
+            id: id("sort"),
+            anchor: lay.sort,
+            text: format!("Sort: {}", q.sort.label()),
+        });
     }
     if let Some(FilterPick::Pick(k)) = filter_select(
         id("sort"),
@@ -533,8 +678,20 @@ fn filter_bar(
         out.changed = Some(Change::Sort);
     }
     let mut view_idx = usize::from(q.view == LibraryView::List);
-    if icon_segmented(id("view"), lay.view, &[Icon::Grid, Icon::List], &mut view_idx, true).clicked {
-        q.view = if view_idx == 1 { LibraryView::List } else { LibraryView::Grid };
+    if icon_segmented(
+        id("view"),
+        lay.view,
+        &[Icon::Grid, Icon::List],
+        &mut view_idx,
+        true,
+    )
+    .clicked
+    {
+        q.view = if view_idx == 1 {
+            LibraryView::List
+        } else {
+            LibraryView::Grid
+        };
         out.changed = Some(Change::View);
     }
     tips
@@ -563,7 +720,11 @@ fn card_props<'a>(card: &'a CardData, meta: &'a [(&'a str, ChipTone)]) -> MediaC
 /// A card as tall as the tallest one: the cards share one height, and the longest title is the
 /// one most likely to wrap to a second line.
 fn card_template(list: &[SongEntry]) -> MediaCardProps<'_> {
-    let longest = list.iter().map(|e| e.name.as_str()).max_by_key(|t| t.chars().count()).unwrap_or("");
+    let longest = list
+        .iter()
+        .map(|e| e.name.as_str())
+        .max_by_key(|t| t.chars().count())
+        .unwrap_or("");
     MediaCardProps {
         title: longest,
         subtitle: Some(""),
@@ -573,7 +734,13 @@ fn card_template(list: &[SongEntry]) -> MediaCardProps<'_> {
 }
 
 /// The grid inside `view`; returns the index of a card that was opened.
-fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut ImageCache, view: Rect) -> Option<usize> {
+fn grid(
+    ui: &mut LibraryUi,
+    list: &[SongEntry],
+    skeletons: usize,
+    images: &mut ImageCache,
+    view: Rect,
+) -> Option<usize> {
     let scroll_id = id("scroll");
     if let Some(offset) = ui.restore_scroll.take() {
         scroll_start_at(scroll_id, offset);
@@ -582,7 +749,13 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut I
         scroll_to(scroll_id, 0.0);
     }
     let template = card_template(list);
-    let layout = GridLayout::fit(view.w, view.h, SCROLL_GUTTER, list.len() + skeletons, |cw| media_card_height(cw, &template));
+    let layout = GridLayout::fit(
+        view.w,
+        view.h,
+        SCROLL_GUTTER,
+        list.len() + skeletons,
+        |cw| media_card_height(cw, &template),
+    );
     let mut opened = None;
     let state = scroll_area_on(scroll_id, view, layout.content_h, theme().bg, |content| {
         let offset = view.y - content.y;
@@ -595,7 +768,10 @@ fn grid(ui: &mut LibraryUi, list: &[SongEntry], skeletons: usize, images: &mut I
                 continue;
             };
             let card = card_data(entry);
-            let meta = [(card.difficulty, card.tone), (card.length.as_str(), ChipTone::Neutral)];
+            let meta = [
+                (card.difficulty, card.tone),
+                (card.length.as_str(), ChipTone::Neutral),
+            ];
             let mut props = card_props(&card, &meta);
             // Only cards that are actually on screen ask for their cover.
             let on_screen = rect.bottom() > view.y && rect.y < view.bottom();
@@ -619,7 +795,11 @@ const SCAN_CARD_MAX_W: f32 = 720.0;
 /// A quarter-less ring turning once a second (still when motion is reduced).
 fn spinner(cx: f32, cy: f32, r: f32, color: crate::gfx::Color) {
     const SEGMENTS: usize = 18;
-    let start = if reduce_motion() { 0.0 } else { crate::ui::kit::input::now() as f32 * std::f32::consts::TAU };
+    let start = if reduce_motion() {
+        0.0
+    } else {
+        crate::ui::kit::input::now() as f32 * std::f32::consts::TAU
+    };
     let sweep = std::f32::consts::TAU * 0.75;
     let point = |a: f32| (cx + r * a.cos(), cy + r * a.sin());
     for i in 0..SEGMENTS {
@@ -635,7 +815,12 @@ fn scan_card(rect: Rect, scan: &ScanProgress) {
     let p = theme();
     paint_card(rect, true);
     let pad = space::S20;
-    let inner = Rect::new(rect.x + pad, rect.y + pad, (rect.w - 2.0 * pad).max(0.0), (rect.h - 2.0 * pad).max(0.0));
+    let inner = Rect::new(
+        rect.x + pad,
+        rect.y + pad,
+        (rect.w - 2.0 * pad).max(0.0),
+        (rect.h - 2.0 * pad).max(0.0),
+    );
     let line = TextStyle::BodyStrong.spec().line_height;
     spinner(inner.x + 11.0, inner.y + line / 2.0, 9.0, c(p.accent));
     let counts = format!("{} of {}", scan.done, scan.total);
@@ -647,12 +832,33 @@ fn scan_card(rect: Rect, scan: &ScanProgress) {
         TextStyle::Small,
         c(p.text_muted),
     );
-    let title = if scan.folder.is_empty() { "Scanning your folders".to_string() } else { format!("Scanning {}", scan.folder) };
+    let title = if scan.folder.is_empty() {
+        "Scanning your folders".to_string()
+    } else {
+        format!("Scanning {}", scan.folder)
+    };
     let text_x = inner.x + 22.0 + space::S12;
-    draw_styled_ellipsized(&title, text_x, inner.y, (inner.right() - counts_w - space::S12 - text_x).max(0.0), TextStyle::BodyStrong, c(p.text));
-    let value = if scan.total == 0 { 0.0 } else { scan.done as f32 / scan.total as f32 };
+    draw_styled_ellipsized(
+        &title,
+        text_x,
+        inner.y,
+        (inner.right() - counts_w - space::S12 - text_x).max(0.0),
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
+    let value = if scan.total == 0 {
+        0.0
+    } else {
+        scan.done as f32 / scan.total as f32
+    };
     let bar_y = inner.y + line + space::S12;
-    progress_bar(Rect::new(inner.x, bar_y, inner.w, 6.0), value, ChipTone::Accent, None, None);
+    progress_bar(
+        Rect::new(inner.x, bar_y, inner.w, 6.0),
+        value,
+        ChipTone::Accent,
+        None,
+        None,
+    );
     draw_styled(
         "You can play songs as they appear.",
         inner.x,
@@ -678,9 +884,23 @@ fn skeleton_card(rect: Rect) {
     );
     let (x, mut y) = (rect.x + space::S16, rect.y + img_h + space::S16);
     let inner = rect.w - 2.0 * space::S16;
-    draw_rounded_rectangle(x, y, inner * 0.8, 16.0, 6.0, with_alpha(c(p.surface_hover), a));
+    draw_rounded_rectangle(
+        x,
+        y,
+        inner * 0.8,
+        16.0,
+        6.0,
+        with_alpha(c(p.surface_hover), a),
+    );
     y += 16.0 + space::S8;
-    draw_rounded_rectangle(x, y, inner * 0.55, 12.0, 6.0, with_alpha(c(p.surface_raised), a));
+    draw_rounded_rectangle(
+        x,
+        y,
+        inner * 0.55,
+        12.0,
+        6.0,
+        with_alpha(c(p.surface_raised), a),
+    );
 }
 
 // ---------------------------------------------------------------- empty and no results
@@ -690,7 +910,10 @@ const TIP_GAP: f32 = 22.0;
 
 /// The tip under the empty library, in runs of (text, bold), flowed word by word.
 const TIP: [(&str, bool); 5] = [
-    ("Covers: put an image next to the song with the same name, or a ", false),
+    (
+        "Covers: put an image next to the song with the same name, or a ",
+        false,
+    ),
     ("cover.jpg", true),
     (" or ", false),
     ("folder.jpg", true),
@@ -731,31 +954,68 @@ fn tip_height(w: f32) -> f32 {
 
 fn tip_card(rect: Rect) {
     let p = theme();
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        c(p.surface),
+    );
     let (words, _) = tip_words((rect.w - 2.0 * space::S16).max(0.0));
     let line_h = TextStyle::Caption.spec().line_height;
     for (word, bold, x, line) in words {
         // The file names are the same size as the sentence, in the brighter colour.
         let color = if bold { c(p.text) } else { c(p.text_muted) };
         let top = rect.y + 14.0 + line as f32 * line_h;
-        draw_styled(&word, rect.x + space::S16 + x, top, TextStyle::Caption, color);
+        draw_styled(
+            &word,
+            rect.x + space::S16 + x,
+            top,
+            TextStyle::Caption,
+            color,
+        );
     }
 }
 
 /// A centred group: the empty state, then (when given) a tip card.
 #[allow(clippy::too_many_arguments)]
-fn empty_page(body: Rect, icon: Icon, title: &str, copy: &str, primary: &str, secondary: Option<&str>, tip: bool, name: &str)
-    -> crate::ui::kit::display::EmptyStateResponse
-{
+fn empty_page(
+    body: Rect,
+    icon: Icon,
+    title: &str,
+    copy: &str,
+    primary: &str,
+    secondary: Option<&str>,
+    tip: bool,
+    name: &str,
+) -> crate::ui::kit::display::EmptyStateResponse {
     let group_h = empty_state_height(body.w, copy, true);
     let tip_w = TIP_W.min(body.w);
-    let extra = if tip { TIP_GAP + tip_height(tip_w) } else { 0.0 };
+    let extra = if tip {
+        TIP_GAP + tip_height(tip_w)
+    } else {
+        0.0
+    };
     // Centre the empty state plus the tip as one group.
     let top = body.y - extra / 2.0;
-    let res = empty_state(id(name), Rect::new(body.x, top, body.w, body.h), icon, title, copy, Some(primary), secondary);
+    let res = empty_state(
+        id(name),
+        Rect::new(body.x, top, body.w, body.h),
+        icon,
+        title,
+        copy,
+        Some(primary),
+        secondary,
+    );
     if tip {
         let y = top + (body.h - group_h) / 2.0 + group_h + TIP_GAP;
-        tip_card(Rect::new(body.x + (body.w - tip_w) / 2.0, y, tip_w, tip_height(tip_w)));
+        tip_card(Rect::new(
+            body.x + (body.w - tip_w) / 2.0,
+            y,
+            tip_w,
+            tip_height(tip_w),
+        ));
     }
     res
 }
@@ -775,7 +1035,13 @@ fn empty_library(body: Rect, out: &mut Outcome) {
     out.community |= res.secondary;
 }
 
-fn no_results(ui: &mut LibraryUi, q: &mut LibraryQuery, info: &PageInfo, body: Rect, out: &mut Outcome) {
+fn no_results(
+    ui: &mut LibraryUi,
+    q: &mut LibraryQuery,
+    info: &PageInfo,
+    body: Rect,
+    out: &mut Outcome,
+) {
     let copy = no_results_body(&q.search, info.without_filters);
     let has_search = !q.search.trim().is_empty();
     let res = empty_page(
@@ -799,7 +1065,15 @@ fn no_results(ui: &mut LibraryUi, q: &mut LibraryQuery, info: &PageInfo, body: R
 
 /// `text` with the parts that match `search` on the accent tint, in a column `w` wide.
 #[allow(clippy::too_many_arguments)]
-fn highlighted(text: &str, search: &str, x: f32, y: f32, w: f32, style: TextStyle, color: crate::gfx::Color) {
+fn highlighted(
+    text: &str,
+    search: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    style: TextStyle,
+    color: crate::gfx::Color,
+) {
     let p = theme();
     let shown = ellipsize(text, style, w);
     let line = style.spec().line_height;
@@ -808,7 +1082,14 @@ fn highlighted(text: &str, search: &str, x: f32, y: f32, w: f32, style: TextStyl
         cx += draw_styled(&shown[at..r.start], cx, y, style, color);
         let piece = &shown[r.clone()];
         let pw = text_width(piece, style);
-        draw_rounded_rectangle(cx - 1.0, y + 1.0, pw + 2.0, line - 2.0, 4.0, c(p.accent_soft));
+        draw_rounded_rectangle(
+            cx - 1.0,
+            y + 1.0,
+            pw + 2.0,
+            line - 2.0,
+            4.0,
+            c(p.accent_soft),
+        );
         cx += draw_styled(piece, cx, y, style, c(p.accent_text));
         at = r.end;
     }
@@ -820,16 +1101,33 @@ fn header_cell(ui_search_sort: LibrarySort, col: Column, rect: Rect) -> bool {
     let res = interact(id("col").with(col.label()), rect, true, true);
     let active = Column::of_sort(ui_search_sort) == Some(col);
     if res.visual.hover > 0.01 {
-        draw_rounded_rectangle(rect.x, rect.y + 6.0, rect.w, rect.h - 12.0, radius::CHIP, with_alpha(c(p.surface_hover), res.visual.hover));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y + 6.0,
+            rect.w,
+            rect.h - 12.0,
+            radius::CHIP,
+            with_alpha(c(p.surface_hover), res.visual.hover),
+        );
     }
-    let color = if active { c(p.accent_text) } else { c(p.text_muted) };
+    let color = if active {
+        c(p.accent_text)
+    } else {
+        c(p.text_muted)
+    };
     let style = TextStyle::Small;
     let arrow = if active { 16.0 + space::S4 } else { 0.0 };
     let label = ellipsize(col.label(), style, (rect.w - arrow).max(0.0));
     let line = style.spec().line_height;
     let tw = draw_styled(&label, rect.x, rect.y + (rect.h - line) / 2.0, style, color);
     if active {
-        draw_icon(Icon::ChevronDown, rect.x + tw + space::S4 + 8.0, rect.y + rect.h / 2.0, 16.0, color);
+        draw_icon(
+            Icon::ChevronDown,
+            rect.x + tw + space::S4 + 8.0,
+            rect.y + rect.h / 2.0,
+            16.0,
+            color,
+        );
     }
     if res.visual.focused {
         paint_focus_ring(rect, radius::CHIP, c(p.bg));
@@ -841,71 +1139,195 @@ fn header_cell(ui_search_sort: LibrarySort, col: Column, rect: Rect) -> bool {
 /// their header (with the sort arrow when it is the sorted column) and their values.
 fn fit_cols(w: f32, list: &[SongEntry], sort: LibrarySort) -> ListCols {
     let head = |col: Column, style: TextStyle| {
-        let arrow = if Column::of_sort(sort) == Some(col) { 16.0 + space::S4 } else { 0.0 };
+        let arrow = if Column::of_sort(sort) == Some(col) {
+            16.0 + space::S4
+        } else {
+            0.0
+        };
         text_width(col.label(), style) + arrow
     };
     let digits = |secs: u32| {
         let text = format_length(secs);
-        let wide = |d: char| text_width(&text.replace(|c: char| c.is_ascii_digit(), &d.to_string()), TextStyle::Body);
+        let wide = |d: char| {
+            text_width(
+                &text.replace(|c: char| c.is_ascii_digit(), &d.to_string()),
+                TextStyle::Body,
+            )
+        };
         wide('0').max(wide('8'))
     };
     let longest = list.iter().map(|e| e.duration_secs).max().unwrap_or(0);
     let len = head(Column::Length, TextStyle::Small).max(digits(longest));
-    let last = ["Yesterday", "6 days ago", "Last week", "4 weeks ago", "Last month", "Sep 28, 2026"]
-        .iter()
-        .map(|t| text_width(t, TextStyle::Small))
-        .fold(head(Column::LastPlayed, TextStyle::Small), f32::max);
+    let last = [
+        "Yesterday",
+        "6 days ago",
+        "Last week",
+        "4 weeks ago",
+        "Last month",
+        "Sep 28, 2026",
+    ]
+    .iter()
+    .map(|t| text_width(t, TextStyle::Small))
+    .fold(head(Column::LastPlayed, TextStyle::Small), f32::max);
     // A pixel of margin: the cell ellipsizes on an exact comparison.
     list_cols_fit(w, len + COL_PAD + 1.0, last + COL_PAD + 1.0)
 }
 
 /// One list row: thumbnail, title and composer, then the columns, then the hover play button.
-fn list_row(rect: Rect, cols: &ListCols, row: &RowData, search: &str, cover: Option<&CoverState>, id_: crate::ui::kit::WidgetId) -> bool {
+fn list_row(
+    rect: Rect,
+    cols: &ListCols,
+    row: &RowData,
+    search: &str,
+    cover: Option<&CoverState>,
+    id_: crate::ui::kit::WidgetId,
+) -> bool {
     let p = theme();
     let res = interact(id_, rect, true, true);
     let hover = res.visual.hover.clamp(0.0, 1.0);
     if hover > 0.01 {
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(c(p.surface_hover), hover));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            with_alpha(c(p.surface_hover), hover),
+        );
     } else {
-        draw_line(rect.x, rect.bottom() - 0.5, rect.right(), rect.bottom() - 0.5, 1.0, c(p.border));
+        draw_line(
+            rect.x,
+            rect.bottom() - 0.5,
+            rect.right(),
+            rect.bottom() - 0.5,
+            1.0,
+            c(p.border),
+        );
     }
     let mid = rect.y + rect.h / 2.0;
-    let thumb = Rect::new(rect.x + cols.thumb_x, mid - LIST_THUMB / 2.0, LIST_THUMB, LIST_THUMB);
+    let thumb = Rect::new(
+        rect.x + cols.thumb_x,
+        mid - LIST_THUMB / 2.0,
+        LIST_THUMB,
+        LIST_THUMB,
+    );
     match cover {
-        Some(CoverState::Ready(handle)) => draw_image_cover(handle, thumb.x, thumb.y, thumb.w, thumb.h, radius::CONTROL, WHITE),
+        Some(CoverState::Ready(handle)) => draw_image_cover(
+            handle,
+            thumb.x,
+            thumb.y,
+            thumb.w,
+            thumb.h,
+            radius::CONTROL,
+            WHITE,
+        ),
         Some(CoverState::Loading) => {
             paint_generated_cover(thumb, radius::CONTROL, &row.title);
             let wash = (1.0 - skeleton_alpha(crate::ui::kit::input::now())).clamp(0.0, 1.0);
-            draw_rounded_rectangle(thumb.x, thumb.y, thumb.w, thumb.h, radius::CONTROL, with_alpha(c(p.surface_hover), wash));
+            draw_rounded_rectangle(
+                thumb.x,
+                thumb.y,
+                thumb.w,
+                thumb.h,
+                radius::CONTROL,
+                with_alpha(c(p.surface_hover), wash),
+            );
         }
         _ => paint_generated_cover(thumb, radius::CONTROL, &row.title),
     }
-    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Small.spec().line_height);
+    let (title_h, sub_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Small.spec().line_height,
+    );
     let text_top = mid - (title_h + sub_h) / 2.0;
     let tx = rect.x + cols.title_x;
-    highlighted(&row.title, search, tx, text_top, cols.title_w, TextStyle::BodyStrong, c(p.text));
+    highlighted(
+        &row.title,
+        search,
+        tx,
+        text_top,
+        cols.title_w,
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
     if let Some(sub) = &row.subtitle {
-        highlighted(sub, search, tx, text_top + title_h, cols.title_w, TextStyle::Small, c(p.text_muted));
+        highlighted(
+            sub,
+            search,
+            tx,
+            text_top + title_h,
+            cols.title_w,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
     }
     let cell = |x: f32, w: f32, text: &str, style: TextStyle, color: crate::gfx::Color| {
         let line = style.spec().line_height;
         draw_styled_ellipsized(text, rect.x + x, mid - line / 2.0, w, style, color);
     };
-    chip((rect.x + cols.diff_x, mid - crate::ui::kit::display::CHIP_H / 2.0), row.difficulty, row.tone, false);
-    cell(cols.len_x, cols.len_w - COL_PAD, &row.length, TextStyle::Body, c(p.text_muted));
-    let best_color = if row.is_new { c(p.accent_text) } else { c(p.text) };
+    chip(
+        (
+            rect.x + cols.diff_x,
+            mid - crate::ui::kit::display::CHIP_H / 2.0,
+        ),
+        row.difficulty,
+        row.tone,
+        false,
+    );
+    cell(
+        cols.len_x,
+        cols.len_w - COL_PAD,
+        &row.length,
+        TextStyle::Body,
+        c(p.text_muted),
+    );
+    let best_color = if row.is_new {
+        c(p.accent_text)
+    } else {
+        c(p.text)
+    };
     let best_w = text_width(&row.best, TextStyle::BodyStrong);
-    cell(cols.best_x, best_w + 1.0, &row.best, TextStyle::BodyStrong, best_color);
+    cell(
+        cols.best_x,
+        best_w + 1.0,
+        &row.best,
+        TextStyle::BodyStrong,
+        best_color,
+    );
     if row.stars > 0 {
-        star_rating(rect.x + cols.best_x + best_w + BEST_STAR_GAP, mid - BEST_STAR / 2.0, BEST_STAR, row.stars, 5);
+        star_rating(
+            rect.x + cols.best_x + best_w + BEST_STAR_GAP,
+            mid - BEST_STAR / 2.0,
+            BEST_STAR,
+            row.stars,
+            5,
+        );
     }
-    cell(cols.last_x, cols.last_w - COL_PAD, &row.last_played, TextStyle::Small, c(p.text_muted));
-    cell(cols.plays_x, COL_PLAYS_W - COL_PAD, &row.plays, TextStyle::Body, c(p.text_muted));
+    cell(
+        cols.last_x,
+        cols.last_w - COL_PAD,
+        &row.last_played,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
+    cell(
+        cols.plays_x,
+        COL_PLAYS_W - COL_PAD,
+        &row.plays,
+        TextStyle::Body,
+        c(p.text_muted),
+    );
     let show_play = hover.max(f32::from(res.visual.focused));
     if show_play > 0.01 {
         let (cx, cy) = (rect.x + cols.play_x + PLAY_BTN / 2.0, mid);
         draw_circle(cx, cy, PLAY_BTN / 2.0, with_alpha(c(p.accent), show_play));
-        draw_icon(Icon::Play, cx + 2.0, cy, 18.0, with_alpha(c(p.on_accent), show_play));
+        draw_icon(
+            Icon::Play,
+            cx + 2.0,
+            cy,
+            18.0,
+            with_alpha(c(p.on_accent), show_play),
+        );
     }
     if res.visual.focused {
         paint_focus_ring(rect, radius::CONTROL, c(p.bg));
@@ -930,10 +1352,19 @@ fn list_view(
     if std::mem::take(&mut ui.scroll_top) {
         scroll_to(scroll_id, 0.0);
     }
-    let rows_view = Rect::new(view.x, view.y + LIST_HEAD_H, view.w, (view.h - LIST_HEAD_H).max(0.0));
+    let rows_view = Rect::new(
+        view.x,
+        view.y + LIST_HEAD_H,
+        view.w,
+        (view.h - LIST_HEAD_H).max(0.0),
+    );
     let content_h = list.len() as f32 * LIST_ROW_H;
     // Without a scrollbar the rows use the whole width.
-    let w = if content_h > rows_view.h { (view.w - SCROLL_GUTTER).max(0.0) } else { view.w };
+    let w = if content_h > rows_view.h {
+        (view.w - SCROLL_GUTTER).max(0.0)
+    } else {
+        view.w
+    };
     let cols = fit_cols(w, list, q.sort);
     // The header first in the Tab order, then the rows.
     let head = |x: f32, cw: f32| Rect::new(view.x + x, view.y, cw, LIST_HEAD_H);
@@ -951,14 +1382,22 @@ fn list_view(
             out.changed = Some(Change::Sort);
         }
     }
-    draw_line(view.x, rows_view.y - 0.5, view.right(), rows_view.y - 0.5, 1.0, c(theme().border));
+    draw_line(
+        view.x,
+        rows_view.y - 0.5,
+        view.right(),
+        rows_view.y - 0.5,
+        1.0,
+        c(theme().border),
+    );
 
     let today = chrono::Local::now().date_naive();
     let mut opened = None;
     let state = scroll_area_on(scroll_id, rows_view, content_h, theme().bg, |content| {
         let offset = rows_view.y - content.y;
         let first = ((offset / LIST_ROW_H).floor().max(0.0) as usize).saturating_sub(OVERSCAN_ROWS);
-        let last = (((offset + rows_view.h) / LIST_ROW_H).ceil().max(0.0) as usize + OVERSCAN_ROWS).min(list.len());
+        let last = (((offset + rows_view.h) / LIST_ROW_H).ceil().max(0.0) as usize + OVERSCAN_ROWS)
+            .min(list.len());
         for (i, entry) in list.iter().enumerate().take(last).skip(first) {
             let rect = Rect::new(content.x, content.y + i as f32 * LIST_ROW_H, w, LIST_ROW_H);
             let on_screen = rect.bottom() > rows_view.y && rect.y < rows_view.bottom();
@@ -967,7 +1406,14 @@ fn list_view(
                 _ => None,
             };
             let data = row_data(entry, today);
-            if list_row(rect, &cols, &data, &q.search, cover, id("row").with(entry.id)) {
+            if list_row(
+                rect,
+                &cols,
+                &data,
+                &q.search,
+                cover,
+                id("row").with(entry.id),
+            ) {
                 opened = Some(i);
             }
         }
@@ -990,7 +1436,9 @@ pub(crate) mod tests {
     use neothesia_core::design::studio::ThemeKind;
 
     fn fixture(n: usize) -> Vec<SongEntry> {
-        (0..n).map(|i| entry(i, &format!("/music/f{}/s{i}.mid", i % 3))).collect()
+        (0..n)
+            .map(|i| entry(i, &format!("/music/f{}/s{i}.mid", i % 3)))
+            .collect()
     }
 
     fn catalog_of(list: &[SongEntry]) -> Catalog {
@@ -998,7 +1446,12 @@ pub(crate) mod tests {
     }
 
     /// Run kit frames of the page with `inputs`; returns the outcomes.
-    fn run(inputs: &[FrameInput], ui: &mut LibraryUi, q: &mut LibraryQuery, list: &[SongEntry]) -> Vec<Outcome> {
+    fn run(
+        inputs: &[FrameInput],
+        ui: &mut LibraryUi,
+        q: &mut LibraryQuery,
+        list: &[SongEntry],
+    ) -> Vec<Outcome> {
         let layout = shell_layout(1920.0);
         let catalog = catalog_of(list);
         let mut images = ImageCache::new(8);
@@ -1007,7 +1460,16 @@ pub(crate) mod tests {
             .map(|input| {
                 let mut out = Outcome::default();
                 frame(input.clone(), || {
-                    out = draw(ui, q, &catalog, list, &PageInfo::default(), &mut images, layout.content, layout.rail);
+                    out = draw(
+                        ui,
+                        q,
+                        &catalog,
+                        list,
+                        &PageInfo::default(),
+                        &mut images,
+                        layout.content,
+                        layout.rail,
+                    );
                 });
                 out
             })
@@ -1033,7 +1495,16 @@ pub(crate) mod tests {
         inputs.push(FrameInput::default());
         for input in inputs {
             frame(input, || {
-                draw(&mut ui, &mut q, &catalog, &list, &PageInfo::default(), &mut images, layout.content, layout.rail);
+                draw(
+                    &mut ui,
+                    &mut q,
+                    &catalog,
+                    &list,
+                    &PageInfo::default(),
+                    &mut images,
+                    layout.content,
+                    layout.rail,
+                );
                 seen.push(kit::focused());
             });
         }
@@ -1056,16 +1527,31 @@ pub(crate) mod tests {
 
     /// Every pair of controls in the bar is disjoint and inside the row.
     fn assert_one_clean_row(lay: &BarLayout, row: Rect) {
-        let mut rects = vec![lay.source, lay.menus[0], lay.menus[1], lay.menus[2], lay.sort, lay.view];
+        let mut rects = vec![
+            lay.source,
+            lay.menus[0],
+            lay.menus[1],
+            lay.menus[2],
+            lay.sort,
+            lay.view,
+        ];
         rects.extend(lay.clear);
         for r in &rects {
             assert_eq!(r.y, row.y, "one row: {lay:?}");
             assert_eq!(r.h, CONTROL_H);
-            assert!(r.x >= row.x - 0.01 && r.right() <= row.right() + 0.01, "{r:?} outside {row:?} at {:?}", lay.level);
+            assert!(
+                r.x >= row.x - 0.01 && r.right() <= row.right() + 0.01,
+                "{r:?} outside {row:?} at {:?}",
+                lay.level
+            );
         }
         for (i, a) in rects.iter().enumerate() {
             for b in &rects[i + 1..] {
-                assert!(a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01, "{a:?} overlaps {b:?} at {:?}", lay.level);
+                assert!(
+                    a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01,
+                    "{a:?} overlaps {b:?} at {:?}",
+                    lay.level
+                );
             }
         }
     }
@@ -1073,7 +1559,11 @@ pub(crate) mod tests {
     fn heaviest() -> LibraryQuery {
         LibraryQuery {
             source: Source::MyFolders,
-            bands: vec![DifficultyBand::Easy, DifficultyBand::Medium, DifficultyBand::Hard],
+            bands: vec![
+                DifficultyBand::Easy,
+                DifficultyBand::Medium,
+                DifficultyBand::Hard,
+            ],
             length: Some(LengthBucket::From2To5),
             played: Played::NotYet,
             search: "bach".into(),
@@ -1083,13 +1573,20 @@ pub(crate) mod tests {
 
     #[test]
     fn the_heaviest_filter_bar_is_one_clean_row_at_1224_and_1508() {
-        let catalog = Catalog { songs: [5000, 4000, 900, 100], folders: [12, 9, 2, 1] };
+        let catalog = Catalog {
+            songs: [5000, 4000, 900, 100],
+            folders: [12, 9, 2, 1],
+        };
         for w in [1224.0, 1508.0] {
             let q = heaviest();
             let row = Rect::new(0.0, 0.0, w, CONTROL_H);
             let level = bar_level(&q, &catalog, w);
             let lay = bar_layout(&q, &catalog, level, row);
-            assert!(lay.total <= w + 0.01, "{level:?} is {} wide, room {w}", lay.total);
+            assert!(
+                lay.total <= w + 0.01,
+                "{level:?} is {} wide, room {w}",
+                lay.total
+            );
             assert_one_clean_row(&lay, row);
             assert!(lay.clear.is_some(), "Clear filters stays reachable");
         }
@@ -1100,12 +1597,23 @@ pub(crate) mod tests {
 
     #[test]
     fn the_default_bar_is_full_at_2148_and_compact_levels_are_narrower() {
-        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [3, 2, 1, 1] };
+        let catalog = Catalog {
+            songs: [243, 212, 24, 7],
+            folders: [3, 2, 1, 1],
+        };
         let q = LibraryQuery::default();
         assert_eq!(bar_level(&q, &catalog, 2148.0), Level::L0);
         let widths: Vec<f32> = Level::ALL
             .iter()
-            .map(|l| bar_layout(&heaviest(), &catalog, *l, Rect::new(0.0, 0.0, 2000.0, CONTROL_H)).total)
+            .map(|l| {
+                bar_layout(
+                    &heaviest(),
+                    &catalog,
+                    *l,
+                    Rect::new(0.0, 0.0, 2000.0, CONTROL_H),
+                )
+                .total
+            })
             .collect();
         assert!(widths.windows(2).all(|p| p[1] < p[0]), "{widths:?}");
     }
@@ -1119,7 +1627,10 @@ pub(crate) mod tests {
         };
         assert_eq!(menu_value(Menu::Difficulty, &q, Level::L0), "Easy, Medium");
         assert_eq!(menu_value(Menu::Difficulty, &q, Level::L1), "\u{b7} 2");
-        assert_eq!(menu_value(Menu::Length, &q, Level::L2), "\u{b7} Under 2 min");
+        assert_eq!(
+            menu_value(Menu::Length, &q, Level::L2),
+            "\u{b7} Under 2 min"
+        );
         let none = LibraryQuery::default();
         assert_eq!(menu_value(Menu::Played, &none, Level::L0), "Any");
         assert_eq!(menu_value(Menu::Played, &none, Level::L1), "");
@@ -1128,12 +1639,22 @@ pub(crate) mod tests {
     #[test]
     fn clicking_free_play_reports_it() {
         let layout = shell_layout(1920.0);
-        let props = btn("Free play", ButtonKind::Secondary, ButtonSize::Medium, Some(Icon::Keys));
+        let props = btn(
+            "Free play",
+            ButtonKind::Secondary,
+            ButtonSize::Medium,
+            Some(Icon::Keys),
+        );
         let x = layout.content.right() - space::PAGE_X - button_width(&props) / 2.0;
         let y = layout.content.y + space::PAGE_TOP + header_h() / 2.0;
         let (mut ui, mut q) = (LibraryUi::new(""), LibraryQuery::default());
         kit::reset();
-        let outs = run(&[at(x, y), press(x, y), release(x, y)], &mut ui, &mut q, &fixture(3));
+        let outs = run(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut ui,
+            &mut q,
+            &fixture(3),
+        );
         assert!(outs.last().unwrap().free_play);
     }
 
@@ -1147,7 +1668,12 @@ pub(crate) mod tests {
         let top = layout.content.y + space::PAGE_TOP;
         let grid_y = top + header_h() + HEADER_GAP + CONTROL_H + HEADER_GAP;
         let (x, y) = (layout.content.x + space::PAGE_X + 100.0, grid_y + 60.0);
-        let outs = run(&[FrameInput::default(), at(x, y), press(x, y), release(x, y)], &mut ui, &mut q, &list);
+        let outs = run(
+            &[FrameInput::default(), at(x, y), press(x, y), release(x, y)],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         assert_eq!(outs.last().unwrap().open, Some(0));
     }
 
@@ -1158,7 +1684,12 @@ pub(crate) mod tests {
         kit::reset();
         run(&[FrameInput::default()], &mut ui, &mut q, &list);
         kit::focus(id("card").with(list[1].id));
-        let outs = run(&[FrameInput::default(), key(KeyCode::Enter)], &mut ui, &mut q, &list);
+        let outs = run(
+            &[FrameInput::default(), key(KeyCode::Enter)],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         assert_eq!(outs.last().unwrap().open, Some(1));
     }
 
@@ -1169,9 +1700,23 @@ pub(crate) mod tests {
         kit::reset();
         run(&[FrameInput::default()], &mut ui, &mut q, &list);
         kit::focus(id("card").with(list[0].id));
-        run(&[FrameInput::default(), key(KeyCode::Right), FrameInput::default()], &mut ui, &mut q, &list);
+        run(
+            &[
+                FrameInput::default(),
+                key(KeyCode::Right),
+                FrameInput::default(),
+            ],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         assert_eq!(kit::focused(), Some(id("card").with(list[1].id)));
-        run(&[key(KeyCode::Down), FrameInput::default()], &mut ui, &mut q, &list);
+        run(
+            &[key(KeyCode::Down), FrameInput::default()],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         // Five columns at 1920: one row down is five cards on.
         assert_eq!(kit::focused(), Some(id("card").with(list[6].id)));
     }
@@ -1183,7 +1728,12 @@ pub(crate) mod tests {
         kit::reset();
         run(&[FrameInput::default()], &mut ui, &mut q, &list);
         kit::focus(id("view"));
-        let outs = run(&[FrameInput::default(), key(KeyCode::Right)], &mut ui, &mut q, &list);
+        let outs = run(
+            &[FrameInput::default(), key(KeyCode::Right)],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         assert_eq!(q.view, LibraryView::List);
         assert_eq!(outs.last().unwrap().changed, Some(Change::View));
     }
@@ -1204,9 +1754,17 @@ pub(crate) mod tests {
         run(&[FrameInput::default()], &mut ui, &mut q, &list);
         // Focus the link and press Enter.
         kit::focus(id("clear"));
-        let outs = run(&[FrameInput::default(), key(KeyCode::Enter)], &mut ui, &mut q, &list);
+        let outs = run(
+            &[FrameInput::default(), key(KeyCode::Enter)],
+            &mut ui,
+            &mut q,
+            &list,
+        );
         assert_eq!(q.bands, vec![]);
-        assert_eq!((q.source, q.sort, q.view), (Source::All, LibrarySort::Title, LibraryView::List));
+        assert_eq!(
+            (q.source, q.sort, q.view),
+            (Source::All, LibrarySort::Title, LibraryView::List)
+        );
         assert_eq!(q.search, "");
         assert_eq!(ui.search.text, "");
         assert_eq!(outs.last().unwrap().changed, Some(Change::Filter));
@@ -1225,10 +1783,23 @@ pub(crate) mod tests {
         let mut q = LibraryQuery::default();
         kit::reset();
         frame(FrameInput::default(), || {
-            draw(&mut ui, &mut q, &catalog, &list, &PageInfo::default(), &mut images, layout.content, layout.rail);
+            draw(
+                &mut ui,
+                &mut q,
+                &catalog,
+                &list,
+                &PageInfo::default(),
+                &mut images,
+                layout.content,
+                layout.rail,
+            );
         });
         // A screenful, not the library: at most a few rows of five.
-        assert!(images.len() > 0 && images.len() <= 5 * 4, "requested {}", images.len());
+        assert!(
+            images.len() > 0 && images.len() <= 5 * 4,
+            "requested {}",
+            images.len()
+        );
     }
 
     /// A scene to draw: what the page is given.
@@ -1242,7 +1813,12 @@ pub(crate) mod tests {
     impl Scene {
         fn of(list: Vec<SongEntry>) -> Self {
             let catalog = catalog_of(&list);
-            Self { list, q: LibraryQuery::default(), info: PageInfo::default(), catalog }
+            Self {
+                list,
+                q: LibraryQuery::default(),
+                info: PageInfo::default(),
+                catalog,
+            }
         }
     }
 
@@ -1257,7 +1833,10 @@ pub(crate) mod tests {
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = crate::ui::theme::with_theme(kind, || {
@@ -1265,7 +1844,16 @@ pub(crate) mod tests {
                     gfx::begin_frame(egui_ui.ctx());
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
-                    draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, images, layout.content, layout.rail);
+                    draw(
+                        &mut ui,
+                        &mut q,
+                        &scene.catalog,
+                        &scene.list,
+                        &scene.info,
+                        images,
+                        layout.content,
+                        layout.rail,
+                    );
                     kit::end_frame();
                     gfx::end_frame();
                 })
@@ -1287,7 +1875,10 @@ pub(crate) mod tests {
                     let shapes = draw_headless(&scene, kind, w, &mut images);
                     assert!(shapes > 0, "{kind:?} {w} n={n}");
                     if n == 5000 {
-                        assert!(images.len() <= 8 * 5, "no covers here, but never the whole library");
+                        assert!(
+                            images.len() <= 8 * 5,
+                            "no covers here, but never the whole library"
+                        );
                     }
                 }
             }
@@ -1295,7 +1886,17 @@ pub(crate) mod tests {
     }
 
     fn scanning_info(found: usize) -> (PageInfo, usize) {
-        (PageInfo { scan: Some(ScanProgress { done: 184, total: 240, folder: "Piano / Classical".into() }), without_filters: 0 }, found)
+        (
+            PageInfo {
+                scan: Some(ScanProgress {
+                    done: 184,
+                    total: 240,
+                    folder: "Piano / Classical".into(),
+                }),
+                without_filters: 0,
+            },
+            found,
+        )
     }
 
     /// One scene per state, as the page would see it.
@@ -1305,12 +1906,23 @@ pub(crate) mod tests {
         out.push(("empty", Scene::of(Vec::new())));
         // No results: songs exist, the search finds none.
         let mut none = Scene::of(Vec::new());
-        none.catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
-        none.q = LibraryQuery { search: "nocturne in b".into(), bands: vec![DifficultyBand::Hard], length: Some(LengthBucket::Under2), ..LibraryQuery::default() };
+        none.catalog = Catalog {
+            songs: [243, 212, 24, 7],
+            folders: [12, 9, 2, 1],
+        };
+        none.q = LibraryQuery {
+            search: "nocturne in b".into(),
+            bands: vec![DifficultyBand::Hard],
+            length: Some(LengthBucket::Under2),
+            ..LibraryQuery::default()
+        };
         none.info.without_filters = 3;
         out.push(("no results", none));
         let mut none_plain = Scene::of(Vec::new());
-        none_plain.catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        none_plain.catalog = Catalog {
+            songs: [243, 212, 24, 7],
+            folders: [12, 9, 2, 1],
+        };
         none_plain.q.bands = vec![DifficultyBand::Hard];
         out.push(("no results, no search", none_plain));
         // Scanning: with nothing found, with a few, with a full row.
@@ -1354,7 +1966,16 @@ pub(crate) mod tests {
                     let mut q = scene.q.clone();
                     let mut images = ImageCache::new(8);
                     let texts = drawn_at_scale(pct, || {
-                        draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
+                        draw(
+                            &mut ui,
+                            &mut q,
+                            &scene.catalog,
+                            &scene.list,
+                            &scene.info,
+                            &mut images,
+                            layout.content,
+                            layout.rail,
+                        );
                     });
                     // Titles and composers come from the files; they may end in "\u{2026}".
                     let allowed: Vec<String> = scene
@@ -1368,7 +1989,11 @@ pub(crate) mod tests {
                         .collect();
                     let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
                     // A search paints its matches over the same text.
-                    let overlaps = if scene.q.search.is_empty() { texts_overlapping(&texts) } else { Vec::new() };
+                    let overlaps = if scene.q.search.is_empty() {
+                        texts_overlapping(&texts)
+                    } else {
+                        Vec::new()
+                    };
                     for p in texts_cut(&texts, &allowed).into_iter().chain(overlaps) {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }
@@ -1388,9 +2013,16 @@ pub(crate) mod tests {
                     let cell_h = media_card_height(card_w, &template);
                     for e in &list {
                         let card = card_data(e);
-                        let meta = [(card.difficulty, card.tone), (card.length.as_str(), ChipTone::Neutral)];
+                        let meta = [
+                            (card.difficulty, card.tone),
+                            (card.length.as_str(), ChipTone::Neutral),
+                        ];
                         let own = media_card_height(card_w, &card_props(&card, &meta));
-                        assert!(own <= cell_h + 0.01, "{} at {pct}% and {card_w} px: {own} > {cell_h}", e.name);
+                        assert!(
+                            own <= cell_h + 0.01,
+                            "{} at {pct}% and {card_w} px: {own} > {cell_h}",
+                            e.name
+                        );
                     }
                 }
             });
@@ -1403,7 +2035,10 @@ pub(crate) mod tests {
             for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
                 for w in [1440.0, 1920.0] {
                     let mut images = ImageCache::new(64);
-                    assert!(draw_headless(&scene, kind, w, &mut images) > 0, "{name} {kind:?} {w}");
+                    assert!(
+                        draw_headless(&scene, kind, w, &mut images) > 0,
+                        "{name} {kind:?} {w}"
+                    );
                 }
             }
         }
@@ -1419,7 +2054,11 @@ pub(crate) mod tests {
         scene.q.view = LibraryView::List;
         let mut images = ImageCache::new(64);
         draw_headless(&scene, ThemeKind::Dark, 1920.0, &mut images);
-        assert!(images.len() > 0 && images.len() <= 16, "requested {}", images.len());
+        assert!(
+            images.len() > 0 && images.len() <= 16,
+            "requested {}",
+            images.len()
+        );
     }
 
     /// Run `frames` of the page for `scene`, returning the outcomes.
@@ -1433,7 +2072,16 @@ pub(crate) mod tests {
             .map(|input| {
                 let mut out = Outcome::default();
                 frame(input.clone(), || {
-                    out = draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
+                    out = draw(
+                        &mut ui,
+                        &mut q,
+                        &scene.catalog,
+                        &scene.list,
+                        &scene.info,
+                        &mut images,
+                        layout.content,
+                        layout.rail,
+                    );
                 });
                 out
             })
@@ -1455,7 +2103,11 @@ pub(crate) mod tests {
             layout.content.bottom() - body_y,
         );
         let (copy, primary, secondary) = if bar {
-            (no_results_body(&scene.q.search, scene.info.without_filters), "Clear filters", (!scene.q.search.trim().is_empty()).then_some("Search Community for it"))
+            (
+                no_results_body(&scene.q.search, scene.info.without_filters),
+                "Clear filters",
+                (!scene.q.search.trim().is_empty()).then_some("Search Community for it"),
+            )
         } else {
             (
                 "Point Sonicthesia at a folder of MIDI files. Songs in every subfolder show up here.".to_string(),
@@ -1463,7 +2115,11 @@ pub(crate) mod tests {
                 Some("Browse Community songs"),
             )
         };
-        let extra = if bar { 0.0 } else { TIP_GAP + tip_height(TIP_W.min(body.w)) };
+        let extra = if bar {
+            0.0
+        } else {
+            TIP_GAP + tip_height(TIP_W.min(body.w))
+        };
         let rect = Rect::new(body.x, body.y - extra / 2.0, body.w, body.h);
         empty_button_rects(rect, "", &copy, Some(primary), secondary)
     }
@@ -1480,7 +2136,11 @@ pub(crate) mod tests {
         for w in [1210.0, 1494.0, 2000.0] {
             let cols = list_cols(w);
             let right = cols.best_x + text_w + BEST_STAR_GAP + stars_w;
-            assert!(right + 16.0 <= cols.last_x, "{w}: {right} vs {}", cols.last_x);
+            assert!(
+                right + 16.0 <= cols.last_x,
+                "{w}: {right} vs {}",
+                cols.last_x
+            );
         }
     }
 
@@ -1496,7 +2156,11 @@ pub(crate) mod tests {
 
     #[test]
     fn no_results_clears_the_filters_or_searches_community() {
-        let scene = state_scenes().into_iter().find(|(n, _)| *n == "no results").unwrap().1;
+        let scene = state_scenes()
+            .into_iter()
+            .find(|(n, _)| *n == "no results")
+            .unwrap()
+            .1;
         let (primary, secondary) = empty_buttons(&scene);
         let (outs, q) = run_scene(&scene, &click_at(primary));
         assert_eq!(outs[2].changed, Some(Change::Filter));
@@ -1507,7 +2171,11 @@ pub(crate) mod tests {
 
     #[test]
     fn no_results_without_a_search_has_no_community_button() {
-        let scene = state_scenes().into_iter().find(|(n, _)| *n == "no results, no search").unwrap().1;
+        let scene = state_scenes()
+            .into_iter()
+            .find(|(n, _)| *n == "no results, no search")
+            .unwrap()
+            .1;
         assert!(empty_buttons(&scene).1.is_none());
     }
 
@@ -1543,7 +2211,10 @@ pub(crate) mod tests {
         let layout = shell_layout(1920.0);
         let top = layout.content.y + space::PAGE_TOP;
         let rows_y = top + header_h() + HEADER_GAP + CONTROL_H + HEADER_GAP + LIST_HEAD_H;
-        let (px, py) = (layout.content.x + space::PAGE_X + 300.0, rows_y + 2.0 * LIST_ROW_H + LIST_ROW_H / 2.0);
+        let (px, py) = (
+            layout.content.x + space::PAGE_X + 300.0,
+            rows_y + 2.0 * LIST_ROW_H + LIST_ROW_H / 2.0,
+        );
         let (outs, _) = run_scene(&scene, &[at(px, py), press(px, py), release(px, py)]);
         assert_eq!(outs[2].open, Some(2));
     }
@@ -1554,7 +2225,14 @@ pub(crate) mod tests {
         ("Gymnop\u{e9}die No. 1", "Erik Satie", 5, 190, 91, 4),
         ("F\u{fc}r Elise", "Ludwig van Beethoven", 5, 174, 88, 4),
         ("Maple Leaf Rag", "Scott Joplin", 8, 202, 64, 2),
-        ("Nocturne Op. 9 No. 2", "Fr\u{e9}d\u{e9}ric Chopin", 8, 270, 0, 0),
+        (
+            "Nocturne Op. 9 No. 2",
+            "Fr\u{e9}d\u{e9}ric Chopin",
+            8,
+            270,
+            0,
+            0,
+        ),
         ("Prelude in C major", "Johann Sebastian Bach", 2, 140, 97, 5),
         ("Canon in D", "Johann Pachelbel", 6, 285, 79, 3),
         ("Minuet in G major", "Christian Petzold", 2, 105, 100, 5),
@@ -1564,11 +2242,29 @@ pub(crate) mod tests {
         ("Greensleeves", "Traditional", 3, 125, 84, 4),
         ("Arabesque No. 1", "Claude Debussy", 9, 252, 58, 2),
         ("Turkish March", "Wolfgang Amadeus Mozart", 9, 210, 0, 0),
-        ("Prelude in E minor", "Fr\u{e9}d\u{e9}ric Chopin", 5, 130, 81, 4),
+        (
+            "Prelude in E minor",
+            "Fr\u{e9}d\u{e9}ric Chopin",
+            5,
+            130,
+            81,
+            4,
+        ),
     ];
 
-    fn song(i: usize, title: &str, composer: &str, difficulty: u8, secs: u32, best: u8, stars: u8) -> SongEntry {
-        let mut e = entry(i, &format!("/music/{}/{}.mid", composer.replace(' ', "_"), i));
+    fn song(
+        i: usize,
+        title: &str,
+        composer: &str,
+        difficulty: u8,
+        secs: u32,
+        best: u8,
+        stars: u8,
+    ) -> SongEntry {
+        let mut e = entry(
+            i,
+            &format!("/music/{}/{}.mid", composer.replace(' ', "_"), i),
+        );
         e.name = title.to_string();
         e.composer = Some(composer.to_string());
         e.difficulty = difficulty;
@@ -1576,14 +2272,19 @@ pub(crate) mod tests {
         e.best_score = (best > 0).then_some(f32::from(best));
         e.best_stars = stars;
         e.play_count = if best > 0 { 3 + (i as u32 * 7) % 25 } else { 0 };
-        e.last_played_at =
-            (best > 0).then(|| chrono::Utc::now() - chrono::Duration::days([0, 1, 3, 9, 16, 0, 40, 2][i % 8]));
+        e.last_played_at = (best > 0).then(|| {
+            chrono::Utc::now() - chrono::Duration::days([0, 1, 3, 9, 16, 0, 40, 2][i % 8])
+        });
         e
     }
 
     /// The Library mockup's songs.
     fn showcase() -> Vec<SongEntry> {
-        SHOWCASE.iter().enumerate().map(|(i, s)| song(i, s.0, s.1, s.2, s.3, s.4, s.5)).collect()
+        SHOWCASE
+            .iter()
+            .enumerate()
+            .map(|(i, s)| song(i, s.0, s.1, s.2, s.3, s.4, s.5))
+            .collect()
     }
 
     /// The list mockup's songs, A to Z.
@@ -1605,14 +2306,22 @@ pub(crate) mod tests {
             .map(|(i, s)| {
                 let mut e = song(i, s.0, "Johann Sebastian Bach", s.1, s.2, s.3, s.4);
                 e.file_path = format!("/music/bach/{i}.mid").into();
-                e.last_played_at = (s.3 > 0).then(|| chrono::Utc::now() - chrono::Duration::days([1, 3, 0, 9, 0, 10, 16, 0, 0, 45][i]));
+                e.last_played_at = (s.3 > 0).then(|| {
+                    chrono::Utc::now()
+                        - chrono::Duration::days([1, 3, 0, 9, 0, 10, 16, 0, 0, 45][i])
+                });
                 e
             })
             .collect()
     }
 
     /// Write a small gradient PNG and return its path.
-    fn gradient_png(dir: &std::path::Path, name: &str, a: [u8; 3], b: [u8; 3]) -> std::path::PathBuf {
+    fn gradient_png(
+        dir: &std::path::Path,
+        name: &str,
+        a: [u8; 3],
+        b: [u8; 3],
+    ) -> std::path::PathBuf {
         let img = image::RgbaImage::from_fn(160, 100, |x, y| {
             let t = (x as f32 / 159.0 + y as f32 / 99.0) / 2.0;
             let mix = |i: usize| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t) as u8;
@@ -1649,7 +2358,11 @@ pub(crate) mod tests {
         let mut q = scene.q.clone();
         let layout = shell_layout(w);
         let mut images = ImageCache::new(32);
-        let device = DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let device = DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: "USB MIDI \u{b7} ready".into(),
+            connected: true,
+        };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(w, gfx::VIRTUAL_H))
@@ -1665,7 +2378,16 @@ pub(crate) mod tests {
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
                     sidebar(&layout, SidebarItem::Library, &device);
-                    draw(&mut ui, &mut q, &scene.catalog, &scene.list, &scene.info, &mut images, layout.content, layout.rail);
+                    draw(
+                        &mut ui,
+                        &mut q,
+                        &scene.catalog,
+                        &scene.list,
+                        &scene.info,
+                        &mut images,
+                        layout.content,
+                        layout.rail,
+                    );
                     kit::end_frame();
                     gfx::end_frame();
                 });
@@ -1688,19 +2410,28 @@ pub(crate) mod tests {
     fn write_library_pngs() {
         let out = std::env::var_os("LIBRARY_PNG_DIR")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/1"));
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/1")
+            });
         std::fs::create_dir_all(&out).unwrap();
         let covers = tempfile::tempdir().unwrap();
-        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        let catalog = Catalog {
+            songs: [243, 212, 24, 7],
+            folders: [12, 9, 2, 1],
+        };
 
         let mut grid = showcase();
         with_covers(&mut grid, covers.path(), 3);
         let mut grid_scene = Scene::of(grid);
         grid_scene.catalog = catalog.clone();
         for kind in [ThemeKind::Dark, ThemeKind::HighContrast] {
-            render_png(&grid_scene, kind, 1920.0).save(out.join(format!("library-grid-{}.png", kind.id()))).unwrap();
+            render_png(&grid_scene, kind, 1920.0)
+                .save(out.join(format!("library-grid-{}.png", kind.id())))
+                .unwrap();
         }
-        render_png(&grid_scene, ThemeKind::Light, 1440.0).save(out.join("library-grid-rail-light.png")).unwrap();
+        render_png(&grid_scene, ThemeKind::Light, 1440.0)
+            .save(out.join("library-grid-rail-light.png"))
+            .unwrap();
 
         let mut rows = bach();
         with_covers(&mut rows, covers.path(), 2);
@@ -1714,29 +2445,63 @@ pub(crate) mod tests {
             view: LibraryView::List,
             ..LibraryQuery::default()
         };
-        render_png(&list_scene, ThemeKind::Light, 1920.0).save(out.join("library-list-light.png")).unwrap();
+        render_png(&list_scene, ThemeKind::Light, 1920.0)
+            .save(out.join("library-list-light.png"))
+            .unwrap();
 
         let empty = Scene::of(Vec::new());
-        render_png(&empty, ThemeKind::Dark, 1920.0).save(out.join("library-empty-dark.png")).unwrap();
+        render_png(&empty, ThemeKind::Dark, 1920.0)
+            .save(out.join("library-empty-dark.png"))
+            .unwrap();
 
-        let none = state_scenes().into_iter().find(|(n, _)| *n == "no results").unwrap().1;
-        render_png(&none, ThemeKind::Dark, 1920.0).save(out.join("library-noresults-dark.png")).unwrap();
+        let none = state_scenes()
+            .into_iter()
+            .find(|(n, _)| *n == "no results")
+            .unwrap()
+            .1;
+        render_png(&none, ThemeKind::Dark, 1920.0)
+            .save(out.join("library-noresults-dark.png"))
+            .unwrap();
 
         let mut found = vec![
-            song(0, "Waltz in A minor", "Fr\u{e9}d\u{e9}ric Chopin", 5, 150, 0, 0),
-            song(1, "Swan Lake theme", "Pyotr Ilyich Tchaikovsky", 5, 190, 0, 0),
+            song(
+                0,
+                "Waltz in A minor",
+                "Fr\u{e9}d\u{e9}ric Chopin",
+                5,
+                150,
+                0,
+                0,
+            ),
+            song(
+                1,
+                "Swan Lake theme",
+                "Pyotr Ilyich Tchaikovsky",
+                5,
+                190,
+                0,
+                0,
+            ),
         ];
         with_covers(&mut found, covers.path(), 2);
         let mut scanning = Scene::of(found);
-        scanning.catalog = Catalog { songs: [184, 184, 0, 0], folders: [3, 3, 0, 0] };
+        scanning.catalog = Catalog {
+            songs: [184, 184, 0, 0],
+            folders: [3, 3, 0, 0],
+        };
         (scanning.info, _) = scanning_info(2);
-        render_png(&scanning, ThemeKind::Dark, 1920.0).save(out.join("library-scanning-dark.png")).unwrap();
+        render_png(&scanning, ThemeKind::Dark, 1920.0)
+            .save(out.join("library-scanning-dark.png"))
+            .unwrap();
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
     pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
         let covers = tempfile::tempdir().unwrap();
-        let catalog = Catalog { songs: [243, 212, 24, 7], folders: [12, 9, 2, 1] };
+        let catalog = Catalog {
+            songs: [243, 212, 24, 7],
+            folders: [12, 9, 2, 1],
+        };
         let mut grid = showcase();
         with_covers(&mut grid, covers.path(), 3);
         let mut grid_scene = Scene::of(grid);
@@ -1754,10 +2519,22 @@ pub(crate) mod tests {
             ..LibraryQuery::default()
         };
         vec![
-            ("library-130-dark.png", render_png(&grid_scene, ThemeKind::Dark, 1920.0)),
-            ("library-130-rail-dark.png", render_png(&grid_scene, ThemeKind::Dark, 1440.0)),
-            ("library-130-list-dark.png", render_png(&list_scene, ThemeKind::Dark, 1920.0)),
-            ("library-130-list-rail-dark.png", render_png(&list_scene, ThemeKind::Dark, 1440.0)),
+            (
+                "library-130-dark.png",
+                render_png(&grid_scene, ThemeKind::Dark, 1920.0),
+            ),
+            (
+                "library-130-rail-dark.png",
+                render_png(&grid_scene, ThemeKind::Dark, 1440.0),
+            ),
+            (
+                "library-130-list-dark.png",
+                render_png(&list_scene, ThemeKind::Dark, 1920.0),
+            ),
+            (
+                "library-130-list-rail-dark.png",
+                render_png(&list_scene, ThemeKind::Dark, 1440.0),
+            ),
         ]
     }
 }

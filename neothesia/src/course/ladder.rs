@@ -78,7 +78,11 @@ impl Ladder {
         if review {
             for speed in [0.8, 1.0] {
                 steps.push(Step {
-                    rung: Rung { hand: hands, learn_mode: false, speed },
+                    rung: Rung {
+                        hand: hands,
+                        learn_mode: false,
+                        speed,
+                    },
                     ends_set: speed >= 1.0,
                 });
             }
@@ -89,12 +93,20 @@ impl Ladder {
                 continue;
             }
             steps.push(Step {
-                rung: Rung { hand: set, learn_mode: true, speed: SPEEDS[0] },
+                rung: Rung {
+                    hand: set,
+                    learn_mode: true,
+                    speed: SPEEDS[0],
+                },
                 ends_set: false,
             });
             for (i, speed) in SPEEDS.iter().enumerate() {
                 steps.push(Step {
-                    rung: Rung { hand: set, learn_mode: false, speed: *speed },
+                    rung: Rung {
+                        hand: set,
+                        learn_mode: false,
+                        speed: *speed,
+                    },
                     ends_set: i == SPEEDS.len() - 1,
                 });
             }
@@ -143,7 +155,11 @@ impl Ladder {
             return RungOutcome::Passed;
         };
         let rung = step.rung;
-        let accuracy = if accuracy.is_finite() { accuracy.clamp(0.0, 1.0) } else { 0.0 };
+        let accuracy = if accuracy.is_finite() {
+            accuracy.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
 
         if !rung.learn_mode && rung.hand == self.hands && rung.speed >= 1.0 {
             self.final_accuracy = Some(accuracy);
@@ -199,14 +215,25 @@ impl Ladder {
             Offer::OneHand => {
                 if rung.hand == Hands::Both {
                     self.insert_before_current([
-                        Rung { hand: Hands::Right, learn_mode: false, ..rung },
-                        Rung { hand: Hands::Left, learn_mode: false, ..rung },
+                        Rung {
+                            hand: Hands::Right,
+                            learn_mode: false,
+                            ..rung
+                        },
+                        Rung {
+                            hand: Hands::Left,
+                            learn_mode: false,
+                            ..rung
+                        },
                     ]);
                 }
             }
             Offer::LearnMode => {
                 if !rung.learn_mode {
-                    self.insert_before_current([Rung { learn_mode: true, ..rung }]);
+                    self.insert_before_current([Rung {
+                        learn_mode: true,
+                        ..rung
+                    }]);
                 }
             }
             Offer::KeepTrying => {}
@@ -216,7 +243,13 @@ impl Ladder {
 
     fn insert_before_current<const N: usize>(&mut self, rungs: [Rung; N]) {
         for (i, rung) in rungs.into_iter().enumerate() {
-            self.steps.insert(self.idx + i, Step { rung, ends_set: false });
+            self.steps.insert(
+                self.idx + i,
+                Step {
+                    rung,
+                    ends_set: false,
+                },
+            );
         }
     }
 
@@ -267,7 +300,10 @@ mod tests {
         let mut l = Ladder::new(Hands::Both, 0.8);
         let seen = run_all_pass(&mut l);
         assert_eq!(seen.len(), 18);
-        for (set, hand) in [Hands::Right, Hands::Left, Hands::Both].into_iter().enumerate() {
+        for (set, hand) in [Hands::Right, Hands::Left, Hands::Both]
+            .into_iter()
+            .enumerate()
+        {
             let chunk = &seen[set * 6..set * 6 + 6];
             assert!(chunk.iter().all(|r| r.hand == hand));
             assert!(chunk[0].learn_mode);
@@ -294,7 +330,10 @@ mod tests {
             assert_eq!(l.current().unwrap(), rung);
         }
         let offers = l.offers();
-        assert_eq!(offers, vec![Offer::SlowDown, Offer::LearnMode, Offer::KeepTrying]);
+        assert_eq!(
+            offers,
+            vec![Offer::SlowDown, Offer::LearnMode, Offer::KeepTrying]
+        );
         l.apply(Offer::KeepTrying);
         assert!(l.offers().is_empty());
         assert_eq!(l.current().unwrap(), rung);
@@ -340,14 +379,20 @@ mod tests {
             l.report(1.0);
         }
         let both = l.current().unwrap();
-        assert_eq!((both.hand, both.learn_mode, both.speed), (Hands::Both, false, 0.6));
+        assert_eq!(
+            (both.hand, both.learn_mode, both.speed),
+            (Hands::Both, false, 0.6)
+        );
         for _ in 0..3 {
             l.report(0.2);
         }
         assert!(l.offers().contains(&Offer::OneHand));
         l.apply(Offer::OneHand);
         let r1 = l.current().unwrap();
-        assert_eq!((r1.hand, r1.speed, r1.learn_mode), (Hands::Right, 0.6, false));
+        assert_eq!(
+            (r1.hand, r1.speed, r1.learn_mode),
+            (Hands::Right, 0.6, false)
+        );
         l.report(0.9);
         assert_eq!(l.current().unwrap().hand, Hands::Left);
         l.report(0.9);
@@ -403,8 +448,14 @@ mod tests {
     fn review_ladder_is_short() {
         let mut l = Ladder::review(Hands::Both, 0.8);
         let seen = run_all_pass(&mut l);
-        let shape: Vec<_> = seen.iter().map(|r| (r.hand, r.learn_mode, r.speed)).collect();
-        assert_eq!(shape, vec![(Hands::Both, false, 0.8), (Hands::Both, false, 1.0)]);
+        let shape: Vec<_> = seen
+            .iter()
+            .map(|r| (r.hand, r.learn_mode, r.speed))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![(Hands::Both, false, 0.8), (Hands::Both, false, 1.0)]
+        );
         assert_eq!(l.final_accuracy(), Some(1.0));
         assert_eq!(Ladder::review(Hands::Left, 0.8).remaining(), 2);
         assert_eq!(Ladder::review(Hands::Both, 0.8).restart().remaining(), 2);

@@ -7,8 +7,8 @@
 //! - Theme/style customization
 //! - Keyboard input synchronization
 
-use crate::virtual_resolution::{vh, vw};
 use crate::gfx::prelude::*;
+use crate::virtual_resolution::{vh, vw};
 use neothesia_core::config::Config;
 use piano_layout::KeyboardLayout;
 use serde::{Deserialize, Serialize};
@@ -1006,7 +1006,10 @@ impl PianoKeyboardRenderer {
     ) -> Option<Vec<u8>> {
         log::debug!(
             "[DEBUG] [handle_mouse_input] Entry\n  - Context: mouse_pos=({:.1},{:.1}), mouse_button={:?}, is_pressed={}",
-            mouse_pos.x, mouse_pos.y, mouse_button, is_pressed
+            mouse_pos.x,
+            mouse_pos.y,
+            mouse_button,
+            is_pressed
         );
 
         if mouse_button != MouseButton::Left {
@@ -1052,7 +1055,9 @@ impl PianoKeyboardRenderer {
     pub fn handle_mouse_drag(&mut self, mouse_pos: Vec2) -> Option<Vec<u8>> {
         log::debug!(
             "[DEBUG] [handle_mouse_drag] Entry\n  - Context: mouse_pos=({:.1},{:.1}), mouse_is_down={}",
-            mouse_pos.x, mouse_pos.y, self.mouse_is_down
+            mouse_pos.x,
+            mouse_pos.y,
+            self.mouse_is_down
         );
 
         if !self.mouse_is_down {
@@ -1406,9 +1411,14 @@ impl PianoKeyboardRenderer {
     /// pointing towards the next out-of-range note.
     pub fn render_lumi_range(&self, range: Option<(u8, u8)>, shift: Option<i8>, hint: Option<i8>) {
         let Some((lo, hi)) = range else { return };
-        let inside: Vec<&VisualKey> =
-            self.keys.iter().filter(|k| (lo..=hi).contains(&k.note)).collect();
-        let (Some(first), Some(last)) = (inside.first(), inside.last()) else { return };
+        let inside: Vec<&VisualKey> = self
+            .keys
+            .iter()
+            .filter(|k| (lo..=hi).contains(&k.note))
+            .collect();
+        let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
+            return;
+        };
         let accent = crate::ui::theme::c(crate::ui::theme::theme().info);
         let x0 = first.x - 2.0;
         let x1 = last.x + last.width + 2.0;
@@ -1421,14 +1431,22 @@ impl PianoKeyboardRenderer {
         draw_rectangle(x1 - t, y0, t, y1 - y0, accent);
 
         if let Some(dir) = shift {
-            use crate::ui::kit::display::{chip, chip_width, ChipTone, CHIP_H};
-            let text = if dir > 0 { "LUMI octave up" } else { "LUMI octave down" };
+            use crate::ui::kit::display::{CHIP_H, ChipTone, chip, chip_width};
+            let text = if dir > 0 {
+                "LUMI octave up"
+            } else {
+                "LUMI octave down"
+            };
             let x = (x0 + x1) / 2.0 - chip_width(text, false) / 2.0;
             chip((x, y0 - CHIP_H - 6.0), text, ChipTone::Info, false);
         }
         if let Some(dir) = hint {
             let my = (y0 + y1) / 2.0;
-            let (bx, d) = if dir > 0 { (x1 + 4.0, 1.0) } else { (x0 - 4.0, -1.0) };
+            let (bx, d) = if dir > 0 {
+                (x1 + 4.0, 1.0)
+            } else {
+                (x0 - 4.0, -1.0)
+            };
             draw_triangle(
                 Vec2::new(bx, my - 10.0),
                 Vec2::new(bx, my + 10.0),
@@ -1466,6 +1484,9 @@ mod tests {
         let start = src.find("pub fn render_lumi_range").unwrap();
         let end = start + src[start..].find("/// Get keyboard layout").unwrap();
         let body = &src[start..end];
-        assert!(!body.contains("Color::new("), "no colour literal in the LUMI overlay");
+        assert!(
+            !body.contains("Color::new("),
+            "no colour literal in the LUMI overlay"
+        );
     }
 }

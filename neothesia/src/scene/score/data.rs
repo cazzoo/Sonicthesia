@@ -2,9 +2,9 @@
 //! run's [`ScoreData`] and the comparison with the best earlier score.
 
 use crate::community::ranked::NotRanked;
-use crate::ui::kit::display::ChipTone;
 use crate::scoring::run_summary::{VsBest, group_thousands, mmss};
 use crate::scoring_data::ScoreData;
+use crate::ui::kit::display::ChipTone;
 
 /// The pill above the grade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +22,10 @@ impl Badge {
     /// The pill's text; `None` shows nothing.
     pub fn text(&self) -> Option<String> {
         match self {
-            Badge::NewBest(n) => Some(format!("New personal best \u{b7} +{} pts", group_thousands(*n as u64))),
+            Badge::NewBest(n) => Some(format!(
+                "New personal best \u{b7} +{} pts",
+                group_thousands(*n as u64)
+            )),
             Badge::FirstRun => Some("First run \u{2014} this is the best to beat".to_string()),
             Badge::OneHand => Some("One hand \u{b7} not saved as a best".to_string()),
             Badge::None => None,
@@ -127,7 +130,11 @@ pub fn avg_offset_text(ms: f32) -> String {
         return "Right on time".to_string();
     }
     let n = ms.abs().round() as u32;
-    if ms < 0.0 { format!("{n} ms early on average") } else { format!("{n} ms late on average") }
+    if ms < 0.0 {
+        format!("{n} ms early on average")
+    } else {
+        format!("{n} ms late on average")
+    }
 }
 
 /// Bar heights (0..=1) of the 21-bin histogram, scaled to the tallest bin (floor 1).
@@ -172,7 +179,10 @@ fn technique_name(tag: &str) -> &'static str {
 
 /// Encouraging line for a weak technique.
 pub fn technique_text(tag: &str) -> String {
-    format!("A little extra practice with {} will go a long way.", technique_name(tag))
+    format!(
+        "A little extra practice with {} will go a long way.",
+        technique_name(tag)
+    )
 }
 
 /// The stripe tone of a hardest-bars row: danger, accent, then muted.
@@ -216,7 +226,11 @@ pub const MAX_XP_LINES: usize = 4;
 
 /// "Bar 9" or "Bars 12\u{2013}16".
 pub fn bars_label(first: u32, last: u32) -> String {
-    if first == last { format!("Bar {first}") } else { format!("Bars {first}\u{2013}{last}") }
+    if first == last {
+        format!("Bar {first}")
+    } else {
+        format!("Bars {first}\u{2013}{last}")
+    }
 }
 
 /// "{pct}% missed \u{b7} {main tag}".
@@ -227,7 +241,10 @@ pub fn why_text(section: &crate::coach::analysis::WeakSection) -> String {
 }
 
 /// The card's rows and tip from the coach advice. Empty advice gives no rows and no tip.
-pub fn hardest_view(advice: &crate::coach::advice::Advice, courses: &[crate::course::Course]) -> HardestView {
+pub fn hardest_view(
+    advice: &crate::coach::advice::Advice,
+    courses: &[crate::course::Course],
+) -> HardestView {
     let rows = advice
         .sections
         .iter()
@@ -246,10 +263,18 @@ pub fn hardest_view(advice: &crate::coach::advice::Advice, courses: &[crate::cou
         .collect();
     let tip = advice.techniques.first().map(|t| {
         let lesson = t.lessons.first().and_then(|(c, l)| {
-            let title = courses.iter().find(|x| &x.id == c)?.lesson(l)?.title.clone();
+            let title = courses
+                .iter()
+                .find(|x| &x.id == c)?
+                .lesson(l)?
+                .title
+                .clone();
             Some((c.clone(), l.clone(), title))
         });
-        Tip { text: technique_text(t.tag.tag), lesson }
+        Tip {
+            text: technique_text(t.tag.tag),
+            lesson,
+        }
     });
     HardestView { rows, tip }
 }
@@ -276,7 +301,11 @@ pub const NO_XP_TEXT: &str = "No XP \u{2014} runs under 30 s don't count";
 
 impl XpView {
     pub fn title(&self) -> String {
-        if self.total == 0 { "No XP".to_string() } else { format!("+{} XP", group_thousands(self.total as u64)) }
+        if self.total == 0 {
+            "No XP".to_string()
+        } else {
+            format!("+{} XP", group_thousands(self.total as u64))
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -285,7 +314,11 @@ impl XpView {
 }
 
 /// Build the XP card: up to four lines, the total of all of them, the level bar.
-pub fn xp_view(lines: &[(String, u32)], achievements: &[String], level_bar: Option<(u32, u32, u32)>) -> XpView {
+pub fn xp_view(
+    lines: &[(String, u32)],
+    achievements: &[String],
+    level_bar: Option<(u32, u32, u32)>,
+) -> XpView {
     let total = lines.iter().map(|(_, xp)| *xp).sum();
     let rows = lines
         .iter()
@@ -297,14 +330,27 @@ pub fn xp_view(lines: &[(String, u32)], achievements: &[String], level_bar: Opti
                 (true, many) if many.len() > 1 => format!("Achievements \u{b7} {}", many.len()),
                 _ => label.clone(),
             };
-            XpRow { label, xp: *xp, accent }
+            XpRow {
+                label,
+                xp: *xp,
+                accent,
+            }
         })
         .collect();
     let bar = level_bar.map(|(level, into, cost)| {
-        let f = if cost == 0 { 0.0 } else { (into as f32 / cost as f32).clamp(0.0, 1.0) };
+        let f = if cost == 0 {
+            0.0
+        } else {
+            (into as f32 / cost as f32).clamp(0.0, 1.0)
+        };
         (f, format!("{into} of {cost} XP to level {}", level + 1))
     });
-    XpView { total, level: level_bar.map(|(l, _, _)| l), rows, bar }
+    XpView {
+        total,
+        level: level_bar.map(|(l, _, _)| l),
+        rows,
+        bar,
+    }
 }
 
 /// The ranking row's icon.
@@ -327,13 +373,16 @@ pub struct RankRow {
 /// What a reason means for the player, when there is something to do about it.
 fn not_ranked_hint(label: &str) -> Option<&'static str> {
     use crate::community::ranked::NotRanked as N;
-    [N::LearnMode, N::WaitMode, N::SlowedDown, N::OneHand].into_iter().find(|r| r.label() == label).map(|r| {
-        if r == N::OneHand {
-            "Rankings count both hands only."
-        } else {
-            "Play in Play mode at full speed to rank."
-        }
-    })
+    [N::LearnMode, N::WaitMode, N::SlowedDown, N::OneHand]
+        .into_iter()
+        .find(|r| r.label() == label)
+        .map(|r| {
+            if r == N::OneHand {
+                "Rankings count both hands only."
+            } else {
+                "Play in Play mode at full speed to rank."
+            }
+        })
 }
 
 /// The ranking row for a [`RankView`]; `None` hides it.
@@ -341,7 +390,12 @@ pub fn rank_row(view: &crate::community::ranked::RankView) -> Option<RankRow> {
     use crate::community::ranked::RankView as R;
     match view {
         R::Hidden => None,
-        R::Placed { rank, total, following, new_best } => Some(RankRow {
+        R::Placed {
+            rank,
+            total,
+            following,
+            new_best,
+        } => Some(RankRow {
             icon: RankIcon::Trophy,
             tone: ChipTone::Accent,
             title: format!(
@@ -389,7 +443,10 @@ pub fn streak_row(days: u32, freezes: u8) -> Option<StreakRow> {
         1 => "Today counts \u{b7} 1 freeze saved".to_string(),
         n => format!("Today counts \u{b7} {n} freezes saved"),
     };
-    Some(StreakRow { title: format!("{days}-day streak"), sub })
+    Some(StreakRow {
+        title: format!("{days}-day streak"),
+        sub,
+    })
 }
 
 /// Everything the second and third cards draw.
@@ -411,7 +468,9 @@ pub(crate) mod tests {
 
     pub(crate) fn full_run() -> ScoreData {
         let mut hist = [0u32; 21];
-        hist.copy_from_slice(&[2, 3, 5, 8, 13, 20, 30, 44, 62, 88, 110, 96, 70, 48, 32, 20, 12, 7, 4, 3, 2]);
+        hist.copy_from_slice(&[
+            2, 3, 5, 8, 13, 20, 30, 44, 62, 88, 110, 96, 70, 48, 32, 20, 12, 7, 4, 3, 2,
+        ]);
         ScoreData {
             total_notes: 415,
             correct_notes: 397,
@@ -428,7 +487,11 @@ pub(crate) mod tests {
                 played_secs: 178.0,
                 song_secs: 170.0,
                 avg_offset_ms: Some(-12.0),
-                timeline: [0.98, 0.97, 0.95, 0.93, 0.71, 0.66, 0.9, 0.96, 0.94, 0.88, 0.97, 0.99].map(Some).to_vec(),
+                timeline: [
+                    0.98, 0.97, 0.95, 0.93, 0.71, 0.66, 0.9, 0.96, 0.94, 0.88, 0.97, 0.99,
+                ]
+                .map(Some)
+                .to_vec(),
                 settings: "Play \u{b7} Both hands \u{b7} 100% speed".into(),
                 timing_hist: hist,
             },
@@ -439,13 +502,19 @@ pub(crate) mod tests {
     #[test]
     fn a_full_run_maps_every_field() {
         let v = score_view(&full_run(), &VsBest::Delta(4));
-        assert_eq!((v.grade, v.stars, v.score, v.best_streak), ('A', 4, 48_920, 96));
+        assert_eq!(
+            (v.grade, v.stars, v.score, v.best_streak),
+            ('A', 4, 48_920, 96)
+        );
         assert_eq!((v.hit, v.total), (397, 415));
         assert_eq!(v.accuracy_text(), "92%");
         assert_eq!(v.score_text(), "48,920");
         assert_eq!(v.notes_text(), "397/415");
         assert_eq!(v.played_text(), "2:58");
-        assert_eq!(v.breakdown, [("Perfect", 312), ("Great", 64), ("Good", 21), ("Miss", 18)]);
+        assert_eq!(
+            v.breakdown,
+            [("Perfect", 312), ("Great", 64), ("Good", 21), ("Miss", 18)]
+        );
         assert_eq!(v.avg_offset_ms, -12.0);
         assert_eq!(v.timeline.len(), 12);
         assert_eq!(v.badge, Badge::NewBest(4));
@@ -454,9 +523,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_zero_note_run_reads_zero_percent_grade_f() {
-        let data = ScoreData { accuracy: f64::NAN, ..ScoreData::default() };
+        let data = ScoreData {
+            accuracy: f64::NAN,
+            ..ScoreData::default()
+        };
         let v = score_view(&data, &VsBest::FirstRun);
-        assert_eq!((v.accuracy, v.grade, v.stars, v.hit, v.total), (0.0, 'F', 0, 0, 0));
+        assert_eq!(
+            (v.accuracy, v.grade, v.stars, v.hit, v.total),
+            (0.0, 'F', 0, 0, 0)
+        );
         assert_eq!(v.accuracy_text(), "0%");
         assert_eq!(v.badge, Badge::None, "a zero score is no best to beat");
         assert_eq!(avg_offset_text(v.avg_offset_ms), "Right on time");
@@ -475,19 +550,34 @@ pub(crate) mod tests {
     fn the_badge_follows_the_best() {
         let data = full_run();
         assert_eq!(score_view(&data, &VsBest::FirstRun).badge, Badge::FirstRun);
-        assert_eq!(score_view(&data, &VsBest::Delta(1)).badge, Badge::NewBest(1));
+        assert_eq!(
+            score_view(&data, &VsBest::Delta(1)).badge,
+            Badge::NewBest(1)
+        );
         assert_eq!(score_view(&data, &VsBest::Delta(0)).badge, Badge::None);
         assert_eq!(score_view(&data, &VsBest::Delta(-9)).badge, Badge::None);
         let mut other = full_run();
         other.ranked = Some(Err(NotRanked::Disturbed));
-        assert_eq!(score_view(&other, &VsBest::Delta(3)).badge, Badge::NewBest(3));
+        assert_eq!(
+            score_view(&other, &VsBest::Delta(3)).badge,
+            Badge::NewBest(3)
+        );
     }
 
     #[test]
     fn badge_copy() {
-        assert_eq!(Badge::NewBest(1200).text().unwrap(), "New personal best \u{b7} +1,200 pts");
-        assert_eq!(Badge::FirstRun.text().unwrap(), "First run \u{2014} this is the best to beat");
-        assert_eq!(Badge::OneHand.text().unwrap(), "One hand \u{b7} not saved as a best");
+        assert_eq!(
+            Badge::NewBest(1200).text().unwrap(),
+            "New personal best \u{b7} +1,200 pts"
+        );
+        assert_eq!(
+            Badge::FirstRun.text().unwrap(),
+            "First run \u{2014} this is the best to beat"
+        );
+        assert_eq!(
+            Badge::OneHand.text().unwrap(),
+            "One hand \u{b7} not saved as a best"
+        );
         assert_eq!(Badge::None.text(), None);
     }
 
@@ -525,25 +615,47 @@ pub(crate) mod tests {
         assert_eq!(bars_label(12, 16), "Bars 12\u{2013}16");
     }
 
-    fn section(a: u32, b: u32, rate: f32, tags: Vec<&'static str>) -> crate::coach::analysis::WeakSection {
-        crate::coach::analysis::WeakSection { first_bar: a, last_bar: b, error_rate: rate, main_tags: tags, mostly_hand: None }
+    fn section(
+        a: u32,
+        b: u32,
+        rate: f32,
+        tags: Vec<&'static str>,
+    ) -> crate::coach::analysis::WeakSection {
+        crate::coach::analysis::WeakSection {
+            first_bar: a,
+            last_bar: b,
+            error_rate: rate,
+            main_tags: tags,
+            mostly_hand: None,
+        }
     }
 
     #[test]
     fn a_weak_row_reads_percent_and_main_tag() {
-        assert_eq!(why_text(&section(12, 16, 0.382, vec!["leap", "chord"])), "38% missed \u{b7} leaps");
-        assert_eq!(why_text(&section(3, 3, 0.5, vec![])), "50% missed \u{b7} tricky passages");
+        assert_eq!(
+            why_text(&section(12, 16, 0.382, vec!["leap", "chord"])),
+            "38% missed \u{b7} leaps"
+        );
+        assert_eq!(
+            why_text(&section(3, 3, 0.5, vec![])),
+            "50% missed \u{b7} tricky passages"
+        );
     }
 
     #[test]
     fn hardest_rows_cap_at_three_with_the_stripe_order() {
         let advice = crate::coach::advice::Advice {
-            sections: (1..=5).map(|i| section(i, i + 1, 0.3, vec!["leap"])).collect(),
+            sections: (1..=5)
+                .map(|i| section(i, i + 1, 0.3, vec!["leap"]))
+                .collect(),
             techniques: vec![],
         };
         let v = hardest_view(&advice, &[]);
         assert_eq!(v.rows.len(), 3);
-        assert_eq!(v.rows.iter().map(|r| r.stripe).collect::<Vec<_>>(), [Stripe::Danger, Stripe::Accent, Stripe::Muted]);
+        assert_eq!(
+            v.rows.iter().map(|r| r.stripe).collect::<Vec<_>>(),
+            [Stripe::Danger, Stripe::Accent, Stripe::Muted]
+        );
         assert_eq!(v.rows[0].bars, (1, 2));
         assert!(v.tip.is_none());
     }
@@ -559,14 +671,24 @@ pub(crate) mod tests {
         let advice = crate::coach::advice::Advice {
             sections: vec![],
             techniques: vec![crate::coach::advice::TechniqueAdvice {
-                tag: crate::coach::analysis::WeakTag { tag: "leap", error_rate: 0.4, notes: 20 },
+                tag: crate::coach::analysis::WeakTag {
+                    tag: "leap",
+                    error_rate: 0.4,
+                    notes: 20,
+                },
                 lessons: vec![("no-such-course".into(), "l1".into())],
             }],
         };
         let v = hardest_view(&advice, &[]);
         let tip = v.tip.unwrap();
-        assert_eq!(tip.text, "A little extra practice with leaps will go a long way.");
-        assert_eq!(tip.lesson, None, "a lesson that cannot be found shows no link");
+        assert_eq!(
+            tip.text,
+            "A little extra practice with leaps will go a long way."
+        );
+        assert_eq!(
+            tip.lesson, None,
+            "a lesson that cannot be found shows no link"
+        );
     }
 
     #[test]
@@ -582,7 +704,14 @@ pub(crate) mod tests {
         assert_eq!(v.total, 172);
         assert_eq!(v.title(), "+172 XP");
         assert_eq!(v.rows.len(), 4);
-        assert_eq!(v.rows[3], XpRow { label: "Achievement \u{b7} In the Zone".into(), xp: 100, accent: true });
+        assert_eq!(
+            v.rows[3],
+            XpRow {
+                label: "Achievement \u{b7} In the Zone".into(),
+                xp: 100,
+                accent: true
+            }
+        );
         assert!(!v.rows[0].accent);
         assert_eq!(v.level, Some(7));
         let (f, cap) = v.bar.unwrap();
@@ -597,30 +726,59 @@ pub(crate) mod tests {
         assert_eq!(v.title(), "No XP");
         assert_eq!(NO_XP_TEXT, "No XP \u{2014} runs under 30 s don't count");
         assert!(v.bar.is_none() && v.level.is_none());
-        assert_eq!(xp_view(&[], &[], Some((1, 0, 0))).bar.unwrap().0, 0.0, "no division by zero");
+        assert_eq!(
+            xp_view(&[], &[], Some((1, 0, 0))).bar.unwrap().0,
+            0.0,
+            "no division by zero"
+        );
     }
 
     #[test]
     fn the_ranking_row_for_every_rank_view() {
         use crate::community::ranked::RankView as R;
-        let placed = rank_row(&R::Placed { rank: 14, total: 1204, following: Some(3), new_best: true }).unwrap();
+        let placed = rank_row(&R::Placed {
+            rank: 14,
+            total: 1204,
+            following: Some(3),
+            new_best: true,
+        })
+        .unwrap();
         assert_eq!(placed.title, "#14 of 1,204 \u{b7} new best");
         assert_eq!(placed.sub.as_deref(), Some("#3 among people you follow"));
         assert_eq!(placed.icon, RankIcon::Trophy);
-        let plain = rank_row(&R::Placed { rank: 4, total: 20, following: None, new_best: false }).unwrap();
+        let plain = rank_row(&R::Placed {
+            rank: 4,
+            total: 20,
+            following: None,
+            new_best: false,
+        })
+        .unwrap();
         assert_eq!((plain.title.as_str(), plain.sub), ("#4 of 20", None));
         let one = rank_row(&R::NotRanked("one hand only")).unwrap();
         assert_eq!(one.title, "Not ranked \u{b7} one hand only");
         assert_eq!(one.sub.as_deref(), Some("Rankings count both hands only."));
         for label in ["Learn mode", "Wait mode", "slowed down"] {
             let r = rank_row(&R::NotRanked(label)).unwrap();
-            assert_eq!(r.sub.as_deref(), Some("Play in Play mode at full speed to rank."), "{label}");
+            assert_eq!(
+                r.sub.as_deref(),
+                Some("Play in Play mode at full speed to rank."),
+                "{label}"
+            );
         }
         assert_eq!(rank_row(&R::NotRanked("Free Play")).unwrap().sub, None);
         let pending = rank_row(&R::Pending).unwrap();
-        assert_eq!((pending.icon, pending.title.as_str()), (RankIcon::Clock, "Ranking pending"));
-        assert_eq!(pending.sub.as_deref(), Some("Sent when the server is reachable."));
-        assert_eq!(rank_row(&R::Rejected).unwrap().title, "The server did not accept this score");
+        assert_eq!(
+            (pending.icon, pending.title.as_str()),
+            (RankIcon::Clock, "Ranking pending")
+        );
+        assert_eq!(
+            pending.sub.as_deref(),
+            Some("Sent when the server is reachable.")
+        );
+        assert_eq!(
+            rank_row(&R::Rejected).unwrap().title,
+            "The server did not accept this score"
+        );
         assert_eq!(rank_row(&R::Hidden), None);
         assert_eq!(placed.tone, ChipTone::Accent);
         assert_eq!(one.tone, ChipTone::Neutral);
@@ -631,8 +789,17 @@ pub(crate) mod tests {
     fn the_streak_row_for_zero_one_and_two_freezes() {
         assert_eq!(streak_row(0, 2), None);
         let s = streak_row(12, 0).unwrap();
-        assert_eq!((s.title.as_str(), s.sub.as_str()), ("12-day streak", "Today counts"));
-        assert_eq!(streak_row(12, 1).unwrap().sub, "Today counts \u{b7} 1 freeze saved");
-        assert_eq!(streak_row(12, 2).unwrap().sub, "Today counts \u{b7} 2 freezes saved");
+        assert_eq!(
+            (s.title.as_str(), s.sub.as_str()),
+            ("12-day streak", "Today counts")
+        );
+        assert_eq!(
+            streak_row(12, 1).unwrap().sub,
+            "Today counts \u{b7} 1 freeze saved"
+        );
+        assert_eq!(
+            streak_row(12, 2).unwrap().sub,
+            "Today counts \u{b7} 2 freezes saved"
+        );
     }
 }

@@ -69,7 +69,8 @@ impl SongScanner {
         } else if path.is_file() {
             if let Some(ext) = path.extension() {
                 if ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi") {
-                    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                    let canonical =
+                        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
                     if seen.insert(canonical.clone()) {
                         midi_files.push(canonical);
                     }
@@ -171,10 +172,7 @@ mod tests {
     fn missing_dir_is_ignored() {
         let (_db, repo) = repo();
         let d = song_dir_with_valid();
-        let dirs = [
-            d.path().join("does_not_exist"),
-            d.path().to_path_buf(),
-        ];
+        let dirs = [d.path().join("does_not_exist"), d.path().to_path_buf()];
         SongScanner::new().index_directories(&dirs, &repo, None);
         assert_eq!(repo.song_count().unwrap(), 1);
     }
@@ -197,11 +195,19 @@ mod tests {
         std::fs::write(d.path().join("Erik Satie - Gymnopedie.png"), b"x").unwrap();
         SongScanner::new().index_directories(&[d.path().to_path_buf()], &repo, None);
         let all = repo
-            .list_songs(&crate::song_library::SortPreference::NameAsc, &Default::default())
+            .list_songs(
+                &crate::song_library::SortPreference::NameAsc,
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name, "Gymnopedie");
         assert_eq!(all[0].composer.as_deref(), Some("Erik Satie"));
-        assert!(all[0].cover_path.as_ref().is_some_and(|p| p.ends_with("Erik Satie - Gymnopedie.png")));
+        assert!(
+            all[0]
+                .cover_path
+                .as_ref()
+                .is_some_and(|p| p.ends_with("Erik Satie - Gymnopedie.png"))
+        );
     }
 }

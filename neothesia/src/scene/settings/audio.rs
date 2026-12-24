@@ -10,7 +10,8 @@ use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button
 use crate::ui::kit::display::{ChipTone, NoticeLead, NoticeProps, notice, notice_height};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::settings::{
-    SettingRow, setting_row, setting_row_height, settings_card, settings_card_content, settings_card_content_w, settings_card_height,
+    SettingRow, setting_row, setting_row_height, settings_card, settings_card_content,
+    settings_card_content_w, settings_card_height,
 };
 use crate::ui::layout::Rect;
 
@@ -19,16 +20,34 @@ const LINK_PAD_Y: f32 = space::S8;
 
 fn volume_row(field: Field, enabled: bool) -> SettingRow<'static> {
     let (title, help, leading) = match field {
-        Field::Main => ("Main volume", "Everything the built-in synth plays.", Icon::Speaker),
-        Field::Song => ("Song", "Notes the app plays for you, such as the other hand.", Icon::Music),
+        Field::Main => (
+            "Main volume",
+            "Everything the built-in synth plays.",
+            Icon::Speaker,
+        ),
+        Field::Song => (
+            "Song",
+            "Notes the app plays for you, such as the other hand.",
+            Icon::Music,
+        ),
     };
-    SettingRow { title, help: Some(help), leading: Some(leading), control_w: SLIDER_W, first: field == Field::Main, enabled, ..Default::default() }
+    SettingRow {
+        title,
+        help: Some(help),
+        leading: Some(leading),
+        control_w: SLIDER_W,
+        first: field == Field::Main,
+        enabled,
+        ..Default::default()
+    }
 }
 
 fn device_row() -> SettingRow<'static> {
     SettingRow {
         title: "System default output",
-        help: Some("Sonicthesia plays through your computer's default output. Change it in your system settings."),
+        help: Some(
+            "Sonicthesia plays through your computer's default output. Change it in your system settings.",
+        ),
         leading: Some(Icon::Monitor),
         first: true,
         ..Default::default()
@@ -44,15 +63,28 @@ enum Field {
 const FIELDS: [Field; 2] = [Field::Main, Field::Song];
 
 fn link_button() -> ButtonProps<'static> {
-    ButtonProps { label: "Change sound output in MIDI", kind: ButtonKind::Link, size: ButtonSize::Medium, ..Default::default() }
+    ButtonProps {
+        label: "Change sound output in MIDI",
+        kind: ButtonKind::Link,
+        size: ButtonSize::Medium,
+        ..Default::default()
+    }
 }
 
 fn notice_body(output: &str) -> String {
-    format!("These volumes are for the built-in synth. Your sound output is {}, a MIDI output.", output_label(output))
+    format!(
+        "These volumes are for the built-in synth. Your sound output is {}, a MIDI output.",
+        output_label(output)
+    )
 }
 
 fn notice_props(body: &str) -> NoticeProps<'_> {
-    NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body }
+    NoticeProps {
+        tone: ChipTone::Info,
+        lead: NoticeLead::Icon(Icon::Info),
+        title: None,
+        body,
+    }
 }
 
 /// Where everything on Audio is, for a body `rect`.
@@ -68,8 +100,12 @@ pub(super) struct Layout {
 pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let inner = settings_card_content_w(rect.w);
     let midi = midi_output(values.output.as_deref()).map(notice_body);
-    let notice_h = midi.as_ref().map(|b| notice_height(inner, &notice_props(b)) + NOTICE_GAP);
-    let link_h = midi.as_ref().map(|_| ButtonSize::Medium.height() + 2.0 * LINK_PAD_Y);
+    let notice_h = midi
+        .as_ref()
+        .map(|b| notice_height(inner, &notice_props(b)) + NOTICE_GAP);
+    let link_h = midi
+        .as_ref()
+        .map(|_| ButtonSize::Medium.height() + 2.0 * LINK_PAD_Y);
     let row_hs = FIELDS.map(|f| setting_row_height(&volume_row(f, true), inner));
     let device_h = setting_row_height(&device_row(), inner);
 
@@ -84,7 +120,12 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let rows = stack_rows(rows_top, &row_hs);
     let link = link_h.map(|h| {
         let top = rows[1].bottom();
-        Rect::new(body.x, top + LINK_PAD_Y, button_width(&link_button()), h - 2.0 * LINK_PAD_Y)
+        Rect::new(
+            body.x,
+            top + LINK_PAD_Y,
+            button_width(&link_button()),
+            h - 2.0 * LINK_PAD_Y,
+        )
     });
     Layout {
         cards: [volume, device],
@@ -116,7 +157,15 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
     let enabled = midi.is_none();
     let gains = [values.audio_gain, values.playback_gain];
     for ((field, row), gain) in FIELDS.into_iter().zip(l.rows).zip(gains) {
-        let res = slider_row(id("volume").with(field as u8), row, &volume_row(field, enabled), gain, 0.0..=1.0, 0.05, percent);
+        let res = slider_row(
+            id("volume").with(field as u8),
+            row,
+            &volume_row(field, enabled),
+            gain,
+            0.0..=1.0,
+            0.05,
+            percent,
+        );
         if let Some(v) = res.changed {
             out.interactions.push(match field {
                 Field::Main => SettingsInteraction::AudioGainChanged(v),
@@ -127,7 +176,9 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
     if let Some(r) = l.link
         && button(id("to_midi"), r, &link_button()).clicked
     {
-        out.interactions.push(SettingsInteraction::ShowSection(super::SettingsSection::Midi));
+        out.interactions.push(SettingsInteraction::ShowSection(
+            super::SettingsSection::Midi,
+        ));
     }
 
     settings_card(l.cards[1], "Audio device");

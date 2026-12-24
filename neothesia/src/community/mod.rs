@@ -71,15 +71,31 @@ pub enum Request {
     DeleteAccount,
     /// Remove the key from this computer.
     Forget,
-    List { kind: ItemKind, query: ListQuery },
-    Download { kind: ItemKind, id: String, version: u32 },
-    Share { item: share::ShareItem, meta: ShareMeta },
+    List {
+        kind: ItemKind,
+        query: ListQuery,
+    },
+    Download {
+        kind: ItemKind,
+        id: String,
+        version: u32,
+    },
+    Share {
+        item: share::ShareItem,
+        meta: ShareMeta,
+    },
     Report(Report),
     /// Queue a ranked score (keeping the best per song), then try to send all pending ones.
-    SubmitScore { path: PathBuf, score: scores::PendingScore },
+    SubmitScore {
+        path: PathBuf,
+        score: scores::PendingScore,
+    },
     /// Try to send every pending score.
     SendPending,
-    Board { song: SongRef, scope: Scope },
+    Board {
+        song: SongRef,
+        scope: Scope,
+    },
     Follow(String),
     Unfollow(String),
     Following,
@@ -93,9 +109,16 @@ pub enum Request {
     Checkout(String),
     /// Queue a transcription of this WAV. A repeated `upload_id` never charges twice. With
     /// `keep`, the WAV is first saved there so a lost answer can be retried after a restart.
-    StartTranscription { upload_id: String, wav: Vec<u8>, keep: Option<PathBuf> },
+    StartTranscription {
+        upload_id: String,
+        wav: Vec<u8>,
+        keep: Option<PathBuf>,
+    },
     /// Send the WAV saved at `path` again under the same `upload_id`.
-    ResumeTranscription { upload_id: String, path: PathBuf },
+    ResumeTranscription {
+        upload_id: String,
+        path: PathBuf,
+    },
     JobState(String),
     CancelJob(String),
 }
@@ -103,13 +126,24 @@ pub enum Request {
 pub enum Response {
     Info(ServerInfo),
     /// The account of this computer; the recovery code is set only right after creating it.
-    Account { account: Account, recovery_code: Option<String> },
+    Account {
+        account: Account,
+        recovery_code: Option<String>,
+    },
     /// No key, or the key has no account.
     NoAccount,
     AccountRemoved,
     Forgotten,
-    Listed { kind: ItemKind, page: ListPage, downloaded: HashMap<String, u32> },
-    Downloaded { kind: ItemKind, id: String, version: u32 },
+    Listed {
+        kind: ItemKind,
+        page: ListPage,
+        downloaded: HashMap<String, u32>,
+    },
+    Downloaded {
+        kind: ItemKind,
+        id: String,
+        version: u32,
+    },
     Shared(ItemSummary),
     Reported,
     /// What happened to each pending score that was tried, per song path.
@@ -125,9 +159,15 @@ pub enum Response {
         error: ClientError,
     },
     /// Follow or unfollow done; `followed` is the new state.
-    Followed { nickname: String, followed: bool },
+    Followed {
+        nickname: String,
+        followed: bool,
+    },
     FollowingList(Vec<PlayerSummary>),
-    PlayerResults { query: String, players: Vec<PlayerSummary> },
+    PlayerResults {
+        query: String,
+        players: Vec<PlayerSummary>,
+    },
     PlayerProfile(Box<PlayerProfile>),
     FeedItems(Vec<FeedItem>),
     StatsPushed,
@@ -135,8 +175,14 @@ pub enum Response {
     CheckoutUrl(String),
     JobStarted(community_proto::credits::JobCreated),
     /// The state of a job (also the answer to cancelling it).
-    Job { id: String, state: community_proto::credits::JobState },
-    Failed { op: Op, error: ClientError },
+    Job {
+        id: String,
+        state: community_proto::credits::JobState,
+    },
+    Failed {
+        op: Op,
+        error: ClientError,
+    },
 }
 
 /// Which pages want an answer. Each page takes only its own (see `poll_where`).
@@ -247,19 +293,27 @@ impl CommunityState {
         let (resp_tx, rx) = channel::<Response>();
         let pending = Arc::new(AtomicUsize::new(0));
         let worker_pending = pending.clone();
-        let identity = base.as_ref().and_then(|b| keystore::load_at(&keystore::key_path_in(b)));
+        let identity = base
+            .as_ref()
+            .and_then(|b| keystore::load_at(&keystore::key_path_in(b)));
         let has_key = identity.is_some();
         let client = Client::new(server.unwrap_or_default().to_string(), identity);
-        let spawned = std::thread::Builder::new().name("community".into()).spawn(move || {
-            let mut worker = Worker { client, db_path, base };
-            while let Ok(req) = req_rx.recv() {
-                let resp = worker.handle(req);
-                worker_pending.fetch_sub(1, Ordering::SeqCst);
-                if resp_tx.send(resp).is_err() {
-                    break;
+        let spawned = std::thread::Builder::new()
+            .name("community".into())
+            .spawn(move || {
+                let mut worker = Worker {
+                    client,
+                    db_path,
+                    base,
+                };
+                while let Ok(req) = req_rx.recv() {
+                    let resp = worker.handle(req);
+                    worker_pending.fetch_sub(1, Ordering::SeqCst);
+                    if resp_tx.send(resp).is_err() {
+                        break;
+                    }
                 }
-            }
-        });
+            });
         if let Err(e) = spawned {
             log::error!("could not start the community worker: {e}");
         }
@@ -379,7 +433,10 @@ impl Worker {
     fn start_transcription(&self, wav: &[u8], upload_id: &str) -> Response {
         match self.client.start_transcription(wav, upload_id) {
             Ok(j) => Response::JobStarted(j),
-            Err(error) => Response::Failed { op: Op::TranscribeStart, error },
+            Err(error) => Response::Failed {
+                op: Op::TranscribeStart,
+                error,
+            },
         }
     }
 
@@ -387,7 +444,10 @@ impl Worker {
         match req {
             Request::Info => match self.client.info() {
                 Ok(i) => Response::Info(i),
-                Err(error) => Response::Failed { op: Op::Info, error },
+                Err(error) => Response::Failed {
+                    op: Op::Info,
+                    error,
+                },
             },
             Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
             Request::CreateAccount(nick) => self.create_account(&nick),
@@ -417,7 +477,10 @@ impl Worker {
                     self.client.set_identity(None);
                     Response::AccountRemoved
                 }
-                Err(error) => Response::Failed { op: Op::Account, error },
+                Err(error) => Response::Failed {
+                    op: Op::Account,
+                    error,
+                },
             },
             Request::Forget => {
                 self.forget_key();
@@ -430,21 +493,37 @@ impl Worker {
                         .db()
                         .map(|c| local::all_versions(&c, kind).into_iter().collect())
                         .unwrap_or_default();
-                    Response::Listed { kind, page, downloaded }
+                    Response::Listed {
+                        kind,
+                        page,
+                        downloaded,
+                    }
                 }
-                Err(error) => Response::Failed { op: Op::List, error },
+                Err(error) => Response::Failed {
+                    op: Op::List,
+                    error,
+                },
             },
             Request::Download { kind, id, version } => match self.download(kind, &id, version) {
                 Ok(()) => Response::Downloaded { kind, id, version },
-                Err(error) => Response::Failed { op: Op::Download, error },
+                Err(error) => Response::Failed {
+                    op: Op::Download,
+                    error,
+                },
             },
             Request::Share { item, meta } => match share::run_share(&self.client, item, &meta) {
                 Ok(summary) => Response::Shared(summary),
-                Err(error) => Response::Failed { op: Op::Share, error },
+                Err(error) => Response::Failed {
+                    op: Op::Share,
+                    error,
+                },
             },
             Request::Report(r) => match self.client.report(&r) {
                 Ok(()) => Response::Reported,
-                Err(error) => Response::Failed { op: Op::Report, error },
+                Err(error) => Response::Failed {
+                    op: Op::Report,
+                    error,
+                },
             },
             Request::SubmitScore { path, score } => {
                 scores::queue_best(&self.db_path, &path, score);
@@ -456,44 +535,81 @@ impl Worker {
                     SongRef::Id(id) => Ok(id.clone()),
                     SongRef::Path(p) => fingerprint::song_fingerprint(&self.db_path, p),
                 };
-                match id.map_err(|e| ClientError::BadResponse(e.to_string())).and_then(|id| self.client.board(&id, scope)) {
+                match id
+                    .map_err(|e| ClientError::BadResponse(e.to_string()))
+                    .and_then(|id| self.client.board(&id, scope))
+                {
                     Ok(board) => Response::Board { song, scope, board },
                     Err(error) => Response::BoardFailed { song, scope, error },
                 }
             }
             Request::Follow(nick) => match self.client.follow(&nick) {
-                Ok(()) => Response::Followed { nickname: nick, followed: true },
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Ok(()) => Response::Followed {
+                    nickname: nick,
+                    followed: true,
+                },
+                Err(error) => Response::Failed {
+                    op: Op::Players,
+                    error,
+                },
             },
             Request::Unfollow(nick) => match self.client.unfollow(&nick) {
-                Ok(()) => Response::Followed { nickname: nick, followed: false },
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Ok(()) => Response::Followed {
+                    nickname: nick,
+                    followed: false,
+                },
+                Err(error) => Response::Failed {
+                    op: Op::Players,
+                    error,
+                },
             },
             Request::Following => match self.client.following() {
                 Ok(v) => Response::FollowingList(v),
-                Err(error) => Response::Failed { op: Op::Following, error },
+                Err(error) => Response::Failed {
+                    op: Op::Following,
+                    error,
+                },
             },
             Request::Players(q) => match self.client.players(&q) {
                 Ok(players) => Response::PlayerResults { query: q, players },
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Err(error) => Response::Failed {
+                    op: Op::Players,
+                    error,
+                },
             },
             Request::Player(nick) => match self.client.player(&nick) {
                 Ok(p) => Response::PlayerProfile(Box::new(self.with_local_titles(p))),
-                Err(error) => Response::Failed { op: Op::Players, error },
+                Err(error) => Response::Failed {
+                    op: Op::Players,
+                    error,
+                },
             },
             Request::Feed => match self.client.feed() {
                 Ok(v) => Response::FeedItems(self.with_local_feed_titles(v)),
-                Err(error) => Response::Failed { op: Op::Feed, error },
+                Err(error) => Response::Failed {
+                    op: Op::Feed,
+                    error,
+                },
             },
             Request::Credits => match self.client.credits() {
                 Ok(c) => Response::Credits(c),
-                Err(error) => Response::Failed { op: Op::TranscribeCredits, error },
+                Err(error) => Response::Failed {
+                    op: Op::TranscribeCredits,
+                    error,
+                },
             },
             Request::Checkout(pack) => match self.client.checkout(&pack) {
                 Ok(c) => Response::CheckoutUrl(c.checkout_url),
-                Err(error) => Response::Failed { op: Op::TranscribeCheckout, error },
+                Err(error) => Response::Failed {
+                    op: Op::TranscribeCheckout,
+                    error,
+                },
             },
-            Request::StartTranscription { upload_id, wav, keep } => {
+            Request::StartTranscription {
+                upload_id,
+                wav,
+                keep,
+            } => {
                 if let Some(path) = keep {
                     // Saved before sending: if the answer is lost, the same audio can be re-sent.
                     let _ = crate::create::store::write_atomic(&path, &wav);
@@ -509,11 +625,17 @@ impl Worker {
             },
             Request::JobState(id) => match self.client.job(&id) {
                 Ok(state) => Response::Job { id, state },
-                Err(error) => Response::Failed { op: Op::TranscribeJob, error },
+                Err(error) => Response::Failed {
+                    op: Op::TranscribeJob,
+                    error,
+                },
             },
             Request::CancelJob(id) => match self.client.cancel_job(&id) {
                 Ok(state) => Response::Job { id, state },
-                Err(error) => Response::Failed { op: Op::TranscribeJob, error },
+                Err(error) => Response::Failed {
+                    op: Op::TranscribeJob,
+                    error,
+                },
             },
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,
@@ -551,7 +673,9 @@ impl Worker {
                     scores::clear(&self.db_path, &path);
                     results.push((path, ScoreOutcome::Sent(ack)));
                 }
-                Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::InvalidScore => {
+                Err(ClientError::Api(e))
+                    if e.code == community_proto::api::ApiErrorCode::InvalidScore =>
+                {
                     // Never acceptable: drop it so it is not retried forever.
                     scores::clear(&self.db_path, &path);
                     results.push((path, ScoreOutcome::Rejected));
@@ -570,7 +694,12 @@ impl Worker {
     /// Title of a local song with this fingerprint (one that was ranked or shown before).
     fn local_title(c: &rusqlite::Connection, song_id: &str) -> Option<String> {
         let path = fingerprint::path_for(c, song_id)?;
-        c.query_row("SELECT name FROM songs WHERE file_path = ?1", [&path], |r| r.get::<_, String>(0)).ok()
+        c.query_row(
+            "SELECT name FROM songs WHERE file_path = ?1",
+            [&path],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
     }
 
     /// Fill in the title of best songs the server does not know, from local songs.
@@ -613,11 +742,17 @@ impl Worker {
             return Response::NoAccount;
         }
         match self.client.account_for_key() {
-            Ok(account) => Response::Account { account, recovery_code },
+            Ok(account) => Response::Account {
+                account,
+                recovery_code,
+            },
             Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::NotFound => {
                 Response::NoAccount
             }
-            Err(error) => Response::Failed { op: Op::Account, error },
+            Err(error) => Response::Failed {
+                op: Op::Account,
+                error,
+            },
         }
     }
 
@@ -632,20 +767,29 @@ impl Worker {
                 let id = self.client.identity().expect("identity set above");
                 self.save_key(id);
                 let code = id.recovery_code();
-                Response::Account { account, recovery_code: Some(code) }
+                Response::Account {
+                    account,
+                    recovery_code: Some(code),
+                }
             }
             Err(error) => {
                 if fresh {
                     self.client.set_identity(previous);
                 }
-                Response::Failed { op: Op::Account, error }
+                Response::Failed {
+                    op: Op::Account,
+                    error,
+                }
             }
         }
     }
 
     fn download(&mut self, kind: ItemKind, id: &str, version: u32) -> Result<(), ClientError> {
         let bad = |m: String| ClientError::BadResponse(m);
-        let base = self.base.clone().ok_or_else(|| bad("no config directory".into()))?;
+        let base = self
+            .base
+            .clone()
+            .ok_or_else(|| bad("no config directory".into()))?;
         let songs = download::songs_dir_in(&base);
         let bytes = self.client.download(kind, id)?;
         match kind {
@@ -653,12 +797,15 @@ impl Worker {
                 if community_proto::ids::song_id(&bytes) != id {
                     return Err(bad("the server sent a different file than asked for".into()));
                 }
-                let path = download::install_song_in(&songs, &bytes).map_err(|e| bad(e.to_string()))?;
+                let path =
+                    download::install_song_in(&songs, &bytes).map_err(|e| bad(e.to_string()))?;
                 self.mark(kind, id, version, &path);
             }
             ItemKind::Course => {
                 let text = String::from_utf8(bytes).map_err(|e| bad(e.to_string()))?;
-                let (nick, _) = id.split_once('/').ok_or_else(|| bad("bad course id".into()))?;
+                let (nick, _) = id
+                    .split_once('/')
+                    .ok_or_else(|| bad("bad course id".into()))?;
                 for song in download::course_song_ids(&text).map_err(bad)? {
                     if local::song_path_in(&songs, &song).is_some() {
                         continue;
@@ -667,10 +814,13 @@ impl Worker {
                     if community_proto::ids::song_id(&midi) != song {
                         return Err(bad("the server sent a different file than asked for".into()));
                     }
-                    let path = download::install_song_in(&songs, &midi).map_err(|e| bad(e.to_string()))?;
+                    let path =
+                        download::install_song_in(&songs, &midi).map_err(|e| bad(e.to_string()))?;
                     self.mark(ItemKind::Song, &song, 1, &path);
                 }
-                let path = download::install_course_in(&download::courses_dir_in(&base), nick, &text).map_err(bad)?;
+                let path =
+                    download::install_course_in(&download::courses_dir_in(&base), nick, &text)
+                        .map_err(bad)?;
                 self.mark(kind, id, version, &path);
             }
         }
@@ -678,7 +828,10 @@ impl Worker {
     }
 
     fn mark(&self, kind: ItemKind, id: &str, version: u32, path: &std::path::Path) {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         if let Some(c) = self.db()
             && let Err(e) = local::mark_downloaded(&c, kind, id, version, name)
         {
@@ -711,6 +864,6 @@ pub fn scan_directories(configured: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod testutil;
-#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod testutil;

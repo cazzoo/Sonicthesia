@@ -65,12 +65,27 @@ pub fn preview_schedule() -> Vec<PreviewEvent> {
     let mut events = Vec::new();
     for (i, &key) in ARPEGGIO.iter().enumerate() {
         let on = i as f64 * STEP_SECS;
-        events.push(PreviewEvent { at_secs: on, channel: PREVIEW_CHANNEL, key, vel: PREVIEW_VEL });
-        events.push(PreviewEvent { at_secs: on + STEP_SECS, channel: PREVIEW_CHANNEL, key, vel: 0 });
+        events.push(PreviewEvent {
+            at_secs: on,
+            channel: PREVIEW_CHANNEL,
+            key,
+            vel: PREVIEW_VEL,
+        });
+        events.push(PreviewEvent {
+            at_secs: on + STEP_SECS,
+            channel: PREVIEW_CHANNEL,
+            key,
+            vel: 0,
+        });
     }
     let chord_on = ARPEGGIO.len() as f64 * STEP_SECS;
     for &key in &ARPEGGIO {
-        events.push(PreviewEvent { at_secs: chord_on, channel: PREVIEW_CHANNEL, key, vel: PREVIEW_VEL });
+        events.push(PreviewEvent {
+            at_secs: chord_on,
+            channel: PREVIEW_CHANNEL,
+            key,
+            vel: PREVIEW_VEL,
+        });
     }
     for &key in &ARPEGGIO {
         events.push(PreviewEvent {
@@ -91,9 +106,25 @@ mod tests {
     #[test]
     fn swap_sequence_releases_held_first() {
         let cmds = swap_sequence(&[(0, 60), (3, 64)]);
-        assert_eq!(cmds[0], SynthCmd::ReleaseKey { channel: 0, key: 60 });
-        assert_eq!(cmds[1], SynthCmd::ReleaseKey { channel: 3, key: 64 });
-        assert!(cmds[2..].iter().all(|c| !matches!(c, SynthCmd::ReleaseKey { .. })));
+        assert_eq!(
+            cmds[0],
+            SynthCmd::ReleaseKey {
+                channel: 0,
+                key: 60
+            }
+        );
+        assert_eq!(
+            cmds[1],
+            SynthCmd::ReleaseKey {
+                channel: 3,
+                key: 64
+            }
+        );
+        assert!(
+            cmds[2..]
+                .iter()
+                .all(|c| !matches!(c, SynthCmd::ReleaseKey { .. }))
+        );
         for ch in 0..16u8 {
             assert!(cmds.contains(&SynthCmd::ReleaseAll(ch)));
             assert!(cmds.contains(&SynthCmd::Mute(ch)));
@@ -110,7 +141,10 @@ mod tests {
         use std::path::Path;
         let a = Path::new("/banks/a.sf2");
         let b = Path::new("/banks/b.sf2");
-        assert_eq!(preview_target(a, (0, 1), Some(a)), PreviewTarget::Active((0, 1)));
+        assert_eq!(
+            preview_target(a, (0, 1), Some(a)),
+            PreviewTarget::Active((0, 1))
+        );
         assert_eq!(
             preview_target(b, (8, 2), Some(a)),
             PreviewTarget::Load(b.to_path_buf(), (8, 2))

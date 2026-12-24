@@ -31,9 +31,10 @@ use egui::{Pos2, Rect, Shape, Stroke, pos2, vec2 as evec2};
 /// Everything a screen file needs: `use crate::gfx::prelude::*;`.
 pub mod prelude {
     pub use super::{
-        Color, KeyCode, MouseButton, Vec2, YELLOW, clear_background, draw_line, draw_rectangle, draw_rectangle_lines, draw_text,
-        draw_triangle, get_time, is_key_pressed, is_mouse_button_down, is_mouse_button_pressed,
-        measure_text, mouse_wheel, set_default_camera,
+        Color, KeyCode, MouseButton, Vec2, YELLOW, clear_background, draw_line, draw_rectangle,
+        draw_rectangle_lines, draw_text, draw_triangle, get_time, is_key_pressed,
+        is_mouse_button_down, is_mouse_button_pressed, measure_text, mouse_wheel,
+        set_default_camera,
     };
 }
 
@@ -94,11 +95,17 @@ impl Transform {
     }
 
     pub fn apply(&self, x: f32, y: f32) -> Pos2 {
-        pos2(x * self.scale + self.offset.x, y * self.scale + self.offset.y)
+        pos2(
+            x * self.scale + self.offset.x,
+            y * self.scale + self.offset.y,
+        )
     }
 
     pub fn invert(&self, p: Pos2) -> (f32, f32) {
-        ((p.x - self.offset.x) / self.scale, (p.y - self.offset.y) / self.scale)
+        (
+            (p.x - self.offset.x) / self.scale,
+            (p.y - self.offset.y) / self.scale,
+        )
     }
 
     /// The same mapping moved by `dx`, `dy` drawing units: for screen shake, which moves
@@ -301,10 +308,7 @@ pub fn set_default_camera() {
 
 /// The virtual-canvas transform for this frame.
 pub fn virtual_transform() -> Transform {
-    FRAME.with_borrow(|f| {
-        f.as_ref()
-            .map_or(Transform::IDENTITY, |f| f.transform)
-    })
+    FRAME.with_borrow(|f| f.as_ref().map_or(Transform::IDENTITY, |f| f.transform))
 }
 
 /// The window's size in egui points.
@@ -350,7 +354,8 @@ fn rect(t: &Transform, x: f32, y: f32, w: f32, h: f32) -> Rect {
 pub fn clear_background(color: Color) {
     with_frame(|f| {
         f.shapes.clear();
-        f.shapes.push(Shape::rect_filled(f.screen, 0.0, color.to_egui()));
+        f.shapes
+            .push(Shape::rect_filled(f.screen, 0.0, color.to_egui()));
     });
 }
 
@@ -358,7 +363,13 @@ pub fn draw_rectangle(x: f32, y: f32, w: f32, h: f32, color: Color) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
     }
-    paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), 0.0, color.to_egui())));
+    paint(|t, s| {
+        s.push(Shape::rect_filled(
+            rect(t, x, y, w, h),
+            0.0,
+            color.to_egui(),
+        ))
+    });
 }
 
 /// An outline drawn inside the rectangle, like the old API.
@@ -382,7 +393,12 @@ fn corner(t: &Transform, radius: f32) -> egui::CornerRadius {
 
 fn corners(t: &Transform, [nw, ne, se, sw]: [f32; 4]) -> egui::CornerRadius {
     let r = |v: f32| (v * t.scale).round().clamp(0.0, 255.0) as u8;
-    egui::CornerRadius { nw: r(nw), ne: r(ne), se: r(se), sw: r(sw) }
+    egui::CornerRadius {
+        nw: r(nw),
+        ne: r(ne),
+        se: r(se),
+        sw: r(sw),
+    }
 }
 
 /// A filled rectangle with rounded corners (`radius` in drawing units).
@@ -390,20 +406,46 @@ pub fn draw_rounded_rectangle(x: f32, y: f32, w: f32, h: f32, radius: f32, color
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
     }
-    paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), corner(t, radius), color.to_egui())));
+    paint(|t, s| {
+        s.push(Shape::rect_filled(
+            rect(t, x, y, w, h),
+            corner(t, radius),
+            color.to_egui(),
+        ))
+    });
 }
 
 /// A filled rectangle with a radius per corner: `[top-left, top-right, bottom-right,
 /// bottom-left]`, in drawing units.
-pub fn draw_rounded_rectangle_corners(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], color: Color) {
+pub fn draw_rounded_rectangle_corners(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radii: [f32; 4],
+    color: Color,
+) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
     }
-    paint(|t, s| s.push(Shape::rect_filled(rect(t, x, y, w, h), corners(t, radii), color.to_egui())));
+    paint(|t, s| {
+        s.push(Shape::rect_filled(
+            rect(t, x, y, w, h),
+            corners(t, radii),
+            color.to_egui(),
+        ))
+    });
 }
 
 /// A soft drop shadow under a rounded rectangle (black, `s.alpha` opacity).
-pub fn draw_shadow(x: f32, y: f32, w: f32, h: f32, radius: f32, s: neothesia_core::design::studio::shadow::Shadow) {
+pub fn draw_shadow(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    s: neothesia_core::design::studio::shadow::Shadow,
+) {
     if w <= 0.0 || h <= 0.0 || s.alpha <= 0.0 {
         return;
     }
@@ -412,9 +454,15 @@ pub fn draw_shadow(x: f32, y: f32, w: f32, h: f32, radius: f32, s: neothesia_cor
             offset: [0, (s.y * t.scale).round().clamp(-128.0, 127.0) as i8],
             blur: (s.blur * t.scale).round().clamp(0.0, 255.0) as u8,
             spread: 0,
-            color: egui::Color32::from_black_alpha((s.alpha.clamp(0.0, 1.0) * opacity() * 255.0).round() as u8),
+            color: egui::Color32::from_black_alpha(
+                (s.alpha.clamp(0.0, 1.0) * opacity() * 255.0).round() as u8,
+            ),
         };
-        shapes.push(shadow.as_shape(rect(t, x, y, w, h), corner(t, radius)).into());
+        shapes.push(
+            shadow
+                .as_shape(rect(t, x, y, w, h), corner(t, radius))
+                .into(),
+        );
     });
 }
 
@@ -468,13 +516,29 @@ pub fn cover_uv(iw: f32, ih: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
 /// Fill a rounded rectangle with `img`, centre-cropped to cover it. `tint` multiplies the
 /// pixels (white leaves them unchanged).
 #[allow(dead_code)] // the spec'd all-corners form; the media card uses the per-corner one
-pub fn draw_image_cover(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Color) {
+pub fn draw_image_cover(
+    img: &ImageHandle,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    tint: Color,
+) {
     draw_image_cover_corners(img, x, y, w, h, [radius; 4], tint);
 }
 
 /// [`draw_image_cover`] with a radius per corner: `[top-left, top-right, bottom-right,
 /// bottom-left]`.
-pub fn draw_image_cover_corners(img: &ImageHandle, x: f32, y: f32, w: f32, h: f32, radii: [f32; 4], tint: Color) {
+pub fn draw_image_cover_corners(
+    img: &ImageHandle,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radii: [f32; 4],
+    tint: Color,
+) {
     if w <= 0.0 || h <= 0.0 || tint.a <= 0.0 {
         return;
     }
@@ -492,7 +556,15 @@ pub fn draw_image_cover_corners(img: &ImageHandle, x: f32, y: f32, w: f32, h: f3
 
 /// A stroked circular arc with round ends. Angles in radians, 0 points right and
 /// positive sweeps clockwise on screen (y grows downwards).
-pub fn draw_arc(cx: f32, cy: f32, r: f32, start_rad: f32, sweep_rad: f32, thickness: f32, color: Color) {
+pub fn draw_arc(
+    cx: f32,
+    cy: f32,
+    r: f32,
+    start_rad: f32,
+    sweep_rad: f32,
+    thickness: f32,
+    color: Color,
+) {
     if r <= 0.0 || thickness <= 0.0 || sweep_rad == 0.0 || color.a <= 0.0 {
         return;
     }
@@ -502,7 +574,8 @@ pub fn draw_arc(cx: f32, cy: f32, r: f32, start_rad: f32, sweep_rad: f32, thickn
         .collect::<Vec<_>>();
     paint(|t, shapes| {
         let pts: Vec<Pos2> = points.iter().map(|&(x, y)| t.apply(x, y)).collect();
-        let mut path = egui::epaint::PathShape::line(pts, Stroke::new(thickness * t.scale, color.to_egui()));
+        let mut path =
+            egui::epaint::PathShape::line(pts, Stroke::new(thickness * t.scale, color.to_egui()));
         path.stroke.kind = egui::StrokeKind::Middle;
         shapes.push(path.into());
         // Round ends.
@@ -515,7 +588,9 @@ pub fn draw_arc(cx: f32, cy: f32, r: f32, start_rad: f32, sweep_rad: f32, thickn
 
 /// Unit-circle points (cos, sin) along an arc: at least 64 segments per full turn.
 fn arc_points(start: f32, sweep: f32) -> Vec<(f32, f32)> {
-    let segments = ((sweep.abs() / std::f32::consts::TAU) * 64.0).ceil().max(2.0) as usize;
+    let segments = ((sweep.abs() / std::f32::consts::TAU) * 64.0)
+        .ceil()
+        .max(2.0) as usize;
     (0..=segments)
         .map(|i| {
             let a = start + sweep * i as f32 / segments as f32;
@@ -525,7 +600,15 @@ fn arc_points(start: f32, sweep: f32) -> Vec<(f32, f32)> {
 }
 
 /// A rounded outline drawn inside the rectangle.
-pub fn draw_rounded_rectangle_lines(x: f32, y: f32, w: f32, h: f32, radius: f32, thickness: f32, color: Color) {
+pub fn draw_rounded_rectangle_lines(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    thickness: f32,
+    color: Color,
+) {
     if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
         return;
     }
@@ -543,7 +626,13 @@ pub fn draw_circle(x: f32, y: f32, r: f32, color: Color) {
     if r <= 0.0 || color.a <= 0.0 {
         return;
     }
-    paint(|t, s| s.push(Shape::circle_filled(t.apply(x, y), r * t.scale, color.to_egui())));
+    paint(|t, s| {
+        s.push(Shape::circle_filled(
+            t.apply(x, y),
+            r * t.scale,
+            color.to_egui(),
+        ))
+    });
 }
 
 pub fn draw_circle_lines(x: f32, y: f32, r: f32, thickness: f32, color: Color) {
@@ -577,7 +666,11 @@ pub fn draw_triangle(v1: Vec2, v2: Vec2, v3: Vec2, color: Color) {
     }
     paint(|t, s| {
         s.push(Shape::convex_polygon(
-            vec![t.apply(v1.x, v1.y), t.apply(v2.x, v2.y), t.apply(v3.x, v3.y)],
+            vec![
+                t.apply(v1.x, v1.y),
+                t.apply(v2.x, v2.y),
+                t.apply(v3.x, v3.y),
+            ],
             color.to_egui(),
             Stroke::NONE,
         ))
@@ -683,7 +776,10 @@ mod tests {
             let before = virtual_transform();
             set_virtual_width(2160.0);
             assert_eq!(virtual_size(), (2160.0, VIRTUAL_H));
-            assert_eq!(virtual_transform(), Transform::fit(ui.ctx().content_rect(), 2160.0));
+            assert_eq!(
+                virtual_transform(),
+                Transform::fit(ui.ctx().content_rect(), 2160.0)
+            );
             assert_ne!(before, virtual_transform());
             end_frame();
         });
@@ -777,7 +873,10 @@ mod tests {
             end_frame();
         });
         out.textures_delta.clear();
-        assert_eq!(mapping.0, mapping.1, "input mapping must not move with the shake");
+        assert_eq!(
+            mapping.0, mapping.1,
+            "input mapping must not move with the shake"
+        );
         let rects: Vec<Rect> = out
             .shapes
             .iter()
@@ -852,8 +951,14 @@ mod tests {
         out.textures_delta.clear();
         let clips: Vec<Rect> = out.shapes.iter().map(|s| s.clip_rect).collect();
         // Half-size window: virtual px are halved.
-        assert_eq!(clips[0], Rect::from_min_max(pos2(50.0, 50.0), pos2(200.0, 100.0)));
-        assert_eq!(clips[1], Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)));
+        assert_eq!(
+            clips[0],
+            Rect::from_min_max(pos2(50.0, 50.0), pos2(200.0, 100.0))
+        );
+        assert_eq!(
+            clips[1],
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0))
+        );
     }
 
     #[test]
@@ -880,7 +985,10 @@ mod tests {
         let pushed = Rect::from_min_max(pos2(50.0, 50.0), pos2(150.0, 150.0));
         assert_eq!(clips[0], pushed, "set_clip intersects with the pushed clip");
         assert_eq!(clips[1], pushed, "clear_clip restores the pushed clip");
-        assert_eq!(clips[2], Rect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0)));
+        assert_eq!(
+            clips[2],
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0))
+        );
     }
 
     #[test]

@@ -5,14 +5,17 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::data::{Action, ActionSpec, CalStep, STEP_NAMES, actions, step_index};
 use crate::gfx::{
-    KeyCode, draw_circle, draw_rectangle, draw_rounded_rectangle, draw_styled, draw_wrapped, ellipsize, text_width,
-    wrap_lines,
+    KeyCode, draw_circle, draw_rectangle, draw_rounded_rectangle, draw_styled, draw_wrapped,
+    ellipsize, text_width, wrap_lines,
 };
 use crate::mic_calibration::{CLICK_COUNT, CalibrationResult, SILENCE_SECS};
 use crate::scene::settings::data::{meter_level, signed_db};
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha};
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, with_alpha,
+};
 use crate::ui::kit::display::{
-    ChipTone, KBD_H, card_section, kbd, kbd_width, keys_highlight, level_meter, tone_color, tone_fill,
+    ChipTone, KBD_H, card_section, kbd, kbd_width, keys_highlight, level_meter, tone_color,
+    tone_fill,
 };
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::progress::{progress_bar, spinner};
@@ -39,7 +42,8 @@ const BODY_W: f32 = 820.0;
 const KEY_COUNT: usize = 14;
 /// The white key of C4 on a keyboard that starts on C3.
 const C4_KEY: usize = 7;
-const HEADPHONES_HELP: &str = "Headphones help: the microphone then hears your piano, not the clicks.";
+const HEADPHONES_HELP: &str =
+    "Headphones help: the microphone then hears your piano, not the clicks.";
 
 /// What the screen shows this frame.
 pub struct ViewModel<'a> {
@@ -63,9 +67,17 @@ fn id(name: &str) -> WidgetId {
 pub fn draw(vm: &ViewModel, canvas: Rect) -> Drawn {
     let (head, rest) = canvas.split_top(HEADER_H);
     let (foot, body) = rest.split_bottom(FOOTER_H);
-    let mut out = Drawn { action: header(vm, head), buttons: Vec::new() };
+    let mut out = Drawn {
+        action: header(vm, head),
+        buttons: Vec::new(),
+    };
     let col_w = (body.w - 2.0 * space::PAGE_X).clamp(0.0, COL_MAX_W);
-    let col = Rect::new(body.x + (body.w - col_w) / 2.0, body.y + COL_TOP, col_w, (body.h - COL_TOP).max(0.0));
+    let col = Rect::new(
+        body.x + (body.w - col_w) / 2.0,
+        body.y + COL_TOP,
+        col_w,
+        (body.h - COL_TOP).max(0.0),
+    );
     let acted = steps(vm, body, col, &mut out);
     out.action = acted.or(out.action.take());
     footer(foot);
@@ -93,12 +105,17 @@ fn header(vm: &ViewModel, row: Rect) -> Option<Action> {
         button_width(&cancel),
         size::CONTROL_PRIMARY,
     );
-    let cancelled = button(id("cancel"), rect, &cancel).clicked.then_some(Action::Cancel);
+    let cancelled = button(id("cancel"), rect, &cancel)
+        .clicked
+        .then_some(Action::Cancel);
 
     // The title and the input, centred between the Cancel button and the strip.
     let reserve = space::PAGE_X + STRIP_W + space::S24;
     let mid_w = (row.w - 2.0 * reserve).max(0.0);
-    let (title_h, cap_h) = (TextStyle::H2.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, cap_h) = (
+        TextStyle::H2.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = row.y + (row.h - title_h - 2.0 - cap_h) / 2.0;
     let centred = |text: &str, style: TextStyle, y: f32, ink| {
         let text = ellipsize(text, style, mid_w);
@@ -106,7 +123,12 @@ fn header(vm: &ViewModel, row: Rect) -> Option<Action> {
         draw_styled(&text, x, y, style, ink);
     };
     centred("Calibrate microphone", TextStyle::H2, top, c(p.text));
-    centred(&format!("Settings \u{b7} Devices \u{b7} {}", vm.input), TextStyle::Caption, top + title_h + 2.0, c(p.text_muted));
+    centred(
+        &format!("Settings \u{b7} Devices \u{b7} {}", vm.input),
+        TextStyle::Caption,
+        top + title_h + 2.0,
+        c(p.text_muted),
+    );
 
     // The strip and its caption, right-aligned.
     let strip_h = 8.0;
@@ -115,9 +137,20 @@ fn header(vm: &ViewModel, row: Rect) -> Option<Action> {
     match step_index(vm.step) {
         Some(i) => {
             step_strip(strip, i, STEP_NAMES.len());
-            let text = format!("Step {} of {} \u{b7} {}", i + 1, STEP_NAMES.len(), STEP_NAMES[i]);
+            let text = format!(
+                "Step {} of {} \u{b7} {}",
+                i + 1,
+                STEP_NAMES.len(),
+                STEP_NAMES[i]
+            );
             let x = strip.right() - text_width(&text, TextStyle::Caption);
-            draw_styled(&text, x, y + strip_h + 8.0, TextStyle::Caption, c(p.text_muted));
+            draw_styled(
+                &text,
+                x,
+                y + strip_h + 8.0,
+                TextStyle::Caption,
+                c(p.text_muted),
+            );
         }
         None => step_strip_idle(strip, STEP_NAMES.len()),
     }
@@ -131,7 +164,13 @@ fn footer(row: Rect) {
     let x = row.x + (row.w - w) / 2.0;
     kbd((x, row.y + (row.h - KBD_H) / 2.0), "Esc");
     let lh = TextStyle::Small.spec().line_height;
-    draw_styled(text, x + kbd_width("Esc") + space::S8, row.y + (row.h - lh) / 2.0, TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        text,
+        x + kbd_width("Esc") + space::S8,
+        row.y + (row.h - lh) / 2.0,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
 }
 
 // ---------------------------------------------------------------- shared blocks
@@ -145,9 +184,25 @@ fn intro(col: Rect, mut y: f32, eyebrow: &str, title: &str, copy: Option<&str>) 
     let p = theme();
     draw_styled(eyebrow, col.x, y, TextStyle::Overline, c(p.accent_text));
     y += TextStyle::Overline.spec().line_height + space::S16;
-    y += draw_wrapped(title, col.x, y, col.w, TextStyle::Display, c(p.text), Some(2)) + space::S16;
+    y += draw_wrapped(
+        title,
+        col.x,
+        y,
+        col.w,
+        TextStyle::Display,
+        c(p.text),
+        Some(2),
+    ) + space::S16;
     if let Some(copy) = copy {
-        y += draw_wrapped(copy, col.x, y, col.w.min(BODY_W), TextStyle::Body, c(p.text_muted), None);
+        y += draw_wrapped(
+            copy,
+            col.x,
+            y,
+            col.w.min(BODY_W),
+            TextStyle::Body,
+            c(p.text_muted),
+            None,
+        );
     }
     y
 }
@@ -167,9 +222,18 @@ fn meter_row(x: f32, y: f32, w: f32, level_db: f32) {
     icon_tile(x, y, tile, Icon::Mic, ChipTone::Accent);
     let mx = x + tile + space::S16;
     let mw = (w - tile - 2.0 * space::S16 - db_w).clamp(0.0, METER_W);
-    level_meter(Rect::new(mx, y + (tile - METER_H) / 2.0, mw, METER_H), meter_level(level_db));
+    level_meter(
+        Rect::new(mx, y + (tile - METER_H) / 2.0, mw, METER_H),
+        meter_level(level_db),
+    );
     let lh = TextStyle::Small.spec().line_height;
-    draw_styled(&db, mx + mw + space::S16, y + (tile - lh) / 2.0, TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        &db,
+        mx + mw + space::S16,
+        y + (tile - lh) / 2.0,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
 }
 
 /// The Find C4 card: a two-octave keyboard with middle C lit. Returns the height it needs.
@@ -180,8 +244,21 @@ fn keys_card(rect: Rect, draw: bool) -> f32 {
     let need = CARD_CHROME + KEYS_H + space::S16 + text_h(caption, TextStyle::Small, inner_w);
     if draw {
         let inner = card_section(Rect::new(rect.x, rect.y, rect.w, rect.h), "Find C4");
-        keys_highlight(Rect::new(inner.x, inner.y, inner.w, KEYS_H), KEY_COUNT, C4_KEY, "C4");
-        draw_wrapped(caption, inner.x, inner.y + KEYS_H + space::S16, inner.w, TextStyle::Small, c(p.text_muted), None);
+        keys_highlight(
+            Rect::new(inner.x, inner.y, inner.w, KEYS_H),
+            KEY_COUNT,
+            C4_KEY,
+            "C4",
+        );
+        draw_wrapped(
+            caption,
+            inner.x,
+            inner.y + KEYS_H + space::S16,
+            inner.w,
+            TextStyle::Small,
+            c(p.text_muted),
+            None,
+        );
     }
     need
 }
@@ -199,11 +276,33 @@ fn mic_card(rect: Rect, level_db: f32, hint: Option<&str>, headphones: &str, dra
         let inner = card_section(rect, "Microphone");
         meter_row(inner.x, inner.y, inner.w, level_db);
         if let Some(hint) = hint {
-            draw_wrapped(hint, inner.x, inner.y + 48.0 + space::S16, inner.w, TextStyle::Small, c(p.text_muted), None);
+            draw_wrapped(
+                hint,
+                inner.x,
+                inner.y + 48.0 + space::S16,
+                inner.w,
+                TextStyle::Small,
+                c(p.text_muted),
+                None,
+            );
         }
         let y = inner.bottom() - hp_h;
-        draw_icon(Icon::Headphones, inner.x + 10.0, y + TextStyle::Small.spec().line_height / 2.0, 20.0, c(p.text_muted));
-        draw_wrapped(headphones, inner.x + lead, y, inner.w - lead, TextStyle::Small, c(p.text_muted), None);
+        draw_icon(
+            Icon::Headphones,
+            inner.x + 10.0,
+            y + TextStyle::Small.spec().line_height / 2.0,
+            20.0,
+            c(p.text_muted),
+        );
+        draw_wrapped(
+            headphones,
+            inner.x + lead,
+            y,
+            inner.w - lead,
+            TextStyle::Small,
+            c(p.text_muted),
+            None,
+        );
     }
     need
 }
@@ -212,10 +311,21 @@ fn mic_card(rect: Rect, level_db: f32, hint: Option<&str>, headphones: &str, dra
 fn cards(col: Rect, y: f32, level_db: f32, hint: Option<&str>, headphones: &str) -> f32 {
     let keys_w = (KEYS_W + 2.0 * space::CARD_PAD).min(col.w / 2.0);
     let mic_w = col.w - keys_w - space::CARD_GAP;
-    let h = keys_card(Rect::new(col.x, y, keys_w, 0.0), false)
-        .max(mic_card(Rect::new(col.x + keys_w + space::CARD_GAP, y, mic_w, 0.0), level_db, hint, headphones, false));
+    let h = keys_card(Rect::new(col.x, y, keys_w, 0.0), false).max(mic_card(
+        Rect::new(col.x + keys_w + space::CARD_GAP, y, mic_w, 0.0),
+        level_db,
+        hint,
+        headphones,
+        false,
+    ));
     keys_card(Rect::new(col.x, y, keys_w, h), true);
-    mic_card(Rect::new(col.x + keys_w + space::CARD_GAP, y, mic_w, h), level_db, hint, headphones, true);
+    mic_card(
+        Rect::new(col.x + keys_w + space::CARD_GAP, y, mic_w, h),
+        level_db,
+        hint,
+        headphones,
+        true,
+    );
     y + h
 }
 
@@ -228,7 +338,11 @@ fn button_row(col: Rect, y: f32, specs: &[ActionSpec], out: &mut Drawn) -> Optio
         let props = ButtonProps {
             label: spec.label,
             kind: spec.kind,
-            size: if large { ButtonSize::Large } else { ButtonSize::Medium },
+            size: if large {
+                ButtonSize::Large
+            } else {
+                ButtonSize::Medium
+            },
             icon: spec.icon,
             enabled: spec.enabled,
             ..ButtonProps::default()
@@ -260,10 +374,26 @@ fn message(
     y += TextStyle::Overline.spec().line_height + space::S24;
     icon_tile(col.x, y, TILE, tile.0, tile.1);
     y += TILE + space::S24;
-    y += draw_wrapped(title, col.x, y, col.w, TextStyle::Display, c(p.text), Some(2)) + space::S16;
+    y += draw_wrapped(
+        title,
+        col.x,
+        y,
+        col.w,
+        TextStyle::Display,
+        c(p.text),
+        Some(2),
+    ) + space::S16;
     for (text, muted) in paragraphs {
         let ink = if *muted { c(p.text_muted) } else { c(p.text) };
-        y += draw_wrapped(text, col.x, y, col.w.min(BODY_W), TextStyle::Body, ink, None) + space::S8;
+        y += draw_wrapped(
+            text,
+            col.x,
+            y,
+            col.w.min(BODY_W),
+            TextStyle::Body,
+            ink,
+            None,
+        ) + space::S8;
     }
     y
 }
@@ -282,7 +412,12 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
             let centred = |text: &str, style: TextStyle, y: f32, ink| {
                 draw_styled(text, cx - text_width(text, style) / 2.0, y, style, ink);
             };
-            centred("Starting the microphone\u{2026}", TextStyle::H1, top + TILE + space::S24, c(p.text));
+            centred(
+                "Starting the microphone\u{2026}",
+                TextStyle::H1,
+                top + TILE + space::S24,
+                c(p.text),
+            );
             centred(
                 "Calibration starts as soon as it is ready.",
                 TextStyle::Body,
@@ -300,7 +435,10 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
                 "Microphone unavailable",
                 &[
                     (reason, false),
-                    ("Connect a microphone or pick another input in Devices, then try again.", true),
+                    (
+                        "Connect a microphone or pick another input in Devices, then try again.",
+                        true,
+                    ),
                 ],
             );
             button_row(col, y + gap, &list, out)
@@ -325,7 +463,9 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
                 col.y,
                 &eyebrow(0),
                 "Let\u{2019}s time your microphone",
-                Some("Sonicthesia plays 8 clicks. Play C4 on each one, and it measures how late the microphone hears you."),
+                Some(
+                    "Sonicthesia plays 8 clicks. Play C4 on each one, and it measures how late the microphone hears you.",
+                ),
             );
             let y = cards(
                 col,
@@ -337,17 +477,41 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
             button_row(col, y + gap, &list, out)
         }
         CalStep::Quiet { elapsed } => {
-            let y = intro(col, col.y, &eyebrow(1), "Stay quiet\u{2026}", Some("Listening to the room for 2 seconds, to learn its noise."));
+            let y = intro(
+                col,
+                col.y,
+                &eyebrow(1),
+                "Stay quiet\u{2026}",
+                Some("Listening to the room for 2 seconds, to learn its noise."),
+            );
             let y = y + space::S24;
             let elapsed = elapsed.clamp(0.0, SILENCE_SECS);
-            progress_bar(Rect::new(col.x, y, col.w.min(BODY_W), 6.0), (elapsed / SILENCE_SECS) as f32, ChipTone::Accent, None, None);
+            progress_bar(
+                Rect::new(col.x, y, col.w.min(BODY_W), 6.0),
+                (elapsed / SILENCE_SECS) as f32,
+                ChipTone::Accent,
+                None,
+                None,
+            );
             let caption = format!("{elapsed:.1} s of {SILENCE_SECS:.0} s");
-            draw_styled(&caption, col.x, y + 6.0 + space::S8, TextStyle::Caption, c(p.text_muted));
+            draw_styled(
+                &caption,
+                col.x,
+                y + 6.0 + space::S8,
+                TextStyle::Caption,
+                c(p.text_muted),
+            );
             let y = y + 6.0 + space::S8 + TextStyle::Caption.spec().line_height + gap;
             let w = (KEYS_W + 2.0 * space::CARD_PAD).min(col.w);
             let rect = Rect::new(col.x, y, w, 0.0);
             let h = mic_card(rect, vm.level_db, None, HEADPHONES_HELP, false);
-            mic_card(Rect::new(rect.x, rect.y, rect.w, h), vm.level_db, None, HEADPHONES_HELP, true);
+            mic_card(
+                Rect::new(rect.x, rect.y, rect.w, h),
+                vm.level_db,
+                None,
+                HEADPHONES_HELP,
+                true,
+            );
             None
         }
         CalStep::Timing { fired } => {
@@ -356,27 +520,41 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
                 col.y,
                 &eyebrow(2),
                 "Play C4 on every click",
-                Some("Eight clicks, one per beat. The first two are a warm-up. Play middle C right on each click."),
+                Some(
+                    "Eight clicks, one per beat. The first two are a warm-up. Play middle C right on each click.",
+                ),
             );
             let y = beats(col, y + space::S24, *fired);
             cards(
                 col,
                 y + gap,
                 vm.level_db,
-                Some("The bar jumps when it hears your note. Nothing moves? Raise Sensitivity in Devices."),
+                Some(
+                    "The bar jumps when it hears your note. Nothing moves? Raise Sensitivity in Devices.",
+                ),
                 HEADPHONES_HELP,
             );
             None
         }
-        CalStep::Result(CalibrationResult::Ok { latency_ms, noise_floor_db }) => {
+        CalStep::Result(CalibrationResult::Ok {
+            latency_ms,
+            noise_floor_db,
+        }) => {
             let mut y = col.y;
             draw_styled(&eyebrow(3), col.x, y, TextStyle::Overline, c(p.accent_text));
             y += TextStyle::Overline.spec().line_height + space::S24;
             icon_tile(col.x, y, TILE, Icon::Check, ChipTone::Success);
             let lh = TextStyle::Display.spec().line_height;
-            draw_styled("All set", col.x + TILE + space::S24, y + (TILE - lh) / 2.0, TextStyle::Display, c(p.text));
+            draw_styled(
+                "All set",
+                col.x + TILE + space::S24,
+                y + (TILE - lh) / 2.0,
+                TextStyle::Display,
+                c(p.text),
+            );
             y += TILE + space::S32;
-            let stats = Rect::new(col.x, y, col.w.min(BODY_W), 0.0).columns(&[1.0, 1.0], space::S16);
+            let stats =
+                Rect::new(col.x, y, col.w.min(BODY_W), 0.0).columns(&[1.0, 1.0], space::S16);
             let value_h = TextStyle::H1.spec().line_height;
             let label_h = TextStyle::Caption.spec().line_height;
             let h = space::S16 * 2.0 + label_h + value_h;
@@ -385,8 +563,20 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
                 ("Room noise", signed_db(*noise_floor_db)),
             ]) {
                 draw_rounded_rectangle(r.x, y, r.w, h, radius::CONTROL, c(p.surface_raised));
-                draw_styled(label, r.x + space::S16, y + space::S16, TextStyle::Caption, c(p.text_muted));
-                draw_styled(&value, r.x + space::S16, y + space::S16 + label_h, TextStyle::H1, c(p.text));
+                draw_styled(
+                    label,
+                    r.x + space::S16,
+                    y + space::S16,
+                    TextStyle::Caption,
+                    c(p.text_muted),
+                );
+                draw_styled(
+                    &value,
+                    r.x + space::S16,
+                    y + space::S16 + label_h,
+                    TextStyle::H1,
+                    c(p.text),
+                );
             }
             y += h + space::S16;
             y += draw_wrapped(
@@ -411,7 +601,14 @@ fn steps(vm: &ViewModel, body: Rect, col: Rect, out: &mut Drawn) -> Option<Actio
                     "It heard fewer than 5 of the 6 timed clicks. Play C4 firmly, and check the bar moves when you play.",
                 ),
             };
-            let y = message(col, col.y, &eyebrow(3), (Icon::Warning, ChipTone::Warning), title, &[(copy, true)]);
+            let y = message(
+                col,
+                col.y,
+                &eyebrow(3),
+                (Icon::Warning, ChipTone::Warning),
+                title,
+                &[(copy, true)],
+            );
             button_row(col, y + gap, &list, out)
         }
     }
@@ -433,7 +630,11 @@ fn beats(col: Rect, y: f32, fired: usize) -> f32 {
         let cx = col.x + BEAT / 2.0 + i as f32 * (BEAT + gap);
         let cy = y + BEAT / 2.0;
         if i < fired {
-            let (fill, ink) = if i < WARM_UP { (p.surface_raised, p.text_muted) } else { (p.accent, p.on_accent) };
+            let (fill, ink) = if i < WARM_UP {
+                (p.surface_raised, p.text_muted)
+            } else {
+                (p.accent, p.on_accent)
+            };
             draw_circle(cx, cy, BEAT / 2.0, c(fill));
             draw_icon(Icon::Check, cx, cy, 24.0, c(ink));
         } else if i == fired {
@@ -442,17 +643,35 @@ fn beats(col: Rect, y: f32, fired: usize) -> f32 {
             draw_circle(cx, cy, BEAT / 2.0, c(p.surface));
             let n = (i + 1).to_string();
             let style = TextStyle::BodyStrong;
-            draw_styled(&n, cx - text_width(&n, style) / 2.0, cy - style.spec().line_height / 2.0, style, c(p.accent_text));
+            draw_styled(
+                &n,
+                cx - text_width(&n, style) / 2.0,
+                cy - style.spec().line_height / 2.0,
+                style,
+                c(p.accent_text),
+            );
         } else {
             draw_circle(cx, cy, BEAT / 2.0, c(p.border));
             draw_circle(cx, cy, BEAT / 2.0 - 2.0, c(p.surface));
             let n = (i + 1).to_string();
             let style = TextStyle::BodyStrong;
-            draw_styled(&n, cx - text_width(&n, style) / 2.0, cy - style.spec().line_height / 2.0, style, c(p.text_muted));
+            draw_styled(
+                &n,
+                cx - text_width(&n, style) / 2.0,
+                cy - style.spec().line_height / 2.0,
+                style,
+                c(p.text_muted),
+            );
         }
         if i < WARM_UP {
             let label = WARM_UP_LABEL;
-            draw_styled(label, cx - text_width(label, TextStyle::Caption) / 2.0, y + BEAT + space::S8 + 2.0, TextStyle::Caption, c(p.text_muted));
+            draw_styled(
+                label,
+                cx - text_width(label, TextStyle::Caption) / 2.0,
+                y + BEAT + space::S8 + 2.0,
+                TextStyle::Caption,
+                c(p.text_muted),
+            );
         }
     }
     // The count: "5 / 8 clicks".
@@ -461,8 +680,20 @@ fn beats(col: Rect, y: f32, fired: usize) -> f32 {
     let (big, small) = (TextStyle::Display.spec(), TextStyle::H1.spec());
     draw_styled(&count, x, y - 4.0, TextStyle::Display, c(p.text));
     let nx = x + text_width(&count, TextStyle::Display) + space::S8;
-    draw_styled(&format!("/ {CLICK_COUNT}"), nx, y - 4.0 + big.line_height - small.line_height - 6.0, TextStyle::H1, c(p.text_muted));
-    draw_styled("clicks", x, y - 4.0 + big.line_height, TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        &format!("/ {CLICK_COUNT}"),
+        nx,
+        y - 4.0 + big.line_height - small.line_height - 6.0,
+        TextStyle::H1,
+        c(p.text_muted),
+    );
+    draw_styled(
+        "clicks",
+        x,
+        y - 4.0 + big.line_height,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     y + BEAT + space::S8 + cap_h + space::S8
 }
 
@@ -474,7 +705,10 @@ mod tests {
     use neothesia_core::design::studio::ThemeKind;
 
     fn ok() -> CalibrationResult {
-        CalibrationResult::Ok { latency_ms: 38.0, noise_floor_db: -52.0 }
+        CalibrationResult::Ok {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        }
     }
 
     fn every_step() -> Vec<CalStep> {
@@ -497,12 +731,19 @@ mod tests {
     fn run(step: &CalStep, w: f32, inputs: Vec<FrameInput>) -> Vec<Drawn> {
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
-        let vm = ViewModel { step, input: "System default", level_db: -14.0 };
+        let vm = ViewModel {
+            step,
+            input: "System default",
+            level_db: -14.0,
+        };
         let mut drawn = Vec::new();
         // The first pass only loads fonts.
         for input in std::iter::once(FrameInput::default()).chain(inputs) {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |ui| {
@@ -525,12 +766,20 @@ mod tests {
             for w in [1920.0, 1440.0] {
                 for step in every_step() {
                     kit::reset();
-                    let drawn = crate::ui::theme::with_theme(kind, || run(&step, w, vec![FrameInput::default()]));
-                    assert!(drawn[0].action.is_none(), "{step:?} in {kind:?} at {w} acted by itself");
+                    let drawn = crate::ui::theme::with_theme(kind, || {
+                        run(&step, w, vec![FrameInput::default()])
+                    });
+                    assert!(
+                        drawn[0].action.is_none(),
+                        "{step:?} in {kind:?} at {w} acted by itself"
+                    );
                     // Every button of the step is on screen.
                     for (action, rect) in &drawn[0].buttons {
                         assert!(
-                            rect.x >= 0.0 && rect.right() <= w && rect.y >= 0.0 && rect.bottom() <= gfx::VIRTUAL_H,
+                            rect.x >= 0.0
+                                && rect.right() <= w
+                                && rect.y >= 0.0
+                                && rect.bottom() <= gfx::VIRTUAL_H,
                             "{action:?} of {step:?} at {w}: {rect:?}"
                         );
                     }
@@ -575,42 +824,72 @@ mod tests {
 
     #[test]
     fn start_fires_only_when_the_clicks_are_audible() {
-        assert_eq!(click(&CalStep::GetReady { audible: true }, &Action::Start), Some(Action::Start));
-        assert_eq!(click(&CalStep::GetReady { audible: false }, &Action::Start), None);
         assert_eq!(
-            click(&CalStep::GetReady { audible: false }, &Action::OpenMidiSettings),
+            click(&CalStep::GetReady { audible: true }, &Action::Start),
+            Some(Action::Start)
+        );
+        assert_eq!(
+            click(&CalStep::GetReady { audible: false }, &Action::Start),
+            None
+        );
+        assert_eq!(
+            click(
+                &CalStep::GetReady { audible: false },
+                &Action::OpenMidiSettings
+            ),
             Some(Action::OpenMidiSettings)
         );
     }
 
     #[test]
     fn a_result_buttons_retry_and_accept() {
-        let accept = Action::Accept { latency_ms: 38.0, noise_floor_db: -52.0 };
-        assert_eq!(click(&CalStep::Result(ok()), &Action::Retry), Some(Action::Retry));
+        let accept = Action::Accept {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        };
+        assert_eq!(
+            click(&CalStep::Result(ok()), &Action::Retry),
+            Some(Action::Retry)
+        );
         assert_eq!(click(&CalStep::Result(ok()), &accept), Some(accept));
-        assert_eq!(click(&CalStep::Unavailable("x".into()), &Action::Cancel), Some(Action::Cancel));
+        assert_eq!(
+            click(&CalStep::Unavailable("x".into()), &Action::Cancel),
+            Some(Action::Cancel)
+        );
     }
     /// The page drawn offscreen at 1920 wide, with the full-screen page colour behind it.
     /// At every text size the two "warm-up" labels keep a gap apart, and no text is cut or overlaps.
     #[test]
     fn beat_labels_keep_apart_and_no_text_is_cut_at_any_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping,
+        };
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for w in [1920.0, 1440.0] {
                 for step in every_step() {
-                    let vm = ViewModel { step: &step, input: "System default", level_db: -14.0 };
+                    let vm = ViewModel {
+                        step: &step,
+                        input: "System default",
+                        level_db: -14.0,
+                    };
                     let texts = drawn_at_scale(pct, || {
                         draw(&vm, Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H));
                     });
                     let state = format!("{step:?} at {pct}% and {w}");
-                    for p in texts_cut(&texts, &[]).into_iter().chain(texts_overlapping(&texts)) {
+                    for p in texts_cut(&texts, &[])
+                        .into_iter()
+                        .chain(texts_overlapping(&texts))
+                    {
                         problems.push(format!("{state}: {p}"));
                     }
                     let labels: Vec<_> = texts.iter().filter(|t| t.text == "warm-up").collect();
                     if let [a, b] = labels[..] {
                         if b.x - (a.x + a.w) < space::S8 - 0.5 {
-                            problems.push(format!("{state}: the warm-up labels are {:.1} apart", b.x - (a.x + a.w)));
+                            problems.push(format!(
+                                "{state}: the warm-up labels are {:.1} apart",
+                                b.x - (a.x + a.w)
+                            ));
                         }
                     }
                 }
@@ -635,7 +914,11 @@ mod tests {
                     kit::begin_frame_with(FrameInput::default());
                     let bg: gfx::Color = theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H, bg);
-                    let vm = ViewModel { step, input: "System default", level_db };
+                    let vm = ViewModel {
+                        step,
+                        input: "System default",
+                        level_db,
+                    };
                     draw(&vm, Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H));
                     kit::end_frame();
                     gfx::end_frame();
@@ -658,10 +941,30 @@ mod tests {
             .expect("set MIC_PNG_DIR to the directory to write into");
         std::fs::create_dir_all(&out).unwrap();
         let shots = [
-            ("mic-timing-dark.png", CalStep::Timing { fired: 5 }, -14.0, ThemeKind::Dark),
-            ("mic-get-ready-light.png", CalStep::GetReady { audible: true }, -34.0, ThemeKind::Light),
-            ("mic-result-light.png", CalStep::Result(ok()), -52.0, ThemeKind::Light),
-            ("mic-no-output-light.png", CalStep::GetReady { audible: false }, -34.0, ThemeKind::Light),
+            (
+                "mic-timing-dark.png",
+                CalStep::Timing { fired: 5 },
+                -14.0,
+                ThemeKind::Dark,
+            ),
+            (
+                "mic-get-ready-light.png",
+                CalStep::GetReady { audible: true },
+                -34.0,
+                ThemeKind::Light,
+            ),
+            (
+                "mic-result-light.png",
+                CalStep::Result(ok()),
+                -52.0,
+                ThemeKind::Light,
+            ),
+            (
+                "mic-no-output-light.png",
+                CalStep::GetReady { audible: false },
+                -34.0,
+                ThemeKind::Light,
+            ),
             (
                 "mic-unavailable-light.png",
                 CalStep::Unavailable("no input device".into()),

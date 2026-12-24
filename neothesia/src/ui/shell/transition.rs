@@ -121,6 +121,9 @@ mod tests {
         // The stage cuts in and out, like the letterbox.
         assert!(!should_transition(&SceneLayout::Stage, &shell));
         assert!(!should_transition(&shell, &SceneLayout::Stage));
-        assert!(!should_transition(&SceneLayout::Stage, &SceneLayout::FullFlex));
+        assert!(!should_transition(
+            &SceneLayout::Stage,
+            &SceneLayout::FullFlex
+        ));
     }
 }

@@ -106,7 +106,10 @@ Course(
         let b = install_song_in(dir.path(), b"MThd-fake").unwrap();
         assert_eq!(a, b);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        assert_eq!(a.file_name().unwrap().to_str().unwrap(), format!("{}.mid", song_id(b"MThd-fake")));
+        assert_eq!(
+            a.file_name().unwrap().to_str().unwrap(),
+            format!("{}.mid", song_id(b"MThd-fake"))
+        );
     }
 
     #[test]
@@ -127,17 +130,32 @@ Course(
     #[test]
     fn hostile_course_ids_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        for bad in ["../../settings", "x/../y", "x\\..\\y", "..", ".", ".hid", "a b"] {
+        for bad in [
+            "../../settings",
+            "x/../y",
+            "x\\..\\y",
+            "..",
+            ".",
+            ".hid",
+            "a b",
+        ] {
             let text = COURSE.replacen("id: \"c1\"", &format!("id: \"{bad}\""), 1);
-            assert!(install_course_in(dir.path(), "bob", &text).is_err(), "{bad}");
+            assert!(
+                install_course_in(dir.path(), "bob", &text).is_err(),
+                "{bad}"
+            );
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
     fn colliding_looking_pairs_get_distinct_files() {
-        let a = localize_course("abc", &COURSE.replacen("\"c1\"", "\"x__y\"", 1)).unwrap().0;
-        let b = localize_course("abc__x", &COURSE.replacen("\"c1\"", "\"y\"", 1)).unwrap().0;
+        let a = localize_course("abc", &COURSE.replacen("\"c1\"", "\"x__y\"", 1))
+            .unwrap()
+            .0;
+        let b = localize_course("abc__x", &COURSE.replacen("\"c1\"", "\"y\"", 1))
+            .unwrap()
+            .0;
         assert_ne!(a, b);
     }
 

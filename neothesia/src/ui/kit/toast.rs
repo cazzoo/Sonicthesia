@@ -130,7 +130,14 @@ fn paint_toast_alpha(
     shadow.alpha *= alpha;
     draw_shadow(rect.x, rect.y, rect.w, rect.h, r, shadow);
     // The tone shows as a 4 px stripe on the left edge.
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, r, with_alpha(tone_col, alpha));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        r,
+        with_alpha(tone_col, alpha),
+    );
     draw_rounded_rectangle_corners(
         rect.x + STRIPE,
         rect.y,
@@ -139,21 +146,46 @@ fn paint_toast_alpha(
         [0.0, r, r, 0.0],
         with_alpha(c(p.surface_raised), alpha),
     );
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, r, 1.0, with_alpha(c(p.border), alpha));
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        r,
+        1.0,
+        with_alpha(c(p.border), alpha),
+    );
 
     let g = geometry(rect, action);
     let cy = rect.y + rect.h / 2.0;
-    draw_circle(g.icon_cx, cy, ICON_D / 2.0, with_alpha(tone_col, 0.14 * alpha));
+    draw_circle(
+        g.icon_cx,
+        cy,
+        ICON_D / 2.0,
+        with_alpha(tone_col, 0.14 * alpha),
+    );
     draw_icon(icon(kind), g.icon_cx, cy, 20.0, with_alpha(tone_col, alpha));
 
     let lh = TEXT.spec().line_height;
     let lines = wrap_lines(text, TEXT, g.text_w, Some(2));
     let top = cy - lines.len() as f32 * lh / 2.0;
     for (i, line) in lines.iter().enumerate() {
-        draw_styled(line, g.text_x, top + i as f32 * lh, TEXT, with_alpha(c(p.text), alpha));
+        draw_styled(
+            line,
+            g.text_x,
+            top + i as f32 * lh,
+            TEXT,
+            with_alpha(c(p.text), alpha),
+        );
     }
     if let (Some(label), Some(ar)) = (action, g.action) {
-        draw_styled(label, ar.x, ar.y, TextStyle::BodyStrong, with_alpha(tone_col, alpha));
+        draw_styled(
+            label,
+            ar.x,
+            ar.y,
+            TextStyle::BodyStrong,
+            with_alpha(tone_col, alpha),
+        );
     }
     // The close button, drawn by hand so it fades with the toast.
     draw_rounded_rectangle(
@@ -164,7 +196,13 @@ fn paint_toast_alpha(
         radius::CONTROL,
         with_alpha(c(p.surface_hover), visual.hover * alpha),
     );
-    draw_icon(Icon::Close, g.close.x + g.close.w / 2.0, cy, 22.0, with_alpha(c(p.text), alpha));
+    draw_icon(
+        Icon::Close,
+        g.close.x + g.close.w / 2.0,
+        cy,
+        22.0,
+        with_alpha(c(p.text), alpha),
+    );
 }
 
 struct Toast {
@@ -217,12 +255,30 @@ impl Toasts {
     }
 
     /// Adds a toast; on overflow drops the oldest non-Error toast (see `MAX_VISIBLE`).
-    fn push(&mut self, kind: ToastKind, message: String, action: Option<(&'static str, &'static str)>) {
+    fn push(
+        &mut self,
+        kind: ToastKind,
+        message: String,
+        action: Option<(&'static str, &'static str)>,
+    ) {
         let id = self.next_id;
         self.next_id += 1;
-        self.list.push(Toast { id, kind, message, action, deadline: None, last_now: None, closing: false, shown: false });
+        self.list.push(Toast {
+            id,
+            kind,
+            message,
+            action,
+            deadline: None,
+            last_now: None,
+            closing: false,
+            shown: false,
+        });
         while self.list.len() > MAX_VISIBLE {
-            let i = self.list.iter().position(|t| t.kind != ToastKind::Error).unwrap_or(0);
+            let i = self
+                .list
+                .iter()
+                .position(|t| t.kind != ToastKind::Error)
+                .unwrap_or(0);
             self.list.remove(i);
         }
     }
@@ -306,8 +362,16 @@ impl Toasts {
                     if t_in <= 0.001 {
                         remove.push(t.id);
                     } else {
-                        let shown = Rect::new(rect.x, rect.y + SLIDE * (1.0 - t_in), rect.w, rect.h);
-                        paint_toast_alpha(shown, t.kind, &t.message, t.action_label(), Visual::default(), t_in);
+                        let shown =
+                            Rect::new(rect.x, rect.y + SLIDE * (1.0 - t_in), rect.w, rect.h);
+                        paint_toast_alpha(
+                            shown,
+                            t.kind,
+                            &t.message,
+                            t.action_label(),
+                            Visual::default(),
+                            t_in,
+                        );
                     }
                     continue;
                 }
@@ -322,7 +386,14 @@ impl Toasts {
                         act = t.action.map(|(_, k)| k);
                     }
                 }
-                paint_toast_alpha(shown, t.kind, &t.message, t.action_label(), close.visual, t_in);
+                paint_toast_alpha(
+                    shown,
+                    t.kind,
+                    &t.message,
+                    t.action_label(),
+                    close.visual,
+                    t_in,
+                );
                 if close.clicked {
                     closed.push(t.id);
                 }
@@ -397,7 +468,10 @@ mod tests {
         t.show(ToastKind::Info, "hello");
         let ctx = egui::Context::default();
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1080.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(2560.0, 1080.0),
+            )),
             ..Default::default()
         };
         let mut rects = Vec::new();
@@ -408,7 +482,7 @@ mod tests {
             crate::gfx::end_frame();
         });
         out.textures_delta.clear();
-                assert_eq!(rects[0].right(), 2560.0 - MARGIN);
+        assert_eq!(rects[0].right(), 2560.0 - MARGIN);
     }
 
     #[test]
@@ -506,7 +580,11 @@ mod tests {
             let mut t = Toasts::default();
             t.show(ToastKind::Info, "hello");
             run(&mut t, at_time(at(0.0, 0.0), 10.0));
-            assert!(t.last_alpha[0] < 0.01, "first frame starts at 0: {}", t.last_alpha[0]);
+            assert!(
+                t.last_alpha[0] < 0.01,
+                "first frame starts at 0: {}",
+                t.last_alpha[0]
+            );
             run(&mut t, at_time(at(0.0, 0.0), 10.09));
             assert!(t.last_alpha[0] > 0.01 && t.last_alpha[0] < 1.0);
             run(&mut t, at_time(at(0.0, 0.0), 10.5));

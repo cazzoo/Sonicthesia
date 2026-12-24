@@ -62,7 +62,12 @@ mod tests {
     use super::*;
 
     fn ptr(x: f32, y: f32, down: bool, just_pressed: bool) -> Pointer {
-        Pointer { x, y, down, just_pressed }
+        Pointer {
+            x,
+            y,
+            down,
+            just_pressed,
+        }
     }
 
     #[test]
@@ -71,13 +76,19 @@ mod tests {
         let i = interact(r, &ptr(120.0, 120.0, true, true), true);
         assert!(i.hovered && i.pressed && i.clicked);
         let i = interact(r, &ptr(120.0, 120.0, true, false), true);
-        assert!(i.hovered && i.pressed && !i.clicked, "holding is not a new click");
+        assert!(
+            i.hovered && i.pressed && !i.clicked,
+            "holding is not a new click"
+        );
         let i = interact(r, &ptr(120.0, 120.0, false, false), true);
         assert!(i.hovered && !i.pressed && !i.clicked);
         let i = interact(r, &ptr(10.0, 10.0, true, true), true);
         assert!(!i.hovered && !i.pressed && !i.clicked);
         let i = interact(r, &ptr(120.0, 120.0, true, true), false);
-        assert!(!i.hovered && !i.pressed && !i.clicked, "disabled controls ignore the pointer");
+        assert!(
+            !i.hovered && !i.pressed && !i.clicked,
+            "disabled controls ignore the pointer"
+        );
     }
 
     #[test]
@@ -85,7 +96,11 @@ mod tests {
         let r = Rect::new(0.0, 0.0, 50.0, 50.0);
         let v = visual(interact(r, &ptr(10.0, 10.0, true, false), true), true, true);
         assert!(v.hover == 1.0 && v.pressed && v.selected && !v.disabled);
-        let v = visual(interact(r, &ptr(10.0, 10.0, true, false), false), false, false);
+        let v = visual(
+            interact(r, &ptr(10.0, 10.0, true, false), false),
+            false,
+            false,
+        );
         assert!(v.hover == 0.0 && !v.pressed && v.disabled);
     }
 }

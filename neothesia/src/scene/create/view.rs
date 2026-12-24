@@ -12,11 +12,16 @@ use super::save_form::{FormAction, SaveForm};
 use crate::create::doc::{MAX_BPM, MIN_BPM};
 use crate::create::take::Metre;
 use crate::gfx::{
-    Color, draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_styled_ellipsized, ellipsize,
-    text_width, wrap_lines,
+    Color, draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
+    draw_styled_ellipsized, ellipsize, text_width, wrap_lines,
 };
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, danger_text, icon_button, with_alpha};
-use crate::ui::kit::display::{ChipTone, chip, chip_width, level_meter, paint_card, tone_color, tone_fill};
+use crate::ui::kit::WidgetId;
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, danger_text, icon_button, with_alpha,
+};
+use crate::ui::kit::display::{
+    ChipTone, chip, chip_width, level_meter, paint_card, tone_color, tone_fill,
+};
 use crate::ui::kit::focus;
 use crate::ui::kit::form::{FormModal, form_modal, form_modal_rect};
 use crate::ui::kit::icon::{Icon, draw_icon};
@@ -25,7 +30,6 @@ use crate::ui::kit::overlay::{ConfirmSpec, MenuItem, MenuSpec, OverlayResult, Ov
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_rects, segmented_fit_width, stepper};
 use crate::ui::kit::text_input::text_field;
 use crate::ui::kit::toggle::toggle;
-use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::shell::content_rect;
 use crate::ui::theme::{c, theme};
@@ -39,14 +43,16 @@ const RECORD_TITLE: &str = "Play it in, fix it later";
 const LIMIT_NOTE: &str = "Takes stop after 20 minutes";
 const TX_TITLE: &str = "Transcribe audio";
 const TX_CHIP: &str = "Uses minutes";
-const TX_BODY: &str = "Record piano with the microphone, or import MP3, WAV, FLAC or OGG (up to 10 minutes).";
+const TX_BODY: &str =
+    "Record piano with the microphone, or import MP3, WAV, FLAC or OGG (up to 10 minutes).";
 const ROLL_TITLE: &str = "Empty roll";
 const ROLL_BODY: &str = "Draw notes with the mouse.";
 const ROLL_BUTTON: &str = "Start with an empty roll";
 const RECORDINGS_TITLE: &str = "My recordings";
 const LIBRARY_LINK: &str = "Open in Library \u{2192}";
 const EMPTY_TITLE: &str = "No recordings yet";
-const EMPTY_BODY: &str = "Your takes are saved to My recordings. They also show in the Library under Recordings.";
+const EMPTY_BODY: &str =
+    "Your takes are saved to My recordings. They also show in the Library under Recordings.";
 const FIRST_TAKE: &str = "Record your first take";
 const SAVE_TITLE_REQUIRED: &str = "A title is required";
 const SAVE_NOTE: &str = "Saved to My recordings as a MIDI file.";
@@ -230,7 +236,11 @@ fn header_h() -> f32 {
 
 /// The room above the first control row: overline, title and a gap.
 fn head_block() -> f32 {
-    let measured = TextStyle::Overline.spec().line_height + space::S4 + 2.0 + TextStyle::H2.spec().line_height + space::S12;
+    let measured = TextStyle::Overline.spec().line_height
+        + space::S4
+        + 2.0
+        + TextStyle::H2.spec().line_height
+        + space::S12;
     HEAD_BLOCK.max(measured)
 }
 
@@ -255,8 +265,18 @@ fn tx_head_h(inner_w: f32) -> f32 {
 
 /// Whether "Balance" and the "Buy minutes" link fit beside the button.
 fn link_beside(inner_w: f32, minutes: u32) -> bool {
-    let button_w = button_width(&props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, true));
-    let link_w = button_width(&props("Buy minutes", ButtonKind::Link, ButtonSize::Medium, true));
+    let button_w = button_width(&props(
+        TX_TITLE,
+        ButtonKind::Secondary,
+        ButtonSize::Large,
+        true,
+    ));
+    let link_w = button_width(&props(
+        "Buy minutes",
+        ButtonKind::Link,
+        ButtonSize::Medium,
+        true,
+    ));
     button_w + space::S16 + balance_w(minutes) + space::S16 + link_w <= inner_w
 }
 
@@ -264,14 +284,20 @@ fn link_beside(inner_w: f32, minutes: u32) -> bool {
 /// not fit beside it.
 fn tx_need(w: f32, balance: Option<u32>) -> f32 {
     let inner_w = (w - 2.0 * space::CARD_PAD).max(0.0);
-    let lines = wrap_lines(TX_BODY, TextStyle::Small, inner_w, None).len().max(1);
+    let lines = wrap_lines(TX_BODY, TextStyle::Small, inner_w, None)
+        .len()
+        .max(1);
     2.0 * space::CARD_PAD
         + tx_head_h(inner_w)
         + space::S12
         + lines as f32 * TextStyle::Small.spec().line_height
         + space::S12
         + TX_BUTTON_H
-        + if balance.is_some_and(|m| !link_beside(inner_w, m)) { size::CONTROL + space::S8 } else { 0.0 }
+        + if balance.is_some_and(|m| !link_beside(inner_w, m)) {
+            size::CONTROL + space::S8
+        } else {
+            0.0
+        }
 }
 
 /// What the record card needs: its head, the four control rows and the Record button.
@@ -281,7 +307,12 @@ fn record_need() -> f32 {
 
 /// What the Empty roll card needs.
 fn roll_need() -> f32 {
-    2.0 * space::CARD_PAD + side_head_h() + space::S12 + TextStyle::Small.spec().line_height + space::S8 + TX_BUTTON_H
+    2.0 * space::CARD_PAD
+        + side_head_h()
+        + space::S12
+        + TextStyle::Small.spec().line_height
+        + space::S8
+        + TX_BUTTON_H
 }
 
 fn recordings_body_h(shown: usize) -> f32 {
@@ -292,10 +323,17 @@ fn recordings_body_h(shown: usize) -> f32 {
     }
 }
 
-pub fn landing_layout(content: Rect, draft: bool, recordings: usize, balance: Option<u32>) -> Landing {
+pub fn landing_layout(
+    content: Rect,
+    draft: bool,
+    recordings: usize,
+    balance: Option<u32>,
+) -> Landing {
     let wide = content.right() >= WIDE_FROM;
     // The banner takes the room of one row.
-    let mut shown = recordings.min(max_rows(wide)).min(if draft { 2 } else { 3 });
+    let mut shown = recordings
+        .min(max_rows(wide))
+        .min(if draft { 2 } else { 3 });
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let header = Rect::new(x, content.y + space::PAGE_TOP, w, header_h());
@@ -308,13 +346,17 @@ pub fn landing_layout(content: Rect, draft: bool, recordings: usize, balance: Op
     let bottom = content.bottom() - PAGE_BOTTOM;
     let left_w = ((w - space::CARD_GAP) * LEFT_FR / (LEFT_FR + 1.0)).max(0.0);
     // The side cards are as wide as their title and chip need, when the record card can spare it.
-    let side_min = 2.0 * space::CARD_PAD + text_width(TX_TITLE, TextStyle::H2) + space::S12 + chip_width(TX_CHIP, false);
+    let side_min = 2.0 * space::CARD_PAD
+        + text_width(TX_TITLE, TextStyle::H2)
+        + space::S12
+        + chip_width(TX_CHIP, false);
     let left_w = left_w.min((w - space::CARD_GAP - side_min).max(left_w.min(RECORD_MIN_W)));
     let right_w = (w - space::CARD_GAP - left_w).max(0.0);
     let right_x = x + left_w + space::CARD_GAP;
     // The top cards come first; at big text the recordings card lists fewer rows to give them room.
     let top_need = record_need().max(tx_need(right_w, balance) + space::CARD_GAP + roll_need());
-    let rec_h = |shown: usize| 2.0 * space::CARD_PAD + REC_HEAD_H + REC_HEAD_GAP + recordings_body_h(shown);
+    let rec_h =
+        |shown: usize| 2.0 * space::CARD_PAD + REC_HEAD_H + REC_HEAD_GAP + recordings_body_h(shown);
     while shown > 1 && bottom - rec_h(shown) - BLOCK_GAP - y < top_need {
         shown -= 1;
     }
@@ -357,7 +399,13 @@ pub struct RecordParts {
 }
 
 fn props(label: &str, kind: ButtonKind, size: ButtonSize, enabled: bool) -> ButtonProps<'_> {
-    ButtonProps { label, kind, size, enabled, ..ButtonProps::default() }
+    ButtonProps {
+        label,
+        kind,
+        size,
+        enabled,
+        ..ButtonProps::default()
+    }
 }
 
 /// The room for the warning's text beside its icon.
@@ -383,9 +431,19 @@ pub fn record_parts(card: Rect) -> RecordParts {
     let cx = inner.x + LABEL_W + space::S16;
     let row = |i: usize| inner.y + head_block() + i as f32 * ROW_PITCH;
     let metronome = Rect::new(cx, row(3), toggle_w("Metronome"), ROW_H);
-    let record_w = button_width(&props("Record", ButtonKind::Primary, ButtonSize::Large, true)) + DOT_ROOM;
+    let record_w = button_width(&props(
+        "Record",
+        ButtonKind::Primary,
+        ButtonSize::Large,
+        true,
+    )) + DOT_ROOM;
     let record = Rect::new(inner.x, inner.bottom() - RECORD_H, record_w, RECORD_H);
-    let settings_w = button_width(&props("Open Settings", ButtonKind::Secondary, ButtonSize::Medium, true));
+    let settings_w = button_width(&props(
+        "Open Settings",
+        ButtonKind::Secondary,
+        ButtonSize::Medium,
+        true,
+    ));
     let caption_w = text_width(LIMIT_NOTE, TextStyle::Caption);
     RecordParts {
         inner,
@@ -393,10 +451,25 @@ pub fn record_parts(card: Rect) -> RecordParts {
         tempo: Rect::new(cx, row(1), STEPPER_W, ROW_H),
         metre: Rect::new(cx, row(2), segmented_fit_width(&METRE_LABELS, false), ROW_H),
         metronome,
-        count_in: Rect::new(metronome.right() + space::S32, row(3), toggle_w("Count-in"), ROW_H),
-        warning: Rect::new(inner.x, record.y - WARN_GAP - warn_h(inner.w), inner.w, warn_h(inner.w)),
+        count_in: Rect::new(
+            metronome.right() + space::S32,
+            row(3),
+            toggle_w("Count-in"),
+            ROW_H,
+        ),
+        warning: Rect::new(
+            inner.x,
+            record.y - WARN_GAP - warn_h(inner.w),
+            inner.w,
+            warn_h(inner.w),
+        ),
         record,
-        settings: Rect::new(record.right() + space::S12, record.y + (RECORD_H - size::CONTROL) / 2.0, settings_w, size::CONTROL),
+        settings: Rect::new(
+            record.right() + space::S12,
+            record.y + (RECORD_H - size::CONTROL) / 2.0,
+            settings_w,
+            size::CONTROL,
+        ),
         caption: Rect::new(inner.right() - caption_w, record.y, caption_w, RECORD_H),
     }
 }
@@ -423,7 +496,12 @@ const STOP_GAP: f32 = 24.0;
 pub fn take_parts(card: Rect, meter: bool) -> TakeParts {
     let inner = card.inset(RECORD_PAD);
     let numeral = TextStyle::Display.spec().line_height;
-    let meter_block = METER_H + if meter { 4.0 + TextStyle::Caption.spec().line_height } else { 0.0 };
+    let meter_block = METER_H
+        + if meter {
+            4.0 + TextStyle::Caption.spec().line_height
+        } else {
+            0.0
+        };
     let stop_h = size::CONTROL_PRIMARY;
     let total = crate::ui::kit::display::CHIP_H
         + CHIP_GAP
@@ -439,7 +517,8 @@ pub fn take_parts(card: Rect, meter: bool) -> TakeParts {
     let numeral_y = chip_y + crate::ui::kit::display::CHIP_H + CHIP_GAP;
     let line_y = numeral_y + numeral + NUMERAL_GAP;
     let dots_y = line_y + TextStyle::BodyStrong.spec().line_height + LINE_GAP;
-    let stop_w = button_width(&props("Stop", ButtonKind::Danger, ButtonSize::Large, true)) + 2.0 * DOT_ROOM;
+    let stop_w =
+        button_width(&props("Stop", ButtonKind::Danger, ButtonSize::Large, true)) + 2.0 * DOT_ROOM;
     let cx = inner.x + inner.w / 2.0;
     TakeParts {
         chip_y,
@@ -448,7 +527,12 @@ pub fn take_parts(card: Rect, meter: bool) -> TakeParts {
         dots_y,
         meter: Rect::new(cx - METER_W / 2.0, dots_y, METER_W, METER_H),
         meter_label_y: dots_y + METER_H + 4.0,
-        stop: Rect::new(cx - stop_w / 2.0, dots_y + meter_block + STOP_GAP, stop_w, stop_h),
+        stop: Rect::new(
+            cx - stop_w / 2.0,
+            dots_y + meter_block + STOP_GAP,
+            stop_w,
+            stop_h,
+        ),
     }
 }
 
@@ -468,32 +552,60 @@ pub struct TxParts {
 }
 
 fn balance_w(minutes: u32) -> f32 {
-    text_width("Balance: ", TextStyle::Small) + text_width(&format!("{minutes} min"), TextStyle::BodyStrong)
+    text_width("Balance: ", TextStyle::Small)
+        + text_width(&format!("{minutes} min"), TextStyle::BodyStrong)
 }
 
 pub fn tx_parts(card: Rect, balance: Option<u32>) -> TxParts {
     let inner = card.inset(space::CARD_PAD);
-    let button_w = button_width(&props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, true));
+    let button_w = button_width(&props(
+        TX_TITLE,
+        ButtonKind::Secondary,
+        ButtonSize::Large,
+        true,
+    ));
     let mut button = Rect::new(inner.x, inner.bottom() - TX_BUTTON_H, button_w, TX_BUTTON_H);
     let mut balance_at = None;
     let mut link = None;
     if let Some(minutes) = balance {
-        let link_w = button_width(&props("Buy minutes", ButtonKind::Link, ButtonSize::Medium, true));
+        let link_w = button_width(&props(
+            "Buy minutes",
+            ButtonKind::Link,
+            ButtonSize::Medium,
+            true,
+        ));
         let bx = button.right() + space::S16;
         let lx = bx + balance_w(minutes) + space::S16;
         if lx + link_w <= inner.right() {
-            link = Some(Rect::new(lx, button.y + (TX_BUTTON_H - size::CONTROL) / 2.0, link_w, size::CONTROL));
+            link = Some(Rect::new(
+                lx,
+                button.y + (TX_BUTTON_H - size::CONTROL) / 2.0,
+                link_w,
+                size::CONTROL,
+            ));
         } else {
             // On the rail the link drops under the button.
             button.y -= size::CONTROL + space::S8;
-            link = Some(Rect::new(inner.x, inner.bottom() - size::CONTROL, link_w, size::CONTROL));
+            link = Some(Rect::new(
+                inner.x,
+                inner.bottom() - size::CONTROL,
+                link_w,
+                size::CONTROL,
+            ));
         }
-        balance_at = Some((bx, button.y + (TX_BUTTON_H - TextStyle::Small.spec().line_height) / 2.0));
+        balance_at = Some((
+            bx,
+            button.y + (TX_BUTTON_H - TextStyle::Small.spec().line_height) / 2.0,
+        ));
     }
     let head_h = tx_head_h(inner.w);
     let stacked = chip_stacked(inner.w);
     let body_y = inner.y + head_h + space::S12;
-    let chip_x = if stacked { inner.x } else { inner.right() - chip_width(TX_CHIP, false) };
+    let chip_x = if stacked {
+        inner.x
+    } else {
+        inner.right() - chip_width(TX_CHIP, false)
+    };
     let chip_y = if stacked {
         inner.y + TextStyle::H2.spec().line_height + space::S8
     } else {
@@ -503,8 +615,17 @@ pub fn tx_parts(card: Rect, balance: Option<u32>) -> TxParts {
         inner,
         chip_x,
         chip_y,
-        title_w: if stacked { inner.w } else { (chip_x - space::S12 - inner.x).max(0.0) },
-        body: Rect::new(inner.x, body_y, inner.w, (button.y - space::S12 - body_y).max(0.0)),
+        title_w: if stacked {
+            inner.w
+        } else {
+            (chip_x - space::S12 - inner.x).max(0.0)
+        },
+        body: Rect::new(
+            inner.x,
+            body_y,
+            inner.w,
+            (button.y - space::S12 - body_y).max(0.0),
+        ),
         button,
         balance: balance_at,
         link,
@@ -513,7 +634,12 @@ pub fn tx_parts(card: Rect, balance: Option<u32>) -> TxParts {
 
 pub fn roll_button(card: Rect) -> Rect {
     let inner = card.inset(space::CARD_PAD);
-    let w = button_width(&props(ROLL_BUTTON, ButtonKind::Secondary, ButtonSize::Large, true));
+    let w = button_width(&props(
+        ROLL_BUTTON,
+        ButtonKind::Secondary,
+        ButtonSize::Large,
+        true,
+    ));
     Rect::new(inner.x, inner.bottom() - TX_BUTTON_H, w, TX_BUTTON_H)
 }
 
@@ -539,16 +665,27 @@ pub struct Cols {
 
 impl Default for Cols {
     fn default() -> Self {
-        Cols { length: LENGTH_W, tempo: TEMPO_W, edited: EDITED_W }
+        Cols {
+            length: LENGTH_W,
+            tempo: TEMPO_W,
+            edited: EDITED_W,
+        }
     }
 }
 
 pub fn cols_of(rows: &[RecordingRowView]) -> Cols {
-    let widest = |cell: &dyn Fn(&RecordingRowView) -> &str| rows.iter().map(|r| text_width(cell(r), TextStyle::Small)).fold(0.0, f32::max).ceil();
+    let widest = |cell: &dyn Fn(&RecordingRowView) -> &str| {
+        rows.iter()
+            .map(|r| text_width(cell(r), TextStyle::Small))
+            .fold(0.0, f32::max)
+            .ceil()
+    };
     let base = Cols::default();
     Cols {
         length: base.length.max(widest(&|r| &r.length)),
-        tempo: base.tempo.max(widest(&|r| r.tempo.as_deref().unwrap_or(""))),
+        tempo: base
+            .tempo
+            .max(widest(&|r| r.tempo.as_deref().unwrap_or(""))),
         edited: base.edited.max(widest(&|r| &r.edited)),
     }
 }
@@ -562,7 +699,12 @@ pub fn row_parts_with(row: Rect, wide: bool, cols: Cols) -> RowParts {
     let mid = row.y + (row.h - COVER) / 2.0;
     let cover = Rect::new(row.x + REC_PAD_X, mid, COVER, COVER);
     let more = Rect::new(row.right() - REC_PAD_X - COVER, mid, COVER, COVER);
-    let edit_w = button_width(&props("Edit", ButtonKind::Secondary, ButtonSize::Small, true));
+    let edit_w = button_width(&props(
+        "Edit",
+        ButtonKind::Secondary,
+        ButtonSize::Small,
+        true,
+    ));
     let edit = Rect::new(more.x - space::S8 - edit_w, mid, edit_w, COVER);
     let mut right = edit.x - space::S16;
     let mut column = |w: f32| {
@@ -574,32 +716,74 @@ pub fn row_parts_with(row: Rect, wide: bool, cols: Cols) -> RowParts {
     let tempo = wide.then(|| column(cols.tempo));
     let length = column(cols.length);
     let text_x = cover.right() + space::S16;
-    RowParts { cover, text: Rect::new(text_x, row.y, (right - text_x).max(0.0), row.h), length, tempo, edited, edit, more }
+    RowParts {
+        cover,
+        text: Rect::new(text_x, row.y, (right - text_x).max(0.0), row.h),
+        length,
+        tempo,
+        edited,
+        edit,
+        more,
+    }
 }
 
 /// The rows of the recordings card, top to bottom.
 pub fn row_rects(l: &Landing) -> Vec<Rect> {
     let inner = l.recordings.inset(space::CARD_PAD);
     let top = inner.y + REC_HEAD_H + REC_HEAD_GAP;
-    (0..l.shown).map(|i| Rect::new(inner.x, top + i as f32 * (REC_ROW_H + REC_ROW_GAP), inner.w, REC_ROW_H)).collect()
+    (0..l.shown)
+        .map(|i| {
+            Rect::new(
+                inner.x,
+                top + i as f32 * (REC_ROW_H + REC_ROW_GAP),
+                inner.w,
+                REC_ROW_H,
+            )
+        })
+        .collect()
 }
 
 /// The empty-recordings strip under the card's header.
 fn empty_rect(l: &Landing) -> Rect {
     let inner = l.recordings.inset(space::CARD_PAD);
-    Rect::new(inner.x, inner.y + REC_HEAD_H + REC_HEAD_GAP, inner.w, EMPTY_H)
+    Rect::new(
+        inner.x,
+        inner.y + REC_HEAD_H + REC_HEAD_GAP,
+        inner.w,
+        EMPTY_H,
+    )
 }
 
 pub fn first_take_rect(l: &Landing) -> Rect {
     let strip = empty_rect(l);
-    let w = button_width(&props(FIRST_TAKE, ButtonKind::Primary, ButtonSize::Large, true)) + DOT_ROOM;
-    Rect::new(strip.right() - w, strip.y + (strip.h - TX_BUTTON_H) / 2.0, w, TX_BUTTON_H)
+    let w = button_width(&props(
+        FIRST_TAKE,
+        ButtonKind::Primary,
+        ButtonSize::Large,
+        true,
+    )) + DOT_ROOM;
+    Rect::new(
+        strip.right() - w,
+        strip.y + (strip.h - TX_BUTTON_H) / 2.0,
+        w,
+        TX_BUTTON_H,
+    )
 }
 
 pub fn library_link_rect(l: &Landing) -> Rect {
     let inner = l.recordings.inset(space::CARD_PAD);
-    let w = button_width(&props(LIBRARY_LINK, ButtonKind::Link, ButtonSize::Medium, true));
-    Rect::new(inner.right() - w, inner.y + (REC_HEAD_H - size::CONTROL) / 2.0, w, size::CONTROL)
+    let w = button_width(&props(
+        LIBRARY_LINK,
+        ButtonKind::Link,
+        ButtonSize::Medium,
+        true,
+    ));
+    Rect::new(
+        inner.right() - w,
+        inner.y + (REC_HEAD_H - size::CONTROL) / 2.0,
+        w,
+        size::CONTROL,
+    )
 }
 
 // ---------------------------------------------------------------- the landing
@@ -627,16 +811,43 @@ fn header(lay: &Landing) {
     let (pal, h) = (theme(), lay.header);
     draw_styled_ellipsized(TITLE, h.x, h.y, h.w, TextStyle::H1, c(pal.text));
     let sub_y = h.y + TextStyle::H1.spec().line_height + space::S4;
-    draw_styled_ellipsized(SUBTITLE, h.x, sub_y, h.w, TextStyle::Small, c(pal.text_muted));
+    draw_styled_ellipsized(
+        SUBTITLE,
+        h.x,
+        sub_y,
+        h.w,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
 }
 
 /// The banner's Discard and Resume buttons.
 pub fn banner_buttons(r: Rect) -> (Rect, Rect) {
     let cy = r.y + r.h / 2.0;
-    let resume_w = button_width(&props("Resume", ButtonKind::Primary, ButtonSize::Medium, true));
-    let discard_w = button_width(&props("Discard", ButtonKind::Ghost, ButtonSize::Medium, true));
-    let resume = Rect::new(r.right() - BANNER_PAD - resume_w, cy - size::CONTROL / 2.0, resume_w, size::CONTROL);
-    let discard = Rect::new(resume.x - space::S12 - discard_w, resume.y, discard_w, size::CONTROL);
+    let resume_w = button_width(&props(
+        "Resume",
+        ButtonKind::Primary,
+        ButtonSize::Medium,
+        true,
+    ));
+    let discard_w = button_width(&props(
+        "Discard",
+        ButtonKind::Ghost,
+        ButtonSize::Medium,
+        true,
+    ));
+    let resume = Rect::new(
+        r.right() - BANNER_PAD - resume_w,
+        cy - size::CONTROL / 2.0,
+        resume_w,
+        size::CONTROL,
+    );
+    let discard = Rect::new(
+        resume.x - space::S12 - discard_w,
+        resume.y,
+        discard_w,
+        size::CONTROL,
+    );
     (discard, resume)
 }
 
@@ -645,83 +856,224 @@ fn banner(r: Rect, out: &mut Outcome) {
     let pal = theme();
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CARD, c(pal.accent_soft));
     let cy = r.y + r.h / 2.0;
-    draw_icon(Icon::Clock, r.x + BANNER_PAD + 12.0, cy, 24.0, c(pal.accent_text));
+    draw_icon(
+        Icon::Clock,
+        r.x + BANNER_PAD + 12.0,
+        cy,
+        24.0,
+        c(pal.accent_text),
+    );
     let (discard, resume) = banner_buttons(r);
     let tx = r.x + BANNER_PAD + 24.0 + space::S16;
     let w = (discard.x - space::S16 - tx).max(0.0);
-    let (title_h, body_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Small.spec().line_height);
+    let (title_h, body_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Small.spec().line_height,
+    );
     let top = cy - (title_h + body_h) / 2.0;
     draw_styled_ellipsized(BANNER_TITLE, tx, top, w, TextStyle::BodyStrong, c(pal.text));
-    draw_styled_ellipsized(BANNER_BODY, tx, top + title_h, w, TextStyle::Small, c(pal.text_muted));
-    out.discard_draft |= button(id("banner-discard"), discard, &props("Discard", ButtonKind::Ghost, ButtonSize::Medium, true)).clicked;
-    out.resume |= button(id("banner-resume"), resume, &props("Resume", ButtonKind::Primary, ButtonSize::Medium, true)).clicked;
+    draw_styled_ellipsized(
+        BANNER_BODY,
+        tx,
+        top + title_h,
+        w,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
+    out.discard_draft |= button(
+        id("banner-discard"),
+        discard,
+        &props("Discard", ButtonKind::Ghost, ButtonSize::Medium, true),
+    )
+    .clicked;
+    out.resume |= button(
+        id("banner-resume"),
+        resume,
+        &props("Resume", ButtonKind::Primary, ButtonSize::Medium, true),
+    )
+    .clicked;
 }
 
 fn row_label(text: &str, r: Rect) {
     let top = r.y + (r.h - TextStyle::BodyStrong.spec().line_height) / 2.0;
-    draw_styled(text, r.x - space::S16 - LABEL_W, top, TextStyle::BodyStrong, c(theme().text));
+    draw_styled(
+        text,
+        r.x - space::S16 - LABEL_W,
+        top,
+        TextStyle::BodyStrong,
+        c(theme().text),
+    );
 }
 
 fn record_card(settings: &mut RecordSettings, p: &Props, lay: &Landing, out: &mut Outcome) {
     let pal = theme();
     let parts = record_parts(lay.record);
     let inner = parts.inner;
-    draw_styled_ellipsized(RECORD_OVERLINE, inner.x, inner.y, inner.w, TextStyle::Overline, c(pal.text_muted));
+    draw_styled_ellipsized(
+        RECORD_OVERLINE,
+        inner.x,
+        inner.y,
+        inner.w,
+        TextStyle::Overline,
+        c(pal.text_muted),
+    );
     let title_y = inner.y + TextStyle::Overline.spec().line_height + space::S4 + 2.0;
-    draw_styled_ellipsized(RECORD_TITLE, inner.x, title_y, inner.w, TextStyle::H2, c(pal.text));
+    draw_styled_ellipsized(
+        RECORD_TITLE,
+        inner.x,
+        title_y,
+        inner.w,
+        TextStyle::H2,
+        c(pal.text),
+    );
 
     let none = p.inputs.blocked().is_some();
     row_label("Input", parts.input);
-    let mut sel = INPUTS.iter().position(|i| *i == settings.input).unwrap_or(0);
-    if segmented_fit(id("input"), parts.input, &INPUT_LABELS, &mut sel, false, true).clicked && p.inputs.usable(INPUTS[sel]) {
+    let mut sel = INPUTS
+        .iter()
+        .position(|i| *i == settings.input)
+        .unwrap_or(0);
+    if segmented_fit(
+        id("input"),
+        parts.input,
+        &INPUT_LABELS,
+        &mut sel,
+        false,
+        true,
+    )
+    .clicked
+        && p.inputs.usable(INPUTS[sel])
+    {
         settings.input = INPUTS[sel];
     }
-    for (i, seg) in segmented_fit_rects(parts.input, &INPUT_LABELS, false).into_iter().enumerate() {
+    for (i, seg) in segmented_fit_rects(parts.input, &INPUT_LABELS, false)
+        .into_iter()
+        .enumerate()
+    {
         if !p.inputs.usable(INPUTS[i]) {
             let seg = seg.inset(1.0);
-            draw_rounded_rectangle(seg.x, seg.y, seg.w, seg.h, radius::CHIP, with_alpha(c(pal.surface_raised), 0.6));
+            draw_rounded_rectangle(
+                seg.x,
+                seg.y,
+                seg.w,
+                seg.h,
+                radius::CHIP,
+                with_alpha(c(pal.surface_raised), 0.6),
+            );
         }
     }
 
     row_label("Tempo", parts.tempo);
     let mut bpm = settings.bpm.round() as i32;
     let step = if crate::gfx::shift_down() { 10 } else { 1 };
-    if stepper(id("tempo"), parts.tempo, &mut bpm, MIN_BPM as i32..=MAX_BPM as i32, step, |v| format!("{v} BPM"), true).clicked {
+    if stepper(
+        id("tempo"),
+        parts.tempo,
+        &mut bpm,
+        MIN_BPM as i32..=MAX_BPM as i32,
+        step,
+        |v| format!("{v} BPM"),
+        true,
+    )
+    .clicked
+    {
         settings.bpm = bpm as f32;
     }
 
     row_label("Metre", parts.metre);
-    let mut sel = Metre::ALL.iter().position(|m| *m == settings.metre).unwrap_or(0);
-    if segmented_fit(id("metre"), parts.metre, &METRE_LABELS, &mut sel, false, true).clicked {
+    let mut sel = Metre::ALL
+        .iter()
+        .position(|m| *m == settings.metre)
+        .unwrap_or(0);
+    if segmented_fit(
+        id("metre"),
+        parts.metre,
+        &METRE_LABELS,
+        &mut sel,
+        false,
+        true,
+    )
+    .clicked
+    {
         settings.metre = Metre::ALL[sel];
     }
 
     row_label("Click", parts.metronome);
-    toggle(id("metronome"), parts.metronome, &mut settings.metronome, "Metronome", true);
-    toggle(id("count-in"), parts.count_in, &mut settings.count_in, "Count-in", true);
+    toggle(
+        id("metronome"),
+        parts.metronome,
+        &mut settings.metronome,
+        "Metronome",
+        true,
+    );
+    toggle(
+        id("count-in"),
+        parts.count_in,
+        &mut settings.count_in,
+        "Count-in",
+        true,
+    );
 
     if none {
         warning_row(parts.warning, NO_INPUT_HINT);
-        out.open_settings |= button(id("open-settings"), parts.settings, &props("Open Settings", ButtonKind::Secondary, ButtonSize::Medium, true)).clicked;
+        out.open_settings |= button(
+            id("open-settings"),
+            parts.settings,
+            &props(
+                "Open Settings",
+                ButtonKind::Secondary,
+                ButtonSize::Medium,
+                true,
+            ),
+        )
+        .clicked;
     }
     let enabled = !none && !p.draft_waiting;
     out.record |= record_button(id("record"), parts.record, "Record", enabled);
     if !none {
-        let cap = ellipsize(LIMIT_NOTE, TextStyle::Caption, (inner.right() - parts.record.right() - space::S16).max(0.0));
+        let cap = ellipsize(
+            LIMIT_NOTE,
+            TextStyle::Caption,
+            (inner.right() - parts.record.right() - space::S16).max(0.0),
+        );
         let top = parts.caption.y + (parts.caption.h - TextStyle::Caption.spec().line_height) / 2.0;
-        draw_styled(&cap, inner.right() - text_width(&cap, TextStyle::Caption), top, TextStyle::Caption, c(pal.text_muted));
+        draw_styled(
+            &cap,
+            inner.right() - text_width(&cap, TextStyle::Caption),
+            top,
+            TextStyle::Caption,
+            c(pal.text_muted),
+        );
     }
 }
 
 /// A warning tone row with an icon and its text, on two lines when one does not fit.
 fn warning_row(r: Rect, text: &str) {
     let pal = theme();
-    draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(ChipTone::Warning));
+    draw_rounded_rectangle(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        radius::CONTROL,
+        tone_fill(ChipTone::Warning),
+    );
     let cy = r.y + r.h / 2.0;
-    draw_icon(Icon::Warning, r.x + space::S16 + 12.0, cy, 24.0, tone_color(ChipTone::Warning));
+    draw_icon(
+        Icon::Warning,
+        r.x + space::S16 + 12.0,
+        cy,
+        24.0,
+        tone_color(ChipTone::Warning),
+    );
     let tx = r.x + space::S16 + 24.0 + space::S12;
     let line = TextStyle::Small.spec().line_height;
-    let lines = wrap_lines(text, TextStyle::Small, (r.right() - space::S16 - tx).max(0.0), Some(2));
+    let lines = wrap_lines(
+        text,
+        TextStyle::Small,
+        (r.right() - space::S16 - tx).max(0.0),
+        Some(2),
+    );
     let top = cy - lines.len() as f32 * line / 2.0;
     for (i, l) in lines.iter().enumerate() {
         draw_styled(l, tx, top + i as f32 * line, TextStyle::Small, c(pal.text));
@@ -730,10 +1082,19 @@ fn warning_row(r: Rect, text: &str) {
 
 /// The primary button with the red dot before its label.
 fn record_button(wid: WidgetId, r: Rect, label: &str, enabled: bool) -> bool {
-    let res = button(wid, r, &props(label, ButtonKind::Primary, ButtonSize::Large, enabled));
+    let res = button(
+        wid,
+        r,
+        &props(label, ButtonKind::Primary, ButtonSize::Large, enabled),
+    );
     let x = r.x + (r.w - text_width(label, TextStyle::BodyStrong)) / 2.0 - 18.0;
     let dot = c(theme().danger);
-    draw_circle(x, r.y + r.h / 2.0, 7.0, if enabled { dot } else { with_alpha(dot, 0.4) });
+    draw_circle(
+        x,
+        r.y + r.h / 2.0,
+        7.0,
+        if enabled { dot } else { with_alpha(dot, 0.4) },
+    );
     res.clicked
 }
 
@@ -752,36 +1113,85 @@ fn take_card(card: Rect, take: &TakeView, out: &mut Outcome) {
         TakeView::Recording { chip, .. } => (chip.as_str(), ChipTone::Danger),
     };
     let w = chip_width(chip_label, matches!(take, TakeView::Recording { .. }));
-    chip((cx - w / 2.0, t.chip_y), chip_label, tone, matches!(take, TakeView::Recording { .. }));
+    chip(
+        (cx - w / 2.0, t.chip_y),
+        chip_label,
+        tone,
+        matches!(take, TakeView::Recording { .. }),
+    );
     let numeral = |text: &str| centred(text, TextStyle::Display, cx, t.numeral_y, c(pal.text));
     let danger = match take {
         TakeView::CountIn { beat, of, .. } => {
             numeral(&beat.to_string());
-            centred(&format!("Count-in {beat}"), TextStyle::BodyStrong, cx, t.line_y, c(pal.text));
+            centred(
+                &format!("Count-in {beat}"),
+                TextStyle::BodyStrong,
+                cx,
+                t.line_y,
+                c(pal.text),
+            );
             // The dots fill as the clicks pass: 4 of 4 first, 1 of 4 last.
             let filled = (of + 1).saturating_sub(*beat);
             let step = 36.0;
             let x0 = cx - (*of as f32 - 1.0) * step / 2.0;
             for i in 0..*of {
-                let color = if i < filled { c(pal.accent) } else { c(pal.track) };
+                let color = if i < filled {
+                    c(pal.accent)
+                } else {
+                    c(pal.track)
+                };
                 draw_circle(x0 + i as f32 * step, t.dots_y + METER_H / 2.0, 9.0, color);
             }
             false
         }
-        TakeView::Recording { bar, beat, clock, mic, .. } => {
+        TakeView::Recording {
+            bar,
+            beat,
+            clock,
+            mic,
+            ..
+        } => {
             numeral(&format!("{bar} : {beat}"));
-            centred(&format!("bar : beat \u{b7} {clock}"), TextStyle::Small, cx, t.line_y, c(pal.text_muted));
+            centred(
+                &format!("bar : beat \u{b7} {clock}"),
+                TextStyle::Small,
+                cx,
+                t.line_y,
+                c(pal.text_muted),
+            );
             if let Some(level) = mic {
                 level_meter(t.meter, *level);
-                centred("Input level", TextStyle::Caption, cx, t.meter_label_y, c(pal.text_muted));
+                centred(
+                    "Input level",
+                    TextStyle::Caption,
+                    cx,
+                    t.meter_label_y,
+                    c(pal.text_muted),
+                );
             }
             true
         }
     };
-    let (kind, fg) = if danger { (ButtonKind::Danger, danger_text()) } else { (ButtonKind::Secondary, pal.text) };
-    let res = button(id("stop"), t.stop, &props("Stop", kind, ButtonSize::Large, true));
+    let (kind, fg) = if danger {
+        (ButtonKind::Danger, danger_text())
+    } else {
+        (ButtonKind::Secondary, pal.text)
+    };
+    let res = button(
+        id("stop"),
+        t.stop,
+        &props("Stop", kind, ButtonSize::Large, true),
+    );
     let x = t.stop.x + (t.stop.w - text_width("Stop", TextStyle::BodyStrong)) / 2.0 - 22.0;
-    draw_rounded_rectangle_lines(x - 7.0, t.stop.y + t.stop.h / 2.0 - 7.0, 14.0, 14.0, 3.0, 2.0, c(fg));
+    draw_rounded_rectangle_lines(
+        x - 7.0,
+        t.stop.y + t.stop.h / 2.0 - 7.0,
+        14.0,
+        14.0,
+        3.0,
+        2.0,
+        c(fg),
+    );
     out.stop |= res.clicked;
 }
 
@@ -789,23 +1199,56 @@ fn transcribe_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     let pal = theme();
     paint_card(lay.transcribe, true);
     let t = tx_parts(lay.transcribe, p.balance);
-    draw_styled_ellipsized(TX_TITLE, t.inner.x, t.inner.y, t.title_w, TextStyle::H2, c(pal.text));
+    draw_styled_ellipsized(
+        TX_TITLE,
+        t.inner.x,
+        t.inner.y,
+        t.title_w,
+        TextStyle::H2,
+        c(pal.text),
+    );
     chip((t.chip_x, t.chip_y), TX_CHIP, ChipTone::Info, false);
     let line = TextStyle::Small.spec().line_height;
     let fit = ((t.body.h + 0.5) / line).floor() as usize;
-    for (i, text) in wrap_lines(TX_BODY, TextStyle::Small, t.body.w, Some(fit.max(1))).iter().enumerate().take(fit) {
-        draw_styled(text, t.body.x, t.body.y + i as f32 * line, TextStyle::Small, c(pal.text_muted));
+    for (i, text) in wrap_lines(TX_BODY, TextStyle::Small, t.body.w, Some(fit.max(1)))
+        .iter()
+        .enumerate()
+        .take(fit)
+    {
+        draw_styled(
+            text,
+            t.body.x,
+            t.body.y + i as f32 * line,
+            TextStyle::Small,
+            c(pal.text_muted),
+        );
     }
     // A running take locks the page: nothing here may leave it or change the mode.
     let enabled = !p.draft_waiting && p.take.is_none();
-    out.transcribe |= button(id("transcribe"), t.button, &props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, enabled)).clicked;
+    out.transcribe |= button(
+        id("transcribe"),
+        t.button,
+        &props(TX_TITLE, ButtonKind::Secondary, ButtonSize::Large, enabled),
+    )
+    .clicked;
     if let (Some(minutes), Some((x, y))) = (p.balance, t.balance) {
         let w = draw_styled("Balance: ", x, y, TextStyle::Small, c(pal.text_muted));
         let strong = TextStyle::BodyStrong.spec().line_height;
-        draw_styled(&format!("{minutes} min"), x + w, y + (line - strong) / 2.0, TextStyle::BodyStrong, c(pal.text));
+        draw_styled(
+            &format!("{minutes} min"),
+            x + w,
+            y + (line - strong) / 2.0,
+            TextStyle::BodyStrong,
+            c(pal.text),
+        );
     }
     if let Some(link) = t.link {
-        out.buy_minutes |= button(id("buy-minutes"), link, &props("Buy minutes", ButtonKind::Link, ButtonSize::Medium, enabled)).clicked;
+        out.buy_minutes |= button(
+            id("buy-minutes"),
+            link,
+            &props("Buy minutes", ButtonKind::Link, ButtonSize::Medium, enabled),
+        )
+        .clicked;
     }
 }
 
@@ -813,10 +1256,34 @@ fn roll_card(lay: &Landing, p: &Props, out: &mut Outcome) {
     let pal = theme();
     paint_card(lay.empty_roll, true);
     let inner = lay.empty_roll.inset(space::CARD_PAD);
-    draw_styled_ellipsized(ROLL_TITLE, inner.x, inner.y, inner.w, TextStyle::H2, c(pal.text));
-    draw_styled_ellipsized(ROLL_BODY, inner.x, inner.y + side_head_h() + space::S12, inner.w, TextStyle::Small, c(pal.text_muted));
+    draw_styled_ellipsized(
+        ROLL_TITLE,
+        inner.x,
+        inner.y,
+        inner.w,
+        TextStyle::H2,
+        c(pal.text),
+    );
+    draw_styled_ellipsized(
+        ROLL_BODY,
+        inner.x,
+        inner.y + side_head_h() + space::S12,
+        inner.w,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
     let r = roll_button(lay.empty_roll);
-    out.empty_roll |= button(id("empty-roll"), r, &props(ROLL_BUTTON, ButtonKind::Secondary, ButtonSize::Large, !p.draft_waiting && p.take.is_none())).clicked;
+    out.empty_roll |= button(
+        id("empty-roll"),
+        r,
+        &props(
+            ROLL_BUTTON,
+            ButtonKind::Secondary,
+            ButtonSize::Large,
+            !p.draft_waiting && p.take.is_none(),
+        ),
+    )
+    .clicked;
 }
 
 fn count_label(n: usize) -> String {
@@ -828,7 +1295,13 @@ fn recordings_card(ui: &mut CreateUi, lay: &Landing, p: &Props, out: &mut Outcom
     paint_card(lay.recordings, true);
     let inner = lay.recordings.inset(space::CARD_PAD);
     let title_w = text_width(RECORDINGS_TITLE, TextStyle::H2);
-    draw_styled(RECORDINGS_TITLE, inner.x, inner.y + (REC_HEAD_H - TextStyle::H2.spec().line_height) / 2.0, TextStyle::H2, c(pal.text));
+    draw_styled(
+        RECORDINGS_TITLE,
+        inner.x,
+        inner.y + (REC_HEAD_H - TextStyle::H2.spec().line_height) / 2.0,
+        TextStyle::H2,
+        c(pal.text),
+    );
     if p.recordings.is_empty() {
         empty_recordings(lay, p, out);
         return;
@@ -837,48 +1310,146 @@ fn recordings_card(ui: &mut CreateUi, lay: &Landing, p: &Props, out: &mut Outcom
     let count_x = inner.x + title_w + space::S12;
     let room = (link.x - space::S16 - count_x).max(0.0);
     let line = TextStyle::Small.spec().line_height;
-    draw_styled_ellipsized(&count_label(p.recordings.len()), count_x, inner.y + (REC_HEAD_H - line) / 2.0 + 2.0, room, TextStyle::Small, c(pal.text_muted));
-    out.library |= button(id("library"), link, &props(LIBRARY_LINK, ButtonKind::Link, ButtonSize::Medium, p.take.is_none())).clicked;
+    draw_styled_ellipsized(
+        &count_label(p.recordings.len()),
+        count_x,
+        inner.y + (REC_HEAD_H - line) / 2.0 + 2.0,
+        room,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
+    out.library |= button(
+        id("library"),
+        link,
+        &props(
+            LIBRARY_LINK,
+            ButtonKind::Link,
+            ButtonSize::Medium,
+            p.take.is_none(),
+        ),
+    )
+    .clicked;
     let cols = cols_of(&p.recordings[..lay.shown]);
     for (i, rect) in row_rects(lay).into_iter().enumerate() {
-        recording_row(ui, &p.recordings[i], i, (rect, row_parts_with(rect, lay.wide, cols)), p, out);
+        recording_row(
+            ui,
+            &p.recordings[i],
+            i,
+            (rect, row_parts_with(rect, lay.wide, cols)),
+            p,
+            out,
+        );
     }
 }
 
 fn empty_recordings(lay: &Landing, p: &Props, out: &mut Outcome) {
     let pal = theme();
     let strip = empty_rect(lay);
-    let tile = Rect::new(strip.x, strip.y + (strip.h - EMPTY_TILE) / 2.0, EMPTY_TILE, EMPTY_TILE);
-    draw_rounded_rectangle(tile.x, tile.y, tile.w, tile.h, radius::CARD, c(pal.accent_soft));
-    draw_icon(Icon::List, tile.x + tile.w / 2.0, tile.y + tile.h / 2.0, 28.0, c(pal.accent_text));
+    let tile = Rect::new(
+        strip.x,
+        strip.y + (strip.h - EMPTY_TILE) / 2.0,
+        EMPTY_TILE,
+        EMPTY_TILE,
+    );
+    draw_rounded_rectangle(
+        tile.x,
+        tile.y,
+        tile.w,
+        tile.h,
+        radius::CARD,
+        c(pal.accent_soft),
+    );
+    draw_icon(
+        Icon::List,
+        tile.x + tile.w / 2.0,
+        tile.y + tile.h / 2.0,
+        28.0,
+        c(pal.accent_text),
+    );
     let button_r = first_take_rect(lay);
     let tx = tile.right() + space::S20;
     let w = (button_r.x - space::S20 - tx).max(0.0);
-    let (title_h, body_h) = (TextStyle::H3.spec().line_height, TextStyle::Small.spec().line_height);
+    let (title_h, body_h) = (
+        TextStyle::H3.spec().line_height,
+        TextStyle::Small.spec().line_height,
+    );
     let body = wrap_lines(EMPTY_BODY, TextStyle::Small, w, Some(2));
     let block = title_h + body.len() as f32 * body_h;
     let top = strip.y + (strip.h - block) / 2.0;
     draw_styled_ellipsized(EMPTY_TITLE, tx, top, w, TextStyle::H3, c(pal.text));
     for (i, line) in body.iter().enumerate() {
-        draw_styled(line, tx, top + title_h + i as f32 * body_h, TextStyle::Small, c(pal.text_muted));
+        draw_styled(
+            line,
+            tx,
+            top + title_h + i as f32 * body_h,
+            TextStyle::Small,
+            c(pal.text_muted),
+        );
     }
-    out.record |= record_button(id("first-take"), button_r, FIRST_TAKE, !p.draft_waiting && p.inputs.blocked().is_none());
+    out.record |= record_button(
+        id("first-take"),
+        button_r,
+        FIRST_TAKE,
+        !p.draft_waiting && p.inputs.blocked().is_none(),
+    );
 }
 
-fn recording_row(ui: &mut CreateUi, row: &RecordingRowView, index: usize, (rect, parts): (Rect, RowParts), p: &Props, out: &mut Outcome) {
+fn recording_row(
+    ui: &mut CreateUi,
+    row: &RecordingRowView,
+    index: usize,
+    (rect, parts): (Rect, RowParts),
+    p: &Props,
+    out: &mut Outcome,
+) {
     let pal = theme();
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(pal.surface_raised));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        c(pal.surface_raised),
+    );
     paint_generated_cover(parts.cover, radius::CONTROL, &row.path.to_string_lossy());
     let t = parts.text;
-    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, sub_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
-    draw_styled_ellipsized(&row.title, t.x, top, t.w, TextStyle::BodyStrong, c(pal.text));
-    let sub = if row.muted_subtitle { with_alpha(c(pal.text_muted), 0.8) } else { c(pal.text_muted) };
-    draw_styled_ellipsized(&row.subtitle, t.x, top + title_h, t.w, TextStyle::Caption, sub);
+    draw_styled_ellipsized(
+        &row.title,
+        t.x,
+        top,
+        t.w,
+        TextStyle::BodyStrong,
+        c(pal.text),
+    );
+    let sub = if row.muted_subtitle {
+        with_alpha(c(pal.text_muted), 0.8)
+    } else {
+        c(pal.text_muted)
+    };
+    draw_styled_ellipsized(
+        &row.subtitle,
+        t.x,
+        top + title_h,
+        t.w,
+        TextStyle::Caption,
+        sub,
+    );
 
     let small = TextStyle::Small.spec().line_height;
     let cell = |r: Rect, text: &str, color: Color| {
-        draw_styled_ellipsized(text, r.x, r.y + (r.h - small) / 2.0, r.w, TextStyle::Small, color);
+        draw_styled_ellipsized(
+            text,
+            r.x,
+            r.y + (r.h - small) / 2.0,
+            r.w,
+            TextStyle::Small,
+            color,
+        );
     };
     cell(parts.length, &row.length, c(pal.text_muted));
     if let (Some(r), Some(tempo)) = (parts.tempo, &row.tempo) {
@@ -888,17 +1459,43 @@ fn recording_row(ui: &mut CreateUi, row: &RecordingRowView, index: usize, (rect,
         cell(r, &row.edited, c(pal.text_muted));
     }
     let edit_id = id("edit").with(index);
-    if button(edit_id, parts.edit, &props("Edit", ButtonKind::Secondary, ButtonSize::Small, !p.draft_waiting && p.take.is_none())).clicked {
+    if button(
+        edit_id,
+        parts.edit,
+        &props(
+            "Edit",
+            ButtonKind::Secondary,
+            ButtonSize::Small,
+            !p.draft_waiting && p.take.is_none(),
+        ),
+    )
+    .clicked
+    {
         out.edit = Some(row.path.clone());
     }
-    if icon_button(id("more").with(index), parts.more, Icon::More, "More actions", ButtonKind::Ghost, p.take.is_none()).clicked {
+    if icon_button(
+        id("more").with(index),
+        parts.more,
+        Icon::More,
+        "More actions",
+        ButtonKind::Ghost,
+        p.take.is_none(),
+    )
+    .clicked
+    {
         let mut items = Vec::new();
         if p.server {
             items.push(MenuItem::new("Share to Community"));
         }
         items.push(MenuItem::new("Open in Library"));
-        ui.menu = Some(RowMenu { path: row.path.clone(), share: p.server });
-        ui.overlays.open_menu(MenuSpec { anchor: parts.more, items });
+        ui.menu = Some(RowMenu {
+            path: row.path.clone(),
+            share: p.server,
+        });
+        ui.overlays.open_menu(MenuSpec {
+            anchor: parts.more,
+            items,
+        });
     }
 }
 
@@ -929,12 +1526,29 @@ pub fn save_rects(body: Rect, clash: bool, warn_lines: usize) -> SaveRects {
     let title_label = Rect::new(body.x, body.y, body.w, label_h());
     let title = Rect::new(body.x, body.y + field_top, body.w, size::CONTROL);
     let empty = Rect::new(body.x, body.y, 0.0, 0.0);
-    let (secondary_label, primary_label) = if clash { ("Save as new", "Replace") } else { ("Cancel", "Save") };
-    let pw = button_width(&props(primary_label, ButtonKind::Primary, ButtonSize::Medium, true));
-    let sw = button_width(&props(secondary_label, ButtonKind::Secondary, ButtonSize::Medium, true));
+    let (secondary_label, primary_label) = if clash {
+        ("Save as new", "Replace")
+    } else {
+        ("Cancel", "Save")
+    };
+    let pw = button_width(&props(
+        primary_label,
+        ButtonKind::Primary,
+        ButtonSize::Medium,
+        true,
+    ));
+    let sw = button_width(&props(
+        secondary_label,
+        ButtonKind::Secondary,
+        ButtonSize::Medium,
+        true,
+    ));
     let buttons = |y: f32| {
         let primary = Rect::new(body.right() - pw, y, pw, size::CONTROL);
-        (Rect::new(primary.x - space::S12 - sw, y, sw, size::CONTROL), primary)
+        (
+            Rect::new(primary.x - space::S12 - sw, y, sw, size::CONTROL),
+            primary,
+        )
     };
     if clash {
         let warn_h = 2.0 * 14.0 + label_h() + warn_lines as f32 * small;
@@ -956,11 +1570,25 @@ pub fn save_rects(body: Rect, clash: bool, warn_lines: usize) -> SaveRects {
     let artist = Rect::new(body.x, artist_label.y + field_top, body.w, size::CONTROL);
     let note = Rect::new(body.x, artist.bottom() + space::S16, body.w, small);
     let (secondary, primary) = buttons(note.bottom() + space::S24);
-    SaveRects { title_label, title, artist_label, artist, note, warning: empty, secondary, primary, height: primary.bottom() - body.y }
+    SaveRects {
+        title_label,
+        title,
+        artist_label,
+        artist,
+        note,
+        warning: empty,
+        secondary,
+        primary,
+        height: primary.bottom() - body.y,
+    }
 }
 
 fn save_spec() -> FormModal {
-    FormModal { title: "Save recording".to_string(), width: SAVE_W, dismissable: true }
+    FormModal {
+        title: "Save recording".to_string(),
+        width: SAVE_W,
+        dismissable: true,
+    }
 }
 
 fn save_body_w() -> f32 {
@@ -968,7 +1596,10 @@ fn save_body_w() -> f32 {
 }
 
 fn clash_detail(title: &str) -> String {
-    format!("\u{201c}{}\u{201d} is already in My recordings.", title.trim())
+    format!(
+        "\u{201c}{}\u{201d} is already in My recordings.",
+        title.trim()
+    )
 }
 
 fn field_label(r: Rect, text: &str) {
@@ -986,8 +1617,18 @@ pub fn save_dialog(form: &mut SaveForm) -> FormAction {
     let w = save_body_w();
     let clash = form.name_taken.clone();
     let detail = clash_detail(&form.title.text);
-    let detail_lines = wrap_lines(&detail, TextStyle::Small, (w - 2.0 * space::S16 - 24.0 - space::S12).max(0.0), Some(2));
-    let height = save_rects(Rect::new(0.0, 0.0, w, 0.0), clash.is_some(), detail_lines.len()).height;
+    let detail_lines = wrap_lines(
+        &detail,
+        TextStyle::Small,
+        (w - 2.0 * space::S16 - 24.0 - space::S12).max(0.0),
+        Some(2),
+    );
+    let height = save_rects(
+        Rect::new(0.0, 0.0, w, 0.0),
+        clash.is_some(),
+        detail_lines.len(),
+    )
+    .height;
     let wid = WidgetId::new("create-save");
     let mut action = FormAction::None;
     let res = form_modal(wid, &save_spec(), height, |body| {
@@ -1001,39 +1642,111 @@ pub fn save_dialog(form: &mut SaveForm) -> FormAction {
         let entered = text_field(wid.with("title"), r.title, &mut form.title, error, true).clicked;
         if let Some(path) = clash {
             let wr = r.warning;
-            draw_rounded_rectangle(wr.x, wr.y, wr.w, wr.h, radius::CONTROL, tone_fill(ChipTone::Warning));
-            draw_icon(Icon::Warning, wr.x + space::S16 + 12.0, wr.y + 14.0 + label_h() / 2.0, 24.0, tone_color(ChipTone::Warning));
+            draw_rounded_rectangle(
+                wr.x,
+                wr.y,
+                wr.w,
+                wr.h,
+                radius::CONTROL,
+                tone_fill(ChipTone::Warning),
+            );
+            draw_icon(
+                Icon::Warning,
+                wr.x + space::S16 + 12.0,
+                wr.y + 14.0 + label_h() / 2.0,
+                24.0,
+                tone_color(ChipTone::Warning),
+            );
             let tx = wr.x + space::S16 + 24.0 + space::S12;
-            draw_styled_ellipsized(CLASH_TITLE, tx, wr.y + 14.0, (wr.right() - space::S16 - tx).max(0.0), TextStyle::BodyStrong, c(pal.text));
+            draw_styled_ellipsized(
+                CLASH_TITLE,
+                tx,
+                wr.y + 14.0,
+                (wr.right() - space::S16 - tx).max(0.0),
+                TextStyle::BodyStrong,
+                c(pal.text),
+            );
             let line = TextStyle::Small.spec().line_height;
             for (i, text) in detail_lines.iter().enumerate() {
-                draw_styled(text, tx, wr.y + 14.0 + label_h() + i as f32 * line, TextStyle::Small, c(pal.text_muted));
+                draw_styled(
+                    text,
+                    tx,
+                    wr.y + 14.0 + label_h() + i as f32 * line,
+                    TextStyle::Small,
+                    c(pal.text_muted),
+                );
             }
-            if button(wid.with("as-new"), r.secondary, &props("Save as new", ButtonKind::Secondary, ButtonSize::Medium, true)).clicked {
+            if button(
+                wid.with("as-new"),
+                r.secondary,
+                &props(
+                    "Save as new",
+                    ButtonKind::Secondary,
+                    ButtonSize::Medium,
+                    true,
+                ),
+            )
+            .clicked
+            {
                 action = FormAction::SaveAsNew;
             }
-            if button(wid.with("replace"), r.primary, &props("Replace", ButtonKind::Danger, ButtonSize::Medium, true)).clicked {
+            if button(
+                wid.with("replace"),
+                r.primary,
+                &props("Replace", ButtonKind::Danger, ButtonSize::Medium, true),
+            )
+            .clicked
+            {
                 action = FormAction::Replace(path);
             }
             return;
         }
         field_label(r.artist_label, "Artist (optional)");
-        let artist_entered = text_field(wid.with("artist"), r.artist, &mut form.artist, None, true).clicked;
+        let artist_entered =
+            text_field(wid.with("artist"), r.artist, &mut form.artist, None, true).clicked;
         match &form.error {
             Some(e) => {
-                draw_styled_ellipsized(e, r.note.x, r.note.y, r.note.w, TextStyle::Small, c(pal.danger));
+                draw_styled_ellipsized(
+                    e,
+                    r.note.x,
+                    r.note.y,
+                    r.note.w,
+                    TextStyle::Small,
+                    c(pal.danger),
+                );
             }
             None => {
-                draw_styled_ellipsized(SAVE_NOTE, r.note.x, r.note.y, r.note.w, TextStyle::Small, c(pal.text_muted));
+                draw_styled_ellipsized(
+                    SAVE_NOTE,
+                    r.note.x,
+                    r.note.y,
+                    r.note.w,
+                    TextStyle::Small,
+                    c(pal.text_muted),
+                );
             }
         }
         let ok = form.title_ok();
         if entered {
             focus::focus(wid.with("artist"));
         }
-        if button(wid.with("cancel"), r.secondary, &props("Cancel", ButtonKind::Secondary, ButtonSize::Medium, true)).clicked {
+        if button(
+            wid.with("cancel"),
+            r.secondary,
+            &props("Cancel", ButtonKind::Secondary, ButtonSize::Medium, true),
+        )
+        .clicked
+        {
             action = FormAction::Cancel;
-        } else if (button(wid.with("save"), r.primary, &props("Save", ButtonKind::Primary, ButtonSize::Medium, ok)).clicked || artist_entered) && ok {
+        } else if (button(
+            wid.with("save"),
+            r.primary,
+            &props("Save", ButtonKind::Primary, ButtonSize::Medium, ok),
+        )
+        .clicked
+            || artist_entered)
+            && ok
+        {
             action = FormAction::Save;
         }
     });
@@ -1051,14 +1764,22 @@ pub(crate) mod tests {
     use crate::gfx::KeyCode;
     use crate::ui::kit::form::form_modal_body;
     use crate::ui::kit::input::FrameInput;
-    use crate::ui::kit::overlay::{DialogButton, dialog_buttons, dialog_rect, menu_item_rects, menu_rect, MENU_MIN_W};
+    use crate::ui::kit::overlay::{
+        DialogButton, MENU_MIN_W, dialog_buttons, dialog_rect, menu_item_rects, menu_rect,
+    };
     use crate::ui::kit::testing::{frame, keys, press as press_at, release};
 
     fn row(title: &str, artist: Option<&str>) -> RecordingRowView {
         recording_row(title, artist, "1:48", "92 BPM \u{b7} 3/4", "Edited today")
     }
 
-    fn recording_row(title: &str, artist: Option<&str>, length: &str, tempo: &str, edited: &str) -> RecordingRowView {
+    fn recording_row(
+        title: &str,
+        artist: Option<&str>,
+        length: &str,
+        tempo: &str,
+        edited: &str,
+    ) -> RecordingRowView {
         RecordingRowView {
             path: PathBuf::from(format!("{title}.mid")),
             title: title.to_string(),
@@ -1073,11 +1794,41 @@ pub(crate) mod tests {
     /// The board's My recordings, newest first.
     pub(crate) fn rows(n: usize) -> Vec<RecordingRowView> {
         vec![
-            recording_row("Morning sketch", None, "1:48", "92 BPM \u{b7} 3/4", "Edited today"),
-            recording_row("Greensleeves (my arrangement)", Some("Traditional"), "2:36", "84 BPM \u{b7} 6/8", "Edited 2 days ago"),
-            recording_row("Waltz idea in A minor", None, "0:54", "120 BPM \u{b7} 3/4", "Edited last week"),
-            recording_row("Bass line study", None, "1:12", "100 BPM \u{b7} 4/4", "Edited 3 weeks ago"),
-            recording_row("Ode to Joy, both hands", Some("Ludwig van Beethoven"), "0:38", "100 BPM \u{b7} 4/4", "Edited last month"),
+            recording_row(
+                "Morning sketch",
+                None,
+                "1:48",
+                "92 BPM \u{b7} 3/4",
+                "Edited today",
+            ),
+            recording_row(
+                "Greensleeves (my arrangement)",
+                Some("Traditional"),
+                "2:36",
+                "84 BPM \u{b7} 6/8",
+                "Edited 2 days ago",
+            ),
+            recording_row(
+                "Waltz idea in A minor",
+                None,
+                "0:54",
+                "120 BPM \u{b7} 3/4",
+                "Edited last week",
+            ),
+            recording_row(
+                "Bass line study",
+                None,
+                "1:12",
+                "100 BPM \u{b7} 4/4",
+                "Edited 3 weeks ago",
+            ),
+            recording_row(
+                "Ode to Joy, both hands",
+                Some("Ludwig van Beethoven"),
+                "0:38",
+                "100 BPM \u{b7} 4/4",
+                "Edited last month",
+            ),
         ]
         .into_iter()
         .take(n)
@@ -1085,15 +1836,29 @@ pub(crate) mod tests {
     }
 
     fn both() -> Inputs {
-        Inputs { keyboard: true, microphone: true }
+        Inputs {
+            keyboard: true,
+            microphone: true,
+        }
     }
 
     fn props<'a>(recordings: &'a [RecordingRowView], take: Option<&'a TakeView>) -> Props<'a> {
-        Props { inputs: both(), server: true, balance: Some(42), draft_waiting: false, recordings, take }
+        Props {
+            inputs: both(),
+            server: true,
+            balance: Some(42),
+            draft_waiting: false,
+            recordings,
+            take,
+        }
     }
 
     fn content(window: f32) -> Rect {
-        let side = if window >= 1600.0 { size::SIDEBAR } else { size::SIDEBAR_RAIL };
+        let side = if window >= 1600.0 {
+            size::SIDEBAR
+        } else {
+            size::SIDEBAR_RAIL
+        };
         Rect::new(0.0, 0.0, window - side, crate::gfx::VIRTUAL_H)
     }
 
@@ -1101,13 +1866,25 @@ pub(crate) mod tests {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 
-    fn run(ui: &mut CreateUi, s: &mut RecordSettings, p: &Props, input: FrameInput, window: f32) -> Outcome {
+    fn run(
+        ui: &mut CreateUi,
+        s: &mut RecordSettings,
+        p: &Props,
+        input: FrameInput,
+        window: f32,
+    ) -> Outcome {
         let mut out = Outcome::default();
         frame(input, || out = draw(ui, s, p, content(window)));
         out
     }
 
-    fn click_with(ui: &mut CreateUi, s: &mut RecordSettings, p: &Props, r: Rect, window: f32) -> Outcome {
+    fn click_with(
+        ui: &mut CreateUi,
+        s: &mut RecordSettings,
+        p: &Props,
+        r: Rect,
+        window: f32,
+    ) -> Outcome {
         let (x, y) = mid(r);
         run(ui, s, p, press_at(x, y), window);
         run(ui, s, p, release(x, y), window)
@@ -1115,13 +1892,24 @@ pub(crate) mod tests {
 
     fn click(p: &Props, r: Rect, window: f32) -> Outcome {
         crate::ui::kit::reset();
-        let out = click_with(&mut CreateUi::default(), &mut RecordSettings::default(), p, r, window);
+        let out = click_with(
+            &mut CreateUi::default(),
+            &mut RecordSettings::default(),
+            p,
+            r,
+            window,
+        );
         crate::ui::kit::reset();
         out
     }
 
     fn layout(p: &Props, window: f32) -> Landing {
-        landing_layout(content(window), p.draft_waiting, p.recordings.len(), p.balance)
+        landing_layout(
+            content(window),
+            p.draft_waiting,
+            p.recordings.len(),
+            p.balance,
+        )
     }
 
     fn draw_headless(p: &Props, kind: ThemeKind, window: f32) -> usize {
@@ -1131,7 +1919,10 @@ pub(crate) mod tests {
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(window, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = crate::ui::theme::with_theme(kind, || {
@@ -1139,7 +1930,12 @@ pub(crate) mod tests {
                     gfx::begin_frame(egui_ui.ctx());
                     gfx::set_virtual_camera(window);
                     crate::ui::kit::begin_frame_with(FrameInput::default());
-                    draw(&mut CreateUi::default(), &mut RecordSettings::default(), p, content(window));
+                    draw(
+                        &mut CreateUi::default(),
+                        &mut RecordSettings::default(),
+                        p,
+                        content(window),
+                    );
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
                 })
@@ -1152,11 +1948,21 @@ pub(crate) mod tests {
     }
 
     fn count_in() -> TakeView {
-        TakeView::CountIn { beat: 3, of: 4, chip: "Keyboard \u{b7} 100 BPM \u{b7} 4/4".to_string() }
+        TakeView::CountIn {
+            beat: 3,
+            of: 4,
+            chip: "Keyboard \u{b7} 100 BPM \u{b7} 4/4".to_string(),
+        }
     }
 
     fn recording(mic: Option<f32>) -> TakeView {
-        TakeView::Recording { bar: 5, beat: 3, clock: "0:11".to_string(), mic, chip: "Recording \u{b7} microphone".to_string() }
+        TakeView::Recording {
+            bar: 5,
+            beat: 3,
+            clock: "0:11".to_string(),
+            mic,
+            chip: "Recording \u{b7} microphone".to_string(),
+        }
     }
 
     #[test]
@@ -1171,10 +1977,35 @@ pub(crate) mod tests {
                     ("rows", props(&five, None)),
                     ("empty", props(&[], None)),
                     ("long", props(&long, None)),
-                    ("no balance", Props { balance: None, ..props(&five, None) }),
-                    ("no input", Props { inputs: none, ..props(&five, None) }),
-                    ("draft", Props { draft_waiting: true, ..props(&five, None) }),
-                    ("draft, no input", Props { draft_waiting: true, inputs: none, ..props(&five, None) }),
+                    (
+                        "no balance",
+                        Props {
+                            balance: None,
+                            ..props(&five, None)
+                        },
+                    ),
+                    (
+                        "no input",
+                        Props {
+                            inputs: none,
+                            ..props(&five, None)
+                        },
+                    ),
+                    (
+                        "draft",
+                        Props {
+                            draft_waiting: true,
+                            ..props(&five, None)
+                        },
+                    ),
+                    (
+                        "draft, no input",
+                        Props {
+                            draft_waiting: true,
+                            inputs: none,
+                            ..props(&five, None)
+                        },
+                    ),
                     ("count-in", props(&five, Some(&c))),
                     ("recording", props(&five, Some(&r))),
                     ("recording, mic", props(&five, Some(&m))),
@@ -1195,21 +2026,49 @@ pub(crate) mod tests {
                     let l = landing_layout(c, draft, n, Some(42));
                     let cards = [l.record, l.transcribe, l.empty_roll, l.recordings];
                     for r in cards.iter().copied().chain(l.banner) {
-                        assert!(r.x >= c.x && r.right() <= c.right() + 0.01, "{w} {draft} {n}: {r:?}");
-                        assert!(r.y >= 0.0 && r.bottom() <= c.bottom() + 0.01, "{w} {draft} {n}: {r:?}");
+                        assert!(
+                            r.x >= c.x && r.right() <= c.right() + 0.01,
+                            "{w} {draft} {n}: {r:?}"
+                        );
+                        assert!(
+                            r.y >= 0.0 && r.bottom() <= c.bottom() + 0.01,
+                            "{w} {draft} {n}: {r:?}"
+                        );
                     }
-                    assert!(l.record.bottom() <= l.recordings.y + 0.01 && l.empty_roll.bottom() <= l.recordings.y + 0.01);
+                    assert!(
+                        l.record.bottom() <= l.recordings.y + 0.01
+                            && l.empty_roll.bottom() <= l.recordings.y + 0.01
+                    );
                     assert!(l.transcribe.bottom() <= l.empty_roll.y + 0.01);
                     if let Some(b) = l.banner {
                         assert!(b.bottom() <= l.record.y + 0.01 && l.header.bottom() <= b.y + 0.01);
                     }
                     // The controls fit the record card, with or without the no-input warning.
                     let parts = record_parts(l.record);
-                    for r in [parts.input, parts.tempo, parts.metre, parts.metronome, parts.count_in, parts.record, parts.settings] {
-                        assert!(r.x >= l.record.x && r.right() <= l.record.right() && r.bottom() <= l.record.bottom(), "{r:?}");
+                    for r in [
+                        parts.input,
+                        parts.tempo,
+                        parts.metre,
+                        parts.metronome,
+                        parts.count_in,
+                        parts.record,
+                        parts.settings,
+                    ] {
+                        assert!(
+                            r.x >= l.record.x
+                                && r.right() <= l.record.right()
+                                && r.bottom() <= l.record.bottom(),
+                            "{r:?}"
+                        );
                     }
-                    assert!(parts.metronome.bottom() + WARN_GAP <= parts.warning.y + 0.01, "{w} {draft} {n}: the warning clears the toggles");
-                    assert!(parts.settings.right() <= parts.caption.x || parts.settings.right() <= parts.inner.right());
+                    assert!(
+                        parts.metronome.bottom() + WARN_GAP <= parts.warning.y + 0.01,
+                        "{w} {draft} {n}: the warning clears the toggles"
+                    );
+                    assert!(
+                        parts.settings.right() <= parts.caption.x
+                            || parts.settings.right() <= parts.inner.right()
+                    );
                 }
             }
         }
@@ -1255,26 +2114,67 @@ pub(crate) mod tests {
         crate::ui::kit::reset();
         let (mut ui, mut s) = (CreateUi::default(), RecordSettings::default());
         // Microphone, 6/8, a faster tempo and no metronome, then Record.
-        let out = click_with(&mut ui, &mut s, &p, segmented_fit_rects(parts.input, &INPUT_LABELS, false)[1], 1920.0);
+        let out = click_with(
+            &mut ui,
+            &mut s,
+            &p,
+            segmented_fit_rects(parts.input, &INPUT_LABELS, false)[1],
+            1920.0,
+        );
         assert!(!out.record);
-        click_with(&mut ui, &mut s, &p, segmented_fit_rects(parts.metre, &METRE_LABELS, false)[3], 1920.0);
-        click_with(&mut ui, &mut s, &p, Rect::new(parts.tempo.right() - parts.tempo.h, parts.tempo.y, parts.tempo.h, parts.tempo.h), 1920.0);
+        click_with(
+            &mut ui,
+            &mut s,
+            &p,
+            segmented_fit_rects(parts.metre, &METRE_LABELS, false)[3],
+            1920.0,
+        );
+        click_with(
+            &mut ui,
+            &mut s,
+            &p,
+            Rect::new(
+                parts.tempo.right() - parts.tempo.h,
+                parts.tempo.y,
+                parts.tempo.h,
+                parts.tempo.h,
+            ),
+            1920.0,
+        );
         click_with(&mut ui, &mut s, &p, parts.metronome, 1920.0);
-        assert_eq!((s.input, s.metre, s.bpm, s.metronome, s.count_in), (Input::Microphone, Metre::SixEight, 101.0, false, true));
+        assert_eq!(
+            (s.input, s.metre, s.bpm, s.metronome, s.count_in),
+            (Input::Microphone, Metre::SixEight, 101.0, false, true)
+        );
         let out = click_with(&mut ui, &mut s, &p, parts.record, 1920.0);
         assert!(out.record);
         crate::ui::kit::reset();
         let take = super::super::record::Take::begin(&s, std::time::Instant::now());
-        assert_eq!((take.input(), take.metre(), take.bpm()), (Input::Microphone, Metre::SixEight, 101.0));
+        assert_eq!(
+            (take.input(), take.metre(), take.bpm()),
+            (Input::Microphone, Metre::SixEight, 101.0)
+        );
     }
 
     #[test]
     fn an_unusable_input_cannot_be_chosen() {
-        let p = Props { inputs: Inputs { keyboard: true, microphone: false }, ..props(&[], None) };
+        let p = Props {
+            inputs: Inputs {
+                keyboard: true,
+                microphone: false,
+            },
+            ..props(&[], None)
+        };
         let parts = record_parts(layout(&p, 1920.0).record);
         crate::ui::kit::reset();
         let (mut ui, mut s) = (CreateUi::default(), RecordSettings::default());
-        click_with(&mut ui, &mut s, &p, segmented_fit_rects(parts.input, &INPUT_LABELS, false)[1], 1920.0);
+        click_with(
+            &mut ui,
+            &mut s,
+            &p,
+            segmented_fit_rects(parts.input, &INPUT_LABELS, false)[1],
+            1920.0,
+        );
         assert_eq!(s.input, Input::Keyboard);
         crate::ui::kit::reset();
     }
@@ -1282,19 +2182,28 @@ pub(crate) mod tests {
     #[test]
     fn with_no_input_record_is_off_and_open_settings_works() {
         let three = rows(3);
-        let p = Props { inputs: Inputs::default(), ..props(&three, None) };
+        let p = Props {
+            inputs: Inputs::default(),
+            ..props(&three, None)
+        };
         let parts = record_parts(layout(&p, 1920.0).record);
         assert!(!click(&p, parts.record, 1920.0).record);
         assert!(click(&p, parts.settings, 1920.0).open_settings);
         // With an input, the button is not there.
         assert!(!click(&props(&three, None), parts.settings, 1920.0).open_settings);
-        assert_eq!(NO_INPUT_HINT, "Connect a keyboard or set up the microphone in Settings");
+        assert_eq!(
+            NO_INPUT_HINT,
+            "Connect a keyboard or set up the microphone in Settings"
+        );
     }
 
     #[test]
     fn a_waiting_draft_turns_off_record_edit_empty_roll_and_transcribe() {
         let three = rows(3);
-        let p = Props { draft_waiting: true, ..props(&three, None) };
+        let p = Props {
+            draft_waiting: true,
+            ..props(&three, None)
+        };
         let l = layout(&p, 1920.0);
         assert!(l.banner.is_some());
         let parts = record_parts(l.record);
@@ -1312,9 +2221,19 @@ pub(crate) mod tests {
         // Resume and Discard are the way out.
         let width = |label, kind| button_width(&props_of(label, kind));
         let cy = l.banner.unwrap().y + BANNER_H / 2.0;
-        let resume = Rect::new(l.banner.unwrap().right() - BANNER_PAD - width("Resume", ButtonKind::Primary), cy - 24.0, width("Resume", ButtonKind::Primary), 48.0);
+        let resume = Rect::new(
+            l.banner.unwrap().right() - BANNER_PAD - width("Resume", ButtonKind::Primary),
+            cy - 24.0,
+            width("Resume", ButtonKind::Primary),
+            48.0,
+        );
         assert!(click(&p, resume, 1920.0).resume);
-        let discard = Rect::new(resume.x - space::S12 - width("Discard", ButtonKind::Ghost), resume.y, width("Discard", ButtonKind::Ghost), 48.0);
+        let discard = Rect::new(
+            resume.x - space::S12 - width("Discard", ButtonKind::Ghost),
+            resume.y,
+            width("Discard", ButtonKind::Ghost),
+            48.0,
+        );
         assert!(click(&p, discard, 1920.0).discard_draft);
     }
 
@@ -1345,9 +2264,17 @@ pub(crate) mod tests {
         let t = tx_parts(rail.transcribe, Some(42));
         let link = t.link.unwrap();
         for r in [t.button, link] {
-            assert!(r.x >= t.inner.x - 0.01 && r.right() <= t.inner.right() + 0.01 && r.bottom() <= t.inner.bottom() + 0.01, "{r:?}");
+            assert!(
+                r.x >= t.inner.x - 0.01
+                    && r.right() <= t.inner.right() + 0.01
+                    && r.bottom() <= t.inner.bottom() + 0.01,
+                "{r:?}"
+            );
         }
-        assert!(t.button.bottom() <= link.y + 0.01 || link.x >= t.button.right(), "the link clears the button");
+        assert!(
+            t.button.bottom() <= link.y + 0.01 || link.x >= t.button.right(),
+            "the link clears the button"
+        );
         let (_, by) = t.balance.unwrap();
         assert!(by >= t.button.y && by <= t.button.bottom());
     }
@@ -1358,9 +2285,15 @@ pub(crate) mod tests {
         let l = layout(&p, 1920.0);
         assert!(click(&p, first_take_rect(&l), 1920.0).record);
         // Off without an input or while a draft waits, like Record.
-        let none = Props { inputs: Inputs::default(), ..props(&[], None) };
+        let none = Props {
+            inputs: Inputs::default(),
+            ..props(&[], None)
+        };
         assert!(!click(&none, first_take_rect(&l), 1920.0).record);
-        let draft = Props { draft_waiting: true, ..props(&[], None) };
+        let draft = Props {
+            draft_waiting: true,
+            ..props(&[], None)
+        };
         assert!(!click(&draft, first_take_rect(&layout(&draft, 1920.0)), 1920.0).record);
     }
 
@@ -1373,7 +2306,10 @@ pub(crate) mod tests {
 
         // The overflow menu: Share to Community only with a server, then Open in Library.
         for (server, items, library_at) in [(true, 2, 1), (false, 1, 0)] {
-            let p = Props { server, ..props(&two, None) };
+            let p = Props {
+                server,
+                ..props(&two, None)
+            };
             let anchor = row_parts(row_rects(&l)[1], true).more;
             crate::ui::kit::reset();
             let (mut ui, mut s) = (CreateUi::default(), RecordSettings::default());
@@ -1389,7 +2325,10 @@ pub(crate) mod tests {
             frame(release(x, y), || {
                 overlays(&mut ui, &mut out);
             });
-            assert!(out.library && out.share.is_none(), "server {server}: {out:?}");
+            assert!(
+                out.library && out.share.is_none(),
+                "server {server}: {out:?}"
+            );
             if server {
                 crate::ui::kit::reset();
                 let mut ui = CreateUi::default();
@@ -1418,7 +2357,11 @@ pub(crate) mod tests {
         let with_meter = take_parts(l.record, true);
         assert!(with_meter.stop.y >= plain.stop.y, "the meter makes room");
         for t in [plain, with_meter] {
-            assert!(t.stop.h >= size::HIT_MIN && t.stop.y >= l.record.y && t.stop.bottom() <= l.record.bottom());
+            assert!(
+                t.stop.h >= size::HIT_MIN
+                    && t.stop.y >= l.record.y
+                    && t.stop.bottom() <= l.record.bottom()
+            );
         }
         let counting = count_in();
         let p_count = props(&[], Some(&counting));
@@ -1437,9 +2380,19 @@ pub(crate) mod tests {
         let spec = save_spec();
         let w = save_body_w();
         let clash = form.name_taken.is_some();
-        let lines = wrap_lines(&clash_detail(&form.title.text), TextStyle::Small, (w - 2.0 * space::S16 - 24.0 - space::S12).max(0.0), Some(2)).len();
+        let lines = wrap_lines(
+            &clash_detail(&form.title.text),
+            TextStyle::Small,
+            (w - 2.0 * space::S16 - 24.0 - space::S12).max(0.0),
+            Some(2),
+        )
+        .len();
         let h = save_rects(Rect::new(0.0, 0.0, w, 0.0), clash, lines).height;
-        save_rects(crate::ui::kit::form::form_modal_body(form_modal_rect(content_rect(), &spec, h), h), clash, lines)
+        save_rects(
+            crate::ui::kit::form::form_modal_body(form_modal_rect(content_rect(), &spec, h), h),
+            clash,
+            lines,
+        )
     }
 
     fn form_frame(form: &mut SaveForm, input: FrameInput) -> FormAction {
@@ -1452,7 +2405,13 @@ pub(crate) mod tests {
     fn type_title(form: &mut SaveForm, text: &str) {
         let r = save_geometry(form);
         tap_form(form, r.title);
-        form_frame(form, FrameInput { typed: text.to_string(), ..FrameInput::default() });
+        form_frame(
+            form,
+            FrameInput {
+                typed: text.to_string(),
+                ..FrameInput::default()
+            },
+        );
     }
 
     fn tap_form(form: &mut SaveForm, r: Rect) -> FormAction {
@@ -1468,7 +2427,11 @@ pub(crate) mod tests {
         assert_eq!(title_error(&form), Some("A title is required"));
         form_frame(&mut form, FrameInput::default());
         let r = save_geometry(&form);
-        assert_eq!(tap_form(&mut form, r.primary), FormAction::None, "Save does nothing");
+        assert_eq!(
+            tap_form(&mut form, r.primary),
+            FormAction::None,
+            "Save does nothing"
+        );
         assert!(r.primary.h >= size::HIT_MIN);
         // Typing a title turns it on.
         type_title(&mut form, "Ode");
@@ -1501,13 +2464,34 @@ pub(crate) mod tests {
         let mut form = SaveForm::new("", "");
         form_frame(&mut form, FrameInput::default());
         // Space is text in the dialog (it never reaches the roll) and Backspace edits it.
-        form_frame(&mut form, FrameInput { typed: "Ode to Joy".to_string(), ..FrameInput::default() });
-        form_frame(&mut form, FrameInput { backspaces: 1, ..FrameInput::default() });
+        form_frame(
+            &mut form,
+            FrameInput {
+                typed: "Ode to Joy".to_string(),
+                ..FrameInput::default()
+            },
+        );
+        form_frame(
+            &mut form,
+            FrameInput {
+                backspaces: 1,
+                ..FrameInput::default()
+            },
+        );
         assert_eq!(form.title.text, "Ode to Jo");
         form_frame(&mut form, keys(&[KeyCode::Enter]));
-        form_frame(&mut form, FrameInput { typed: "Beethoven".to_string(), ..FrameInput::default() });
+        form_frame(
+            &mut form,
+            FrameInput {
+                typed: "Beethoven".to_string(),
+                ..FrameInput::default()
+            },
+        );
         assert_eq!(form.artist.text, "Beethoven");
-        assert_eq!(form_frame(&mut form, keys(&[KeyCode::Enter])), FormAction::Save);
+        assert_eq!(
+            form_frame(&mut form, keys(&[KeyCode::Enter])),
+            FormAction::Save
+        );
         crate::ui::kit::reset();
     }
 
@@ -1519,9 +2503,19 @@ pub(crate) mod tests {
         form.set_name_taken(taken.clone());
         form_frame(&mut form, FrameInput::default());
         let r = save_geometry(&form);
-        assert_eq!(title_error(&form), None, "the clash replaces the title error");
-        assert_eq!(clash_detail(" Morning sketch "), "\u{201c}Morning sketch\u{201d} is already in My recordings.");
-        assert_eq!(tap_form(&mut form, r.primary), FormAction::Replace(taken.clone()));
+        assert_eq!(
+            title_error(&form),
+            None,
+            "the clash replaces the title error"
+        );
+        assert_eq!(
+            clash_detail(" Morning sketch "),
+            "\u{201c}Morning sketch\u{201d} is already in My recordings."
+        );
+        assert_eq!(
+            tap_form(&mut form, r.primary),
+            FormAction::Replace(taken.clone())
+        );
         assert_eq!(tap_form(&mut form, r.secondary), FormAction::SaveAsNew);
         // A different title is a different name: the clash goes and Save is back.
         type_title(&mut form, "!");
@@ -1535,14 +2529,26 @@ pub(crate) mod tests {
         crate::ui::kit::reset();
         let mut form = SaveForm::new(&"T".repeat(80), &"A".repeat(80));
         form.set_name_taken(PathBuf::from("x.mid"));
-        assert_eq!(form_frame(&mut form, FrameInput::default()), FormAction::None);
+        assert_eq!(
+            form_frame(&mut form, FrameInput::default()),
+            FormAction::None
+        );
         let r = save_geometry(&form);
-        assert!(r.warning.h <= 2.0 * 14.0 + label_h() + 2.0 * TextStyle::Small.spec().line_height + 0.01, "two lines at most");
+        assert!(
+            r.warning.h
+                <= 2.0 * 14.0 + label_h() + 2.0 * TextStyle::Small.spec().line_height + 0.01,
+            "two lines at most"
+        );
         let ok = SaveForm::new("Ode", "");
         let g = save_geometry(&ok);
         let panel = form_modal_rect(content_rect(), &save_spec(), g.height);
         for rect in [g.title, g.artist, g.secondary, g.primary] {
-            assert!(rect.x >= panel.x && rect.right() <= panel.right() && rect.bottom() <= panel.bottom(), "{rect:?}");
+            assert!(
+                rect.x >= panel.x
+                    && rect.right() <= panel.right()
+                    && rect.bottom() <= panel.bottom(),
+                "{rect:?}"
+            );
         }
         let _ = form_modal_body(panel, g.height);
         crate::ui::kit::reset();
@@ -1552,8 +2558,18 @@ pub(crate) mod tests {
     fn discard_is_the_danger_action_and_keep_editing_has_the_focus() {
         let spec = discard_spec();
         assert_eq!(spec.title, "Discard unsaved recording?");
-        assert_eq!(spec.body, "The take and your edits since the last save are lost.");
-        assert_eq!((spec.primary.as_str(), spec.secondary.as_deref(), spec.danger), ("Discard", Some("Keep editing"), true));
+        assert_eq!(
+            spec.body,
+            "The take and your edits since the last save are lost."
+        );
+        assert_eq!(
+            (
+                spec.primary.as_str(),
+                spec.secondary.as_deref(),
+                spec.danger
+            ),
+            ("Discard", Some("Keep editing"), true)
+        );
 
         crate::ui::theme::with_reduce_motion(true, || {
             crate::ui::kit::reset();
@@ -1561,9 +2577,15 @@ pub(crate) mod tests {
             let (primary, secondary) = dialog_buttons(dialog_rect(canvas, &spec), &spec);
             let mut ui = CreateUi::default();
             ui.ask_discard();
-            assert!(crate::ui::kit::is_focused(ui.overlays.top_button_id(DialogButton::Secondary)), "Keep editing is the default");
+            assert!(
+                crate::ui::kit::is_focused(ui.overlays.top_button_id(DialogButton::Secondary)),
+                "Keep editing is the default"
+            );
             let mut out = Outcome::default();
-            for (name, r, want) in [("discard", primary, Discard::Confirmed), ("keep", secondary.unwrap(), Discard::Kept)] {
+            for (name, r, want) in [
+                ("discard", primary, Discard::Confirmed),
+                ("keep", secondary.unwrap(), Discard::Kept),
+            ] {
                 crate::ui::kit::reset();
                 let mut ui = CreateUi::default();
                 ui.ask_discard();
@@ -1574,9 +2596,14 @@ pub(crate) mod tests {
                 }
                 let (x, y) = mid(r);
                 let mut answer = None;
-                frame(FrameInput { primary_pressed: true, primary_released: true, ..crate::ui::kit::testing::at(x, y) }, || {
-                    answer = overlays(&mut ui, &mut out)
-                });
+                frame(
+                    FrameInput {
+                        primary_pressed: true,
+                        primary_released: true,
+                        ..crate::ui::kit::testing::at(x, y)
+                    },
+                    || answer = overlays(&mut ui, &mut out),
+                );
                 assert_eq!(answer, Some(want), "{name}");
                 assert!(!ui.overlays.is_open());
             }
@@ -1595,11 +2622,17 @@ pub(crate) mod tests {
 
     #[test]
     fn copy_follows_the_mockups() {
-        assert_eq!(SUBTITLE, "Record a take, transcribe audio, or start from an empty roll.");
+        assert_eq!(
+            SUBTITLE,
+            "Record a take, transcribe audio, or start from an empty roll."
+        );
         assert_eq!(BANNER_TITLE, "Unsaved recording waiting");
         assert_eq!(RECORD_TITLE, "Play it in, fix it later");
         assert_eq!(LIMIT_NOTE, "Takes stop after 20 minutes");
-        assert_eq!(TX_BODY, "Record piano with the microphone, or import MP3, WAV, FLAC or OGG (up to 10 minutes).");
+        assert_eq!(
+            TX_BODY,
+            "Record piano with the microphone, or import MP3, WAV, FLAC or OGG (up to 10 minutes)."
+        );
         assert_eq!(count_label(1), "1 recording");
         assert_eq!(count_label(5), "5 recordings");
         assert_eq!(CLASH_TITLE, "A recording with this name exists");
@@ -1609,7 +2642,9 @@ pub(crate) mod tests {
     /// At every text size each card's and row's text stays inside it, and the app's own copy is whole.
     #[test]
     fn the_landing_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_crossing, texts_cut, texts_overlapping,
+        };
         let five = rows(5);
         let (count, take, mic) = (count_in(), recording(None), recording(Some(0.6)));
         let mut problems = Vec::new();
@@ -1618,9 +2653,27 @@ pub(crate) mod tests {
                 let cases = [
                     ("rows", props(&five, None)),
                     ("empty", props(&[], None)),
-                    ("no balance", Props { balance: None, ..props(&five, None) }),
-                    ("no input", Props { inputs: Inputs::default(), ..props(&five, None) }),
-                    ("draft", Props { draft_waiting: true, ..props(&five, None) }),
+                    (
+                        "no balance",
+                        Props {
+                            balance: None,
+                            ..props(&five, None)
+                        },
+                    ),
+                    (
+                        "no input",
+                        Props {
+                            inputs: Inputs::default(),
+                            ..props(&five, None)
+                        },
+                    ),
+                    (
+                        "draft",
+                        Props {
+                            draft_waiting: true,
+                            ..props(&five, None)
+                        },
+                    ),
                     ("count-in", props(&five, Some(&count))),
                     ("recording", props(&five, Some(&take))),
                     ("recording, mic", props(&five, Some(&mic))),
@@ -1629,20 +2682,34 @@ pub(crate) mod tests {
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
                         let lay = layout(p, w);
-                        boxes = vec![("record", lay.record), ("transcribe", lay.transcribe), ("empty roll", lay.empty_roll), ("recordings", lay.recordings)];
+                        boxes = vec![
+                            ("record", lay.record),
+                            ("transcribe", lay.transcribe),
+                            ("empty roll", lay.empty_roll),
+                            ("recordings", lay.recordings),
+                        ];
                         if let Some(b) = lay.banner {
                             boxes.push(("banner", b));
                         }
                         for r in row_rects(&lay) {
                             boxes.push(("row", r));
                         }
-                        draw(&mut CreateUi::default(), &mut RecordSettings::default(), p, content(w));
+                        draw(
+                            &mut CreateUi::default(),
+                            &mut RecordSettings::default(),
+                            p,
+                            content(w),
+                        );
                     });
                     // Titles and artists are the player's and the files'.
                     let mut allowed: Vec<&str> = five.iter().map(|r| r.title.as_str()).collect();
                     allowed.extend(["Traditional", "Ludwig van Beethoven"]);
                     let cut = texts_cut(&texts, &allowed);
-                    for p in texts_crossing(&texts, &boxes).into_iter().chain(cut).chain(texts_overlapping(&texts)) {
+                    for p in texts_crossing(&texts, &boxes)
+                        .into_iter()
+                        .chain(cut)
+                        .chain(texts_overlapping(&texts))
+                    {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }
                 }
@@ -1660,23 +2727,68 @@ pub(crate) mod tests {
             neothesia_core::design::studio::with_text_scale(pct, || {
                 for w in [1920.0, 1440.0] {
                     for draft in [false, true] {
-                        let p = Props { draft_waiting: draft, ..props(&five, None) };
+                        let p = Props {
+                            draft_waiting: draft,
+                            ..props(&five, None)
+                        };
                         let l = layout(&p, w);
                         let here = format!("{pct}% and {w}, draft {draft}");
                         let r = record_parts(l.record);
-                        let title_bottom = r.inner.y + TextStyle::Overline.spec().line_height + space::S4 + 2.0 + TextStyle::H2.spec().line_height;
-                        assert!(r.input.y >= title_bottom, "the heading clears the Input row at {here}");
-                        assert!(r.count_in.bottom() <= r.warning.y && r.warning.bottom() <= r.record.y, "warning at {here}");
-                        for (name, rect) in [("input", r.input), ("tempo", r.tempo), ("metre", r.metre), ("metronome", r.metronome), ("count-in", r.count_in), ("record", r.record), ("settings", r.settings)] {
-                            assert!(rect.x >= l.record.x && rect.right() <= l.record.right() && rect.y >= l.record.y && rect.bottom() <= l.record.bottom(), "{name} {rect:?} in {:?} at {here}", l.record);
+                        let title_bottom = r.inner.y
+                            + TextStyle::Overline.spec().line_height
+                            + space::S4
+                            + 2.0
+                            + TextStyle::H2.spec().line_height;
+                        assert!(
+                            r.input.y >= title_bottom,
+                            "the heading clears the Input row at {here}"
+                        );
+                        assert!(
+                            r.count_in.bottom() <= r.warning.y && r.warning.bottom() <= r.record.y,
+                            "warning at {here}"
+                        );
+                        for (name, rect) in [
+                            ("input", r.input),
+                            ("tempo", r.tempo),
+                            ("metre", r.metre),
+                            ("metronome", r.metronome),
+                            ("count-in", r.count_in),
+                            ("record", r.record),
+                            ("settings", r.settings),
+                        ] {
+                            assert!(
+                                rect.x >= l.record.x
+                                    && rect.right() <= l.record.right()
+                                    && rect.y >= l.record.y
+                                    && rect.bottom() <= l.record.bottom(),
+                                "{name} {rect:?} in {:?} at {here}",
+                                l.record
+                            );
                         }
-                        assert!(r.record.y >= r.count_in.bottom(), "Record clears the Click row at {here}");
+                        assert!(
+                            r.record.y >= r.count_in.bottom(),
+                            "Record clears the Click row at {here}"
+                        );
                         let t = tx_parts(l.transcribe, Some(42));
-                        assert!(t.body.bottom() <= t.button.y + 0.5 && t.button.bottom() <= l.transcribe.bottom(), "transcribe at {here}");
-                        assert!(!chip_stacked(t.inner.w) || t.body.y >= t.chip_y + crate::ui::kit::display::CHIP_H, "the chip clears the body at {here}");
+                        assert!(
+                            t.body.bottom() <= t.button.y + 0.5
+                                && t.button.bottom() <= l.transcribe.bottom(),
+                            "transcribe at {here}"
+                        );
+                        assert!(
+                            !chip_stacked(t.inner.w)
+                                || t.body.y >= t.chip_y + crate::ui::kit::display::CHIP_H,
+                            "the chip clears the body at {here}"
+                        );
                         let roll = roll_button(l.empty_roll);
-                        assert!(roll.bottom() <= l.empty_roll.bottom(), "roll button at {here}");
-                        assert!(roll.y >= l.empty_roll.y + 2.0 * space::S8 + side_head_h(), "roll button clears its text at {here}");
+                        assert!(
+                            roll.bottom() <= l.empty_roll.bottom(),
+                            "roll button at {here}"
+                        );
+                        assert!(
+                            roll.y >= l.empty_roll.y + 2.0 * space::S8 + side_head_h(),
+                            "roll button clears its text at {here}"
+                        );
                     }
                 }
             });
@@ -1685,11 +2797,20 @@ pub(crate) mod tests {
 
     // ------------------------------------------------------------ snapshots
 
-    fn render_png(p: &Props, form: Option<&mut SaveForm>, kind: ThemeKind, window: f32) -> image::RgbaImage {
+    fn render_png(
+        p: &Props,
+        form: Option<&mut SaveForm>,
+        kind: ThemeKind,
+        window: f32,
+    ) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = crate::ui::shell::shell_layout(window);
-        let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let device = crate::ui::shell::DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: "USB MIDI \u{b7} ready".into(),
+            connected: true,
+        };
         let mut form = form;
         let mut ui = CreateUi::default();
         let mut settings = RecordSettings::default();
@@ -1707,7 +2828,11 @@ pub(crate) mod tests {
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
                     crate::ui::shell::set_content_rect(Some(shell.content));
-                    crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Create, &device);
+                    crate::ui::shell::sidebar(
+                        &shell,
+                        crate::ui::shell::SidebarItem::Create,
+                        &device,
+                    );
                     draw(&mut ui, &mut settings, p, shell.content);
                     if let Some(form) = form.as_deref_mut() {
                         save_dialog(form);
@@ -1727,7 +2852,9 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "writes PNGs; needs a GPU adapter"]
     fn write_create_pngs() {
-        let out = std::env::var_os("CREATE_PNG_DIR").map(PathBuf::from).expect("set CREATE_PNG_DIR to the directory to write into");
+        let out = std::env::var_os("CREATE_PNG_DIR")
+            .map(PathBuf::from)
+            .expect("set CREATE_PNG_DIR to the directory to write into");
         std::fs::create_dir_all(&out).unwrap();
         let three = rows(5);
         let p = props(&three, None);
@@ -1736,25 +2863,45 @@ pub(crate) mod tests {
             (ThemeKind::Light, "create-light.png"),
             (ThemeKind::HighContrast, "create-high_contrast.png"),
         ] {
-            render_png(&p, None, kind, 1920.0).save(out.join(name)).unwrap();
+            render_png(&p, None, kind, 1920.0)
+                .save(out.join(name))
+                .unwrap();
         }
-        let draft = Props { draft_waiting: true, ..props(&three, None) };
-        render_png(&draft, None, ThemeKind::Light, 1440.0).save(out.join("create-rail-light.png")).unwrap();
+        let draft = Props {
+            draft_waiting: true,
+            ..props(&three, None)
+        };
+        render_png(&draft, None, ThemeKind::Light, 1440.0)
+            .save(out.join("create-rail-light.png"))
+            .unwrap();
         let recording = recording(Some(0.6));
         let take = props(&three, Some(&recording));
-        render_png(&take, None, ThemeKind::Dark, 1920.0).save(out.join("create-take-dark.png")).unwrap();
+        render_png(&take, None, ThemeKind::Dark, 1920.0)
+            .save(out.join("create-take-dark.png"))
+            .unwrap();
         let mut form = SaveForm::new("", "");
-        render_png(&p, Some(&mut form), ThemeKind::Dark, 1920.0).save(out.join("create-save-dark.png")).unwrap();
+        render_png(&p, Some(&mut form), ThemeKind::Dark, 1920.0)
+            .save(out.join("create-save-dark.png"))
+            .unwrap();
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
     pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
         let three = rows(5);
         let p = props(&three, None);
-        let draft = Props { draft_waiting: true, ..props(&three, None) };
+        let draft = Props {
+            draft_waiting: true,
+            ..props(&three, None)
+        };
         vec![
-            ("create-130-dark.png", render_png(&p, None, ThemeKind::Dark, 1920.0)),
-            ("create-130-rail-dark.png", render_png(&draft, None, ThemeKind::Dark, 1440.0)),
+            (
+                "create-130-dark.png",
+                render_png(&p, None, ThemeKind::Dark, 1920.0),
+            ),
+            (
+                "create-130-rail-dark.png",
+                render_png(&draft, None, ThemeKind::Dark, 1440.0),
+            ),
         ]
     }
 }

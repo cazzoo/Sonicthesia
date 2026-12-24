@@ -7,4 +7,7 @@ mod tests;
 
 pub use waterfall::PlyWaterfallRenderer;
 
-pub use piano_keyboard::{PianoKeyboardRenderer, KeyboardTheme, NoteColor, OctaveTheme, ThemeSettings, ThemeVariant, ThemeName};
+pub use piano_keyboard::{
+    KeyboardTheme, NoteColor, OctaveTheme, PianoKeyboardRenderer, ThemeName, ThemeSettings,
+    ThemeVariant,
+};

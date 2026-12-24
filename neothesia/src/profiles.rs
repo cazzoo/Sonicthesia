@@ -66,17 +66,26 @@ impl ProfileStore {
 
         let active_path = root.join(ACTIVE_FILE);
         let active_id = std::fs::read_to_string(active_path)
-            .ok().map(|s| s.trim().to_string())
+            .ok()
+            .map(|s| s.trim().to_string())
             .filter(|id| profiles.iter().any(|p| &p.id == id))
             .unwrap_or_else(|| "default".to_string());
 
-        Ok(Self { root, profiles, active_id })
+        Ok(Self {
+            root,
+            profiles,
+            active_id,
+        })
     }
 
-    pub fn profiles(&self) -> &[Profile] { &self.profiles }
+    pub fn profiles(&self) -> &[Profile] {
+        &self.profiles
+    }
 
     pub fn active(&self) -> &Profile {
-        self.profiles.iter().find(|p| p.id == self.active_id)
+        self.profiles
+            .iter()
+            .find(|p| p.id == self.active_id)
             .expect("active profile is always present in the validated registry")
     }
 
@@ -105,7 +114,11 @@ impl ProfileStore {
         let data_dir = self.root.join("profiles").join(&id);
         std::fs::create_dir_all(&data_dir)
             .map_err(|e| format!("cannot create profile data directory: {e}"))?;
-        self.profiles.push(Profile { id, name: name.to_string(), data_dir: data_dir.clone() });
+        self.profiles.push(Profile {
+            id,
+            name: name.to_string(),
+            data_dir: data_dir.clone(),
+        });
         if let Err(error) = self.save_registry() {
             self.profiles.pop();
             // The directory was created by this operation and is still empty. Remove it
@@ -119,7 +132,10 @@ impl ProfileStore {
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
         let name = name.trim();
         validate_name(name)?;
-        let index = self.profiles.iter().position(|p| p.id == id)
+        let index = self
+            .profiles
+            .iter()
+            .position(|p| p.id == id)
             .ok_or_else(|| format!("unknown profile: {id}"))?;
         let previous = self.profiles[index].name.clone();
         self.profiles[index].name = name.to_string();
@@ -131,9 +147,16 @@ impl ProfileStore {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        if id == "default" { return Err("the default profile cannot be deleted".into()); }
-        if id == self.active_id { return Err("switch to another profile before deleting this one".into()); }
-        let index = self.profiles.iter().position(|p| p.id == id)
+        if id == "default" {
+            return Err("the default profile cannot be deleted".into());
+        }
+        if id == self.active_id {
+            return Err("switch to another profile before deleting this one".into());
+        }
+        let index = self
+            .profiles
+            .iter()
+            .position(|p| p.id == id)
             .ok_or_else(|| format!("unknown profile: {id}"))?;
         let profile = self.profiles.remove(index);
         if let Err(error) = self.save_registry() {
@@ -142,7 +165,11 @@ impl ProfileStore {
         }
         // The profile directory is intentionally retained: deleting a profile must not
         // irreversibly erase a player's data without a separate, explicit data-removal flow.
-        log::info!("Profile '{}' removed; data retained at {}", profile.name, profile.data_dir.display());
+        log::info!(
+            "Profile '{}' removed; data retained at {}",
+            profile.name,
+            profile.data_dir.display()
+        );
         Ok(())
     }
 
@@ -165,11 +192,13 @@ fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>
             continue;
         }
         let Some((id, name)) = line.split_once('\t') else {
-            return Err(format!("invalid profile registry entry on line {}", line_no + 1));
+            return Err(format!(
+                "invalid profile registry entry on line {}",
+                line_no + 1
+            ));
         };
-        validate_name(name.trim()).map_err(|_| {
-            format!("invalid profile name on line {}", line_no + 1)
-        })?;
+        validate_name(name.trim())
+            .map_err(|_| format!("invalid profile name on line {}", line_no + 1))?;
         if !valid_id(id) {
             return Err(format!("invalid profile id on line {}", line_no + 1));
         }
@@ -188,11 +217,14 @@ fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>
         });
     }
     if !profiles.iter().any(|p| p.id == "default") {
-        profiles.insert(0, Profile {
-            id: "default".to_string(),
-            name: "Default".to_string(),
-            data_dir: root.to_path_buf(),
-        });
+        profiles.insert(
+            0,
+            Profile {
+                id: "default".to_string(),
+                name: "Default".to_string(),
+                data_dir: root.to_path_buf(),
+            },
+        );
     }
     Ok(profiles)
 }
@@ -208,7 +240,10 @@ fn validate_name(name: &str) -> Result<(), String> {
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn slug(name: &str) -> String {
@@ -223,7 +258,9 @@ fn slug(name: &str) -> String {
             dash = true;
         }
     }
-    while out.ends_with('-') { out.pop(); }
+    while out.ends_with('-') {
+        out.pop();
+    }
     if out.is_empty() { "player".into() } else { out }
 }
 
@@ -288,7 +325,10 @@ mod tests {
         assert_eq!(store.active().id, "default");
         assert!(dir.path().join("profiles.tsv.corrupt").is_file());
         assert!(dir.path().join("profiles/alice").is_dir());
-        assert_eq!(std::fs::read_to_string(&registry).unwrap(), "default\tDefault\n");
+        assert_eq!(
+            std::fs::read_to_string(&registry).unwrap(),
+            "default\tDefault\n"
+        );
     }
 
     #[test]
@@ -312,7 +352,12 @@ mod tests {
         store.rename(&profile.id, "Alice & Bob").unwrap();
         let reopened = ProfileStore::open(dir.path()).unwrap();
         assert_eq!(
-            reopened.profiles().iter().find(|p| p.id == profile.id).unwrap().name,
+            reopened
+                .profiles()
+                .iter()
+                .find(|p| p.id == profile.id)
+                .unwrap()
+                .name,
             "Alice & Bob"
         );
     }

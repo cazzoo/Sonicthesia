@@ -20,7 +20,10 @@ pub fn resolve<S: AsRef<str>>(args: &[S], built_in: Option<&str>) -> Option<Stri
     if args.iter().any(|a| a.as_ref() == LOCAL_FLAG) {
         return Some(LOCAL_URL.to_string());
     }
-    built_in.map(str::trim).filter(|u| !u.is_empty()).map(str::to_string)
+    built_in
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
 }
 
 /// The server of this run (resolved once).
@@ -44,12 +47,18 @@ mod tests {
 
     #[test]
     fn local_flag_wins_over_built_in() {
-        assert_eq!(resolve(&["game", LOCAL_FLAG], Some("https://c.example")).as_deref(), Some(LOCAL_URL));
+        assert_eq!(
+            resolve(&["game", LOCAL_FLAG], Some("https://c.example")).as_deref(),
+            Some(LOCAL_URL)
+        );
     }
 
     #[test]
     fn built_in_used_without_flag() {
-        assert_eq!(resolve(&["game"], Some(" https://c.example ")).as_deref(), Some("https://c.example"));
+        assert_eq!(
+            resolve(&["game"], Some(" https://c.example ")).as_deref(),
+            Some("https://c.example")
+        );
     }
 
     #[test]

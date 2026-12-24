@@ -15,14 +15,36 @@ fn client_round_trip_share_list_download() {
     assert_eq!(me.account_for_key().unwrap().nickname, "alice");
 
     let bytes = midi(60);
-    let item = me.share(ItemKind::Song, bytes.clone(), &share_meta("Tune", true)).unwrap();
+    let item = me
+        .share(ItemKind::Song, bytes.clone(), &share_meta("Tune", true))
+        .unwrap();
     assert_eq!(item.uploader, "alice");
     assert_eq!(item.id, community_proto::ids::song_id(&bytes));
 
-    let page = me.list(ItemKind::Song, &ListQuery { q: Some("tun".into()), sort: Sort::Popular, page: 0 }).unwrap();
+    let page = me
+        .list(
+            ItemKind::Song,
+            &ListQuery {
+                q: Some("tun".into()),
+                sort: Sort::Popular,
+                page: 0,
+            },
+        )
+        .unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].title, "Tune");
-    assert!(me.list(ItemKind::Song, &ListQuery { q: Some("zzz".into()), ..Default::default() }).unwrap().items.is_empty());
+    assert!(
+        me.list(
+            ItemKind::Song,
+            &ListQuery {
+                q: Some("zzz".into()),
+                ..Default::default()
+            }
+        )
+        .unwrap()
+        .items
+        .is_empty()
+    );
 
     assert_eq!(me.download(ItemKind::Song, &item.id).unwrap(), bytes);
 
@@ -47,7 +69,11 @@ fn client_round_trip_share_list_download() {
 #[test]
 fn unreachable_server_is_error_fast() {
     // Grab a free port and close it again.
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let c = Client::new(format!("http://127.0.0.1:{port}"), None);
     let t = Instant::now();
     assert_eq!(c.info().unwrap_err(), ClientError::Unreachable);
@@ -61,36 +87,68 @@ fn worker_downloads_song_and_course_with_its_songs() {
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
     me.create_account("alice").unwrap();
     let bytes = midi(64);
-    let song = me.share(ItemKind::Song, bytes.clone(), &share_meta("Tune", true)).unwrap();
+    let song = me
+        .share(ItemKind::Song, bytes.clone(), &share_meta("Tune", true))
+        .unwrap();
     let course = format!(
         r#"(id: "c1", title: "T", description: "d", units: [(id: "u", title: "U", lessons: [(
             id: "l1", title: "L", instruction: "i",
             source: CommunitySong(id: "{}", start_bar: 1, end_bar: 1), hands: Both, tags: [], bpm: 90.0)])])"#,
         song.id
     );
-    me.share(ItemKind::Course, course.into_bytes(), &share_meta("Course", true)).unwrap();
+    me.share(
+        ItemKind::Course,
+        course.into_bytes(),
+        &share_meta("Course", true),
+    )
+    .unwrap();
 
     let base = tempfile::tempdir().unwrap();
     let db = base.path().join("lib.db");
-    rusqlite::Connection::open(&db).unwrap().execute_batch(super::local::SCHEMA).unwrap();
-    let mut st = CommunityState::new(Some(srv.url.as_str()), db.clone(), Some(base.path().to_path_buf()));
-    st.submit(Request::Download { kind: ItemKind::Course, id: "alice/c1".into(), version: 1 });
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(super::local::SCHEMA)
+        .unwrap();
+    let mut st = CommunityState::new(
+        Some(srv.url.as_str()),
+        db.clone(),
+        Some(base.path().to_path_buf()),
+    );
+    st.submit(Request::Download {
+        kind: ItemKind::Course,
+        id: "alice/c1".into(),
+        version: 1,
+    });
     let mut got = Vec::new();
     let t = Instant::now();
     while got.is_empty() && t.elapsed() < Duration::from_secs(10) {
         got = st.poll();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(matches!(got.as_slice(), [Response::Downloaded { .. }]), "download failed");
+    assert!(
+        matches!(got.as_slice(), [Response::Downloaded { .. }]),
+        "download failed"
+    );
     assert!(!st.busy());
-    assert!(base.path().join("community/songs").join(format!("{}.mid", song.id)).is_file());
+    assert!(
+        base.path()
+            .join("community/songs")
+            .join(format!("{}.mid", song.id))
+            .is_file()
+    );
     assert!(base.path().join("courses/alice@c1.ron").is_file());
     let c = rusqlite::Connection::open(&db).unwrap();
-    assert_eq!(super::local::version_of(&c, ItemKind::Course, "alice/c1"), Some(1));
+    assert_eq!(
+        super::local::version_of(&c, ItemKind::Course, "alice/c1"),
+        Some(1)
+    );
     assert!(super::local::version_of(&c, ItemKind::Song, &song.id).is_some());
 }
 
-fn wait_for<T>(st: &mut super::CommunityState, mut f: impl FnMut(&mut super::CommunityState) -> Option<T>) -> T {
+fn wait_for<T>(
+    st: &mut super::CommunityState,
+    mut f: impl FnMut(&mut super::CommunityState) -> Option<T>,
+) -> T {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(15) {
         st.pump();
@@ -129,7 +187,11 @@ fn pending_keeps_best_and_clears_on_send() {
     };
 
     // Offline: the server port is closed.
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let closed = format!("http://127.0.0.1:{port}");
     let mut offline = CommunityState::new(
         Some(closed.as_str()),
@@ -153,7 +215,11 @@ fn pending_keeps_best_and_clears_on_send() {
     assert_eq!(queued[0].1.score, 900, "the best score is kept");
 
     // Online: one score is sent, and the pending row is cleared.
-    let mut online = CommunityState::new(Some(srv.url.as_str()), db.clone(), Some(base.path().to_path_buf()));
+    let mut online = CommunityState::new(
+        Some(srv.url.as_str()),
+        db.clone(),
+        Some(base.path().to_path_buf()),
+    );
     online.submit(Request::SendPending);
     let outcome = wait_for(&mut online, |s| s.score_outcome(&song).cloned());
     match outcome {
@@ -161,7 +227,9 @@ fn pending_keeps_best_and_clears_on_send() {
         other => panic!("expected Sent, got {other:?}"),
     }
     assert!(take_all(&db).is_empty());
-    let board = me.board(&id_of_song, community_proto::api::Scope::All).unwrap();
+    let board = me
+        .board(&id_of_song, community_proto::api::Scope::All)
+        .unwrap();
     assert_eq!(board.top.len(), 1);
     assert_eq!(board.top[0].score, 900);
 }
@@ -338,7 +406,10 @@ fn transcription_job_persisted_and_resumed() {
     use super::{CommunityState, Request, Response};
     use crate::create::transcribe::{JobFile, notes_to_take};
     use community_proto::credits::JobState;
-    let srv = start_server_with(|_| {}, |s| s.with_transcriber(std::sync::Arc::new(FakeTranscriber)));
+    let srv = start_server_with(
+        |_| {},
+        |s| s.with_transcriber(std::sync::Arc::new(FakeTranscriber)),
+    );
     let base = tempfile::tempdir().unwrap();
     let dir = base.path().join("recordings");
     let new_state = || {
@@ -363,7 +434,11 @@ fn transcription_job_persisted_and_resumed() {
     }
     let samples: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
     let wav = crate::create::transcribe::audio_to_upload(&samples, 16_000).unwrap();
-    st.submit(Request::StartTranscription { upload_id: "u-1".into(), wav, keep: None });
+    st.submit(Request::StartTranscription {
+        upload_id: "u-1".into(),
+        wav,
+        keep: None,
+    });
     let id = match take(&mut st).as_slice() {
         [Response::JobStarted(j)] => {
             assert_eq!(j.cost_minutes, 1);
@@ -371,7 +446,12 @@ fn transcription_job_persisted_and_resumed() {
         }
         _ => panic!("job not started"),
     };
-    JobFile { id: id.clone(), upload_id: "u-1".into(), started_at: 1 }.save(&dir);
+    JobFile {
+        id: id.clone(),
+        upload_id: "u-1".into(),
+        started_at: 1,
+    }
+    .save(&dir);
 
     // The game is closed and opened again: the job is found by its id.
     drop(st);
@@ -382,13 +462,19 @@ fn transcription_job_persisted_and_resumed() {
         s.submit(Request::JobState(job.id.clone()));
         wait_for(s, |s| (!s.busy()).then_some(()));
         match s.poll_where(Response::is_transcribe).into_iter().next() {
-            Some(Response::Job { state: JobState::Done { notes }, .. }) => Some(notes),
+            Some(Response::Job {
+                state: JobState::Done { notes },
+                ..
+            }) => Some(notes),
             _ => None,
         }
     });
     let take = notes_to_take(&notes);
     assert_eq!(take.len(), 1);
-    assert_eq!((take[0].pitch, take[0].start_beats, take[0].len_beats), (64, 0.5, 1.0));
+    assert_eq!(
+        (take[0].pitch, take[0].start_beats, take[0].len_beats),
+        (64, 0.5, 1.0)
+    );
     JobFile::clear(&dir);
     assert!(JobFile::load(&dir).is_none());
 }

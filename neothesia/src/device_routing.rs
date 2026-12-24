@@ -36,7 +36,11 @@ pub fn route(
         } => {
             let game_sound = settings.get(device).is_none_or(|s| s.game_sound);
             let from_mic = device.0 == devices::MIC_ID;
-            let kind = if from_mic { DeviceKind::Microphone } else { DeviceKind::Midi };
+            let kind = if from_mic {
+                DeviceKind::Microphone
+            } else {
+                DeviceKind::Midi
+            };
             Routed {
                 to_scene: Some((*channel, *message)),
                 // The player's keys always use the chosen piano: a keyboard's own
@@ -57,7 +61,10 @@ pub fn route(
         DeviceEvent::Disconnected(id) => Routed {
             toast: Some((
                 ToastKind::Warning,
-                format!("Disconnected: {}", names.get(id).map_or_else(|| id.to_string(), Clone::clone)),
+                format!(
+                    "Disconnected: {}",
+                    names.get(id).map_or_else(|| id.to_string(), Clone::clone)
+                ),
             )),
             to_lumi: true,
             ..Routed::default()
@@ -131,12 +138,23 @@ mod tests {
     #[test]
     fn touch_applied_to_player_velocity() {
         use neothesia_core::config::TouchV1;
-        let on = |v| MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(v) };
-        assert_eq!(touch_adjusted(TouchV1::Soft, on(40)), on(((40.0f32 / 127.0).powf(0.7) * 127.0).round() as u8));
-        assert!(matches!(touch_adjusted(TouchV1::Soft, on(40)), MidiMessage::NoteOn { vel, .. } if vel.as_int() > 40));
+        let on = |v| MidiMessage::NoteOn {
+            key: u7::new(60),
+            vel: u7::new(v),
+        };
+        assert_eq!(
+            touch_adjusted(TouchV1::Soft, on(40)),
+            on(((40.0f32 / 127.0).powf(0.7) * 127.0).round() as u8)
+        );
+        assert!(
+            matches!(touch_adjusted(TouchV1::Soft, on(40)), MidiMessage::NoteOn { vel, .. } if vel.as_int() > 40)
+        );
         assert_eq!(touch_adjusted(TouchV1::Fixed, on(40)), on(90));
         assert_eq!(touch_adjusted(TouchV1::Normal, on(40)), on(40));
-        let off = MidiMessage::NoteOff { key: u7::new(60), vel: u7::new(0) };
+        let off = MidiMessage::NoteOff {
+            key: u7::new(60),
+            vel: u7::new(0),
+        };
         assert_eq!(touch_adjusted(TouchV1::Fixed, off), off);
     }
 
@@ -145,7 +163,9 @@ mod tests {
         let ev = DeviceEvent::Midi {
             device: DeviceId("P".into()),
             channel: 0,
-            message: MidiMessage::ProgramChange { program: u7::new(40) },
+            message: MidiMessage::ProgramChange {
+                program: u7::new(40),
+            },
             at: std::time::Instant::now(),
         };
         let r = route(&ev, &settings(true), &HashMap::new(), 0.0);
@@ -181,7 +201,10 @@ mod tests {
         let r = route(&ev, &HashMap::new(), &HashMap::new(), 80.0);
         assert!(r.from_mic);
         assert!((r.time_offset_secs + 0.08).abs() < 1e-9);
-        assert_eq!(route(&note_on(), &settings(true), &HashMap::new(), 80.0).time_offset_secs, 0.0);
+        assert_eq!(
+            route(&note_on(), &settings(true), &HashMap::new(), 80.0).time_offset_secs,
+            0.0
+        );
     }
 
     #[test]
@@ -211,7 +234,10 @@ mod tests {
             },
         });
         let r = route(&ev, &HashMap::new(), &HashMap::new(), 0.0);
-        assert_eq!(r.toast, Some((ToastKind::Success, "Connected: LUMI Keys".to_string())));
+        assert_eq!(
+            r.toast,
+            Some((ToastKind::Success, "Connected: LUMI Keys".to_string()))
+        );
     }
 
     #[test]
@@ -220,8 +246,15 @@ mod tests {
         let ev = DeviceEvent::Disconnected(id.clone());
         let names = HashMap::from([(id, "LUMI Keys".to_string())]);
         let r = route(&ev, &HashMap::new(), &names, 0.0);
-        assert_eq!(r.toast, Some((ToastKind::Warning, "Disconnected: LUMI Keys".to_string())));
+        assert_eq!(
+            r.toast,
+            Some((ToastKind::Warning, "Disconnected: LUMI Keys".to_string()))
+        );
         let r = route(&ev, &HashMap::new(), &HashMap::new(), 0.0);
-        assert_eq!(r.toast.map(|t| t.1), Some("Disconnected: LUMI Keys #2".to_string()), "falls back to the id");
+        assert_eq!(
+            r.toast.map(|t| t.1),
+            Some("Disconnected: LUMI Keys #2".to_string()),
+            "falls back to the id"
+        );
     }
 }

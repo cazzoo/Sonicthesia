@@ -30,7 +30,10 @@ pub fn is_calibration_onset(message: &midi_file::midly::MidiMessage) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CalibrationResult {
-    Ok { latency_ms: f32, noise_floor_db: f32 },
+    Ok {
+        latency_ms: f32,
+        noise_floor_db: f32,
+    },
     NoNotes,
     TooInconsistent,
 }
@@ -93,7 +96,9 @@ pub fn latency_from_onsets(clicks: &[f64], onsets: &[f64]) -> Result<f32, Calibr
 pub enum Phase {
     Silence,
     /// `fired` clicks have sounded so far.
-    Clicks { fired: usize },
+    Clicks {
+        fired: usize,
+    },
     Done(CalibrationResult),
 }
 
@@ -202,21 +207,36 @@ mod tests {
     #[test]
     fn only_middle_c_counts_as_onset() {
         use midi_file::midly::{MidiMessage, num::u7};
-        let on = |n| MidiMessage::NoteOn { key: u7::new(n), vel: u7::new(90) };
+        let on = |n| MidiMessage::NoteOn {
+            key: u7::new(n),
+            vel: u7::new(90),
+        };
         assert!(is_calibration_onset(&on(60)));
         for n in [CLICK_NOTE, 48, 72, 84, 59, 61] {
             assert!(!is_calibration_onset(&on(n)), "{n}");
         }
-        assert!(!is_calibration_onset(&MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(0) }));
-        assert!(!is_calibration_onset(&MidiMessage::NoteOff { key: u7::new(60), vel: u7::new(0) }));
+        assert!(!is_calibration_onset(&MidiMessage::NoteOn {
+            key: u7::new(60),
+            vel: u7::new(0)
+        }));
+        assert!(!is_calibration_onset(&MidiMessage::NoteOff {
+            key: u7::new(60),
+            vel: u7::new(0)
+        }));
     }
 
     #[test]
     fn latency_rejects_few_onsets() {
         let c = clicks();
         let onsets: Vec<f64> = c[2..6].iter().map(|c| c + 0.09).collect();
-        assert_eq!(latency_from_onsets(&c, &onsets), Err(CalibrationResult::NoNotes));
-        assert_eq!(latency_from_onsets(&c, &[]), Err(CalibrationResult::NoNotes));
+        assert_eq!(
+            latency_from_onsets(&c, &onsets),
+            Err(CalibrationResult::NoNotes)
+        );
+        assert_eq!(
+            latency_from_onsets(&c, &[]),
+            Err(CalibrationResult::NoNotes)
+        );
     }
 
     #[test]
@@ -261,7 +281,10 @@ mod tests {
         let (cal, fired) = run(Some(0.09));
         assert_eq!(fired.len(), 8);
         match cal.phase() {
-            Phase::Done(CalibrationResult::Ok { latency_ms, noise_floor_db }) => {
+            Phase::Done(CalibrationResult::Ok {
+                latency_ms,
+                noise_floor_db,
+            }) => {
                 assert!((latency_ms - 90.0).abs() < 15.0, "{latency_ms}");
                 assert_eq!(*noise_floor_db, -50.0);
             }

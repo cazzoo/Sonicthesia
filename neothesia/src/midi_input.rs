@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use devices::mic::{AudioTap, CpalCapture, MicSettings, MicStatus};
 use devices::{
-    DeviceEvent, DeviceId, DeviceInfo, DeviceManager, DeviceSettings, MidirBackend, MIC_ID,
+    DeviceEvent, DeviceId, DeviceInfo, DeviceManager, DeviceSettings, MIC_ID, MidirBackend,
 };
 use midi_file::midly::MidiMessage;
 use neothesia_core::config::{Config, KnownDeviceV1, MicSettingsV1};
@@ -59,7 +59,10 @@ impl MidiInputManager {
         let mic_tap = AudioTap::new();
         let mut manager = DeviceManager::new(MidirBackend::default(), settings, legacy);
         // The microphone entry exists always; it captures only when enabled (off by default).
-        let mic_enabled = manager.settings().get(&DeviceId(MIC_ID.into())).is_some_and(|s| s.enabled);
+        let mic_enabled = manager
+            .settings()
+            .get(&DeviceId(MIC_ID.into()))
+            .is_some_and(|s| s.enabled);
         manager.set_microphone(
             Some(Box::new(CpalCapture::with_tap(mic_tap.clone()))),
             mic_settings_from(config),
@@ -138,7 +141,12 @@ impl MidiInputManager {
 
     /// Persist devices that appeared since the last call (with their defaults).
     pub fn persist_new_devices(&mut self, config: &mut Config) {
-        if self.manager.settings().keys().any(|id| !self.persisted.contains(id)) {
+        if self
+            .manager
+            .settings()
+            .keys()
+            .any(|id| !self.persisted.contains(id))
+        {
             self.persist(config);
         }
     }
@@ -189,8 +197,18 @@ impl MidiInputManager {
         config.set_mic_settings(MIC_ID, settings);
         self.mic_latency_ms = config.mic_settings(MIC_ID).map_or(0.0, |m| m.latency_ms);
         let id = DeviceId(MIC_ID.into());
-        let game_sound = self.manager.settings().get(&id).is_some_and(|s| s.game_sound);
-        self.manager.set_settings(&id, DeviceSettings { enabled, game_sound });
+        let game_sound = self
+            .manager
+            .settings()
+            .get(&id)
+            .is_some_and(|s| s.game_sound);
+        self.manager.set_settings(
+            &id,
+            DeviceSettings {
+                enabled,
+                game_sound,
+            },
+        );
         self.manager.set_microphone(
             Some(Box::new(CpalCapture::with_tap(self.mic_tap.clone()))),
             mic_settings_from(config),
@@ -202,7 +220,8 @@ impl MidiInputManager {
     /// Live sensitivity change: updates the running capture and the in-memory config only.
     /// The caller saves the config when the slider is released.
     pub fn set_microphone_sensitivity(&mut self, settings: MicSettingsV1, config: &mut Config) {
-        self.manager.set_microphone_sensitivity_db(settings.sensitivity_db);
+        self.manager
+            .set_microphone_sensitivity_db(settings.sensitivity_db);
         config.set_mic_settings(MIC_ID, settings);
     }
 

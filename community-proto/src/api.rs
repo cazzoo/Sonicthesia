@@ -226,7 +226,11 @@ mod tests {
 
     #[test]
     fn error_codes_are_snake_case() {
-        let e = ApiError { code: ApiErrorCode::ClockSkew, message: "m".into(), existing: None };
+        let e = ApiError {
+            code: ApiErrorCode::ClockSkew,
+            message: "m".into(),
+            existing: None,
+        };
         let json = serde_json::to_string(&e).unwrap();
         assert!(json.contains("\"clock_skew\""));
         assert!(!json.contains("existing"));
@@ -235,8 +239,14 @@ mod tests {
 
     #[test]
     fn invalid_score_serialises_snake_case() {
-        assert_eq!(serde_json::to_string(&ApiErrorCode::InvalidScore).unwrap(), "\"invalid_score\"");
-        assert_eq!(serde_json::to_string(&Scope::Following).unwrap(), "\"following\"");
+        assert_eq!(
+            serde_json::to_string(&ApiErrorCode::InvalidScore).unwrap(),
+            "\"invalid_score\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Scope::Following).unwrap(),
+            "\"following\""
+        );
     }
 
     #[test]
@@ -246,7 +256,10 @@ mod tests {
             (ApiErrorCode::Busy, "busy"),
             (ApiErrorCode::NoAudio, "no_audio"),
             (ApiErrorCode::TooLong, "too_long"),
-            (ApiErrorCode::TranscriptionUnavailable, "transcription_unavailable"),
+            (
+                ApiErrorCode::TranscriptionUnavailable,
+                "transcription_unavailable",
+            ),
         ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{n}\""));
         }

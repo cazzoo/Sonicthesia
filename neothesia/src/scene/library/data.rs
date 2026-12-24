@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
-use super::query::{LibraryQuery, LibrarySort, Source, SourceDirs, apply_source, source_counts, source_of};
+use super::query::{
+    LibraryQuery, LibrarySort, Source, SourceDirs, apply_source, source_counts, source_of,
+};
 use crate::song_library::{DifficultyBand, SongEntry};
 use crate::ui::kit::display::ChipTone;
 
@@ -53,14 +55,31 @@ impl GridLayout {
         } else {
             TOP_PAD + rows as f32 * card_h + (rows - 1) as f32 * GAP_Y + BOTTOM_PAD
         };
-        Self { cols, card_w, card_h, rows, top: TOP_PAD, content_h }
+        Self {
+            cols,
+            card_w,
+            card_h,
+            rows,
+            top: TOP_PAD,
+            content_h,
+        }
     }
 
     /// The layout in a viewport `view_w` x `view_h`: the scrollbar gutter takes `gutter` px
     /// from the width when the content needs to scroll.
-    pub fn fit(view_w: f32, view_h: f32, gutter: f32, n: usize, card_h: impl Fn(f32) -> f32 + Copy) -> Self {
+    pub fn fit(
+        view_w: f32,
+        view_h: f32,
+        gutter: f32,
+        n: usize,
+        card_h: impl Fn(f32) -> f32 + Copy,
+    ) -> Self {
         let full = Self::new(view_w, n, card_h);
-        if full.content_h > view_h { Self::new((view_w - gutter).max(0.0), n, card_h) } else { full }
+        if full.content_h > view_h {
+            Self::new((view_w - gutter).max(0.0), n, card_h)
+        } else {
+            full
+        }
     }
 
     /// Top-left of card `i`, relative to the content origin.
@@ -115,17 +134,28 @@ impl Catalog {
         songs[0] = entries.len();
         let mut sets: [HashSet<&Path>; 4] = Default::default();
         for e in entries {
-            let Some(parent) = e.file_path.parent() else { continue };
+            let Some(parent) = e.file_path.parent() else {
+                continue;
+            };
             sets[0].insert(parent);
-            let src = dirs.map_or(Source::MyFolders, |d| source_of(&e.file_path, &d.community, &d.recordings));
+            let src = dirs.map_or(Source::MyFolders, |d| {
+                source_of(&e.file_path, &d.community, &d.recordings)
+            });
             sets[slot(src)].insert(parent);
         }
-        Self { songs, folders: [sets[0].len(), sets[1].len(), sets[2].len(), sets[3].len()] }
+        Self {
+            songs,
+            folders: [sets[0].len(), sets[1].len(), sets[2].len(), sets[3].len()],
+        }
     }
 }
 
 /// Keep the entries from `src`. Without `dirs` everything counts as My folders.
-pub fn filter_source(entries: Vec<SongEntry>, src: Source, dirs: Option<&SourceDirs>) -> Vec<SongEntry> {
+pub fn filter_source(
+    entries: Vec<SongEntry>,
+    src: Source,
+    dirs: Option<&SourceDirs>,
+) -> Vec<SongEntry> {
     match dirs {
         Some(d) => apply_source(entries, src, d),
         None if matches!(src, Source::All | Source::MyFolders) => entries,
@@ -139,7 +169,10 @@ fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
 
 /// True when the search or a filter (not the source) narrows the list.
 fn narrowed(q: &LibraryQuery) -> bool {
-    !q.search.trim().is_empty() || !q.bands.is_empty() || q.length.is_some() || q.played != crate::song_library::Played::Any
+    !q.search.trim().is_empty()
+        || !q.bands.is_empty()
+        || q.length.is_some()
+        || q.played != crate::song_library::Played::Any
 }
 
 /// The line under the title: "243 songs in 3 folders" ("212 songs in My folders" for a source),
@@ -149,7 +182,11 @@ pub fn count_line(catalog: &Catalog, q: &LibraryQuery, shown: usize) -> String {
     let (total, folders) = (catalog.songs[slot], catalog.folders[slot]);
     if !narrowed(q) {
         if q.source != Source::All {
-            return format!("{total} {} in {}", plural(total, "song", "songs"), q.source.label());
+            return format!(
+                "{total} {} in {}",
+                plural(total, "song", "songs"),
+                q.source.label()
+            );
         }
         return format!(
             "{total} {} in {folders} {}",
@@ -158,7 +195,11 @@ pub fn count_line(catalog: &Catalog, q: &LibraryQuery, shown: usize) -> String {
         );
     }
     let search = q.search.trim();
-    let within = if q.source == Source::All { String::new() } else { format!(" in {}", q.source.label()) };
+    let within = if q.source == Source::All {
+        String::new()
+    } else {
+        format!(" in {}", q.source.label())
+    };
     if search.is_empty() {
         format!("{shown} of {total} songs{within}")
     } else {
@@ -222,7 +263,9 @@ impl Debounce {
 
     /// Advance by `dt` seconds; true on the tick the wait ends.
     pub fn tick(&mut self, dt: f32) -> bool {
-        let Some(since) = self.since else { return false };
+        let Some(since) = self.since else {
+            return false;
+        };
         let since = since + dt.max(0.0);
         if since >= SEARCH_DEBOUNCE_SECS {
             self.since = None;
@@ -271,14 +314,21 @@ pub fn format_length(secs: u32) -> String {
 }
 
 pub fn card_data(e: &SongEntry) -> CardData {
-    let composer = e.composer.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let composer = e
+        .composer
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
     let subtitle = composer.map(str::to_string).or_else(|| {
         e.file_path
             .parent()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
     });
-    let score = e.best_score.filter(|s| *s > 0.0).map(|s| format!("{}%", s.round().min(100.0) as u32));
+    let score = e
+        .best_score
+        .filter(|s| *s > 0.0)
+        .map(|s| format!("{}%", s.round().min(100.0) as u32));
     CardData {
         title: e.name.clone(),
         subtitle,
@@ -327,7 +377,10 @@ pub fn no_results_body(search: &str, without: usize) -> String {
     }
     let mut line = format!("Nothing for \u{201C}{search}\u{201D} with these filters.");
     if without > 0 {
-        line.push_str(&format!(" {without} {} without them.", plural(without, "song matches", "songs match")));
+        line.push_str(&format!(
+            " {without} {} without them.",
+            plural(without, "song matches", "songs match")
+        ));
     }
     line
 }
@@ -354,8 +407,14 @@ pub enum Column {
 }
 
 impl Column {
-    pub const ALL: [Column; 6] =
-        [Self::Title, Self::Difficulty, Self::Length, Self::Best, Self::LastPlayed, Self::Plays];
+    pub const ALL: [Column; 6] = [
+        Self::Title,
+        Self::Difficulty,
+        Self::Length,
+        Self::Best,
+        Self::LastPlayed,
+        Self::Plays,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -494,11 +553,19 @@ pub fn row_data(e: &SongEntry, today: chrono::NaiveDate) -> RowData {
         difficulty: card.difficulty,
         tone: card.tone,
         length: card.length,
-        stars: if card.score.is_some() { e.best_stars.min(5) } else { 0 },
+        stars: if card.score.is_some() {
+            e.best_stars.min(5)
+        } else {
+            0
+        },
         is_new: card.is_new,
         best,
         last_played,
-        plays: if e.play_count == 0 { DASH.to_string() } else { e.play_count.to_string() },
+        plays: if e.play_count == 0 {
+            DASH.to_string()
+        } else {
+            e.play_count.to_string()
+        },
     }
 }
 
@@ -568,7 +635,10 @@ pub(crate) mod tests {
     }
 
     fn dirs() -> SourceDirs {
-        SourceDirs { community: "/cfg/community/songs".into(), recordings: "/cfg/recordings".into() }
+        SourceDirs {
+            community: "/cfg/community/songs".into(),
+            recordings: "/cfg/recordings".into(),
+        }
     }
 
     #[test]
@@ -684,7 +754,10 @@ pub(crate) mod tests {
         assert_eq!(count_line(&c, &q, 1), "1 song in Downloads");
         q.source = Source::All;
         q.search = "  bach ".into();
-        assert_eq!(count_line(&c, &q, 2), "2 of 4 songs match \u{201C}bach\u{201D}");
+        assert_eq!(
+            count_line(&c, &q, 2),
+            "2 of 4 songs match \u{201C}bach\u{201D}"
+        );
         q.search.clear();
         q.length = Some(LengthBucket::Over5);
         assert_eq!(count_line(&c, &q, 1), "1 of 4 songs");
@@ -695,12 +768,18 @@ pub(crate) mod tests {
         q.source = Source::MyFolders;
         assert_eq!(count_line(&c, &q, 1), "1 of 2 songs in My folders");
         q.search = "bach".into();
-        assert_eq!(count_line(&c, &q, 1), "1 of 2 songs match \u{201C}bach\u{201D} in My folders");
+        assert_eq!(
+            count_line(&c, &q, 1),
+            "1 of 2 songs match \u{201C}bach\u{201D} in My folders"
+        );
     }
 
     #[test]
     fn count_line_of_an_empty_library() {
-        assert_eq!(count_line(&Catalog::default(), &LibraryQuery::default(), 0), "0 songs in 0 folders");
+        assert_eq!(
+            count_line(&Catalog::default(), &LibraryQuery::default(), 0),
+            "0 songs in 0 folders"
+        );
     }
 
     #[test]
@@ -721,7 +800,11 @@ pub(crate) mod tests {
         assert_eq!(filter_bar_level(w, 1500.0), Level::L1);
         assert_eq!(filter_bar_level(w, 1200.0), Level::L2);
         assert_eq!(filter_bar_level(w, 1100.0), Level::L3);
-        assert_eq!(filter_bar_level(w, 10.0), Level::L3, "the last level is the fallback");
+        assert_eq!(
+            filter_bar_level(w, 10.0),
+            Level::L3,
+            "the last level is the fallback"
+        );
     }
 
     #[test]
@@ -795,7 +878,11 @@ pub(crate) mod tests {
             (false, 10, 0, NoResults),
             (false, 10, 3, Songs),
         ] {
-            assert_eq!(library_state(scanning, total, shown), want, "{scanning} {total} {shown}");
+            assert_eq!(
+                library_state(scanning, total, shown),
+                want,
+                "{scanning} {total} {shown}"
+            );
         }
     }
 
@@ -815,7 +902,10 @@ pub(crate) mod tests {
             "Nothing for \u{201C}nocturne in b\u{201D} with these filters. 3 songs match without them."
         );
         assert!(no_results_body("x", 1).ends_with("1 song matches without them."));
-        assert_eq!(no_results_body("x", 0), "Nothing for \u{201C}x\u{201D} with these filters.");
+        assert_eq!(
+            no_results_body("x", 0),
+            "Nothing for \u{201C}x\u{201D} with these filters."
+        );
     }
 
     fn d(y: i32, m: u32, day: u32) -> chrono::NaiveDate {
@@ -845,8 +935,14 @@ pub(crate) mod tests {
 
     #[test]
     fn highlight_ignores_case_and_handles_multibyte() {
-        assert_eq!(highlight_ranges("Johann Sebastian Bach", "bach"), vec![17..21]);
-        assert_eq!(highlight_ranges("Bach and bach", " BACH "), vec![0..4, 9..13]);
+        assert_eq!(
+            highlight_ranges("Johann Sebastian Bach", "bach"),
+            vec![17..21]
+        );
+        assert_eq!(
+            highlight_ranges("Bach and bach", " BACH "),
+            vec![0..4, 9..13]
+        );
         // "é" is two bytes: the range is in bytes of the original text.
         let t = "Gymnop\u{e9}die No. 1";
         let r = highlight_ranges(t, "\u{c9}die");
@@ -873,7 +969,17 @@ pub(crate) mod tests {
         }
         assert_eq!(Column::of_sort(LibrarySort::Recent), None);
         let labels: Vec<_> = Column::ALL.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["Title", "Difficulty", "Length", "Best", "Last played", "Plays"]);
+        assert_eq!(
+            labels,
+            [
+                "Title",
+                "Difficulty",
+                "Length",
+                "Best",
+                "Last played",
+                "Plays"
+            ]
+        );
     }
 
     #[test]
@@ -899,7 +1005,10 @@ pub(crate) mod tests {
         e.best_score = None;
         e.last_played_at = None;
         let r = row_data(&e, today);
-        assert_eq!((r.best.as_str(), r.last_played.as_str(), r.plays.as_str()), ("New", "\u{2014}", "\u{2014}"));
+        assert_eq!(
+            (r.best.as_str(), r.last_played.as_str(), r.plays.as_str()),
+            ("New", "\u{2014}", "\u{2014}")
+        );
         assert!(r.is_new);
         assert_eq!(r.stars, 0);
         e.play_count = 9;
@@ -907,7 +1016,10 @@ pub(crate) mod tests {
         e.best_stars = 4;
         e.last_played_at = Some(chrono::Utc::now());
         let r = row_data(&e, chrono::Local::now().date_naive());
-        assert_eq!((r.best.as_str(), r.last_played.as_str(), r.plays.as_str()), ("91%", "Today", "9"));
+        assert_eq!(
+            (r.best.as_str(), r.last_played.as_str(), r.plays.as_str()),
+            ("91%", "Today", "9")
+        );
         assert_eq!(r.stars, 4);
         assert!(!r.is_new);
         // Played, but never scored: a dash, not "New".

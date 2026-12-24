@@ -146,7 +146,10 @@ pub fn stage_theme(k: ThemeKind) -> ThemeKind {
 /// and an unknown system theme keeps the chosen one. Letterbox scenes (legacy scenes) always
 /// draw at 100 % text. The stage draws Light as Dark at the player's text scale.
 pub fn frame_prefs(p: &UiPrefs, system: Option<egui::Theme>, layout: SceneLayout) -> FramePrefs {
-    let theme = match (p.follow_system && p.theme != ThemeKind::HighContrast, system) {
+    let theme = match (
+        p.follow_system && p.theme != ThemeKind::HighContrast,
+        system,
+    ) {
         (true, Some(egui::Theme::Dark)) => ThemeKind::Dark,
         (true, Some(egui::Theme::Light)) => ThemeKind::Light,
         _ => p.theme,
@@ -190,7 +193,10 @@ mod tests {
     #[test]
     fn light_needs_no_flag() {
         assert_eq!(resolve_theme("light", None), ThemeKind::Light);
-        assert_eq!(resolve_theme("high_contrast", None), ThemeKind::HighContrast);
+        assert_eq!(
+            resolve_theme("high_contrast", None),
+            ThemeKind::HighContrast
+        );
     }
 
     #[test]
@@ -249,7 +255,10 @@ mod tests {
             text_scale: 130,
             ..prefs()
         };
-        assert_eq!(frame_prefs(&p, None, SceneLayout::Letterbox).text_scale, 100);
+        assert_eq!(
+            frame_prefs(&p, None, SceneLayout::Letterbox).text_scale,
+            100
+        );
         assert_eq!(
             frame_prefs(&p, None, SceneLayout::Shell(SidebarItem::Home)).text_scale,
             130
@@ -261,7 +270,10 @@ mod tests {
     fn the_stage_draws_light_as_dark_and_scales_text() {
         assert_eq!(stage_theme(ThemeKind::Light), ThemeKind::Dark);
         assert_eq!(stage_theme(ThemeKind::Dark), ThemeKind::Dark);
-        assert_eq!(stage_theme(ThemeKind::HighContrast), ThemeKind::HighContrast);
+        assert_eq!(
+            stage_theme(ThemeKind::HighContrast),
+            ThemeKind::HighContrast
+        );
         let p = UiPrefs {
             theme: ThemeKind::Light,
             text_scale: 130,

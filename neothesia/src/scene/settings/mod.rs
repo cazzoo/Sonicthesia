@@ -44,7 +44,12 @@ impl Enumerations {
     fn read(ctx: &Context) -> Self {
         Self {
             mic_inputs: ctx.midi_input.microphone_inputs(),
-            outputs: ctx.output_manager.outputs().iter().map(|o| o.to_string()).collect(),
+            outputs: ctx
+                .output_manager
+                .outputs()
+                .iter()
+                .map(|o| o.to_string())
+                .collect(),
         }
     }
 }
@@ -134,11 +139,17 @@ impl SettingsScene {
 
     /// The name of the chosen instrument; the soundfont is read again only when the choice changes.
     fn bank_label(&mut self, ctx: &Context) -> Option<String> {
-        let key = ctx.config.bank_selection().map(|s| (s.path.clone(), s.bank, s.program));
+        let key = ctx
+            .config
+            .bank_selection()
+            .map(|s| (s.path.clone(), s.bank, s.program));
         if self.bank.as_ref().is_none_or(|(k, _)| *k != key) {
             let label = key.as_ref().and_then(|(path, bank, program)| {
                 let presets = crate::sound::bank::read_presets(path).ok()?;
-                presets.into_iter().find(|p| p.bank == *bank && p.program == *program).map(|p| p.name)
+                presets
+                    .into_iter()
+                    .find(|p| p.bank == *bank && p.program == *program)
+                    .map(|p| p.name)
             });
             self.bank = Some((key, label));
         }
@@ -167,7 +178,11 @@ impl SettingsScene {
             lumi_open: self.lumi_open.clone(),
             home: self.home.clone(),
             built_in: self.built_in.clone(),
-            scan: data::scan_view(ctx.library_scan_progress().as_ref(), ctx.library_scan.is_some(), self.songs),
+            scan: data::scan_view(
+                ctx.library_scan_progress().as_ref(),
+                ctx.library_scan.is_some(),
+                self.songs,
+            ),
             community: self.community.view(ctx),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
@@ -181,13 +196,25 @@ impl SettingsScene {
 
     /// Back to the defaults, then the output, volumes and tone follow the new settings.
     fn reset_settings(&mut self, ctx: &mut Context) {
-        data::apply(&mut ctx.config, &mut self.replaced_theme, &SettingsInteraction::ResetSettings);
-        if let Some(synth) = ctx.output_manager.outputs().into_iter().find(|o| o.is_synth()) {
+        data::apply(
+            &mut ctx.config,
+            &mut self.replaced_theme,
+            &SettingsInteraction::ResetSettings,
+        );
+        if let Some(synth) = ctx
+            .output_manager
+            .outputs()
+            .into_iter()
+            .find(|o| o.is_synth())
+        {
             ctx.output_manager.connect(synth);
         }
         ctx.output_manager.sync_from_config(&ctx.config);
-        ctx.output_manager.connection().set_gain(ctx.config.audio_gain());
-        ctx.output_manager.set_keyboard_gain(ctx.config.keyboard_gain());
+        ctx.output_manager
+            .connection()
+            .set_gain(ctx.config.audio_gain());
+        ctx.output_manager
+            .set_keyboard_gain(ctx.config.keyboard_gain());
         ctx.config.save();
         ctx.toast.show("Settings reset".to_string());
     }
@@ -217,7 +244,10 @@ impl SettingsScene {
             piano.refresh(&ctx.config);
         }
         #[cfg(feature = "synth")]
-        let (status, previewing) = (ctx.output_manager.bank_status().clone(), ctx.output_manager.is_previewing());
+        let (status, previewing) = (
+            ctx.output_manager.bank_status().clone(),
+            ctx.output_manager.is_previewing(),
+        );
         #[cfg(not(feature = "synth"))]
         let (status, previewing) = (crate::output_manager::BankStatus::Idle, false);
         // Preview stays off while a song is playing or paused.
@@ -228,7 +258,10 @@ impl SettingsScene {
     /// Community's per-frame work: the account's answers are taken in, and each says what it did.
     fn update_community(&mut self, ctx: &mut Context) {
         self.community.start(ctx);
-        for response in ctx.community.poll_where(crate::community::Response::is_account_page) {
+        for response in ctx
+            .community
+            .poll_where(crate::community::Response::is_account_page)
+        {
             if let Some(message) = self.community.apply(&response) {
                 ctx.toast.show(message);
             }
@@ -262,55 +295,80 @@ impl SettingsScene {
                 ctx.rescan_library();
             }
             SettingsInteraction::RescanLibrary => ctx.rescan_library(),
-            SettingsInteraction::CreateLocalProfile(name) => {
-                match self.profiles.create(&name) {
-                    Ok(profile) => ctx.toast.success(format!("Created profile {}", profile.name)),
-                    Err(error) => ctx.toast.error(format!("Could not create profile: {error}")),
-                }
-            }
-            SettingsInteraction::SelectLocalProfile(id) => {
-                match self.profiles.select(&id) {
-                    Ok(()) => ctx.toast.show("Profile selected. Restart Sonicthesia to use it.".to_string()),
-                    Err(error) => ctx.toast.error(format!("Could not select profile: {error}")),
-                }
-            }
+            SettingsInteraction::CreateLocalProfile(name) => match self.profiles.create(&name) {
+                Ok(profile) => ctx
+                    .toast
+                    .success(format!("Created profile {}", profile.name)),
+                Err(error) => ctx
+                    .toast
+                    .error(format!("Could not create profile: {error}")),
+            },
+            SettingsInteraction::SelectLocalProfile(id) => match self.profiles.select(&id) {
+                Ok(()) => ctx
+                    .toast
+                    .show("Profile selected. Restart Sonicthesia to use it.".to_string()),
+                Err(error) => ctx
+                    .toast
+                    .error(format!("Could not select profile: {error}")),
+            },
             SettingsInteraction::RenameLocalProfile(id, name) => {
                 match self.profiles.rename(&id, &name) {
                     Ok(()) => ctx.toast.success("Profile renamed"),
-                    Err(error) => ctx.toast.error(format!("Could not rename profile: {error}")),
+                    Err(error) => ctx
+                        .toast
+                        .error(format!("Could not rename profile: {error}")),
                 }
             }
             SettingsInteraction::QuitToApplyProfile => {
                 ctx.quit_to_apply_profile = true;
-                ctx.toast.show("Closing Sonicthesia. Reopen it to use the selected profile.".to_string());
+                ctx.toast.show(
+                    "Closing Sonicthesia. Reopen it to use the selected profile.".to_string(),
+                );
             }
-            SettingsInteraction::DeleteLocalProfile(id) => {
-                match self.profiles.delete(&id) {
-                    Ok(()) => ctx.toast.success("Profile removed. Its data is kept on disk."),
-                    Err(error) => ctx.toast.error(format!("Could not remove profile: {error}")),
-                }
-            }
+            SettingsInteraction::DeleteLocalProfile(id) => match self.profiles.delete(&id) {
+                Ok(()) => ctx
+                    .toast
+                    .success("Profile removed. Its data is kept on disk."),
+                Err(error) => ctx
+                    .toast
+                    .error(format!("Could not remove profile: {error}")),
+            },
             SettingsInteraction::ShareScores(on) => {
                 ctx.config.set_share_scores(on);
                 ctx.config.save();
             }
             SettingsInteraction::ToggleRecoveryCode => {
-                self.community.toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
+                self.community
+                    .toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
             }
             SettingsInteraction::RestoreAccount(code) => {
                 self.community.begin_restore();
-                ctx.community.submit(crate::community::Request::Restore(code));
+                ctx.community
+                    .submit(crate::community::Request::Restore(code));
             }
-            SettingsInteraction::ForgetAccount => ctx.community.submit(crate::community::Request::Forget),
-            SettingsInteraction::DeleteAccount => ctx.community.submit(crate::community::Request::DeleteAccount),
+            SettingsInteraction::ForgetAccount => {
+                ctx.community.submit(crate::community::Request::Forget)
+            }
+            SettingsInteraction::DeleteAccount => ctx
+                .community
+                .submit(crate::community::Request::DeleteAccount),
             SettingsInteraction::AddSoundFontFolder => self.pick_soundfont_folder(ctx),
             SettingsInteraction::RemoveSoundFontFolder(idx) => {
                 ctx.config.synth_config.remove_soundfont_folder(idx);
                 ctx.config.save();
                 self.ui.piano.needs_refresh = true;
             }
-            SettingsInteraction::PianoSoundSelect { path, bank, program } => {
-                ctx.config.set_bank_selection(neothesia_core::config::BankSelectionV1 { path, bank, program });
+            SettingsInteraction::PianoSoundSelect {
+                path,
+                bank,
+                program,
+            } => {
+                ctx.config
+                    .set_bank_selection(neothesia_core::config::BankSelectionV1 {
+                        path,
+                        bank,
+                        program,
+                    });
                 ctx.config.save();
                 ctx.output_manager.sync_from_config(&ctx.config);
             }
@@ -335,7 +393,8 @@ impl SettingsScene {
             }
             SettingsInteraction::PianoSoundImport => self.start_import(),
             SettingsInteraction::PianoSoundRemove(path) => {
-                let banks = crate::sound::bank::list_banks(None, &crate::sound::bank::imported_dir(), &[]);
+                let banks =
+                    crate::sound::bank::list_banks(None, &crate::sound::bank::imported_dir(), &[]);
                 if let Some(entry) = banks.iter().find(|b| b.path == path)
                     && let Err(e) = crate::sound::bank::remove_bank(entry)
                 {
@@ -345,18 +404,25 @@ impl SettingsScene {
                 self.ui.piano.needs_refresh = true;
             }
             SettingsInteraction::DeviceSettingsChanged(id, settings) => {
-                if id.0 == ::devices::MIC_ID && settings.enabled && ctx.config.mic_settings(&id.0).is_none() {
+                if id.0 == ::devices::MIC_ID
+                    && settings.enabled
+                    && ctx.config.mic_settings(&id.0).is_none()
+                {
                     // First time: remember it and suggest headphones.
                     ctx.config.set_mic_settings(&id.0, Default::default());
-                    ctx.toast.show("Tip: use headphones so the microphone only hears your piano".to_string());
+                    ctx.toast.show(
+                        "Tip: use headphones so the microphone only hears your piano".to_string(),
+                    );
                 }
-                ctx.midi_input.set_device_settings(&id, settings, &mut ctx.config);
+                ctx.midi_input
+                    .set_device_settings(&id, settings, &mut ctx.config);
             }
             SettingsInteraction::LumiSettingsChanged(id, settings) => {
                 ctx.config.set_lumi_settings(&id.0, settings);
                 ctx.config.save();
                 // Pushed to the LUMI by the main loop's next driver update.
-                ctx.lumi.set_config(&id, ctx.config.lumi_settings(&id.0).cloned());
+                ctx.lumi
+                    .set_config(&id, ctx.config.lumi_settings(&id.0).cloned());
             }
             SettingsInteraction::MicrophoneSettingsChanged(settings) => {
                 let enabled = ctx
@@ -364,15 +430,22 @@ impl SettingsScene {
                     .settings()
                     .get(&::devices::DeviceId(::devices::MIC_ID.into()))
                     .is_some_and(|s| s.enabled);
-                ctx.midi_input.set_microphone(enabled, settings, &mut ctx.config);
+                ctx.midi_input
+                    .set_microphone(enabled, settings, &mut ctx.config);
             }
             SettingsInteraction::MicrophoneSensitivityChanged(settings) => {
-                ctx.midi_input.set_microphone_sensitivity(settings, &mut ctx.config);
+                ctx.midi_input
+                    .set_microphone_sensitivity(settings, &mut ctx.config);
             }
             SettingsInteraction::MicrophoneSensitivityCommitted => ctx.config.save(),
             SettingsInteraction::OutputDeviceSelected(device) => {
                 log::info!("Output device selected: {}", device);
-                if let Some(desc) = ctx.output_manager.outputs().into_iter().find(|o| o.to_string() == device) {
+                if let Some(desc) = ctx
+                    .output_manager
+                    .outputs()
+                    .into_iter()
+                    .find(|o| o.to_string() == device)
+                {
                     ctx.output_manager.connect(desc);
                 }
                 ctx.config.set_output(Some(device));
@@ -399,7 +472,10 @@ impl SettingsScene {
             }
             SettingsInteraction::ShowLumiOptions(device) => {
                 self.lumi_open = device;
-                crate::ui::kit::containers::scroll_to(view::scroll_id(SettingsSection::Devices), 0.0);
+                crate::ui::kit::containers::scroll_to(
+                    view::scroll_id(SettingsSection::Devices),
+                    0.0,
+                );
             }
             SettingsInteraction::VelocityEnabledToggled(enabled) => {
                 ctx.config.set_velocity_enabled(enabled);
@@ -445,25 +521,31 @@ impl SettingsScene {
             return Some(sel.path.clone());
         }
         let path = crate::utils::resources::default_sf2()?;
-        ctx.config.set_bank_selection(neothesia_core::config::BankSelectionV1 {
-            path: path.clone(),
-            bank: 0,
-            program: 0,
-        });
+        ctx.config
+            .set_bank_selection(neothesia_core::config::BankSelectionV1 {
+                path: path.clone(),
+                bank: 0,
+                program: 0,
+            });
         Some(path)
     }
 
     /// Asks for a file, then copies it into the banks folder on a worker thread.
     fn start_import(&mut self) {
-        let Some(src) = rfd::FileDialog::new().add_filter("Sound bank", &["sf2", "sf3", "SF2", "SF3"]).pick_file() else {
+        let Some(src) = rfd::FileDialog::new()
+            .add_filter("Sound bank", &["sf2", "sf3", "SF2", "SF3"])
+            .pick_file()
+        else {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.import_rx = Some(rx);
-        let spawned = std::thread::Builder::new().name("bank-import".into()).spawn(move || {
-            let dir = crate::sound::bank::imported_dir();
-            tx.send(crate::sound::bank::import_bank(&src, &dir)).ok();
-        });
+        let spawned = std::thread::Builder::new()
+            .name("bank-import".into())
+            .spawn(move || {
+                let dir = crate::sound::bank::imported_dir();
+                tx.send(crate::sound::bank::import_bank(&src, &dir)).ok();
+            });
         if spawned.is_err() {
             self.import_rx = None;
         }
@@ -475,7 +557,10 @@ impl SettingsScene {
         };
         match rx.try_recv() {
             Ok(Ok(path)) => {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 ctx.toast.show(format!("Imported {name}"));
                 ctx.progress_event(crate::progress::events::ProgressEvent::Used {
                     feature: crate::progress::events::Feature::ImportedBank,

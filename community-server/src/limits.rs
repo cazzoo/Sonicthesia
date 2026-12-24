@@ -50,24 +50,35 @@ impl Limiter {
         }
         q.push_back(now);
         if self.per_key.len() > 10_000 {
-            self.per_key.retain(|_, q| q.back().is_some_and(|t| *t > now - 60));
+            self.per_key
+                .retain(|_, q| q.back().is_some_and(|t| *t > now - 60));
         }
         true
     }
 
     /// True while this ip hash may still create an account today (does not count).
     pub fn account_allowed(&self, ip_hash: &str, now: i64, max: u32) -> bool {
-        self.accounts.get(&(now.div_euclid(DAY), ip_hash.to_string())).copied().unwrap_or(0) < max
+        self.accounts
+            .get(&(now.div_euclid(DAY), ip_hash.to_string()))
+            .copied()
+            .unwrap_or(0)
+            < max
     }
 
     /// Count one successful account creation for this ip hash.
     pub fn count_account(&mut self, ip_hash: &str, now: i64) {
-        *self.accounts.entry((now.div_euclid(DAY), ip_hash.to_string())).or_default() += 1;
+        *self
+            .accounts
+            .entry((now.div_euclid(DAY), ip_hash.to_string()))
+            .or_default() += 1;
     }
 
     /// Count a report; false when this key is over `max` today.
     pub fn allow_report(&mut self, key: &str, now: i64, max: u32) -> bool {
-        let n = self.reports.entry((now.div_euclid(DAY), key.to_string())).or_default();
+        let n = self
+            .reports
+            .entry((now.div_euclid(DAY), key.to_string()))
+            .or_default();
         if *n >= max {
             return false;
         }
@@ -88,11 +99,17 @@ impl Limiter {
     }
 
     pub fn uploads_today(&self, key: &str, now: i64) -> u32 {
-        self.uploads.get(&(now.div_euclid(DAY), key.to_string())).copied().unwrap_or(0)
+        self.uploads
+            .get(&(now.div_euclid(DAY), key.to_string()))
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn count_upload(&mut self, key: &str, now: i64) {
-        *self.uploads.entry((now.div_euclid(DAY), key.to_string())).or_default() += 1;
+        *self
+            .uploads
+            .entry((now.div_euclid(DAY), key.to_string()))
+            .or_default() += 1;
     }
 }
 

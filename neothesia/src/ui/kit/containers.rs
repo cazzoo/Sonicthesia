@@ -8,8 +8,8 @@ use neothesia_core::design::studio::{Rgba, TextStyle, motion, radius, size};
 
 use super::anim::tween;
 use super::button::{
-    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
-    paint_button, paint_icon_button, with_alpha,
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp, paint_button,
+    paint_icon_button, with_alpha,
 };
 use super::display::{BADGE_H, badge_count, badge_width};
 use super::focus;
@@ -17,8 +17,8 @@ use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
 use super::interact::{
-    Response, Visual, cancel_press, drag_claimed, interact, paint_focus_ring, pointer_over, pop_pointer_clip,
-    push_pointer_clip, under_modal,
+    Response, Visual, cancel_press, drag_claimed, interact, paint_focus_ring, pointer_over,
+    pop_pointer_clip, push_pointer_clip, under_modal,
 };
 use super::overlay::tooltip_deferred;
 use crate::gfx::{
@@ -82,7 +82,11 @@ thread_local! {
 
 /// Whether the pointer was over a scrollable area nested deeper than `depth` last frame.
 fn inner_area_under(pos: (f32, f32), depth: usize) -> bool {
-    WHEEL_AREAS.with_borrow(|w| w.prev.iter().any(|(r, d)| *d > depth && r.contains(pos.0, pos.1)))
+    WHEEL_AREAS.with_borrow(|w| {
+        w.prev
+            .iter()
+            .any(|(r, d)| *d > depth && r.contains(pos.0, pos.1))
+    })
 }
 
 pub(super) fn begin_frame() {
@@ -116,7 +120,11 @@ pub fn scroll_to(id: WidgetId, offset: f32) {
 /// once the area exists: [`scroll_to`] moves a live one.
 pub fn scroll_start_at(id: WidgetId, offset: f32) {
     SCROLLS.with_borrow_mut(|m| {
-        m.entry(id).or_insert_with(|| Scroll { target: offset.max(0.0), last_offset: offset.max(0.0), ..Scroll::default() });
+        m.entry(id).or_insert_with(|| Scroll {
+            target: offset.max(0.0),
+            last_offset: offset.max(0.0),
+            ..Scroll::default()
+        });
     });
 }
 
@@ -153,7 +161,11 @@ pub fn scroll_area_on(
                 // A child (a slider) is dragging: the press is not ours.
                 st.drag = None;
             } else if ptr.pressed && hovered {
-                st.drag = Some(Drag { start_y: ptr.pos.1, start_target: st.target, active: false });
+                st.drag = Some(Drag {
+                    start_y: ptr.pos.1,
+                    start_target: st.target,
+                    active: false,
+                });
             }
             if let Some(d) = &mut st.drag {
                 if ptr.down && !d.active && (ptr.pos.1 - d.start_y).abs() > DRAG_THRESHOLD {
@@ -192,7 +204,12 @@ pub fn scroll_area_on(
     });
 
     // A drag follows the pointer exactly; everything else eases.
-    let offset = tween(id.with("scroll"), target, if dragging { 0 } else { WHEEL_MS }).clamp(0.0, max);
+    let offset = tween(
+        id.with("scroll"),
+        target,
+        if dragging { 0 } else { WHEEL_MS },
+    )
+    .clamp(0.0, max);
     SCROLLS.with_borrow_mut(|m| {
         if let Some(st) = m.get_mut(&id) {
             st.last_offset = offset;
@@ -201,11 +218,19 @@ pub fn scroll_area_on(
     let moving = (offset - target).abs() > 0.5;
     let bar = tween(
         id.with("bar"),
-        if max > 0.0 && (hovered || dragging || moving) { 1.0 } else { 0.0 },
+        if max > 0.0 && (hovered || dragging || moving) {
+            1.0
+        } else {
+            0.0
+        },
         motion::HOVER_MS,
     );
 
-    let content_w = if max > 0.0 { view.w - BAR_GUTTER } else { view.w };
+    let content_w = if max > 0.0 {
+        view.w - BAR_GUTTER
+    } else {
+        view.w
+    };
     let content = Rect::new(view.x, view.y - offset, content_w, content_h);
     gfx::push_clip(view.x, view.y, view.w, view.h);
     push_pointer_clip(view);
@@ -253,7 +278,14 @@ pub fn scroll_area_on(
 
 /// The edge fades and the scrollbar of a scroll area, for a given state. `bar` is the
 /// scrollbar's opacity (0..=1); the fades blend into `fade`. Call it inside the area's clip.
-pub fn paint_scroll_chrome(view: Rect, offset: f32, max: f32, content_h: f32, bar: f32, fade: Rgba) {
+pub fn paint_scroll_chrome(
+    view: Rect,
+    offset: f32,
+    max: f32,
+    content_h: f32,
+    bar: f32,
+    fade: Rgba,
+) {
     if max <= 0.0 {
         return;
     }
@@ -268,11 +300,30 @@ pub fn paint_scroll_chrome(view: Rect, offset: f32, max: f32, content_h: f32, ba
         return;
     }
     let p = theme();
-    let track = Rect::new(view.right() - BAR_INSET - BAR_W, view.y + 6.0, BAR_W, view.h - 12.0);
+    let track = Rect::new(
+        view.right() - BAR_INSET - BAR_W,
+        view.y + 6.0,
+        BAR_W,
+        view.h - 12.0,
+    );
     let thumb_h = (track.h * view.h / content_h).clamp(32.0_f32.min(track.h), track.h);
     let thumb_y = track.y + (track.h - thumb_h) * (offset / max).clamp(0.0, 1.0);
-    draw_rounded_rectangle(track.x, track.y, track.w, track.h, radius::FULL, with_alpha(c(p.track), bar));
-    draw_rounded_rectangle(track.x, thumb_y, track.w, thumb_h, radius::FULL, with_alpha(c(p.text_muted), bar));
+    draw_rounded_rectangle(
+        track.x,
+        track.y,
+        track.w,
+        track.h,
+        radius::FULL,
+        with_alpha(c(p.track), bar),
+    );
+    draw_rounded_rectangle(
+        track.x,
+        thumb_y,
+        track.w,
+        thumb_h,
+        radius::FULL,
+        with_alpha(c(p.text_muted), bar),
+    );
 }
 
 /// A 40 px gradient from transparent to `bg` at the bottom edge (or at the top, mirrored).
@@ -281,7 +332,11 @@ fn paint_fade(view: Rect, bg: Color, top: bool) {
     for i in 0..steps {
         let a = (i + 1) as f32 / steps as f32;
         let off = i as f32 * FADE_STEP;
-        let y = if top { view.y + FADE_H - off - FADE_STEP } else { view.bottom() - FADE_H + off };
+        let y = if top {
+            view.y + FADE_H - off - FADE_STEP
+        } else {
+            view.bottom() - FADE_H + off
+        };
         draw_rectangle(view.x, y, view.w, FADE_STEP, with_alpha(bg, a));
     }
 }
@@ -308,19 +363,41 @@ pub fn tab_rects(rect: Rect, labels: &[&str]) -> Vec<Rect> {
 }
 
 /// Tabs with the underline at `bar` = (x, width); `focused` rings the selected label.
-fn paint_tabs_bar(rect: Rect, labels: &[&str], selected: usize, bar: (f32, f32), focused: bool, enabled: bool) {
+fn paint_tabs_bar(
+    rect: Rect,
+    labels: &[&str],
+    selected: usize,
+    bar: (f32, f32),
+    focused: bool,
+    enabled: bool,
+) {
     let p = theme();
     let a = if enabled { 1.0 } else { 0.4 };
     let rects = tab_rects(rect, labels);
-    draw_rectangle(rect.x, rect.bottom() - 1.0, rect.w, 1.0, with_alpha(c(p.border), a));
+    draw_rectangle(
+        rect.x,
+        rect.bottom() - 1.0,
+        rect.w,
+        1.0,
+        with_alpha(c(p.border), a),
+    );
     let lh = TextStyle::Small.spec().line_height;
     for (i, (label, r)) in labels.iter().zip(&rects).enumerate() {
         let col = if i == selected { p.text } else { p.text_muted };
         let y = r.y + (r.h - BAR_H - lh) / 2.0;
         draw_styled_ellipsized(label, r.x, y, r.w, TextStyle::Small, with_alpha(c(col), a));
     }
-    draw_rectangle(bar.0, rect.bottom() - BAR_H, bar.1, BAR_H, with_alpha(c(p.accent), a));
-    if focused && enabled && let Some(r) = rects.get(selected) {
+    draw_rectangle(
+        bar.0,
+        rect.bottom() - BAR_H,
+        bar.1,
+        BAR_H,
+        with_alpha(c(p.accent), a),
+    );
+    if focused
+        && enabled
+        && let Some(r) = rects.get(selected)
+    {
         let ring = Rect::new(r.x - 6.0, r.y + 2.0, r.w + 12.0, r.h - 4.0);
         paint_focus_ring(ring, radius::CHIP, c(p.surface));
     }
@@ -336,7 +413,13 @@ pub fn paint_tabs(rect: Rect, labels: &[&str], selected: usize, focused: bool) {
 /// Underline tabs. One focus stop: Left and Right (claimed) change the selection while it is
 /// focused, a click selects the label nearest the pointer. The underline slides over
 /// `PANEL_MS`. `clicked` in the response means the selection changed.
-pub fn tabs(id: WidgetId, rect: Rect, labels: &[&str], selected: &mut usize, enabled: bool) -> Response {
+pub fn tabs(
+    id: WidgetId,
+    rect: Rect,
+    labels: &[&str],
+    selected: &mut usize,
+    enabled: bool,
+) -> Response {
     let mut res = interact(id, rect, enabled && !labels.is_empty(), true);
     if labels.is_empty() {
         return res;
@@ -346,7 +429,9 @@ pub fn tabs(id: WidgetId, rect: Rect, labels: &[&str], selected: &mut usize, ena
     if res.clicked && res.hovered {
         let x = input::pointer().pos.0;
         let dist = |r: &Rect| (r.x - x).max(x - r.right()).max(0.0);
-        if let Some(i) = (0..rects.len()).min_by(|a, b| dist(&rects[*a]).total_cmp(&dist(&rects[*b]))) {
+        if let Some(i) =
+            (0..rects.len()).min_by(|a, b| dist(&rects[*a]).total_cmp(&dist(&rects[*b])))
+        {
             *selected = i;
         }
     }
@@ -403,7 +488,11 @@ pub fn nav_layout(rect: Rect, label: &str, badge: Option<u32>) -> NavLayout {
             let left = (cx + NAV_ICON / 2.0 - RAIL_BADGE_OVERLAP).min(rect.right() - 2.0 - w);
             (left + w / 2.0, rect.y + BADGE_H / 2.0)
         });
-        return NavLayout { icon: (cx, cy), label: None, badge: badge_at };
+        return NavLayout {
+            icon: (cx, cy),
+            label: None,
+            badge: badge_at,
+        };
     }
     let x = rect.x + NAV_PAD + NAV_ICON + NAV_GAP;
     let mut right = rect.right() - NAV_PAD;
@@ -414,7 +503,10 @@ pub fn nav_layout(rect: Rect, label: &str, badge: Option<u32>) -> NavLayout {
     });
     NavLayout {
         icon: (rect.x + NAV_PAD + NAV_ICON / 2.0, cy),
-        label: Some((x, Cow::Owned(ellipsize(label, TextStyle::BodyStrong, (right - x).max(0.0)).into_owned()))),
+        label: Some((
+            x,
+            Cow::Owned(ellipsize(label, TextStyle::BodyStrong, (right - x).max(0.0)).into_owned()),
+        )),
         badge: badge_at,
     }
 }
@@ -425,19 +517,46 @@ pub fn nav_tooltip(rect: Rect, label: &str) -> Option<String> {
 }
 
 /// A nav item in a given visual state (`visual.selected` is not used; pass `active`).
-pub fn paint_nav_item(rect: Rect, visual: Visual, icon: Icon, label: &str, active: bool, badge: Option<u32>) {
+pub fn paint_nav_item(
+    rect: Rect,
+    visual: Visual,
+    icon: Icon,
+    label: &str,
+    active: bool,
+    badge: Option<u32>,
+) {
     let p = theme();
     let h = if active { 1.0 } else { visual.hover };
-    let bg = if active { c(p.accent_soft) } else { with_alpha(c(p.surface_raised), h) };
+    let bg = if active {
+        c(p.accent_soft)
+    } else {
+        with_alpha(c(p.surface_raised), h)
+    };
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, bg);
     let l = nav_layout(rect, label, badge);
-    let dim = |col| if visual.disabled { with_alpha(col, 0.4) } else { col };
-    let fg = dim(if active { c(p.text) } else { lerp(c(p.text_muted), c(p.text), h) });
+    let dim = |col| {
+        if visual.disabled {
+            with_alpha(col, 0.4)
+        } else {
+            col
+        }
+    };
+    let fg = dim(if active {
+        c(p.text)
+    } else {
+        lerp(c(p.text_muted), c(p.text), h)
+    });
     let icon_col = dim(if active { c(p.accent) } else { fg });
     draw_icon(icon, l.icon.0, l.icon.1, NAV_ICON, icon_col);
     if let Some((x, text)) = &l.label {
         let lh = TextStyle::BodyStrong.spec().line_height;
-        draw_styled(text, *x, rect.y + (rect.h - lh) / 2.0, TextStyle::BodyStrong, fg);
+        draw_styled(
+            text,
+            *x,
+            rect.y + (rect.h - lh) / 2.0,
+            TextStyle::BodyStrong,
+            fg,
+        );
     }
     if let (Some(n), Some((bx, by))) = (badge, l.badge) {
         badge_count(bx, by, n);
@@ -499,14 +618,24 @@ pub struct HeaderLayout {
 }
 
 fn action_props<'a>(label: &'a str, kind: ButtonKind) -> ButtonProps<'a> {
-    ButtonProps { label, kind, size: ButtonSize::Small, ..ButtonProps::default() }
+    ButtonProps {
+        label,
+        kind,
+        size: ButtonSize::Small,
+        ..ButtonProps::default()
+    }
 }
 
 pub fn page_header_layout(rect: Rect, back: bool, actions: &[(&str, ButtonKind)]) -> HeaderLayout {
     let cy = rect.y + rect.h / 2.0;
     let mut left = rect.x;
     let back = back.then(|| {
-        let r = Rect::new(rect.x, cy - size::HIT_MIN / 2.0, size::HIT_MIN, size::HIT_MIN);
+        let r = Rect::new(
+            rect.x,
+            cy - size::HIT_MIN / 2.0,
+            size::HIT_MIN,
+            size::HIT_MIN,
+        );
         left = r.right() + HEADER_GAP;
         r
     });
@@ -524,7 +653,9 @@ pub fn page_header_layout(rect: Rect, back: bool, actions: &[(&str, ButtonKind)]
         })
         .collect();
     rects.reverse();
-    let title_right = rects.first().map_or(rect.right(), |r| r.x - HEADER_TITLE_GAP);
+    let title_right = rects
+        .first()
+        .map_or(rect.right(), |r| r.x - HEADER_TITLE_GAP);
     HeaderLayout {
         back,
         title: Rect::new(left, rect.y, (title_right - left).max(0.0), rect.h),
@@ -540,17 +671,32 @@ pub fn header_title_text<'a>(layout: &HeaderLayout, title: &'a str) -> Cow<'a, s
 fn paint_header_text(layout: &HeaderLayout, title: &str, subtitle: Option<&str>) {
     let p = theme();
     let t = layout.title;
-    let (h1, sm) = (TextStyle::H1.spec().line_height, TextStyle::Small.spec().line_height);
+    let (h1, sm) = (
+        TextStyle::H1.spec().line_height,
+        TextStyle::Small.spec().line_height,
+    );
     let block = h1 + if subtitle.is_some() { sm } else { 0.0 };
     let y = t.y + (t.h - block) / 2.0;
-    draw_styled(&header_title_text(layout, title), t.x, y, TextStyle::H1, c(p.text));
+    draw_styled(
+        &header_title_text(layout, title),
+        t.x,
+        y,
+        TextStyle::H1,
+        c(p.text),
+    );
     if let Some(sub) = subtitle {
         draw_styled_ellipsized(sub, t.x, y + h1, t.w, TextStyle::Small, c(p.text_muted));
     }
 }
 
 /// A page header in its resting state, for the gallery and screenshots.
-pub fn paint_page_header(rect: Rect, title: &str, subtitle: Option<&str>, back: bool, actions: &[(&str, ButtonKind)]) {
+pub fn paint_page_header(
+    rect: Rect,
+    title: &str,
+    subtitle: Option<&str>,
+    back: bool,
+    actions: &[(&str, ButtonKind)],
+) {
     let l = page_header_layout(rect, back, actions);
     paint_header_text(&l, title, subtitle);
     if let Some(r) = l.back {
@@ -583,7 +729,15 @@ pub fn page_header(
     paint_header_text(&l, title, subtitle);
     let mut out = PageHeaderResponse::default();
     if let Some(r) = l.back {
-        out.back = icon_button(id.with("back"), r, Icon::Back, "Back", ButtonKind::Secondary, true).clicked;
+        out.back = icon_button(
+            id.with("back"),
+            r,
+            Icon::Back,
+            "Back",
+            ButtonKind::Secondary,
+            true,
+        )
+        .clicked;
     }
     for (i, (r, (label, kind))) in l.actions.iter().zip(actions).enumerate() {
         if button(id.with(("action", i)), *r, &action_props(label, *kind)).clicked {
@@ -597,7 +751,7 @@ pub fn page_header(
 mod tests {
     use std::cell::Cell;
 
-    use super::super::interact::{interact, push_pointer_clip, pop_pointer_clip};
+    use super::super::interact::{interact, pop_pointer_clip, push_pointer_clip};
     use super::super::testing::*;
     use super::super::*;
     use super::*;
@@ -607,7 +761,10 @@ mod tests {
     const VIEW: Rect = Rect::new(100.0, 100.0, 400.0, 200.0);
 
     fn at_wheel(x: f32, y: f32, notches: f32) -> FrameInput {
-        FrameInput { wheel: (0.0, notches), ..at(x, y) }
+        FrameInput {
+            wheel: (0.0, notches),
+            ..at(x, y)
+        }
     }
 
     fn area(input: FrameInput, content_h: f32) -> ScrollState {
@@ -642,7 +799,8 @@ mod tests {
                 let mut offsets = (0.0, 0.0);
                 frame(input, || {
                     let outer = scroll_area(WidgetId::new("outer"), VIEW, 1000.0, |_| {
-                        offsets.1 = scroll_area(WidgetId::new("inner"), inner, 400.0, |_| {}).offset;
+                        offsets.1 =
+                            scroll_area(WidgetId::new("inner"), inner, 400.0, |_| {}).offset;
                     });
                     offsets.0 = outer.offset;
                 });
@@ -697,9 +855,22 @@ mod tests {
             assert!(clicked.get());
             // A drag past 6 px scrolls and the release does not click.
             run(press(200.0, 250.0));
-            run(FrameInput { primary_down: true, ..at(200.0, 245.0) });
-            assert_eq!(run(FrameInput { primary_down: true, ..at(200.0, 245.0) }).offset, 0.0);
-            let st = run(FrameInput { primary_down: true, ..at(200.0, 210.0) });
+            run(FrameInput {
+                primary_down: true,
+                ..at(200.0, 245.0)
+            });
+            assert_eq!(
+                run(FrameInput {
+                    primary_down: true,
+                    ..at(200.0, 245.0)
+                })
+                .offset,
+                0.0
+            );
+            let st = run(FrameInput {
+                primary_down: true,
+                ..at(200.0, 210.0)
+            });
             assert_eq!(st.offset, 40.0, "content follows the pointer");
             run(release(200.0, 210.0));
             assert!(!clicked.get(), "no click after a drag");
@@ -714,8 +885,13 @@ mod tests {
                 push_pointer_clip(Rect::new(0.0, 0.0, 200.0, 100.0));
                 // A row that sticks out below the viewport.
                 clicked.set(
-                    interact(WidgetId::new("row"), Rect::new(0.0, 80.0, 200.0, 50.0), true, true)
-                        .clicked,
+                    interact(
+                        WidgetId::new("row"),
+                        Rect::new(0.0, 80.0, 200.0, 50.0),
+                        true,
+                        true,
+                    )
+                    .clicked,
                 );
                 pop_pointer_clip();
             });
@@ -738,7 +914,8 @@ mod tests {
                 frame(input, || {
                     st = scroll_area(id, VIEW, 1000.0, |content| {
                         for i in 0..20 {
-                            let r = Rect::new(content.x, content.y + i as f32 * 50.0, content.w, 44.0);
+                            let r =
+                                Rect::new(content.x, content.y + i as f32 * 50.0, content.w, 44.0);
                             interact(WidgetId::new("row").with(i), r, true, true);
                         }
                     });
@@ -809,18 +986,26 @@ mod tests {
         let l = nav_layout(wide, long, Some(12));
         let (x, text) = l.label.unwrap();
         assert!(text.ends_with('\u{2026}'));
-        assert!(x + crate::gfx::text_width(&text, TextStyle::BodyStrong) <= wide.right() - 14.0 - 28.0);
+        assert!(
+            x + crate::gfx::text_width(&text, TextStyle::BodyStrong) <= wide.right() - 14.0 - 28.0
+        );
     }
 
     #[test]
     fn page_header_title_ellipsized_before_actions() {
         let rect = Rect::new(0.0, 0.0, 700.0, 72.0);
-        let actions = [("Filter", ButtonKind::Secondary), ("Add song", ButtonKind::Primary)];
+        let actions = [
+            ("Filter", ButtonKind::Secondary),
+            ("Add song", ButtonKind::Primary),
+        ];
         let long = "A very long page title that has to give way to the actions";
         let l = page_header_layout(rect, true, &actions);
         assert!(l.back.is_some());
         assert_eq!(l.actions.len(), 2);
-        assert!(l.title.right() <= l.actions[0].x, "title ends before the actions");
+        assert!(
+            l.title.right() <= l.actions[0].x,
+            "title ends before the actions"
+        );
         assert!(l.actions[1].right() <= rect.right() + 0.01);
         let text = header_title_text(&l, long);
         assert!(text.ends_with('\u{2026}'));
@@ -868,7 +1053,10 @@ mod tests {
         assert_eq!(clips[0], view);
         assert_eq!(clips[1], nested, "nested clip stays inside the area");
         assert_eq!(clips[2], view, "popping restores the area clip");
-        assert_eq!(clips[3], ERect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0)));
+        assert_eq!(
+            clips[3],
+            ERect::from_min_max(pos2(0.0, 0.0), pos2(960.0, 540.0))
+        );
     }
 
     #[test]
@@ -981,7 +1169,9 @@ mod tests {
                         interact(WidgetId::new("b"), btn, true, true);
                     });
                     if modal {
-                        with_layer(Layer::Overlay, || modal_rect(Rect::new(0.0, 0.0, 960.0, 540.0)));
+                        with_layer(Layer::Overlay, || {
+                            modal_rect(Rect::new(0.0, 0.0, 960.0, 540.0))
+                        });
                     }
                 });
                 st
@@ -1004,11 +1194,23 @@ mod tests {
             let w = badge_width(n);
             let (bx, by) = l.badge.unwrap();
             let b = Rect::new(bx - w / 2.0, by - BADGE_H / 2.0, w, BADGE_H);
-            let icon = Rect::new(l.icon.0 - NAV_ICON / 2.0, l.icon.1 - NAV_ICON / 2.0, NAV_ICON, NAV_ICON);
+            let icon = Rect::new(
+                l.icon.0 - NAV_ICON / 2.0,
+                l.icon.1 - NAV_ICON / 2.0,
+                NAV_ICON,
+                NAV_ICON,
+            );
             let ox = (b.right().min(icon.right()) - b.x.max(icon.x)).max(0.0);
             let oy = (b.bottom().min(icon.bottom()) - b.y.max(icon.y)).max(0.0);
-            assert!(ox * oy <= 0.25 * icon.w * icon.h, "n={n}: overlap {}", ox * oy);
-            assert!(b.x >= rail.x && b.right() <= rail.right() && b.y >= rail.y, "n={n} inside item");
+            assert!(
+                ox * oy <= 0.25 * icon.w * icon.h,
+                "n={n}: overlap {}",
+                ox * oy
+            );
+            assert!(
+                b.x >= rail.x && b.right() <= rail.right() && b.y >= rail.y,
+                "n={n} inside item"
+            );
         }
     }
 
@@ -1018,16 +1220,22 @@ mod tests {
         let id = WidgetId::new("rail");
         let run = |now: f64, clip: bool| {
             let mut n = 0;
-            frame(FrameInput { now, ..at(50.0, 120.0) }, || {
-                if clip {
-                    push_pointer_clip(Rect::new(0.0, 0.0, 104.0, 90.0));
-                }
-                nav_item(id, rail, Icon::Folder, "Library", false, None);
-                if clip {
-                    pop_pointer_clip();
-                }
-                n = super::super::overlay::deferred_count();
-            });
+            frame(
+                FrameInput {
+                    now,
+                    ..at(50.0, 120.0)
+                },
+                || {
+                    if clip {
+                        push_pointer_clip(Rect::new(0.0, 0.0, 104.0, 90.0));
+                    }
+                    nav_item(id, rail, Icon::Folder, "Library", false, None);
+                    if clip {
+                        pop_pointer_clip();
+                    }
+                    n = super::super::overlay::deferred_count();
+                },
+            );
             n
         };
         for t in [1.0, 1.3, 1.6] {
@@ -1037,7 +1245,11 @@ mod tests {
         for t in [5.0, 5.2, 5.4] {
             assert_eq!(run(t, false), 0);
         }
-        assert_eq!(run(5.6, false), 1, "visible: queued for the end of the frame");
+        assert_eq!(
+            run(5.6, false),
+            1,
+            "visible: queued for the end of the frame"
+        );
     }
 
     #[test]
@@ -1047,18 +1259,36 @@ mod tests {
         let mut order = Vec::new();
         for t in [1.0, 1.2, 1.4, 1.6] {
             order = crate::gfx::record::capture(|| {
-                frame(FrameInput { now: t, ..at(50.0, 120.0) }, || {
-                    nav_item(id, rail, Icon::Folder, "Library", false, None);
-                    crate::ui::kit::draw_deferred_tooltips();
-                    crate::gfx::draw_styled("Toast", 0.0, 0.0, TextStyle::Body, crate::gfx::WHITE);
-                });
+                frame(
+                    FrameInput {
+                        now: t,
+                        ..at(50.0, 120.0)
+                    },
+                    || {
+                        nav_item(id, rail, Icon::Folder, "Library", false, None);
+                        crate::ui::kit::draw_deferred_tooltips();
+                        crate::gfx::draw_styled(
+                            "Toast",
+                            0.0,
+                            0.0,
+                            TextStyle::Body,
+                            crate::gfx::WHITE,
+                        );
+                    },
+                );
             })
             .into_iter()
             .map(|d| d.text)
             .collect();
         }
-        let tip = order.iter().rposition(|t| t == "Library").expect("tooltip painted");
-        let toast = order.iter().position(|t| t == "Toast").expect("toast painted");
+        let tip = order
+            .iter()
+            .rposition(|t| t == "Library")
+            .expect("tooltip painted");
+        let toast = order
+            .iter()
+            .position(|t| t == "Toast")
+            .expect("toast painted");
         assert!(tip < toast, "{order:?}");
     }
 
@@ -1070,7 +1300,14 @@ mod tests {
             let mut vis = Visual::default();
             let mut run = |input: FrameInput, s: &mut usize| {
                 frame(input, || {
-                    vis = tabs(WidgetId::new("t"), r, &["Today", "Courses", "Achievements"], s, false).visual;
+                    vis = tabs(
+                        WidgetId::new("t"),
+                        r,
+                        &["Today", "Courses", "Achievements"],
+                        s,
+                        false,
+                    )
+                    .visual;
                 });
             };
             run(FrameInput::default(), &mut s);

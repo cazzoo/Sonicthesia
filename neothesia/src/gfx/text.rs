@@ -299,7 +299,14 @@ pub(super) fn row_height(text: &str, font: Font, size: f32) -> f32 {
         f.as_ref()
             .map_or(1.0, |f| if f.virtual_on { f.transform.scale } else { 1.0 })
     });
-    let galley = layout(&context(), text, font, size * scale, egui::Color32::WHITE, 0.0);
+    let galley = layout(
+        &context(),
+        text,
+        font,
+        size * scale,
+        egui::Color32::WHITE,
+        0.0,
+    );
     galley.rows.first().map_or(0.0, |r| r.row.size.y / scale)
 }
 

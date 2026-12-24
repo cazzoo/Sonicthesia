@@ -54,7 +54,13 @@ pub fn installation_data_dir() -> Option<PathBuf> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     return env::var_os("XDG_CONFIG_HOME")
-        .and_then(|h| if h.is_empty() { None } else { Some(PathBuf::from(h)) })
+        .and_then(|h| {
+            if h.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(h))
+            }
+        })
         .map(|p| p.join("neothesia"))
         .or_else(|| home().map(|h| h.join(".config").join("neothesia")));
 }
@@ -68,13 +74,22 @@ pub fn user_config_dir() -> Option<PathBuf> {
 }
 
 fn profile_config_dir() -> Option<PathBuf> {
-    env::var_os("SONICTHESIA_PROFILE_DIR")
-        .and_then(|p| if p.is_empty() { None } else { Some(PathBuf::from(p)) })
+    env::var_os("SONICTHESIA_PROFILE_DIR").and_then(|p| {
+        if p.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(p))
+        }
+    })
 }
 
 /// Resolve a profile's settings file, preserving a legacy path for the default profile
 /// when a platform historically stored settings separately from its other user data.
-fn profile_settings_path(profile_dir: &Path, installation_dir: Option<&Path>, legacy_path: Option<&Path>) -> PathBuf {
+fn profile_settings_path(
+    profile_dir: &Path,
+    installation_dir: Option<&Path>,
+    legacy_path: Option<&Path>,
+) -> PathBuf {
     if Some(profile_dir) == installation_dir {
         if let Some(path) = legacy_path {
             return path.to_path_buf();
@@ -121,7 +136,11 @@ pub fn default_sf2() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     return bundled_resource_path("default", "sf2")
         .map(PathBuf::from)
-        .or_else(|| dev_default_sf2(env::current_dir().ok(), env::current_exe().ok(), |p| p.exists()));
+        .or_else(|| {
+            dev_default_sf2(env::current_dir().ok(), env::current_exe().ok(), |p| {
+                p.exists()
+            })
+        });
 }
 
 /// Outside an app bundle (`cargo run`): `default.sf2` in the working folder, else next to
@@ -245,11 +264,19 @@ mod tests {
     #[test]
     fn default_profile_can_keep_a_legacy_settings_path_while_new_profiles_are_isolated() {
         let installation = Path::new("/data/neothesia");
-        let default_path = profile_settings_path(installation, Some(installation), Some(Path::new("./settings.ron")));
+        let default_path = profile_settings_path(
+            installation,
+            Some(installation),
+            Some(Path::new("./settings.ron")),
+        );
         assert_eq!(default_path, PathBuf::from("./settings.ron"));
 
         let alice = installation.join("profiles/alice");
-        let alice_path = profile_settings_path(&alice, Some(installation), Some(Path::new("./settings.ron")));
+        let alice_path = profile_settings_path(
+            &alice,
+            Some(installation),
+            Some(Path::new("./settings.ron")),
+        );
         assert_eq!(alice_path, alice.join("settings.ron"));
     }
 

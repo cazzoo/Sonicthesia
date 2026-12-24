@@ -3,14 +3,20 @@
 //! built in `lesson_data` and drawn by `lesson_view`.
 
 use super::lesson_data::{
-    CardModel, DrillText, Finished, Identity, Leave, NextLesson, Steps, between_miss, between_pass, drill_result_card,
-    instruction_card, leave_run, offers_card, result_card, top_bar,
+    CardModel, DrillText, Finished, Identity, Leave, NextLesson, Steps, between_miss, between_pass,
+    drill_result_card, instruction_card, leave_run, offers_card, result_card, top_bar,
 };
 use super::lesson_view::{self, Action};
-use super::{DrillInfo, LessonPlay, LessonSession, chord_warning, hand_name, is_mic_only, lesson_tracks, load_all_courses, today};
+use super::{
+    DrillInfo, LessonPlay, LessonSession, chord_warning, hand_name, is_mic_only, lesson_tracks,
+    load_all_courses, today,
+};
 use crate::NeothesiaEvent;
 use crate::context::Context;
-use crate::course::{Course, Ladder, LessonProgress, Offer, RungOutcome, Unit, is_unlocked, lesson_song, lesson_stars};
+use crate::course::{
+    Course, Ladder, LessonProgress, Offer, RungOutcome, Unit, is_unlocked, lesson_song,
+    lesson_stars,
+};
 use crate::progress::engine::Reward;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::shell::content_rect;
@@ -42,7 +48,10 @@ fn exit_event() -> NeothesiaEvent {
 }
 
 fn steps_of(s: &LessonSession) -> Steps {
-    Steps { passed: s.passed_rungs, total: s.passed_rungs + s.ladder.remaining() }
+    Steps {
+        passed: s.passed_rungs,
+        total: s.passed_rungs + s.ladder.remaining(),
+    }
 }
 
 fn xp_since(ctx: &Context, mark: usize) -> u32 {
@@ -59,21 +68,43 @@ fn xp_since(ctx: &Context, mark: usize) -> u32 {
 /// "Unit {u} · {title}" data for a lesson of `course`.
 fn next_lesson(course: &Course, lesson_id: &str) -> Option<NextLesson> {
     course.units.iter().enumerate().find_map(|(u, unit)| {
-        unit.lessons.iter().find(|l| l.id == lesson_id).map(|l| NextLesson { unit_number: u + 1, title: l.title.clone() })
+        unit.lessons
+            .iter()
+            .find(|l| l.id == lesson_id)
+            .map(|l| NextLesson {
+                unit_number: u + 1,
+                title: l.title.clone(),
+            })
     })
 }
 
 impl LessonScene {
     fn build(ctx: &Context, phase: Phase, card: CardModel, identity: Identity) -> Self {
-        let steps = ctx.lesson.as_ref().map(steps_of).unwrap_or(Steps { passed: 0, total: 1 });
-        Self { phase, card, identity, steps, entered: true, action: None }
+        let steps = ctx.lesson.as_ref().map(steps_of).unwrap_or(Steps {
+            passed: 0,
+            total: 1,
+        });
+        Self {
+            phase,
+            card,
+            identity,
+            steps,
+            entered: true,
+            action: None,
+        }
     }
 
     /// Who the cards speak about, and where Back leads.
     fn identity_for(ctx: &Context, mic_only: bool) -> Option<Identity> {
         let s = ctx.lesson.as_ref()?;
-        let chords = s.lesson().is_some_and(|l| chord_warning(l, mic_only).is_some());
-        let drill = s.drill.as_ref().map(|d| DrillText { song: d.song_title.clone(), first_bar: d.first_bar, last_bar: d.last_bar });
+        let chords = s
+            .lesson()
+            .is_some_and(|l| chord_warning(l, mic_only).is_some());
+        let drill = s.drill.as_ref().map(|d| DrillText {
+            song: d.song_title.clone(),
+            first_bar: d.first_bar,
+            last_bar: d.last_bar,
+        });
         let leave = Leave::resolve(drill.is_some(), ctx.lesson_leave);
         Some(Identity::new(&s.course, &s.lesson_id, leave, drill, chords))
     }
@@ -82,7 +113,12 @@ impl LessonScene {
     fn instruction(ctx: &Context, identity: &Identity) -> Option<CardModel> {
         let s = ctx.lesson.as_ref()?;
         let rung = s.ladder.current()?;
-        Some(CardModel::Instruction(instruction_card(identity, rung, s.ladder.next(), steps_of(s))))
+        Some(CardModel::Instruction(instruction_card(
+            identity,
+            rung,
+            s.ladder.next(),
+            steps_of(s),
+        )))
     }
 
     fn fresh(ctx: &mut Context) -> Option<Self> {
@@ -104,9 +140,18 @@ impl LessonScene {
             ctx.toast.show("Lesson not found".to_string());
             return None;
         };
-        let progress = ctx.song_library_db.lesson_progress(course_id).unwrap_or_default();
-        let is_review = progress.iter().any(|p| p.lesson_id == lesson_id && p.is_due(today()));
-        let ladder = if is_review { Ladder::review(lesson.hands, lesson.goal) } else { Ladder::new(lesson.hands, lesson.goal) };
+        let progress = ctx
+            .song_library_db
+            .lesson_progress(course_id)
+            .unwrap_or_default();
+        let is_review = progress
+            .iter()
+            .any(|p| p.lesson_id == lesson_id && p.is_due(today()));
+        let ladder = if is_review {
+            Ladder::review(lesson.hands, lesson.goal)
+        } else {
+            Ladder::new(lesson.hands, lesson.goal)
+        };
         ctx.lesson = Some(LessonSession {
             course,
             lesson_id: lesson_id.to_string(),
@@ -121,24 +166,40 @@ impl LessonScene {
     }
 
     /// Start a drill on a weak passage of the song at `song_path`.
-    pub fn begin_drill(ctx: &mut Context, song_path: &std::path::Path, section: &crate::coach::analysis::WeakSection) -> Option<Self> {
+    pub fn begin_drill(
+        ctx: &mut Context,
+        song_path: &std::path::Path,
+        section: &crate::coach::analysis::WeakSection,
+    ) -> Option<Self> {
         let lesson = crate::course::drill_lesson(song_path, section);
         if let Err(e) = super::lesson_notes(&lesson) {
             log::error!("Cannot drill {song_path:?}: {e}");
-            ctx.toast.show("This passage cannot be practiced".to_string());
+            ctx.toast
+                .show("This passage cannot be practiced".to_string());
             return None;
         }
         let offset_secs = midi_file::MidiFile::new(song_path)
-            .map(|f| crate::coach::bars::BarMap::from_file(&f).bar_range_secs(section.first_bar, section.last_bar).0)
+            .map(|f| {
+                crate::coach::bars::BarMap::from_file(&f)
+                    .bar_range_secs(section.first_bar, section.last_bar)
+                    .0
+            })
             .unwrap_or(0.0);
         let ladder = Ladder::new(lesson.hands, lesson.goal);
         let course = Course {
             id: "drill".into(),
             title: "Practice".into(),
             description: String::new(),
-            units: vec![Unit { id: "drill".into(), title: "Practice".into(), lessons: vec![lesson] }],
+            units: vec![Unit {
+                id: "drill".into(),
+                title: "Practice".into(),
+                lessons: vec![lesson],
+            }],
         };
-        let song_title = song_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let song_title = song_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         ctx.practice_queue.clear();
         ctx.lesson = Some(LessonSession {
             course,
@@ -170,13 +231,20 @@ impl LessonScene {
         let rung = s.ladder.current();
         let outcome = s.ladder.report(accuracy);
         let lesson_hands = s.lesson().map(|l| l.hands);
-        let missed_target = outcome == RungOutcome::Failed && rung.is_some_and(|r| !r.learn_mode && r.speed >= 1.0 && Some(r.hand) == lesson_hands);
+        let missed_target = outcome == RungOutcome::Failed
+            && rung
+                .is_some_and(|r| !r.learn_mode && r.speed >= 1.0 && Some(r.hand) == lesson_hands);
         if missed_target && s.is_review && !s.review_penalized {
             // A review that misses the target tempo counts as 0 stars for the schedule.
             s.review_penalized = true;
             let (course_id, lesson_id) = (s.course.id.clone(), s.lesson_id.clone());
             let repo = &ctx.song_library_db;
-            if let Some(mut p) = repo.lesson_progress(&course_id).unwrap_or_default().into_iter().find(|p| p.lesson_id == lesson_id) {
+            if let Some(mut p) = repo
+                .lesson_progress(&course_id)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.lesson_id == lesson_id)
+            {
                 p.record_run(0, accuracy, today(), true);
                 if let Err(e) = repo.save_lesson_progress(&p) {
                     log::warn!("Could not save lesson progress: {e}");
@@ -191,13 +259,21 @@ impl LessonScene {
             Self::finish(ctx, &identity)
         } else if outcome == RungOutcome::Passed {
             let done = s.passed_rungs;
-            let card = between_pass(accuracy, rung.is_some_and(|r| r.learn_mode), done, s.ladder.current());
+            let card = between_pass(
+                accuracy,
+                rung.is_some_and(|r| r.learn_mode),
+                done,
+                s.ladder.current(),
+            );
             (Phase::Between, CardModel::Between(card))
         } else {
             let offers = s.ladder.offers();
             let current = s.ladder.current()?;
             if offers.is_empty() {
-                (Phase::Between, CardModel::Between(between_miss(accuracy, goal, current, s.ladder.fails())))
+                (
+                    Phase::Between,
+                    CardModel::Between(between_miss(accuracy, goal, current, s.ladder.fails())),
+                )
             } else {
                 let card = offers_card(current, &offers);
                 (Phase::Offers(offers), CardModel::Offers(card))
@@ -209,7 +285,10 @@ impl LessonScene {
     /// Save stars, accuracy and the review step; returns the result phase and its card.
     fn finish(ctx: &mut Context, identity: &Identity) -> (Phase, CardModel) {
         let Some(s) = ctx.lesson.as_ref() else {
-            return (Phase::Instruction, CardModel::Result(result_card(identity, &Finished::default())));
+            return (
+                Phase::Instruction,
+                CardModel::Result(result_card(identity, &Finished::default())),
+            );
         };
         let goal = s.lesson().map(|l| l.goal).unwrap_or(0.8);
         let accuracy = s.ladder.final_accuracy().unwrap_or(s.last_accuracy);
@@ -225,7 +304,10 @@ impl LessonScene {
                 }
                 walk.report(1.0);
             }
-            return (Phase::Result, CardModel::Drill(drill_result_card(drill, accuracy, &speeds)));
+            return (
+                Phase::Result,
+                CardModel::Drill(drill_result_card(drill, accuracy, &speeds)),
+            );
         }
         let course_id = s.course.id.clone();
         let lesson_id = s.lesson_id.clone();
@@ -249,8 +331,13 @@ impl LessonScene {
         let after = repo.lesson_progress(&course_id).unwrap_or_default();
         let passed = |id: &str| after.iter().any(|q| q.lesson_id == id && q.passed());
         let newly = previous_best == 0 && stars >= 1;
-        let unit = s.course.units.iter().position(|u| u.lessons.iter().any(|l| l.id == lesson_id));
-        let unit_completed = newly && unit.is_some_and(|u| s.course.units[u].lessons.iter().all(|l| passed(&l.id)));
+        let unit = s
+            .course
+            .units
+            .iter()
+            .position(|u| u.lessons.iter().any(|l| l.id == lesson_id));
+        let unit_completed =
+            newly && unit.is_some_and(|u| s.course.units[u].lessons.iter().all(|l| passed(&l.id)));
         let course_completed = newly && s.course.lessons().all(|l| passed(&l.id));
         let rewards_mark = ctx.run_rewards.len();
         if stars >= 1 {
@@ -270,9 +357,15 @@ impl LessonScene {
         let session = Self::finish_practice_if_last(ctx);
         let next = Self::next_target(ctx).and_then(|(course, lesson)| match ctx.lesson.as_ref() {
             Some(s) if s.course.id == course => next_lesson(&s.course, &lesson),
-            _ => load_all_courses().into_iter().find(|c| c.id == course).and_then(|c| next_lesson(&c, &lesson)),
+            _ => load_all_courses()
+                .into_iter()
+                .find(|c| c.id == course)
+                .and_then(|c| next_lesson(&c, &lesson)),
         });
-        let streak = ctx.progress.as_ref().map_or(0, |e| e.snapshot().streak.current);
+        let streak = ctx
+            .progress
+            .as_ref()
+            .map_or(0, |e| e.snapshot().streak.current);
         let done = Finished {
             stars,
             accuracy,
@@ -284,13 +377,20 @@ impl LessonScene {
             session,
             next,
         };
-        (Phase::Result, CardModel::Result(result_card(identity, &done)))
+        (
+            Phase::Result,
+            CardModel::Result(result_card(identity, &done)),
+        )
     }
 
     /// Today's practice ends with its last part, but only pays if a part was actually passed.
     /// Returns the session's size and the XP it paid when it did.
     fn finish_practice_if_last(ctx: &mut Context) -> Option<(usize, u32)> {
-        let earned = crate::progress::events::practice_earned(ctx.practice_run, ctx.practice_queue.is_empty(), ctx.practice_passed);
+        let earned = crate::progress::events::practice_earned(
+            ctx.practice_run,
+            ctx.practice_queue.is_empty(),
+            ctx.practice_passed,
+        );
         let size = ctx.practice_size.max(1);
         if ctx.practice_run && ctx.practice_queue.is_empty() {
             ctx.practice_run = false;
@@ -333,7 +433,11 @@ impl LessonScene {
             s.passed_rungs + s.ladder.remaining(),
             rung.speed * 100.0,
             hand_name(rung.hand),
-            if rung.learn_mode { " \u{00b7} Learn mode" } else { "" }
+            if rung.learn_mode {
+                " \u{00b7} Learn mode"
+            } else {
+                ""
+            }
         );
         Some(NeothesiaEvent::StartLessonRung {
             song,
@@ -365,7 +469,10 @@ impl LessonScene {
         let mut lessons = s.course.lessons();
         lessons.find(|l| l.id == s.lesson_id)?;
         let next = lessons.next()?;
-        let progress = ctx.song_library_db.lesson_progress(&s.course.id).unwrap_or_default();
+        let progress = ctx
+            .song_library_db
+            .lesson_progress(&s.course.id)
+            .unwrap_or_default();
         is_unlocked(&s.course, &progress, &next.id).then(|| (s.course.id.clone(), next.id.clone()))
     }
 
@@ -376,7 +483,10 @@ impl LessonScene {
                 if !ctx.practice_queue.is_empty() {
                     ctx.practice_queue.remove(0);
                 }
-                NeothesiaEvent::StartLesson { course_id, lesson_id }
+                NeothesiaEvent::StartLesson {
+                    course_id,
+                    lesson_id,
+                }
             }
             None => exit_event(),
         }
@@ -394,7 +504,12 @@ impl LessonScene {
 
     /// Back leaves Today's run too: nothing is left to continue.
     fn back(ctx: &mut Context) -> NeothesiaEvent {
-        leave_run(&mut ctx.practice_run, &mut ctx.practice_passed, &mut ctx.practice_queue, &mut ctx.practice_size);
+        leave_run(
+            &mut ctx.practice_run,
+            &mut ctx.practice_passed,
+            &mut ctx.practice_queue,
+            &mut ctx.practice_size,
+        );
         exit_event()
     }
 

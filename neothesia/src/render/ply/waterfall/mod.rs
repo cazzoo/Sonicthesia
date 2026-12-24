@@ -181,7 +181,12 @@ impl PlyWaterfallRenderer {
         for (i, note) in self.notes.inner().iter().take(5).enumerate() {
             log::debug!(
                 "[WATERFALL INIT] Note {}: midi={}, start={:?}, duration={:?}, channel={}, track={}",
-                i, note.note, note.start, note.duration, note.channel, note.track_id
+                i,
+                note.note,
+                note.start,
+                note.duration,
+                note.channel,
+                note.track_id
             );
         }
 

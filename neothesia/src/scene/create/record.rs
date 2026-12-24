@@ -105,7 +105,13 @@ pub struct RecordSettings {
 
 impl Default for RecordSettings {
     fn default() -> Self {
-        Self { input: Input::Keyboard, bpm: 100.0, metre: Metre::FourFour, metronome: true, count_in: true }
+        Self {
+            input: Input::Keyboard,
+            bpm: 100.0,
+            metre: Metre::FourFour,
+            metronome: true,
+            count_in: true,
+        }
     }
 }
 
@@ -164,7 +170,12 @@ impl Take {
     /// The notes played so far as a document, for the draft; `None` while nothing was played.
     pub fn snapshot_doc(&self, now: Instant) -> Option<EditDoc> {
         let notes = self.recorder.snapshot(now);
-        (!notes.is_empty()).then(|| EditDoc { notes, bpm: self.bpm, metre: self.metre, ..EditDoc::default() })
+        (!notes.is_empty()).then(|| EditDoc {
+            notes,
+            bpm: self.bpm,
+            metre: self.metre,
+            ..EditDoc::default()
+        })
     }
 
     pub fn on_event(&mut self, msg: &MidiMessage, at: Instant, offset_secs: f64, from_mic: bool) {
@@ -173,7 +184,10 @@ impl Take {
         }
         let msg = match (self.input, msg) {
             (Input::Microphone, MidiMessage::NoteOn { key, vel }) if vel.as_int() > 0 => {
-                MidiMessage::NoteOn { key: *key, vel: MIC_VELOCITY.into() }
+                MidiMessage::NoteOn {
+                    key: *key,
+                    vel: MIC_VELOCITY.into(),
+                }
             }
             _ => *msg,
         };
@@ -193,7 +207,9 @@ impl Take {
     pub fn due_clicks(&mut self, now: Instant) -> Vec<(u8, u8, u8, bool)> {
         let mut out = Vec::new();
         if self.metronome {
-            for (at, accent) in clicks_between(self.start, self.bpm, self.metre, self.last_clicks, now) {
+            for (at, accent) in
+                clicks_between(self.start, self.bpm, self.metre, self.last_clicks, now)
+            {
                 if !self.count_in && at < self.start {
                     continue;
                 }
@@ -217,12 +233,19 @@ impl Take {
 
     /// Note-offs for clicks still sounding.
     pub fn release_clicks(&mut self) -> Vec<(u8, u8, u8, bool)> {
-        self.click_offs.drain(..).map(|(_, n)| (CLICK_CHANNEL, n, 0, false)).collect()
+        self.click_offs
+            .drain(..)
+            .map(|(_, n)| (CLICK_CHANNEL, n, 0, false))
+            .collect()
     }
 
     pub fn finish(self, at: Instant) -> Finished {
         let metre = self.recorder.metre();
-        Finished { notes: self.recorder.stop(at), bpm: self.bpm, metre }
+        Finished {
+            notes: self.recorder.stop(at),
+            bpm: self.bpm,
+            metre,
+        }
     }
 
     fn counting_in(&self, now: Instant) -> bool {
@@ -280,12 +303,18 @@ mod tests {
             id: DeviceId(id.to_string()),
             name: id.to_string(),
             kind: DeviceKind::Midi,
-            capabilities: Capabilities { lights: false, pressure: false },
+            capabilities: Capabilities {
+                lights: false,
+                pressure: false,
+            },
         }
     }
 
     fn on(enabled: bool) -> DeviceSettings {
-        DeviceSettings { enabled, game_sound: true }
+        DeviceSettings {
+            enabled,
+            game_sound: true,
+        }
     }
 
     #[test]
@@ -293,8 +322,14 @@ mod tests {
         let none = Inputs::from_devices(&[], &MicStatus::Off);
         assert_eq!(none.blocked(), Some(NO_INPUT_HINT));
         // A disconnected or disabled keyboard does not count.
-        let off = [(info("kbd"), on(true), false), (info("kbd2"), on(false), true)];
-        assert_eq!(Inputs::from_devices(&off, &MicStatus::Off).blocked(), Some(NO_INPUT_HINT));
+        let off = [
+            (info("kbd"), on(true), false),
+            (info("kbd2"), on(false), true),
+        ];
+        assert_eq!(
+            Inputs::from_devices(&off, &MicStatus::Off).blocked(),
+            Some(NO_INPUT_HINT)
+        );
         // A running, enabled keyboard does.
         let kbd = [(info("kbd"), on(true), true)];
         let inputs = Inputs::from_devices(&kbd, &MicStatus::Off);
@@ -302,12 +337,19 @@ mod tests {
         assert!(inputs.usable(Input::Keyboard) && !inputs.usable(Input::Microphone));
         // The microphone counts only when it is enabled and running.
         let mic = [(info(MIC_ID), on(true), true)];
-        assert_eq!(Inputs::from_devices(&mic, &MicStatus::Starting).blocked(), Some(NO_INPUT_HINT));
+        assert_eq!(
+            Inputs::from_devices(&mic, &MicStatus::Starting).blocked(),
+            Some(NO_INPUT_HINT)
+        );
         let inputs = Inputs::from_devices(&mic, &MicStatus::Running);
         assert_eq!(inputs.blocked(), None);
         assert_eq!(inputs.pick(Input::Keyboard), Input::Microphone);
         let mic_off = [(info(MIC_ID), on(false), true)];
-        assert!(Inputs::from_devices(&mic_off, &MicStatus::Running).blocked().is_some());
+        assert!(
+            Inputs::from_devices(&mic_off, &MicStatus::Running)
+                .blocked()
+                .is_some()
+        );
     }
 
     #[test]
@@ -326,7 +368,11 @@ mod tests {
         for bpm in 40..=240 {
             for metre in Metre::ALL {
                 let t0 = Instant::now();
-                let s = RecordSettings { bpm: bpm as f32, metre, ..RecordSettings::default() };
+                let s = RecordSettings {
+                    bpm: bpm as f32,
+                    metre,
+                    ..RecordSettings::default()
+                };
                 let mut take = Take::begin(&s, t0);
                 let first = take.due_clicks(t0 + Duration::from_millis(1));
                 assert_eq!(first, vec![(14, 96, 110, true)], "{bpm} BPM {metre:?}");
@@ -337,25 +383,58 @@ mod tests {
     #[test]
     fn only_the_chosen_input_is_recorded() {
         use midi_file::midly::num::u7;
-        let on = MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(100) };
+        let on = MidiMessage::NoteOn {
+            key: u7::new(60),
+            vel: u7::new(100),
+        };
         let t0 = Instant::now();
         let play = |input, from_mic| {
-            let s = RecordSettings { input, count_in: false, ..RecordSettings::default() };
+            let s = RecordSettings {
+                input,
+                count_in: false,
+                ..RecordSettings::default()
+            };
             let mut take = Take::begin(&s, t0);
             take.on_event(&on, t0 + Duration::from_millis(500), 0.0, from_mic);
-            take.snapshot_doc(t0 + Duration::from_secs(2)).map(|d| d.notes[0].velocity)
+            take.snapshot_doc(t0 + Duration::from_secs(2))
+                .map(|d| d.notes[0].velocity)
         };
-        assert_eq!(play(Input::Keyboard, false), Some(100), "keyboard velocity is kept");
-        assert_eq!(play(Input::Keyboard, true), None, "mic notes are ignored on Keyboard");
-        assert_eq!(play(Input::Microphone, true), Some(80), "mic notes get the fixed velocity");
-        assert_eq!(play(Input::Microphone, false), None, "keyboard notes are ignored on Microphone");
+        assert_eq!(
+            play(Input::Keyboard, false),
+            Some(100),
+            "keyboard velocity is kept"
+        );
+        assert_eq!(
+            play(Input::Keyboard, true),
+            None,
+            "mic notes are ignored on Keyboard"
+        );
+        assert_eq!(
+            play(Input::Microphone, true),
+            Some(80),
+            "mic notes get the fixed velocity"
+        );
+        assert_eq!(
+            play(Input::Microphone, false),
+            None,
+            "keyboard notes are ignored on Microphone"
+        );
     }
 
     #[test]
     fn the_take_stops_when_its_own_input_goes() {
-        let mic_only = Inputs { keyboard: false, microphone: true };
-        let kbd_only = Inputs { keyboard: true, microphone: false };
-        assert!(mic_only.lost(Input::Keyboard), "keyboard unplugged, mic still running");
+        let mic_only = Inputs {
+            keyboard: false,
+            microphone: true,
+        };
+        let kbd_only = Inputs {
+            keyboard: true,
+            microphone: false,
+        };
+        assert!(
+            mic_only.lost(Input::Keyboard),
+            "keyboard unplugged, mic still running"
+        );
         assert!(kbd_only.lost(Input::Microphone));
         assert!(!mic_only.lost(Input::Microphone) && !kbd_only.lost(Input::Keyboard));
     }
@@ -365,7 +444,11 @@ mod tests {
         let t0 = Instant::now();
         let mut take = Take::begin(&RecordSettings::default(), t0);
         let first = take.due_clicks(t0 + Duration::from_millis(10));
-        assert_eq!(first, vec![(14, 96, 110, true)], "the count-in starts on an accent");
+        assert_eq!(
+            first,
+            vec![(14, 96, 110, true)],
+            "the count-in starts on an accent"
+        );
         let later = take.due_clicks(t0 + Duration::from_millis(70));
         assert_eq!(later, vec![(14, 96, 0, false)]);
         let Finished { notes, .. } = take.finish(t0 + Duration::from_secs(5));

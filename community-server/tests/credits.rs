@@ -35,7 +35,12 @@ fn sign(secret: &str, ts: i64, body: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(format!("{ts}:").as_bytes());
     mac.update(body);
-    let h1: String = mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let h1: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("ts={ts};h1={h1}")
 }
 
@@ -50,7 +55,10 @@ async fn hook(t: &TestApp, header: Option<String>, body: &serde_json::Value) -> 
     let resp = t
         .router
         .clone()
-        .oneshot(req.body(Body::from(serde_json::to_vec(body).unwrap())).unwrap())
+        .oneshot(
+            req.body(Body::from(serde_json::to_vec(body).unwrap()))
+                .unwrap(),
+        )
         .await
         .unwrap();
     resp.status()
@@ -62,13 +70,22 @@ async fn signed_hook(t: &TestApp, body: &serde_json::Value) -> StatusCode {
 }
 
 fn bal(t: &TestApp, id: &Identity) -> i64 {
-    t.state.with_db(|c| Ok(credits::balance(c, &id.public_hex())?)).unwrap()
+    t.state
+        .with_db(|c| Ok(credits::balance(c, &id.public_hex())?))
+        .unwrap()
 }
 
 /// Start a checkout through the API and return the provider transaction id it created.
 async fn start_checkout(t: &TestApp, mock: &MockPayments, id: &Identity) -> String {
     t.advance(1);
-    let (s, v) = t.json("POST", "/v1/credits/checkout", Some(id), &json!({"pack_id": "p30"})).await;
+    let (s, v) = t
+        .json(
+            "POST",
+            "/v1/credits/checkout",
+            Some(id),
+            &json!({"pack_id": "p30"}),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     format!("txn_mock_{}", mock.calls.lock().unwrap().len())
 }
@@ -107,7 +124,9 @@ async fn free_minutes_granted_once() {
     assert_eq!(v["balance_secs"], 180);
     // an unknown key has no account, so no grant
     let stranger = Identity::generate();
-    let (s, _) = t.json("GET", "/v1/credits", Some(&stranger), &json!(null)).await;
+    let (s, _) = t
+        .json("GET", "/v1/credits", Some(&stranger), &json!(null))
+        .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(bal(&t, &stranger), 0);
 }
@@ -116,17 +135,37 @@ async fn free_minutes_granted_once() {
 async fn checkout_returns_url_with_custom_data() {
     let (t, mock) = setup();
     let a = t.account("alice").await;
-    let (s, v) = t.json("POST", "/v1/credits/checkout", Some(&a), &json!({"pack_id": "p30"})).await;
+    let (s, v) = t
+        .json(
+            "POST",
+            "/v1/credits/checkout",
+            Some(&a),
+            &json!({"pack_id": "p30"}),
+        )
+        .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["checkout_url"], "https://checkout.test/pay?price=pri_30");
     let calls = mock.calls.lock().unwrap();
     assert_eq!(
         calls[0],
-        ("pri_30".to_string(), CustomData { player_key: a.public_hex(), pack_id: "p30".into() })
+        (
+            "pri_30".to_string(),
+            CustomData {
+                player_key: a.public_hex(),
+                pack_id: "p30".into()
+            }
+        )
     );
     drop(calls);
     t.advance(1);
-    let (s, v) = t.json("POST", "/v1/credits/checkout", Some(&a), &json!({"pack_id": "nope"})).await;
+    let (s, v) = t
+        .json(
+            "POST",
+            "/v1/credits/checkout",
+            Some(&a),
+            &json!({"pack_id": "nope"}),
+        )
+        .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(v["code"], "not_found");
 }
@@ -138,8 +177,14 @@ async fn webhook_bad_signature_400_no_change() {
     let body = purchase("txn_1", &a);
     let raw = serde_json::to_vec(&body).unwrap();
     assert_eq!(hook(&t, None, &body).await, StatusCode::BAD_REQUEST);
-    assert_eq!(hook(&t, Some(sign("wrong", t.now(), &raw)), &body).await, StatusCode::BAD_REQUEST);
-    assert_eq!(hook(&t, Some("ts=abc;h1=zz".into()), &body).await, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        hook(&t, Some(sign("wrong", t.now(), &raw)), &body).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        hook(&t, Some("ts=abc;h1=zz".into()), &body).await,
+        StatusCode::BAD_REQUEST
+    );
     // signature over a different body
     let other = sign(SECRET, t.now(), b"{}");
     assert_eq!(hook(&t, Some(other), &body).await, StatusCode::BAD_REQUEST);
@@ -202,9 +247,21 @@ async fn chargeback_can_go_negative() {
     signed_hook(&t, &purchase(&txn, &a)).await;
     // spend it all and more
     t.state
-        .with_db(|c| Ok(credits::add_entry(c, &a.public_hex(), -1700, credits::JOB, Some("j1"), 0)?))
+        .with_db(|c| {
+            Ok(credits::add_entry(
+                c,
+                &a.public_hex(),
+                -1700,
+                credits::JOB,
+                Some("j1"),
+                0,
+            )?)
+        })
         .unwrap();
-    assert_eq!(signed_hook(&t, &adjustment("adj_9", &txn, "chargeback")).await, StatusCode::OK);
+    assert_eq!(
+        signed_hook(&t, &adjustment("adj_9", &txn, "chargeback")).await,
+        StatusCode::OK
+    );
     assert_eq!(bal(&t, &a), -1700);
     t.advance(1);
     let (s, v) = t.json("GET", "/v1/credits", Some(&a), &json!(null)).await;
@@ -232,7 +289,10 @@ async fn transaction_we_did_not_create_credits_nothing() {
     let (t, _) = setup();
     let a = t.account("alice").await;
     // valid signature, right price and custom data, but made through someone's own checkout page
-    assert_eq!(signed_hook(&t, &purchase("txn_foreign", &a)).await, StatusCode::OK);
+    assert_eq!(
+        signed_hook(&t, &purchase("txn_foreign", &a)).await,
+        StatusCode::OK
+    );
     assert_eq!(bal(&t, &a), 0);
 }
 
@@ -305,8 +365,14 @@ async fn admin_grant() {
     t.state
         .with_db(|c| {
             assert_eq!(admin::credits(c, "alice").unwrap(), 0);
-            assert_eq!(admin::credits_grant(c, now, "alice", 10, Some("support")).unwrap(), 600);
-            assert_eq!(admin::credits_grant(c, now, "alice", 10, None).unwrap(), 1200);
+            assert_eq!(
+                admin::credits_grant(c, now, "alice", 10, Some("support")).unwrap(),
+                600
+            );
+            assert_eq!(
+                admin::credits_grant(c, now, "alice", 10, None).unwrap(),
+                1200
+            );
             assert!(admin::credits(c, "nobody").is_err());
             Ok(())
         })

@@ -63,10 +63,7 @@ fn scan_dir(dir: &Path, source: BankSource) -> Vec<BankEntry> {
         .filter(|p| p.is_file())
         .collect();
     paths.sort();
-    paths
-        .iter()
-        .filter_map(|p| entry_for(p, source))
-        .collect()
+    paths.iter().filter_map(|p| entry_for(p, source)).collect()
 }
 
 /// Bundled bank first, then imported, then folders; de-duplicated by canonical path.
@@ -244,7 +241,11 @@ mod tests {
     }
 
     fn p(bank: u16, program: u16, name: &str) -> PresetInfo {
-        PresetInfo { name: name.into(), bank, program }
+        PresetInfo {
+            name: name.into(),
+            bank,
+            program,
+        }
     }
 
     #[test]
@@ -290,7 +291,11 @@ mod tests {
         let sources: Vec<_> = list.iter().map(|e| e.source).collect();
         assert_eq!(
             sources,
-            vec![BankSource::Bundled, BankSource::Imported, BankSource::Folder]
+            vec![
+                BankSource::Bundled,
+                BankSource::Imported,
+                BankSource::Folder
+            ]
         );
         assert_eq!(list[2].name, "UP");
         assert_eq!(list[2].format, BankFormat::Sf2);
@@ -320,7 +325,9 @@ mod tests {
     fn read_presets_garbage_is_err() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("bad.sf2");
-        let bytes: Vec<u8> = (0..4096u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let bytes: Vec<u8> = (0..4096u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
         std::fs::write(&f, bytes).unwrap();
         assert!(read_presets(&f).is_err());
         assert!(read_presets(&d.path().join("missing.sf2")).is_err());
@@ -328,7 +335,12 @@ mod tests {
 
     #[test]
     fn piano_filter_gm_and_names() {
-        let all = vec![p(0, 0, "Grand"), p(0, 40, "Violin"), p(0, 4, "EP"), p(8, 0, "Pno Bright")];
+        let all = vec![
+            p(0, 0, "Grand"),
+            p(0, 40, "Violin"),
+            p(0, 4, "EP"),
+            p(8, 0, "Pno Bright"),
+        ];
         let (list, found) = piano_presets(&all, false);
         let keys: Vec<_> = list.iter().map(|x| (x.bank, x.program)).collect();
         assert_eq!(keys, vec![(0, 0), (0, 4), (8, 0)]);

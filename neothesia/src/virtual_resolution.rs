@@ -3,7 +3,6 @@
 
 use crate::gfx::{self, Color, draw_rectangle, mouse_position, screen_height, screen_width};
 
-
 /// This frame's virtual width (1920 unless the scene opted into a flexible width).
 pub fn vw() -> f32 {
     gfx::virtual_size().0

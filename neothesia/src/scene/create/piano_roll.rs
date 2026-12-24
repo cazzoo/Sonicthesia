@@ -12,8 +12,8 @@ use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius}
 use crate::create::doc::{Command, EditDoc, Editor, Grid};
 use crate::gfx::prelude::*;
 use crate::gfx::{
-    draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled, pop_clip, push_clip,
-    text_width,
+    draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines,
+    draw_styled, pop_clip, push_clip, text_width,
 };
 use crate::scene::courses::ui::hit;
 use crate::ui::kit::button::with_alpha;
@@ -34,7 +34,11 @@ const HIGH_PITCH: i32 = 108;
 /// The theme the roll is drawn in: a dark stage in every theme, and High contrast when the app
 /// is in High contrast. The page around it follows the app theme.
 pub fn roll_theme(app: ThemeKind) -> ThemeKind {
-    if app == ThemeKind::HighContrast { ThemeKind::HighContrast } else { ThemeKind::Dark }
+    if app == ThemeKind::HighContrast {
+        ThemeKind::HighContrast
+    } else {
+        ThemeKind::Dark
+    }
 }
 
 /// The note palette entry of a hand: amber for the right hand, blue for the left.
@@ -70,7 +74,16 @@ pub struct View {
 
 impl View {
     pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self { x, y, w, h, px_per_beat: 80.0, scroll_beats: 0.0, top_pitch: 84.0, row_h: 16.0 }
+        Self {
+            x,
+            y,
+            w,
+            h,
+            px_per_beat: 80.0,
+            scroll_beats: 0.0,
+            top_pitch: 84.0,
+            row_h: 16.0,
+        }
     }
 
     pub fn beat_to_x(&self, beat: f32) -> f32 {
@@ -114,7 +127,8 @@ impl View {
 
     pub fn scroll_pitch(&mut self, d_rows: f32) {
         let lo = LOW_PITCH as f32 + self.visible_rows();
-        self.top_pitch = (self.top_pitch + d_rows).clamp(lo.min(HIGH_PITCH as f32), HIGH_PITCH as f32 + 1.0);
+        self.top_pitch =
+            (self.top_pitch + d_rows).clamp(lo.min(HIGH_PITCH as f32), HIGH_PITCH as f32 + 1.0);
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -140,13 +154,22 @@ pub fn hit_test(notes: &[LessonNote], view: &View, x: f32, y: f32) -> Hit {
             continue;
         }
         let zone = EDGE_PX.min(nw / 2.0);
-        return if x >= nx + nw - zone { Hit::Edge(i) } else { Hit::Note(i) };
+        return if x >= nx + nw - zone {
+            Hit::Edge(i)
+        } else {
+            Hit::Note(i)
+        };
     }
     Hit::Empty
 }
 
 /// Notes whose rectangle meets the box `(x0, y0)` to `(x1, y1)`.
-pub fn notes_in_box(notes: &[LessonNote], view: &View, a: (f32, f32), b: (f32, f32)) -> BTreeSet<usize> {
+pub fn notes_in_box(
+    notes: &[LessonNote],
+    view: &View,
+    a: (f32, f32),
+    b: (f32, f32),
+) -> BTreeSet<usize> {
     let (lx, hx) = (a.0.min(b.0), a.0.max(b.0));
     let (ly, hy) = (a.1.min(b.1), a.1.max(b.1));
     notes
@@ -181,7 +204,11 @@ impl Playback {
         let end = doc.end_marker.unwrap_or(f32::INFINITY);
         let mut events = Vec::new();
         let mut last = from_beat;
-        for n in doc.notes.iter().filter(|n| n.start_beats >= from_beat && n.start_beats < end) {
+        for n in doc
+            .notes
+            .iter()
+            .filter(|n| n.start_beats >= from_beat && n.start_beats < end)
+        {
             let stop = (n.start_beats + n.len_beats).min(end);
             events.push((n.start_beats, true, n.hand, n.pitch, n.velocity));
             events.push((stop, false, n.hand, n.pitch, 0));
@@ -244,12 +271,17 @@ pub struct DragGate {
 
 impl DragGate {
     pub fn new(origin: (f32, f32)) -> Self {
-        Self { origin, started: false }
+        Self {
+            origin,
+            started: false,
+        }
     }
 
     /// Feed the pointer; true once it has gone past the threshold (and for the rest of the drag).
     pub fn update(&mut self, mx: f32, my: f32) -> bool {
-        if (mx - self.origin.0).abs() > DRAG_THRESHOLD || (my - self.origin.1).abs() > DRAG_THRESHOLD {
+        if (mx - self.origin.0).abs() > DRAG_THRESHOLD
+            || (my - self.origin.1).abs() > DRAG_THRESHOLD
+        {
             self.started = true;
         }
         self.started
@@ -258,7 +290,13 @@ impl DragGate {
 
 /// Which marker handle is under `mx` (`Some(false)` start, `Some(true)` end). An unset end
 /// marker sits at the end of the last note, so it can be grabbed there to set it.
-pub fn marker_grab(start: f32, end: Option<f32>, last_note_end: f32, x_of: impl Fn(f32) -> f32, mx: f32) -> Option<bool> {
+pub fn marker_grab(
+    start: f32,
+    end: Option<f32>,
+    last_note_end: f32,
+    x_of: impl Fn(f32) -> f32,
+    mx: f32,
+) -> Option<bool> {
     let near = |beat: f32| (x_of(beat) - mx).abs() <= 8.0;
     if near(start) {
         Some(false)
@@ -282,8 +320,14 @@ enum Drag {
         d_pitch: i32,
         d_len: f32,
     },
-    Box { from: (f32, f32), add: bool },
-    Marker { end: bool, beats: f32 },
+    Box {
+        from: (f32, f32),
+        add: bool,
+    },
+    Marker {
+        end: bool,
+        beats: f32,
+    },
 }
 
 /// The roll's own state: view, selection drag, snap, cursor.
@@ -383,7 +427,14 @@ impl PianoRoll {
     /// Where the selection would move to, for drawing the drag preview.
     fn preview(&self, i: usize, n: &LessonNote) -> LessonNote {
         let mut n = n.clone();
-        if let Drag::Notes { stretch, ids, d_beats, d_pitch, d_len, .. } = &self.drag
+        if let Drag::Notes {
+            stretch,
+            ids,
+            d_beats,
+            d_pitch,
+            d_len,
+            ..
+        } = &self.drag
             && ids.contains(&i)
         {
             if *stretch {
@@ -397,27 +448,33 @@ impl PianoRoll {
     }
 
     fn snapped(&self, beats: f32) -> f32 {
-        if self.snap { snap(beats, self.grid.beats()) } else { beats }
+        if self.snap {
+            snap(beats, self.grid.beats())
+        } else {
+            beats
+        }
     }
 
     /// Read the mouse and edit. Returns true when the document changed.
     pub fn interact(&mut self, editor: &mut Editor, input: RollInput) -> bool {
         #[cfg(test)]
-        let input = self.pinned_mouse.map_or(input, |(mx, my)| RollInput { mx, my, ..input });
+        let input = self
+            .pinned_mouse
+            .map_or(input, |(mx, my)| RollInput { mx, my, ..input });
         let released = self.was_down && !input.down;
         self.was_down = input.down;
         self.mouse = (input.mx, input.my);
         let mut changed = false;
         let v = self.view;
         let in_grid = input.active && v.contains(input.mx, input.my);
-        let in_ruler = input.active
-            && hit(input.mx, input.my, v.x, v.y - RULER_H, v.w, RULER_H);
+        let in_ruler = input.active && hit(input.mx, input.my, v.x, v.y - RULER_H, v.w, RULER_H);
 
         if (in_grid || in_ruler) && input.wheel != 0.0 {
             if input.command {
                 self.view.zoom(1.0 + input.wheel * 0.15, input.mx);
             } else if input.shift {
-                self.view.scroll_time(-input.wheel * 40.0 / self.view.px_per_beat);
+                self.view
+                    .scroll_time(-input.wheel * 40.0 / self.view.px_per_beat);
             } else {
                 self.view.scroll_pitch(input.wheel * 3.0);
             }
@@ -427,8 +484,18 @@ impl PianoRoll {
         if input.pressed && in_ruler {
             let doc = &editor.doc;
             let last = doc_end(doc);
-            if let Some(end) = marker_grab(doc.start_marker, doc.end_marker, last, |b| v.beat_to_x(b), input.mx) {
-                let beats = if end { doc.end_marker.unwrap_or(last) } else { doc.start_marker };
+            if let Some(end) = marker_grab(
+                doc.start_marker,
+                doc.end_marker,
+                last,
+                |b| v.beat_to_x(b),
+                input.mx,
+            ) {
+                let beats = if end {
+                    doc.end_marker.unwrap_or(last)
+                } else {
+                    doc.start_marker
+                };
                 self.drag = Drag::Marker { end, beats };
             } else {
                 self.cursor = self.snapped(v.x_to_beat(input.mx)).max(0.0);
@@ -438,7 +505,16 @@ impl PianoRoll {
         }
 
         match &mut self.drag {
-            Drag::Notes { stretch, anchor, ids, press, gate, d_beats, d_pitch, d_len } => {
+            Drag::Notes {
+                stretch,
+                anchor,
+                ids,
+                press,
+                gate,
+                d_beats,
+                d_pitch,
+                d_len,
+            } => {
                 let Some(a) = editor.doc.notes.get(*anchor).cloned() else {
                     self.drag = Drag::None;
                     return changed;
@@ -453,7 +529,11 @@ impl PianoRoll {
                 let raw = (input.mx - press.0) / v.px_per_beat;
                 if *stretch {
                     let end = a.start_beats + a.len_beats;
-                    let target = if self.snap { snap(end + raw, self.grid.beats()) } else { end + raw };
+                    let target = if self.snap {
+                        snap(end + raw, self.grid.beats())
+                    } else {
+                        end + raw
+                    };
                     *d_len = (target - end).max(crate::create::doc::MIN_LEN - a.len_beats);
                 } else {
                     let target = if self.snap {
@@ -471,7 +551,12 @@ impl PianoRoll {
                 }
             }
             Drag::Marker { beats, .. } => {
-                *beats = (if self.snap { snap(v.x_to_beat(input.mx), self.grid.beats()) } else { v.x_to_beat(input.mx) }).max(0.0);
+                *beats = (if self.snap {
+                    snap(v.x_to_beat(input.mx), self.grid.beats())
+                } else {
+                    v.x_to_beat(input.mx)
+                })
+                .max(0.0);
             }
             _ => {}
         }
@@ -514,9 +599,9 @@ impl PianoRoll {
             }
             Hit::Empty => {
                 let now = get_time();
-                let double = self
-                    .last_empty_press
-                    .is_some_and(|(t, x, y)| now - t < 0.35 && (x - input.mx).abs() < 6.0 && (y - input.my).abs() < 6.0);
+                let double = self.last_empty_press.is_some_and(|(t, x, y)| {
+                    now - t < 0.35 && (x - input.mx).abs() < 6.0 && (y - input.my).abs() < 6.0
+                });
                 if double {
                     self.last_empty_press = None;
                     let pitch = v.y_to_pitch(input.my).clamp(LOW_PITCH, HIGH_PITCH) as u8;
@@ -531,7 +616,10 @@ impl PianoRoll {
                     return true;
                 }
                 self.last_empty_press = Some((now, input.mx, input.my));
-                self.drag = Drag::Box { from: (input.mx, input.my), add: input.command };
+                self.drag = Drag::Box {
+                    from: (input.mx, input.my),
+                    add: input.command,
+                };
                 false
             }
         }
@@ -541,12 +629,23 @@ impl PianoRoll {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         match drag {
             Drag::None => false,
-            Drag::Notes { stretch, ids, d_beats, d_pitch, d_len, .. } => {
+            Drag::Notes {
+                stretch,
+                ids,
+                d_beats,
+                d_pitch,
+                d_len,
+                ..
+            } => {
                 if stretch && d_len != 0.0 {
                     editor.apply(Command::Stretch { ids, d_len });
                     true
                 } else if !stretch && (d_beats != 0.0 || d_pitch != 0) {
-                    editor.apply(Command::Move { ids, d_beats, d_pitch });
+                    editor.apply(Command::Move {
+                        ids,
+                        d_beats,
+                        d_pitch,
+                    });
                     true
                 } else {
                     false
@@ -555,7 +654,8 @@ impl PianoRoll {
             Drag::Box { from, add } => {
                 let moved = (from.0 - input.mx).abs() > 4.0 || (from.1 - input.my).abs() > 4.0;
                 if moved {
-                    let hits = notes_in_box(&editor.doc.notes, &self.view, from, (input.mx, input.my));
+                    let hits =
+                        notes_in_box(&editor.doc.notes, &self.view, from, (input.mx, input.my));
                     if add {
                         editor.doc.selection.extend(hits);
                     } else {
@@ -597,9 +697,23 @@ impl PianoRoll {
         let card = self.card();
         let r = radius::CARD;
         draw_rounded_rectangle(card.x, card.y, card.w, card.h, r, c(pal.surface));
-        draw_rounded_rectangle_corners(card.x, card.y, card.w, RULER_H, [r, r, 0.0, 0.0], c(pal.sidebar));
+        draw_rounded_rectangle_corners(
+            card.x,
+            card.y,
+            card.w,
+            RULER_H,
+            [r, r, 0.0, 0.0],
+            c(pal.sidebar),
+        );
         draw_rounded_rectangle_corners(v.x, v.y, v.w, v.h, [0.0, 0.0, r, 0.0], c(pal.bg));
-        draw_rounded_rectangle_corners(card.x, v.y, KEY_W - 2.0, v.h, [0.0, 0.0, 0.0, r], c(pal.text));
+        draw_rounded_rectangle_corners(
+            card.x,
+            v.y,
+            KEY_W - 2.0,
+            v.h,
+            [0.0, 0.0, 0.0, r],
+            c(pal.text),
+        );
 
         push_clip(card.x, v.y, KEY_W + v.w, v.h);
         self.draw_rows();
@@ -641,17 +755,37 @@ impl PianoRoll {
             let degree = pitch.rem_euclid(12);
             if matches!(degree, 1 | 3 | 6 | 8 | 10) {
                 draw_rectangle(v.x, y, v.w, v.row_h, c(pal.surface));
-                draw_rounded_rectangle(key_x, y + 1.0, (KEY_W - 2.0) * 0.62, v.row_h - 2.0, 3.0, c(pal.bg));
+                draw_rounded_rectangle(
+                    key_x,
+                    y + 1.0,
+                    (KEY_W - 2.0) * 0.62,
+                    v.row_h - 2.0,
+                    3.0,
+                    c(pal.bg),
+                );
             }
             // The gap between two white keys.
             if matches!(degree, 0 | 5) {
-                draw_line(key_x, y + v.row_h, v.x - 2.0, y + v.row_h, 1.0, with_alpha(c(pal.bg), 0.3));
+                draw_line(
+                    key_x,
+                    y + v.row_h,
+                    v.x - 2.0,
+                    y + v.row_h,
+                    1.0,
+                    with_alpha(c(pal.bg), 0.3),
+                );
             }
             if degree == 0 {
                 draw_line(v.x, y + v.row_h, v.x + v.w, y + v.row_h, 1.0, c(pal.track));
                 let label = format!("C{}", pitch / 12 - 1);
                 let x = v.x - 2.0 - 8.0 - text_width(&label, TextStyle::Caption);
-                draw_styled(&label, x, y + (v.row_h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, c(pal.bg));
+                draw_styled(
+                    &label,
+                    x,
+                    y + (v.row_h - TextStyle::Caption.spec().line_height) / 2.0,
+                    TextStyle::Caption,
+                    c(pal.bg),
+                );
             }
         }
     }
@@ -716,22 +850,42 @@ impl PianoRoll {
             let (nw, nh) = (w.max(1.0), (h - 2.0).max(1.0));
             let rad = 3.0_f32.min(nw / 2.0);
             let alpha = 0.55 + 0.45 * (shown.velocity as f32 / 127.0);
-            draw_rounded_rectangle(x, y + 1.0, nw, nh, rad, with_alpha(c(hand_color(shown.hand)), alpha));
+            draw_rounded_rectangle(
+                x,
+                y + 1.0,
+                nw,
+                nh,
+                rad,
+                with_alpha(c(hand_color(shown.hand)), alpha),
+            );
             if doc.selection.contains(&i) {
                 draw_rounded_rectangle_lines(x, y + 1.0, nw, nh, rad, 2.0, c(pal.text));
             }
             // The grip at the right end, where the note stretches.
             if nw > 8.0 {
-                draw_rectangle(x + nw - 3.0, y + 2.0, 2.0, (nh - 2.0).max(1.0), with_alpha(c(pal.bg), 0.45));
+                draw_rectangle(
+                    x + nw - 3.0,
+                    y + 2.0,
+                    2.0,
+                    (nh - 2.0).max(1.0),
+                    with_alpha(c(pal.bg), 0.45),
+                );
             }
         }
     }
 
     /// The selection rectangle: a faint fill and a dashed `text` stroke.
     fn draw_box(&self) {
-        let Drag::Box { from, .. } = &self.drag else { return };
+        let Drag::Box { from, .. } = &self.drag else {
+            return;
+        };
         let (mx, my) = self.mouse;
-        let (x, y, w, h) = (from.0.min(mx), from.1.min(my), (from.0 - mx).abs(), (from.1 - my).abs());
+        let (x, y, w, h) = (
+            from.0.min(mx),
+            from.1.min(my),
+            (from.0 - mx).abs(),
+            (from.1 - my).abs(),
+        );
         let text = c(theme().text);
         draw_rectangle(x, y, w, h, with_alpha(text, 0.08));
         dashed_rect(x, y, w, h, text);
@@ -777,7 +931,13 @@ impl PianoRoll {
             let x = v.beat_to_x(beat);
             if x >= v.x && x <= v.x + v.w {
                 let bar = (beat / per_bar).round() as i32 + 1;
-                draw_styled(&bar.to_string(), x + 6.0, top + (RULER_H - line) / 2.0, TextStyle::Caption, c(pal.text_muted));
+                draw_styled(
+                    &bar.to_string(),
+                    x + 6.0,
+                    top + (RULER_H - line) / 2.0,
+                    TextStyle::Caption,
+                    c(pal.text_muted),
+                );
             }
         }
         let (start, end) = self.marker_beats(doc);
@@ -804,8 +964,21 @@ impl PianoRoll {
         let chip_h = 24.0;
         let w = text_width(label, TextStyle::Caption) + 16.0;
         let cx = if start { x + 14.0 } else { x - 14.0 - w };
-        draw_rounded_rectangle(cx, mid - chip_h / 2.0, w, chip_h, radius::CHIP, tone_fill(tone));
-        draw_styled(label, cx + 8.0, mid - TextStyle::Caption.spec().line_height / 2.0, TextStyle::Caption, color);
+        draw_rounded_rectangle(
+            cx,
+            mid - chip_h / 2.0,
+            w,
+            chip_h,
+            radius::CHIP,
+            tone_fill(tone),
+        );
+        draw_styled(
+            label,
+            cx + 8.0,
+            mid - TextStyle::Caption.spec().line_height / 2.0,
+            TextStyle::Caption,
+            color,
+        );
     }
 }
 
@@ -835,14 +1008,24 @@ fn dashed_line(a: (f32, f32), b: (f32, f32), color: Color) {
     let mut at = 0.0;
     while at < len {
         let end = (at + DASH).min(len);
-        draw_line(a.0 + ux * at, a.1 + uy * at, a.0 + ux * end, a.1 + uy * end, 1.5, color);
+        draw_line(
+            a.0 + ux * at,
+            a.1 + uy * at,
+            a.0 + ux * end,
+            a.1 + uy * end,
+            1.5,
+            color,
+        );
         at += DASH + GAP;
     }
 }
 
 /// Beat where the last note ends (the end handle when no end marker is set).
 fn doc_end(doc: &EditDoc) -> f32 {
-    doc.notes.iter().map(|n| n.start_beats + n.len_beats).fold(0.0, f32::max)
+    doc.notes
+        .iter()
+        .map(|n| n.start_beats + n.len_beats)
+        .fold(0.0, f32::max)
 }
 
 fn pitch_centre(notes: &[LessonNote]) -> Option<f32> {
@@ -876,19 +1059,45 @@ mod tests {
         let y = view.pitch_to_y(64) + 5.0;
         assert_eq!(view.y_to_pitch(y), 64);
         // Body, edge and empty space.
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(2.5), y), Hit::Note(0));
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(3.0) - 3.0, y), Hit::Edge(0));
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(3.0) + 30.0, y), Hit::Empty);
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(2.5), view.pitch_to_y(70)), Hit::Empty);
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(2.5), y),
+            Hit::Note(0)
+        );
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(3.0) - 3.0, y),
+            Hit::Edge(0)
+        );
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(3.0) + 30.0, y),
+            Hit::Empty
+        );
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(2.5), view.pitch_to_y(70)),
+            Hit::Empty
+        );
         // The same pointer, zoomed out: the note is narrower and the edge zone keeps its width.
         view.px_per_beat = 20.0;
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(3.0) - 6.0, y), Hit::Edge(0));
-        assert_eq!(hit_test(&notes, &view, view.beat_to_x(2.0) + 2.0, y), Hit::Note(0));
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(3.0) - 6.0, y),
+            Hit::Edge(0)
+        );
+        assert_eq!(
+            hit_test(&notes, &view, view.beat_to_x(2.0) + 2.0, y),
+            Hit::Note(0)
+        );
         // A very short note is still grabbable by its body (left half).
         let tiny = [note(64, 2.0, 0.05)];
-        assert!(matches!(hit_test(&tiny, &view, view.beat_to_x(2.0) + 0.1, y), Hit::Note(0)));
+        assert!(matches!(
+            hit_test(&tiny, &view, view.beat_to_x(2.0) + 0.1, y),
+            Hit::Note(0)
+        ));
         // Box select finds notes it touches.
-        let sel = notes_in_box(&notes, &view, (view.beat_to_x(1.0), y - 20.0), (view.beat_to_x(2.5), y + 20.0));
+        let sel = notes_in_box(
+            &notes,
+            &view,
+            (view.beat_to_x(1.0), y - 20.0),
+            (view.beat_to_x(2.5), y + 20.0),
+        );
         assert_eq!(sel, BTreeSet::from([0]));
     }
 
@@ -904,12 +1113,23 @@ mod tests {
     #[test]
     fn a_click_on_an_off_grid_note_changes_nothing() {
         let mut roll = PianoRoll::new(Grid::Eighth);
-        let mut editor = Editor::new(EditDoc { notes: vec![note(64, 1.07, 1.0)], bpm: 120.0, ..EditDoc::default() });
+        let mut editor = Editor::new(EditDoc {
+            notes: vec![note(64, 1.07, 1.0)],
+            bpm: 120.0,
+            ..EditDoc::default()
+        });
         let v = roll.view;
         let x = v.beat_to_x(1.5);
         let y = v.pitch_to_y(64) + 3.0;
         let input = |down, pressed| RollInput {
-            mx: x, my: y, pressed, down, wheel: 0.0, shift: false, command: false, active: true,
+            mx: x,
+            my: y,
+            pressed,
+            down,
+            wheel: 0.0,
+            shift: false,
+            command: false,
+            active: true,
         };
         roll.interact(&mut editor, input(true, true));
         let changed = roll.interact(&mut editor, input(false, false));

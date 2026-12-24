@@ -62,7 +62,10 @@ mod tests {
         let now = 1_000;
         assert_eq!(check_plausible(&ok(), now), Ok(()));
         let cases: Vec<Box<dyn Fn(&mut ScoreSubmit)>> = vec![
-            Box::new(|s| { s.notes_total = 0; s.notes_hit = 0; }),
+            Box::new(|s| {
+                s.notes_total = 0;
+                s.notes_hit = 0;
+            }),
             Box::new(|s| s.notes_hit = 101),
             Box::new(|s| s.accuracy = 0.6),
             Box::new(|s| s.stars = 6),
@@ -74,7 +77,11 @@ mod tests {
         for (i, f) in cases.iter().enumerate() {
             let mut s = ok();
             f(&mut s);
-            assert_eq!(check_plausible(&s, now), Err(ApiErrorCode::InvalidScore), "case {i}");
+            assert_eq!(
+                check_plausible(&s, now),
+                Err(ApiErrorCode::InvalidScore),
+                "case {i}"
+            );
         }
         let mut edge = ok();
         edge.played_at = now + 300;

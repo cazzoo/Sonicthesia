@@ -45,7 +45,11 @@ impl BarMap {
                 }
                 None => 0.0,
             };
-            segs.push(TempoSeg { pulse, secs, us_per_quarter: us });
+            segs.push(TempoSeg {
+                pulse,
+                secs,
+                us_per_quarter: us,
+            });
         }
 
         let mut s: Vec<(u64, u8, u8)> = sigs
@@ -66,10 +70,18 @@ impl BarMap {
                 }
                 None => 1,
             };
-            sig_segs.push(SigSeg { pulse, bar, pulses_per_bar });
+            sig_segs.push(SigSeg {
+                pulse,
+                bar,
+                pulses_per_bar,
+            });
         }
 
-        Self { ppq, tempos: segs, sigs: sig_segs }
+        Self {
+            ppq,
+            tempos: segs,
+            sigs: sig_segs,
+        }
     }
 
     pub fn from_file(file: &MidiFile) -> Self {
@@ -119,7 +131,9 @@ impl BarMap {
         }
         let pulse = self.secs_to_pulses(t as f64);
         let seg = self.sig_seg(self.sigs.partition_point(|s| s.pulse as f64 <= pulse));
-        let bars = ((pulse - seg.pulse as f64) / seg.pulses_per_bar as f64).floor().max(0.0);
+        let bars = ((pulse - seg.pulse as f64) / seg.pulses_per_bar as f64)
+            .floor()
+            .max(0.0);
         seg.bar + bars as u32
     }
 
@@ -148,7 +162,11 @@ impl BarMap {
 
 /// The bar map of a lesson: constant `bpm` and `beats_per_bar` quarter-note beats.
 pub fn lesson_bar_map(bpm: f32, beats_per_bar: u8) -> BarMap {
-    let us = if bpm.is_finite() && bpm > 0.0 { (60_000_000.0 / bpm as f64) as u32 } else { DEFAULT_TEMPO };
+    let us = if bpm.is_finite() && bpm > 0.0 {
+        (60_000_000.0 / bpm as f64) as u32
+    } else {
+        DEFAULT_TEMPO
+    };
     BarMap::new(480, &[(0, us)], &[(0, beats_per_bar.max(1), 4)])
 }
 
@@ -211,8 +229,14 @@ mod tests {
 
     #[test]
     fn from_file_reads_tempo_and_signature() {
-        use crate::smf::{render_smf, Hand, LessonNote};
-        let notes = [LessonNote { hand: Hand::Right, pitch: 60, start_beats: 0.0, len_beats: 1.0, velocity: 80 }];
+        use crate::smf::{Hand, LessonNote, render_smf};
+        let notes = [LessonNote {
+            hand: Hand::Right,
+            pitch: 60,
+            start_beats: 0.0,
+            len_beats: 1.0,
+            velocity: 80,
+        }];
         let file = midi_file::MidiFile::from_bytes("t", &render_smf(&notes, 120.0, 3)).unwrap();
         let b = BarMap::from_file(&file);
         assert_eq!(b.bar_at(1.4), 1);

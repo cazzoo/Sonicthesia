@@ -1,7 +1,7 @@
 use super::database::{DatabaseError, Result, SongRepository};
 use super::parser::{MidiFileParser, MidiParser};
-use std::path::Path;
 use crate::scoring_data::ScoreData;
+use std::path::Path;
 
 /// Find the library id for `path`, indexing the file first if it is not yet known.
 pub fn resolve_song_id(repo: &dyn SongRepository, path: &Path) -> Result<i64> {
@@ -23,7 +23,12 @@ pub fn counts_as_high_score(hands: crate::common::HandSelection) -> bool {
 
 /// Persist a finished play-through: the high score entry (only when `save_score`, see
 /// [`counts_as_high_score`]) and always the play stats (play count, last played).
-pub fn record_result(repo: &dyn SongRepository, song_id: i64, score: &ScoreData, save_score: bool) -> Result<()> {
+pub fn record_result(
+    repo: &dyn SongRepository,
+    song_id: i64,
+    score: &ScoreData,
+    save_score: bool,
+) -> Result<()> {
     if save_score {
         repo.save_high_score(
             song_id,
@@ -61,7 +66,10 @@ mod tests {
             learn_mode: false,
             notes_hit: 5,
         };
-        assert_eq!(crate::community::ranked::ranked(&input), Err(crate::community::ranked::NotRanked::OneHand));
+        assert_eq!(
+            crate::community::ranked::ranked(&input),
+            Err(crate::community::ranked::NotRanked::OneHand)
+        );
     }
     use crate::song_library::database::SqliteSongRepository;
     use crate::song_library::models::SongMetadata;
@@ -80,7 +88,9 @@ mod tests {
             composer: None,
             cover_path: None,
         };
-        let id = repo.upsert_song(&metadata, Path::new("/x/test.mid")).unwrap();
+        let id = repo
+            .upsert_song(&metadata, Path::new("/x/test.mid"))
+            .unwrap();
         (dir, repo, id)
     }
 

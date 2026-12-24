@@ -3,9 +3,9 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use super::bank::read_presets;
 
@@ -46,7 +46,10 @@ pub fn load_bank_checked(
             return None;
         }
         let song = match parse(path) {
-            Ok(font) => BankPayload { font, presets: presets.clone() },
+            Ok(font) => BankPayload {
+                font,
+                presets: presets.clone(),
+            },
             Err(e) => return Some(Err(e)),
         };
         if superseded() {
@@ -56,7 +59,11 @@ pub fn load_bank_checked(
             Ok(font) => BankPayload { font, presets },
             Err(e) => return Some(Err(e)),
         };
-        Some(Ok(LoadedBank { path: path.to_path_buf(), song, keyboard }))
+        Some(Ok(LoadedBank {
+            path: path.to_path_buf(),
+            song,
+            keyboard,
+        }))
     }))
     .unwrap_or_else(|_| Some(Err(CORRUPT_BANK.to_string())))
 }

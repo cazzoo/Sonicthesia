@@ -3,7 +3,9 @@
 use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::{DeviceStatus, ShellLayout, SidebarHit, SidebarItem};
-use crate::gfx::{draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines};
+use crate::gfx::{
+    draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines,
+};
 use crate::ui::kit::button::{lerp, with_alpha};
 use crate::ui::kit::containers::{nav_item_enabled, paint_sidebar_panel};
 use crate::ui::kit::icon::{Icon, draw_icon};
@@ -122,7 +124,12 @@ pub(super) fn device_lines(device: &DeviceStatus, text_w: f32) -> (Vec<String>, 
             .map(|part| ellipsize(part, TextStyle::Caption, text_w).into_owned())
             .to_vec()
     } else {
-        wrap_lines(&device.detail, TextStyle::Caption, text_w, Some(CARD_MAX_LINES))
+        wrap_lines(
+            &device.detail,
+            TextStyle::Caption,
+            text_w,
+            Some(CARD_MAX_LINES),
+        )
     };
     (name, detail)
 }
@@ -140,7 +147,10 @@ pub(super) fn device_rect(layout: &ShellLayout, device: &DeviceStatus) -> Rect {
         (RAIL_ITEM_W, RAIL_ITEM_H)
     } else {
         let (name, detail) = device_lines(device, card_text_w(layout));
-        (item_w(layout), CARD_H.max(card_text_h(&name, &detail) + 2.0 * CARD_PAD))
+        (
+            item_w(layout),
+            CARD_H.max(card_text_h(&name, &detail) + 2.0 * CARD_PAD),
+        )
     };
     Rect::new(
         item_x(layout),

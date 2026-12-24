@@ -13,7 +13,11 @@ pub const OKAY_WINDOW_MS: f32 = 200.0;
 /// real time, so a slow run is no more forgiving than full speed. Used by live scoring,
 /// lesson rungs and the run recorder alike. Exactly 0.2 s at 1.0x.
 pub fn hit_window_song_secs(speed: f32) -> f32 {
-    let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
     OKAY_WINDOW_MS / 1000.0 * speed
 }
 
@@ -155,7 +159,11 @@ impl RunRecorder {
             .notes
             .iter_mut()
             .filter(|n| n.pitch == pitch && n.outcome == NoteOutcome::Miss)
-            .min_by(|a, b| (a.time_s - time_s).abs().total_cmp(&(b.time_s - time_s).abs()));
+            .min_by(|a, b| {
+                (a.time_s - time_s)
+                    .abs()
+                    .total_cmp(&(b.time_s - time_s).abs())
+            });
         if let Some(n) = best {
             n.outcome = NoteOutcome::Hit { timing_ms };
         }
@@ -168,7 +176,11 @@ impl RunRecorder {
             .notes
             .iter_mut()
             .filter(|n| n.pitch != pitch && (n.time_s - time_s).abs() <= WRONG_NEAR_SECS)
-            .min_by(|a, b| (a.time_s - time_s).abs().total_cmp(&(b.time_s - time_s).abs()));
+            .min_by(|a, b| {
+                (a.time_s - time_s)
+                    .abs()
+                    .total_cmp(&(b.time_s - time_s).abs())
+            });
         if let Some(n) = best {
             n.wrong_near = n.wrong_near.saturating_add(1);
         }
@@ -189,7 +201,11 @@ pub fn build_run(
     expected: &[(f32, u8, Hand)],
     presses: &[(u8, f32)],
 ) -> RunRecord {
-    let speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
+    let speed = if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    };
     let window = hit_window_song_secs(speed);
     let mut rec = RunRecorder::new(song_key, speed, timed);
     let mut order: Vec<usize> = (0..expected.len()).collect();
@@ -250,7 +266,11 @@ impl SqliteSongRepository {
     }
 
     /// Like `save_run`, also storing the mode, hands and speed the run was played with.
-    pub fn save_run_with_meta(&self, r: &RunRecord, meta: Option<&crate::song_library::models::RunMeta>) -> Result<()> {
+    pub fn save_run_with_meta(
+        &self,
+        r: &RunRecord,
+        meta: Option<&crate::song_library::models::RunMeta>,
+    ) -> Result<()> {
         let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         tx.execute(
@@ -316,7 +336,10 @@ impl SqliteSongRepository {
     /// with accuracy and stars from `run_notes`, the stars counting the longest streak of hits as
     /// the Score screen does. Runs without notes and of songs no longer in the library are skipped
     /// and do not use up the limit.
-    pub fn recent_runs_all(&self, limit: usize) -> Result<Vec<crate::song_library::models::RecentRun>> {
+    pub fn recent_runs_all(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::song_library::models::RecentRun>> {
         use crate::song_library::models::RecentRun;
         let conn = self.connection()?;
         let mut stmt = conn.prepare(
@@ -351,15 +374,23 @@ impl SqliteSongRepository {
         let mut notes = conn.prepare("SELECT hit FROM run_notes WHERE run_id = ?1 ORDER BY idx")?;
         let mut runs = Vec::with_capacity(heads.len());
         for (id, mut run) in heads {
-            let hits = notes.query_map([id], |r| r.get::<_, i64>(0).map(|h| h != 0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            let hits = notes
+                .query_map([id], |r| r.get::<_, i64>(0).map(|h| h != 0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             let (mut longest, mut current) = (0u32, 0u32);
             for hit in &hits {
                 current = if *hit { current + 1 } else { 0 };
                 longest = longest.max(current);
             }
             let total = hits.len();
-            run.accuracy = if total > 0 { hits.iter().filter(|h| **h).count() as f32 / total as f32 } else { 0.0 };
-            run.stars = crate::scoring::stars::StarRating::calculate(run.accuracy as f64 * 100.0, longest).count() as u8;
+            run.accuracy = if total > 0 {
+                hits.iter().filter(|h| **h).count() as f32 / total as f32
+            } else {
+                0.0
+            };
+            run.stars =
+                crate::scoring::stars::StarRating::calculate(run.accuracy as f64 * 100.0, longest)
+                    .count() as u8;
             runs.push(run);
         }
         Ok(runs)
@@ -405,7 +436,11 @@ impl SqliteSongRepository {
                         time_s: row.get::<_, f64>(0)? as f32,
                         pitch: row.get::<_, i64>(1)?.clamp(0, 127) as u8,
                         hand: hand_from_i(row.get(2)?),
-                        outcome: if hit { NoteOutcome::Hit { timing_ms } } else { NoteOutcome::Miss },
+                        outcome: if hit {
+                            NoteOutcome::Hit { timing_ms }
+                        } else {
+                            NoteOutcome::Miss
+                        },
                         wrong_near: row.get::<_, i64>(5)?.clamp(0, 255) as u8,
                     })
                 })?
@@ -484,8 +519,8 @@ mod tests {
                 0,
                 vec![
                     mnote(60, 0, 0, 0),
-                    mnote(36, 0, 9, 0),     // drum channel
-                    mnote(100, 0, 0, 500),  // outside the range
+                    mnote(36, 0, 9, 0),    // drum channel
+                    mnote(100, 0, 0, 500), // outside the range
                     mnote(62, 0, 0, 1000),
                 ],
             ),
@@ -508,7 +543,10 @@ mod tests {
 
     #[test]
     fn expected_notes_respects_scored_filter() {
-        let tracks = vec![track(0, vec![mnote(60, 0, 0, 0)]), track(1, vec![mnote(48, 1, 0, 0)])];
+        let tracks = vec![
+            track(0, vec![mnote(60, 0, 0, 0)]),
+            track(1, vec![mnote(48, 1, 0, 0)]),
+        ];
         let cfg = song_config(&tracks);
         let got = expected_notes(&tracks, &cfg, &(21..=108), |n| n.track_id == 1, None, 0.0);
         assert_eq!(got.len(), 1);
@@ -533,9 +571,21 @@ mod tests {
     fn recorded_window_matches_live_window_at_speed() {
         let window = hit_window_song_secs(0.5);
         assert!((window - 0.1).abs() < 1e-6);
-        let hit = build_run("s", 0.5, true, &[(1.0, 60, Hand::Right)], &[(60, 1.0 + window - 0.005)]);
+        let hit = build_run(
+            "s",
+            0.5,
+            true,
+            &[(1.0, 60, Hand::Right)],
+            &[(60, 1.0 + window - 0.005)],
+        );
         assert!(!hit.notes[0].outcome.is_error());
-        let late = build_run("s", 0.5, true, &[(1.0, 60, Hand::Right)], &[(60, 1.0 + window + 0.005)]);
+        let late = build_run(
+            "s",
+            0.5,
+            true,
+            &[(1.0, 60, Hand::Right)],
+            &[(60, 1.0 + window + 0.005)],
+        );
         assert!(late.notes[0].outcome.is_error());
     }
 
@@ -548,8 +598,16 @@ mod tests {
         r.hit(60, 1.0, 10.0);
         r.hit(64, 3.0, -30.0);
         let run = r.finish();
-        let hits = run.notes.iter().filter(|n| matches!(n.outcome, NoteOutcome::Hit { .. })).count();
-        let misses = run.notes.iter().filter(|n| n.outcome == NoteOutcome::Miss).count();
+        let hits = run
+            .notes
+            .iter()
+            .filter(|n| matches!(n.outcome, NoteOutcome::Hit { .. }))
+            .count();
+        let misses = run
+            .notes
+            .iter()
+            .filter(|n| n.outcome == NoteOutcome::Miss)
+            .count();
         assert_eq!((hits, misses), (2, 1));
         assert!(run.timed);
     }
@@ -574,10 +632,16 @@ mod tests {
 
     #[test]
     fn build_run_matches_presses() {
-        let expected = [(1.0, 60, Hand::Right), (2.0, 62, Hand::Left), (3.0, 64, Hand::Right)];
+        let expected = [
+            (1.0, 60, Hand::Right),
+            (2.0, 62, Hand::Left),
+            (3.0, 64, Hand::Right),
+        ];
         let presses = [(60, 1.05), (61, 2.1), (64, 3.5)];
         let run = build_run("s", 1.0, true, &expected, &presses);
-        assert!(matches!(run.notes[0].outcome, NoteOutcome::Hit { timing_ms } if (timing_ms - 50.0).abs() < 1.0));
+        assert!(
+            matches!(run.notes[0].outcome, NoteOutcome::Hit { timing_ms } if (timing_ms - 50.0).abs() < 1.0)
+        );
         assert_eq!(run.notes[1].outcome, NoteOutcome::Miss);
         assert_eq!(run.notes[1].wrong_near, 1);
         assert_eq!(run.notes[2].outcome, NoteOutcome::Miss);
@@ -608,7 +672,9 @@ mod tests {
         assert_eq!(repo.recent_runs("other", 5).unwrap().len(), 1);
         assert_eq!(repo.recent_timed_runs_all(50).unwrap().len(), 20);
         let conn = repo.connection().unwrap();
-        let notes: i64 = conn.query_row("SELECT COUNT(*) FROM run_notes", [], |r| r.get(0)).unwrap();
+        let notes: i64 = conn
+            .query_row("SELECT COUNT(*) FROM run_notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(notes, 21);
     }
 
@@ -630,7 +696,10 @@ mod tests {
             save(&drill_key("/s/a.mid"), 10 + i);
         }
         assert_eq!(repo.recent_runs("/s/a.mid", 100).unwrap().len(), 3);
-        assert_eq!(repo.recent_runs(&drill_key("/s/a.mid"), 100).unwrap().len(), KEEP_RUNS);
+        assert_eq!(
+            repo.recent_runs(&drill_key("/s/a.mid"), 100).unwrap().len(),
+            KEEP_RUNS
+        );
         // Drills stay out of the cross-song timed history used for weak techniques.
         assert_eq!(repo.recent_timed_runs_all(100).unwrap().len(), 3);
     }
@@ -645,9 +714,22 @@ mod tests {
 
     #[test]
     fn timing_histogram_bins() {
-        let n = |o| NoteRecord { time_s: 0.0, pitch: 60, hand: Hand::Right, outcome: o, wrong_near: 0 };
+        let n = |o| NoteRecord {
+            time_s: 0.0,
+            pitch: 60,
+            hand: Hand::Right,
+            outcome: o,
+            wrong_near: 0,
+        };
         let hit = |t| n(NoteOutcome::Hit { timing_ms: t });
-        let h = timing_histogram(&[hit(0.0), hit(15.0), hit(-15.0), hit(500.0), hit(-500.0), n(NoteOutcome::Miss)]);
+        let h = timing_histogram(&[
+            hit(0.0),
+            hit(15.0),
+            hit(-15.0),
+            hit(500.0),
+            hit(-500.0),
+            n(NoteOutcome::Miss),
+        ]);
         assert_eq!(h[10], 1, "on time");
         assert_eq!(h[11], 1, "+15 ms");
         assert_eq!(h[9], 1, "-15 ms");
@@ -695,8 +777,13 @@ mod tests {
     fn run_meta_round_trip_and_recent_runs_all() {
         use crate::song_library::models::RunMeta;
         let (_d, repo) = repo_with_songs(&["/s/a.mid", "/s/b.mid"]);
-        let meta = RunMeta { mode: "practice", hands: "left", speed_pct: 80 };
-        repo.save_run_with_meta(&run_of("/s/a.mid", 100, 3, 4), Some(&meta)).unwrap();
+        let meta = RunMeta {
+            mode: "practice",
+            hands: "left",
+            speed_pct: 80,
+        };
+        repo.save_run_with_meta(&run_of("/s/a.mid", 100, 3, 4), Some(&meta))
+            .unwrap();
         repo.save_run(&run_of("/s/b.mid", 200, 4, 4)).unwrap();
         repo.save_run(&run_of("lesson:c/l1", 300, 4, 4)).unwrap();
         repo.save_run(&run_of("drill:/s/a.mid", 400, 4, 4)).unwrap();
@@ -704,7 +791,11 @@ mod tests {
         repo.save_run(&run_of("/s/a.mid", 150, 0, 0)).unwrap();
 
         let runs = repo.recent_runs_all(10).unwrap();
-        assert_eq!(runs.len(), 2, "lesson, drill, deleted song and empty run are skipped");
+        assert_eq!(
+            runs.len(),
+            2,
+            "lesson, drill, deleted song and empty run are skipped"
+        );
         assert_eq!(runs[0].title, "Song /s/b.mid", "newest first");
         assert_eq!(runs[0].mode, None, "plain save_run stores no meta");
         assert_eq!(runs[0].stars, 5);
@@ -741,11 +832,16 @@ mod tests {
     #[test]
     fn recent_run_stars_count_the_longest_streak_like_the_score_screen() {
         let (_d, repo) = repo_with_songs(&["/s/a.mid", "/s/b.mid"]);
-        repo.save_run(&run_pattern("/s/a.mid", 100, &streak_then_gaps(100))).unwrap();
-        repo.save_run(&run_pattern("/s/b.mid", 200, &streak_then_gaps(99))).unwrap();
+        repo.save_run(&run_pattern("/s/a.mid", 100, &streak_then_gaps(100)))
+            .unwrap();
+        repo.save_run(&run_pattern("/s/b.mid", 200, &streak_then_gaps(99)))
+            .unwrap();
         let runs = repo.recent_runs_all(10).unwrap();
         assert_eq!(runs[0].stars, 4, "99 in a row earns no bonus star");
-        assert_eq!(runs[1].stars, 5, "100 in a row at 90 % earns the bonus star");
+        assert_eq!(
+            runs[1].stars, 5,
+            "100 in a row at 90 % earns the bonus star"
+        );
     }
 
     #[test]
@@ -757,6 +853,9 @@ mod tests {
         repo.save_run(&run_of("/s/gone.mid", 400, 4, 4)).unwrap();
         repo.save_run(&run_of("lesson:c/l1", 500, 4, 4)).unwrap();
         let runs = repo.recent_runs_all(2).unwrap();
-        assert_eq!(runs.iter().map(|r| r.started_at).collect::<Vec<_>>(), vec![200, 100]);
+        assert_eq!(
+            runs.iter().map(|r| r.started_at).collect::<Vec<_>>(),
+            vec![200, 100]
+        );
     }
 }

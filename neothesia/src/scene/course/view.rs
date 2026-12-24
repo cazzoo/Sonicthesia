@@ -7,20 +7,27 @@
 
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
-use super::data::{Best, CoursePage, NodeState, NodeView, PanelModel, UiState, UnitState, UnitView};
+use super::data::{
+    Best, CoursePage, NodeState, NodeView, PanelModel, UiState, UnitState, UnitView,
+};
 use crate::gfx::{
-    KeyCode, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle, draw_rounded_rectangle_corners,
-    draw_rounded_rectangle_lines, draw_styled, draw_styled_ellipsized, text_width, wrap_lines,
+    KeyCode, draw_circle, draw_circle_lines, draw_line, draw_rounded_rectangle,
+    draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled,
+    draw_styled_ellipsized, text_width, wrap_lines,
 };
 use crate::scene::learn::view::card_chrome;
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, with_alpha};
+use crate::ui::kit::WidgetId;
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, with_alpha,
+};
 use crate::ui::kit::containers::scroll_area_on;
-use crate::ui::kit::display::{CHIP_H, ChipTone, chip, chip_width, star_rating, tone_color, tone_fill};
+use crate::ui::kit::display::{
+    CHIP_H, ChipTone, chip, chip_width, star_rating, tone_color, tone_fill,
+};
 use crate::ui::kit::focus;
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::interact::{Response, interact, paint_focus_ring};
 use crate::ui::kit::progress::progress_bar;
-use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -75,11 +82,12 @@ const STAT_H: f32 = 84.0;
 const STAT_GAP: f32 = 12.0;
 const EMPTY_H: f32 = 160.0;
 const EMPTY_TEXT: &str = "This course has no lessons yet.";
-const SKIP_CAPTION: &str = "Skipping opens the next lesson. You can come back to this one any time.";
+const SKIP_CAPTION: &str =
+    "Skipping opens the next lesson. You can come back to this one any time.";
 const WARN_TITLE: &str = "Chords need a keyboard";
-const WARN_BODY: &str =
-    "The microphone hears one note at a time, so chord steps may not count. Skip this lesson or play anyway.";
-const FINISH_NOTE: &str = "Lessons come back for review on their own. You can replay any lesson from the path.";
+const WARN_BODY: &str = "The microphone hears one note at a time, so chord steps may not count. Skip this lesson or play anyway.";
+const FINISH_NOTE: &str =
+    "Lessons come back for review on their own. You can replay any lesson from the path.";
 
 fn id(name: &str) -> WidgetId {
     WidgetId::new("course").with(name)
@@ -183,7 +191,8 @@ fn card_head_h() -> f32 {
 
 /// A node row holds its title over its meta line.
 fn row_h(m: Metrics, current: bool) -> f32 {
-    let text = TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height + 10.0;
+    let text =
+        TextStyle::BodyStrong.spec().line_height + TextStyle::Caption.spec().line_height + 10.0;
     (if current { m.current_row } else { m.row }).max(text)
 }
 
@@ -192,7 +201,11 @@ fn is_rail(content: Rect) -> bool {
 }
 
 fn pad_x(content: Rect) -> f32 {
-    if is_rail(content) { RAIL_PAD_X } else { space::PAGE_X }
+    if is_rail(content) {
+        RAIL_PAD_X
+    } else {
+        space::PAGE_X
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -204,8 +217,20 @@ struct Metrics {
     col: f32,
 }
 
-const WIDE: Metrics = Metrics { node: 44.0, current: 56.0, row: 60.0, current_row: 88.0, col: 56.0 };
-const RAIL: Metrics = Metrics { node: 40.0, current: 52.0, row: 58.0, current_row: 80.0, col: 52.0 };
+const WIDE: Metrics = Metrics {
+    node: 44.0,
+    current: 56.0,
+    row: 60.0,
+    current_row: 88.0,
+    col: 56.0,
+};
+const RAIL: Metrics = Metrics {
+    node: 40.0,
+    current: 52.0,
+    row: 58.0,
+    current_row: 80.0,
+    col: 52.0,
+};
 
 fn metrics(rail: bool) -> Metrics {
     if rail { RAIL } else { WIDE }
@@ -222,19 +247,39 @@ pub struct HeaderParts {
 }
 
 fn share_props() -> ButtonProps<'static> {
-    ButtonProps { label: "Share", kind: ButtonKind::Secondary, size: ButtonSize::Medium, ..ButtonProps::default() }
+    ButtonProps {
+        label: "Share",
+        kind: ButtonKind::Secondary,
+        size: ButtonSize::Medium,
+        ..ButtonProps::default()
+    }
 }
 
 pub fn header_parts(content: Rect, shareable: bool) -> HeaderParts {
     let rail = is_rail(content);
     let top = if rail { RAIL_PAD_TOP } else { space::PAGE_TOP };
-    let inner = Rect::new(content.x + pad_x(content), content.y + top, (content.w - 2.0 * pad_x(content)).max(0.0), header_h());
+    let inner = Rect::new(
+        content.x + pad_x(content),
+        content.y + top,
+        (content.w - 2.0 * pad_x(content)).max(0.0),
+        header_h(),
+    );
     let pw = if rail { PROGRESS_W_RAIL } else { PROGRESS_W };
-    let progress = Rect::new(inner.right() - pw, inner.y + (header_h() - PROGRESS_H) / 2.0, pw, PROGRESS_H);
+    let progress = Rect::new(
+        inner.right() - pw,
+        inner.y + (header_h() - PROGRESS_H) / 2.0,
+        pw,
+        PROGRESS_H,
+    );
     let share = shareable.then(|| {
         let w = button_width(&share_props());
         let h = ButtonSize::Medium.height();
-        Rect::new(progress.x - SHARE_GAP - w, inner.y + (header_h() - h) / 2.0, w, h)
+        Rect::new(
+            progress.x - SHARE_GAP - w,
+            inner.y + (header_h() - h) / 2.0,
+            w,
+            h,
+        )
     });
     let text_x = inner.x + BACK + BACK_GAP;
     let text_right = share.map_or(progress.x, |s| s.x) - SHARE_GAP;
@@ -242,7 +287,12 @@ pub fn header_parts(content: Rect, shareable: bool) -> HeaderParts {
     HeaderParts {
         back: Rect::new(inner.x, inner.y + (header_h() - BACK) / 2.0, BACK, BACK),
         caption: (text_x, inner.y),
-        title: Rect::new(text_x, inner.y + caption_h + 4.0, (text_right - text_x).max(0.0), TextStyle::H1.spec().line_height),
+        title: Rect::new(
+            text_x,
+            inner.y + caption_h + 4.0,
+            (text_right - text_x).max(0.0),
+            TextStyle::H1.spec().line_height,
+        ),
         progress,
         share,
         bottom: inner.bottom(),
@@ -265,12 +315,31 @@ pub fn frame(content: Rect, page: &CoursePage) -> Frame {
     let px = content.x + pad_x(content);
     let height = (content.bottom() - top).max(0.0);
     if rail || page.is_empty() {
-        let w = if rail { content.w - 2.0 * pad_x(content) } else { content.right() - space::PAGE_X - px };
-        return Frame { rail, header, path: Rect::new(px, top, w.max(0.0), height), panel: None };
+        let w = if rail {
+            content.w - 2.0 * pad_x(content)
+        } else {
+            content.right() - space::PAGE_X - px
+        };
+        return Frame {
+            rail,
+            header,
+            path: Rect::new(px, top, w.max(0.0), height),
+            panel: None,
+        };
     }
-    let panel = Rect::new(content.right() - PANEL_W, top, PANEL_W, (height - PAGE_BOTTOM).max(0.0));
+    let panel = Rect::new(
+        content.right() - PANEL_W,
+        top,
+        PANEL_W,
+        (height - PAGE_BOTTOM).max(0.0),
+    );
     let path = Rect::new(px, top, (panel.x - GRID_GAP - px).max(0.0), height);
-    Frame { rail, header, path, panel: Some(panel) }
+    Frame {
+        rail,
+        header,
+        path,
+        panel: Some(panel),
+    }
 }
 
 // ---- the lesson block (the panel's content, or the inline card's)
@@ -286,7 +355,12 @@ fn primary_props<'a>(m: &'a PanelModel, size: ButtonSize) -> ButtonProps<'a> {
 }
 
 fn skip_props(size: ButtonSize) -> ButtonProps<'static> {
-    ButtonProps { label: "Skip", kind: ButtonKind::Secondary, size, ..ButtonProps::default() }
+    ButtonProps {
+        label: "Skip",
+        kind: ButtonKind::Secondary,
+        size,
+        ..ButtonProps::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -337,11 +411,16 @@ pub fn block(m: &PanelModel, x: f32, y: f32, w: f32, inline: bool) -> Block {
     let title = Rect::new(x, cy, title_w, title_h);
     cy += title_h + if inline { 10.0 } else { PANEL_GAP };
 
-    let (instr_style, instr_lines) = if inline { (TextStyle::Small, 3) } else { (TextStyle::Body, 4) };
+    let (instr_style, instr_lines) = if inline {
+        (TextStyle::Small, 3)
+    } else {
+        (TextStyle::Body, 4)
+    };
     let instr = wrap_lines(&m.instruction, instr_style, w, Some(instr_lines));
     let instr_y = cy;
     if !instr.is_empty() {
-        cy += instr.len() as f32 * instr_style.spec().line_height + if inline { 14.0 } else { PANEL_GAP };
+        cy += instr.len() as f32 * instr_style.spec().line_height
+            + if inline { 14.0 } else { PANEL_GAP };
     }
 
     let mut labels = m.chips.clone();
@@ -369,9 +448,17 @@ pub fn block(m: &PanelModel, x: f32, y: f32, w: f32, inline: bool) -> Block {
         let labels_y = strip.bottom() + 8.0;
         let caption = wrap_lines(&m.strip.caption, TextStyle::Caption, inner_w, Some(4));
         let caption_y = labels_y + 20.0 + 14.0;
-        let bottom = caption_y + caption.len() as f32 * TextStyle::Caption.spec().line_height + HOW_PAD_Y;
+        let bottom =
+            caption_y + caption.len() as f32 * TextStyle::Caption.spec().line_height + HOW_PAD_Y;
         cy = bottom + PANEL_GAP;
-        How { rect: Rect::new(x, rect_y, w, bottom - rect_y), title_y, strip, labels_y, caption_y, caption }
+        How {
+            rect: Rect::new(x, rect_y, w, bottom - rect_y),
+            title_y,
+            strip,
+            labels_y,
+            caption_y,
+            caption,
+        }
     });
 
     let best = (!inline).then(|| {
@@ -383,16 +470,24 @@ pub fn block(m: &PanelModel, x: f32, y: f32, w: f32, inline: bool) -> Block {
     let warning = m.chord_warning.then(|| {
         let text_w = (w - 2.0 * WARN_PAD - WARN_ICON - 12.0).max(0.0);
         let lines = wrap_lines(WARN_BODY, TextStyle::Small, text_w, None);
-        let h = 2.0 * WARN_PAD + TextStyle::BodyStrong.spec().line_height + lines.len() as f32 * TextStyle::Small.spec().line_height;
+        let h = 2.0 * WARN_PAD
+            + TextStyle::BodyStrong.spec().line_height
+            + lines.len() as f32 * TextStyle::Small.spec().line_height;
         let r = Rect::new(x, cy, w, h);
         cy += h + if inline { 16.0 } else { PANEL_GAP };
         (r, lines)
     });
 
-    let size = if inline { ButtonSize::Medium } else { ButtonSize::Large };
+    let size = if inline {
+        ButtonSize::Medium
+    } else {
+        ButtonSize::Large
+    };
     let h = size.height();
     let skip_w = button_width(&skip_props(size));
-    let skip = m.skippable.then(|| Rect::new(x + w - skip_w, cy, skip_w, h));
+    let skip = m
+        .skippable
+        .then(|| Rect::new(x + w - skip_w, cy, skip_w, h));
     let primary_w = match (inline, skip) {
         (true, _) => button_width(&primary_props(m, size)).min(w),
         (false, Some(s)) => (s.x - ACTIONS_GAP - x).max(0.0),
@@ -408,13 +503,33 @@ pub fn block(m: &PanelModel, x: f32, y: f32, w: f32, inline: bool) -> Block {
         (at, lines)
     });
 
-    Block { height: bottom - y, label_y, title, up_next, instr, instr_y, chips, how, best, warning, primary, skip, caption }
+    Block {
+        height: bottom - y,
+        label_y,
+        title,
+        up_next,
+        instr,
+        instr_y,
+        chips,
+        how,
+        best,
+        warning,
+        primary,
+        skip,
+        caption,
+    }
 }
 
 /// The panel's block, inside its padding.
 pub fn panel_block(panel: Rect, m: &PanelModel) -> Block {
     let x = panel.x + PANEL_PAD_L;
-    block(m, x, panel.y + PANEL_PAD_Y, panel.w - PANEL_PAD_L - PANEL_PAD_R, false)
+    block(
+        m,
+        x,
+        panel.y + PANEL_PAD_Y,
+        panel.w - PANEL_PAD_L - PANEL_PAD_R,
+        false,
+    )
 }
 
 // ---- the path
@@ -432,9 +547,20 @@ pub enum Item {
     Finished(Rect),
     Empty(Rect),
     /// A done unit as one row.
-    Collapsed { unit: usize, rect: Rect },
-    Unit { unit: usize, rect: Rect, head: Rect, rows: Vec<NodeRow> },
-    Locked { unit: usize, rect: Rect },
+    Collapsed {
+        unit: usize,
+        rect: Rect,
+    },
+    Unit {
+        unit: usize,
+        rect: Rect,
+        head: Rect,
+        rows: Vec<NodeRow>,
+    },
+    Locked {
+        unit: usize,
+        rect: Rect,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -458,7 +584,12 @@ pub struct FinishedParts {
 }
 
 fn polish_props() -> ButtonProps<'static> {
-    ButtonProps { label: "Polish weakest lesson", kind: ButtonKind::Primary, size: ButtonSize::Large, ..ButtonProps::default() }
+    ButtonProps {
+        label: "Polish weakest lesson",
+        kind: ButtonKind::Primary,
+        size: ButtonSize::Large,
+        ..ButtonProps::default()
+    }
 }
 
 fn community_props() -> ButtonProps<'static> {
@@ -474,7 +605,10 @@ const STAT_LABELS: [&str; 2] = ["lessons with 3 stars", "to polish for 3 stars"]
 
 /// The stat tiles are as wide as their longer label needs, and at least [`STAT_W`].
 fn stat_w() -> f32 {
-    STAT_LABELS.iter().map(|l| text_width(l, TextStyle::Small) + 40.0).fold(STAT_W, f32::max)
+    STAT_LABELS
+        .iter()
+        .map(|l| text_width(l, TextStyle::Small) + 40.0)
+        .fold(STAT_W, f32::max)
 }
 
 /// The "You finished" card, laid out at the top-left of `rect` (its height is `height`).
@@ -489,7 +623,10 @@ pub fn finished_parts(rect: Rect, can_polish: bool) -> FinishedParts {
     let sub_y = y + h1 + 4.0;
     y = tile.bottom() + FINISH_GAP;
     let sw = stat_w();
-    let stats = [Rect::new(x, y, sw, STAT_H), Rect::new(x + sw + STAT_GAP, y, sw, STAT_H)];
+    let stats = [
+        Rect::new(x, y, sw, STAT_H),
+        Rect::new(x + sw + STAT_GAP, y, sw, STAT_H),
+    ];
     y += STAT_H + 14.0;
     let note = wrap_lines(FINISH_NOTE, TextStyle::Small, w, None);
     let note_y = y;
@@ -498,9 +635,24 @@ pub fn finished_parts(rect: Rect, can_polish: bool) -> FinishedParts {
     let polish = can_polish.then(|| Rect::new(x, y, button_width(&polish_props()), h));
     let cw = button_width(&community_props());
     let cx = polish.map_or(x, |p| p.right() + 20.0);
-    let community = Rect::new(cx, y + (h - ButtonSize::Medium.height()) / 2.0, cw, ButtonSize::Medium.height());
+    let community = Rect::new(
+        cx,
+        y + (h - ButtonSize::Medium.height()) / 2.0,
+        cw,
+        ButtonSize::Medium.height(),
+    );
     let height = y + h + FINISH_PAD - rect.y;
-    FinishedParts { tile, title, sub_y, stats, note_y, note, polish, community, height }
+    FinishedParts {
+        tile,
+        title,
+        sub_y,
+        stats,
+        note_y,
+        note,
+        polish,
+        community,
+        height,
+    }
 }
 
 fn inline_height(page: &CoursePage, id: &str, w: f32) -> Option<f32> {
@@ -516,7 +668,10 @@ pub fn path_layout(page: &CoursePage, ui: &UiState, rail: bool, origin: Rect) ->
     let mut y = origin.y;
     if page.is_empty() {
         items.push(Item::Empty(Rect::new(x, y, w, EMPTY_H)));
-        return PathLayout { items, height: EMPTY_H + PAGE_BOTTOM };
+        return PathLayout {
+            items,
+            height: EMPTY_H + PAGE_BOTTOM,
+        };
     }
     if page.view.finished {
         let h = finished_parts(Rect::new(x, y, w, 0.0), can_polish(page)).height;
@@ -527,11 +682,17 @@ pub fn path_layout(page: &CoursePage, ui: &UiState, rail: bool, origin: Rect) ->
         let open = ui.expanded.contains(&u);
         match unit.state {
             UnitState::Locked => {
-                items.push(Item::Locked { unit: u, rect: Rect::new(x, y, w, UNIT_ROW_H) });
+                items.push(Item::Locked {
+                    unit: u,
+                    rect: Rect::new(x, y, w, UNIT_ROW_H),
+                });
                 y += UNIT_ROW_H;
             }
             UnitState::Done if !open => {
-                items.push(Item::Collapsed { unit: u, rect: Rect::new(x, y, w, UNIT_ROW_H) });
+                items.push(Item::Collapsed {
+                    unit: u,
+                    rect: Rect::new(x, y, w, UNIT_ROW_H),
+                });
                 y += UNIT_ROW_H;
             }
             _ => {
@@ -548,20 +709,33 @@ pub fn path_layout(page: &CoursePage, ui: &UiState, rail: bool, origin: Rect) ->
                     if rail && ui.selected.as_deref() == Some(node.lesson_id.as_str()) {
                         let iw = inner_w - m.col;
                         if let Some(ih) = inline_height(page, &node.lesson_id, iw) {
-                            inline = Some(Rect::new(inner_x + m.col, ry + INLINE_GAP / 2.0, iw, ih));
+                            inline =
+                                Some(Rect::new(inner_x + m.col, ry + INLINE_GAP / 2.0, iw, ih));
                             ry += INLINE_GAP / 2.0 + ih + INLINE_GAP;
                         }
                     }
-                    rows.push(NodeRow { node: i, rect, inline });
+                    rows.push(NodeRow {
+                        node: i,
+                        rect,
+                        inline,
+                    });
                 }
                 let rect = Rect::new(x, y, w, ry + CARD_PAD_Y - y);
                 y = rect.bottom();
-                items.push(Item::Unit { unit: u, rect, head, rows });
+                items.push(Item::Unit {
+                    unit: u,
+                    rect,
+                    head,
+                    rows,
+                });
             }
         }
         y += PATH_GAP;
     }
-    PathLayout { items, height: y - origin.y - PATH_GAP + PAGE_BOTTOM }
+    PathLayout {
+        items,
+        height: y - origin.y - PATH_GAP + PAGE_BOTTOM,
+    }
 }
 
 // ---------------------------------------------------------------- painting
@@ -575,13 +749,26 @@ fn press(name: &str, rect: Rect, props: &ButtonProps) -> bool {
 }
 
 /// A focusable region's chrome: hover fill and the keyboard ring.
-fn row_chrome(res: &Response, rect: Rect, radius: f32, fill: Option<crate::gfx::Color>, gap: crate::gfx::Color) {
+fn row_chrome(
+    res: &Response,
+    rect: Rect,
+    radius: f32,
+    fill: Option<crate::gfx::Color>,
+    gap: crate::gfx::Color,
+) {
     let p = theme();
     if let Some(fill) = fill {
         draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius, fill);
     }
     if res.visual.hover > 0.0 {
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius, with_alpha(c(p.surface_hover), res.visual.hover));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius,
+            with_alpha(c(p.surface_hover), res.visual.hover),
+        );
     }
     if res.visual.focused {
         paint_focus_ring(rect, radius, gap);
@@ -596,10 +783,16 @@ pub fn draw(page: &CoursePage, ui: &UiState, content: Rect) -> Outcome {
 
     let probe = Rect::new(f.path.x, f.path.y, f.path.w, 0.0);
     let height = path_layout(page, ui, f.rail, probe).height;
-    scroll_area_on(id("scroll"), f.path, height.max(f.path.h), theme().bg, |origin| {
-        let layout = path_layout(page, ui, f.rail, origin);
-        path(page, ui, f.rail, &layout, &mut out);
-    });
+    scroll_area_on(
+        id("scroll"),
+        f.path,
+        height.max(f.path.h),
+        theme().bg,
+        |origin| {
+            let layout = path_layout(page, ui, f.rail, origin);
+            path(page, ui, f.rail, &layout, &mut out);
+        },
+    );
 
     let selected = ui.selected.as_deref().and_then(|s| page.panel(s));
     if let Some(panel) = f.panel {
@@ -614,17 +807,62 @@ pub fn draw(page: &CoursePage, ui: &UiState, content: Rect) -> Outcome {
 
 fn header(page: &CoursePage, h: &HeaderParts, out: &mut Outcome) {
     let p = theme();
-    out.back |= icon_button(id("back"), h.back, Icon::Back, "Back", ButtonKind::Secondary, true).clicked;
-    draw_styled("Learn \u{b7} Courses", h.caption.0, h.caption.1, TextStyle::Caption, c(p.text_muted));
-    draw_styled_ellipsized(&page.view.title, h.title.x, h.title.y, h.title.w, TextStyle::H1, c(p.text));
+    out.back |= icon_button(
+        id("back"),
+        h.back,
+        Icon::Back,
+        "Back",
+        ButtonKind::Secondary,
+        true,
+    )
+    .clicked;
+    draw_styled(
+        "Learn \u{b7} Courses",
+        h.caption.0,
+        h.caption.1,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
+    draw_styled_ellipsized(
+        &page.view.title,
+        h.title.x,
+        h.title.y,
+        h.title.w,
+        TextStyle::H1,
+        c(p.text),
+    );
 
     let r = h.progress;
     let stars = stars_text(page);
     let sw = text_width(&stars, TextStyle::Small);
-    draw_styled_ellipsized(&lessons_text(page), r.x, r.y, (r.w - sw - 16.0).max(0.0), TextStyle::Small, c(p.text_muted));
-    draw_styled(&stars, r.right() - sw, r.y, TextStyle::Small, tone_color(ChipTone::Accent));
+    draw_styled_ellipsized(
+        &lessons_text(page),
+        r.x,
+        r.y,
+        (r.w - sw - 16.0).max(0.0),
+        TextStyle::Small,
+        c(p.text_muted),
+    );
+    draw_styled(
+        &stars,
+        r.right() - sw,
+        r.y,
+        TextStyle::Small,
+        tone_color(ChipTone::Accent),
+    );
     let frac = page.view.done as f32 / page.view.total.max(1) as f32;
-    progress_bar(Rect::new(r.x, r.y + TextStyle::Small.spec().line_height + 10.0, r.w, 6.0), frac, ChipTone::Accent, None, None);
+    progress_bar(
+        Rect::new(
+            r.x,
+            r.y + TextStyle::Small.spec().line_height + 10.0,
+            r.w,
+            6.0,
+        ),
+        frac,
+        ChipTone::Accent,
+        None,
+        None,
+    );
 
     if let Some(share) = h.share {
         out.share |= press("share", share, &share_props());
@@ -634,7 +872,14 @@ fn header(page: &CoursePage, h: &HeaderParts, out: &mut Outcome) {
 fn panel_card(panel: Rect, model: Option<&PanelModel>, out: &mut Outcome) {
     let p = theme();
     let r = radius::CARD;
-    draw_rounded_rectangle_corners(panel.x, panel.y, panel.w, panel.h, [r, 0.0, 0.0, r], c(p.surface));
+    draw_rounded_rectangle_corners(
+        panel.x,
+        panel.y,
+        panel.w,
+        panel.h,
+        [r, 0.0, 0.0, r],
+        c(p.surface),
+    );
     if let Some(m) = model {
         paint_block(&panel_block(panel, m), m, false, out);
     }
@@ -643,16 +888,40 @@ fn panel_card(panel: Rect, model: Option<&PanelModel>, out: &mut Outcome) {
 fn paint_block(b: &Block, m: &PanelModel, inline: bool, out: &mut Outcome) {
     let p = theme();
     if let Some(y) = b.label_y {
-        draw_styled_ellipsized(&panel_label(m), b.title.x, y, b.title.w, TextStyle::Overline, c(p.text_muted));
+        draw_styled_ellipsized(
+            &panel_label(m),
+            b.title.x,
+            y,
+            b.title.w,
+            TextStyle::Overline,
+            c(p.text_muted),
+        );
     }
     let title_style = if inline { TextStyle::H2 } else { TextStyle::H1 };
-    draw_styled_ellipsized(&m.title, b.title.x, b.title.y, b.title.w, title_style, c(p.text));
+    draw_styled_ellipsized(
+        &m.title,
+        b.title.x,
+        b.title.y,
+        b.title.w,
+        title_style,
+        c(p.text),
+    );
     if let Some(r) = b.up_next {
         chip((r.x, r.y), "Up next", ChipTone::Accent, false);
     }
-    let instr_style = if inline { TextStyle::Small } else { TextStyle::Body };
+    let instr_style = if inline {
+        TextStyle::Small
+    } else {
+        TextStyle::Body
+    };
     for (n, line) in b.instr.iter().enumerate() {
-        draw_styled(line, b.title.x, b.instr_y + n as f32 * instr_style.spec().line_height, instr_style, c(p.text_muted));
+        draw_styled(
+            line,
+            b.title.x,
+            b.instr_y + n as f32 * instr_style.spec().line_height,
+            instr_style,
+            c(p.text_muted),
+        );
     }
     for (r, label) in &b.chips {
         chip((r.x, r.y), label, ChipTone::Neutral, false);
@@ -666,7 +935,11 @@ fn paint_block(b: &Block, m: &PanelModel, inline: bool, out: &mut Outcome) {
     if let Some((r, lines)) = &b.warning {
         paint_warning(*r, lines);
     }
-    let size = if inline { ButtonSize::Medium } else { ButtonSize::Large };
+    let size = if inline {
+        ButtonSize::Medium
+    } else {
+        ButtonSize::Large
+    };
     if press("start", b.primary, &primary_props(m, size)) {
         out.start = true;
     }
@@ -677,7 +950,13 @@ fn paint_block(b: &Block, m: &PanelModel, inline: bool, out: &mut Outcome) {
     }
     if let Some((y, lines)) = &b.caption {
         for (n, line) in lines.iter().enumerate() {
-            draw_styled(line, b.title.x, y + n as f32 * TextStyle::Caption.spec().line_height, TextStyle::Caption, c(p.text_muted));
+            draw_styled(
+                line,
+                b.title.x,
+                y + n as f32 * TextStyle::Caption.spec().line_height,
+                TextStyle::Caption,
+                c(p.text_muted),
+            );
         }
     }
 }
@@ -690,13 +969,28 @@ fn paint_how(how: &How, m: &PanelModel) {
     let inner_w = r.w - 2.0 * HOW_PAD_X;
     let minutes = minutes_text(m);
     let mw = text_width(&minutes, TextStyle::Caption);
-    draw_styled_ellipsized("How this lesson goes", x, how.title_y, (inner_w - mw - 12.0).max(0.0), TextStyle::BodyStrong, c(p.text));
-    draw_styled(&minutes, x + inner_w - mw, how.title_y + 4.0, TextStyle::Caption, c(p.text_muted));
+    draw_styled_ellipsized(
+        "How this lesson goes",
+        x,
+        how.title_y,
+        (inner_w - mw - 12.0).max(0.0),
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
+    draw_styled(
+        &minutes,
+        x + inner_w - mw,
+        how.title_y + 4.0,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
 
     let labels = &m.strip.labels;
     let n = labels.len().max(1);
     let seg_w = (how.strip.w - STRIP_GAP * (n - 1) as f32) / n as f32;
-    let fits = labels.iter().all(|l| text_width(l, TextStyle::Caption) + 4.0 <= seg_w);
+    let fits = labels
+        .iter()
+        .all(|l| text_width(l, TextStyle::Caption) + 4.0 <= seg_w);
     for (i, label) in labels.iter().enumerate() {
         let sx = how.strip.x + i as f32 * (seg_w + STRIP_GAP);
         let fill = if i == 0 { c(p.accent) } else { c(p.border) };
@@ -710,14 +1004,26 @@ fn paint_how(how: &How, m: &PanelModel) {
         }
     }
     for (i, line) in how.caption.iter().enumerate() {
-        draw_styled(line, x, how.caption_y + i as f32 * TextStyle::Caption.spec().line_height, TextStyle::Caption, c(p.text_muted));
+        draw_styled(
+            line,
+            x,
+            how.caption_y + i as f32 * TextStyle::Caption.spec().line_height,
+            TextStyle::Caption,
+            c(p.text_muted),
+        );
     }
 }
 
 fn paint_best(r: Rect, best: Best) {
     let p = theme();
     let label = "Your best";
-    let lw = draw_styled(label, r.x, center_y(r.y + r.h / 2.0, TextStyle::Small), TextStyle::Small, c(p.text_muted));
+    let lw = draw_styled(
+        label,
+        r.x,
+        center_y(r.y + r.h / 2.0, TextStyle::Small),
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     let x = r.x + lw + 16.0;
     let ty = center_y(r.y + r.h / 2.0, TextStyle::BodyStrong);
     match best {
@@ -738,15 +1044,42 @@ fn paint_best(r: Rect, best: Best) {
 pub(crate) fn paint_warning(r: Rect, lines: &[String]) {
     let tone = ChipTone::Warning;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, ROW_RADIUS, tone_fill(tone));
-    draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, ROW_RADIUS, 1.0, with_alpha(tone_color(tone), 0.5));
+    draw_rounded_rectangle_lines(
+        r.x,
+        r.y,
+        r.w,
+        r.h,
+        ROW_RADIUS,
+        1.0,
+        with_alpha(tone_color(tone), 0.5),
+    );
     let p = theme();
-    draw_icon(Icon::Warning, r.x + WARN_PAD + WARN_ICON / 2.0, r.y + WARN_PAD + 14.0, WARN_ICON, tone_color(tone));
+    draw_icon(
+        Icon::Warning,
+        r.x + WARN_PAD + WARN_ICON / 2.0,
+        r.y + WARN_PAD + 14.0,
+        WARN_ICON,
+        tone_color(tone),
+    );
     let x = r.x + WARN_PAD + WARN_ICON + 12.0;
     let w = r.w - 2.0 * WARN_PAD - WARN_ICON - 12.0;
-    draw_styled_ellipsized(WARN_TITLE, x, r.y + WARN_PAD, w, TextStyle::BodyStrong, c(p.text));
+    draw_styled_ellipsized(
+        WARN_TITLE,
+        x,
+        r.y + WARN_PAD,
+        w,
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
     let top = r.y + WARN_PAD + TextStyle::BodyStrong.spec().line_height;
     for (i, line) in lines.iter().enumerate() {
-        draw_styled(line, x, top + i as f32 * TextStyle::Small.spec().line_height, TextStyle::Small, c(p.text_muted));
+        draw_styled(
+            line,
+            x,
+            top + i as f32 * TextStyle::Small.spec().line_height,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
     }
 }
 
@@ -756,9 +1089,16 @@ fn path(page: &CoursePage, ui: &UiState, rail: bool, layout: &PathLayout, out: &
         match item {
             Item::Finished(r) => finished_card(page, *r, out),
             Item::Empty(r) => empty_card(*r),
-            Item::Collapsed { unit, rect } => collapsed_row(&page.view.units[*unit], *unit, *rect, out),
+            Item::Collapsed { unit, rect } => {
+                collapsed_row(&page.view.units[*unit], *unit, *rect, out)
+            }
             Item::Locked { unit, rect } => locked_row(&page.view.units, *unit, *rect),
-            Item::Unit { unit, rect, head, rows } => unit_card(page, ui, m, *unit, *rect, *head, rows, out),
+            Item::Unit {
+                unit,
+                rect,
+                head,
+                rows,
+            } => unit_card(page, ui, m, *unit, *rect, *head, rows, out),
         }
     }
 }
@@ -767,26 +1107,88 @@ fn empty_card(r: Rect) {
     card_chrome(r);
     let p = theme();
     let w = text_width(EMPTY_TEXT, TextStyle::Body);
-    draw_styled(EMPTY_TEXT, r.x + (r.w - w) / 2.0, center_y(r.y + r.h / 2.0, TextStyle::Body), TextStyle::Body, c(p.text_muted));
+    draw_styled(
+        EMPTY_TEXT,
+        r.x + (r.w - w) / 2.0,
+        center_y(r.y + r.h / 2.0, TextStyle::Body),
+        TextStyle::Body,
+        c(p.text_muted),
+    );
 }
 
 fn finished_card(page: &CoursePage, r: Rect, out: &mut Outcome) {
     let p = theme();
     card_chrome(r);
     let f = finished_parts(r, can_polish(page));
-    draw_rounded_rectangle(f.tile.x, f.tile.y, f.tile.w, f.tile.h, radius::CARD, c(p.accent_soft));
-    draw_icon(Icon::Star, f.tile.x + f.tile.w / 2.0, f.tile.y + f.tile.h / 2.0, 36.0, c(p.accent_text));
-    draw_styled_ellipsized(&format!("You finished {}", page.view.title), f.title.x, f.title.y, f.title.w, TextStyle::H1, c(p.text));
-    draw_styled_ellipsized(&finished_sub(page), f.title.x, f.sub_y, f.title.w, TextStyle::Small, c(p.text_muted));
+    draw_rounded_rectangle(
+        f.tile.x,
+        f.tile.y,
+        f.tile.w,
+        f.tile.h,
+        radius::CARD,
+        c(p.accent_soft),
+    );
+    draw_icon(
+        Icon::Star,
+        f.tile.x + f.tile.w / 2.0,
+        f.tile.y + f.tile.h / 2.0,
+        36.0,
+        c(p.accent_text),
+    );
+    draw_styled_ellipsized(
+        &format!("You finished {}", page.view.title),
+        f.title.x,
+        f.title.y,
+        f.title.w,
+        TextStyle::H1,
+        c(p.text),
+    );
+    draw_styled_ellipsized(
+        &finished_sub(page),
+        f.title.x,
+        f.sub_y,
+        f.title.w,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     let counts = page.finish();
-    let stats = [(counts.three_stars, STAT_LABELS[0]), (counts.to_polish, STAT_LABELS[1])];
+    let stats = [
+        (counts.three_stars, STAT_LABELS[0]),
+        (counts.to_polish, STAT_LABELS[1]),
+    ];
     for (tile, (n, label)) in f.stats.iter().zip(stats) {
-        draw_rounded_rectangle(tile.x, tile.y, tile.w, tile.h, ROW_RADIUS, c(p.surface_raised));
-        draw_styled(&n.to_string(), tile.x + 20.0, tile.y + 12.0, TextStyle::H2, c(p.text));
-        draw_styled_ellipsized(label, tile.x + 20.0, tile.y + 12.0 + 32.0, tile.w - 40.0, TextStyle::Small, c(p.text_muted));
+        draw_rounded_rectangle(
+            tile.x,
+            tile.y,
+            tile.w,
+            tile.h,
+            ROW_RADIUS,
+            c(p.surface_raised),
+        );
+        draw_styled(
+            &n.to_string(),
+            tile.x + 20.0,
+            tile.y + 12.0,
+            TextStyle::H2,
+            c(p.text),
+        );
+        draw_styled_ellipsized(
+            label,
+            tile.x + 20.0,
+            tile.y + 12.0 + 32.0,
+            tile.w - 40.0,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
     }
     for (i, line) in f.note.iter().enumerate() {
-        draw_styled(line, r.x + FINISH_PAD, f.note_y + i as f32 * TextStyle::Small.spec().line_height, TextStyle::Small, c(p.text_muted));
+        draw_styled(
+            line,
+            r.x + FINISH_PAD,
+            f.note_y + i as f32 * TextStyle::Small.spec().line_height,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
     }
     if let Some(b) = f.polish {
         out.polish |= press("polish", b, &polish_props());
@@ -804,19 +1206,50 @@ fn collapsed_row(unit: &UnitView, index: usize, r: Rect, out: &mut Outcome) {
     draw_circle(cx, cy, UNIT_CIRCLE / 2.0, tone_fill(ChipTone::Success));
     draw_icon(Icon::Check, cx, cy, 18.0, tone_color(ChipTone::Success));
     let lx = r.x + UNIT_ROW_PAD + UNIT_CIRCLE + 16.0;
-    draw_styled(&format!("Unit {}", unit.number), lx, center_y(cy, TextStyle::Caption), TextStyle::Caption, c(p.text_muted));
+    draw_styled(
+        &format!("Unit {}", unit.number),
+        lx,
+        center_y(cy, TextStyle::Caption),
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
     let chevron_x = r.right() - UNIT_ROW_PAD - 24.0;
-    draw_icon(Icon::ChevronRight, chevron_x + 12.0, cy, 24.0, c(p.text_muted));
+    draw_icon(
+        Icon::ChevronRight,
+        chevron_x + 12.0,
+        cy,
+        24.0,
+        c(p.text_muted),
+    );
     let stars = format!("\u{2605} {}", unit.stars);
     let sw = text_width(&stars, TextStyle::Small);
     let sx = chevron_x - 20.0 - sw;
-    draw_styled(&stars, sx, center_y(cy, TextStyle::Small), TextStyle::Small, tone_color(ChipTone::Accent));
+    draw_styled(
+        &stars,
+        sx,
+        center_y(cy, TextStyle::Small),
+        TextStyle::Small,
+        tone_color(ChipTone::Accent),
+    );
     let count = format!("{} of {}", unit.done, unit.total);
     let cw = text_width(&count, TextStyle::Small);
     let cxt = sx - 20.0 - cw;
-    draw_styled(&count, cxt, center_y(cy, TextStyle::Small), TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        &count,
+        cxt,
+        center_y(cy, TextStyle::Small),
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     let tx = lx + UNIT_LABEL_W;
-    draw_styled_ellipsized(&unit.title, tx, center_y(cy, TextStyle::BodyStrong), (cxt - 16.0 - tx).max(0.0), TextStyle::BodyStrong, c(p.text));
+    draw_styled_ellipsized(
+        &unit.title,
+        tx,
+        center_y(cy, TextStyle::BodyStrong),
+        (cxt - 16.0 - tx).max(0.0),
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
     if res.clicked {
         out.toggle_unit = Some(index);
     }
@@ -828,19 +1261,53 @@ fn locked_row(units: &[UnitView], index: usize, r: Rect) {
     draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, radius::CARD, 1.0, c(p.border));
     let unit = &units[index];
     let cy = r.y + r.h / 2.0;
-    draw_icon(Icon::Lock, r.x + UNIT_ROW_PAD + UNIT_CIRCLE / 2.0, cy, 22.0, c(p.text_muted));
+    draw_icon(
+        Icon::Lock,
+        r.x + UNIT_ROW_PAD + UNIT_CIRCLE / 2.0,
+        cy,
+        22.0,
+        c(p.text_muted),
+    );
     let lx = r.x + UNIT_ROW_PAD + UNIT_CIRCLE + 16.0;
-    draw_styled(&format!("Unit {}", unit.number), lx, center_y(cy, TextStyle::Caption), TextStyle::Caption, c(p.text_muted));
+    draw_styled(
+        &format!("Unit {}", unit.number),
+        lx,
+        center_y(cy, TextStyle::Caption),
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
     let opens = format!("Opens after Unit {}", unit.number.saturating_sub(1));
     let ow = text_width(&opens, TextStyle::Small);
     let ox = r.right() - UNIT_ROW_PAD - ow;
-    draw_styled(&opens, ox, center_y(cy, TextStyle::Small), TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        &opens,
+        ox,
+        center_y(cy, TextStyle::Small),
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     let tx = lx + UNIT_LABEL_W;
-    draw_styled_ellipsized(&unit.title, tx, center_y(cy, TextStyle::BodyStrong), (ox - 16.0 - tx).max(0.0), TextStyle::BodyStrong, c(p.text_muted));
+    draw_styled_ellipsized(
+        &unit.title,
+        tx,
+        center_y(cy, TextStyle::BodyStrong),
+        (ox - 16.0 - tx).max(0.0),
+        TextStyle::BodyStrong,
+        c(p.text_muted),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Rect, head: Rect, rows: &[NodeRow], out: &mut Outcome) {
+fn unit_card(
+    page: &CoursePage,
+    ui: &UiState,
+    m: Metrics,
+    index: usize,
+    rect: Rect,
+    head: Rect,
+    rows: &[NodeRow],
+    out: &mut Outcome,
+) {
     let p = theme();
     let unit = &page.view.units[index];
     card_chrome(rect);
@@ -854,17 +1321,42 @@ fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Re
             out.toggle_unit = Some(index);
         }
     }
-    draw_styled(&format!("Unit {}", unit.number), head.x, head.y + 2.0, TextStyle::Overline, c(p.text_muted));
+    draw_styled(
+        &format!("Unit {}", unit.number),
+        head.x,
+        head.y + 2.0,
+        TextStyle::Overline,
+        c(p.text_muted),
+    );
     let count = unit_count(unit);
     let cw = text_width(&count, TextStyle::Small);
     let chevron = if collapsible { 24.0 + 16.0 } else { 0.0 };
     let cx = head.right() - chevron - cw;
     let cy = head.y + head.h / 2.0;
-    draw_styled(&count, cx, center_y(cy, TextStyle::Small), TextStyle::Small, c(p.text_muted));
+    draw_styled(
+        &count,
+        cx,
+        center_y(cy, TextStyle::Small),
+        TextStyle::Small,
+        c(p.text_muted),
+    );
     if collapsible {
-        draw_icon(Icon::ChevronDown, head.right() - 12.0, cy, 24.0, c(p.text_muted));
+        draw_icon(
+            Icon::ChevronDown,
+            head.right() - 12.0,
+            cy,
+            24.0,
+            c(p.text_muted),
+        );
     }
-    draw_styled_ellipsized(&unit.title, head.x, head.y + overline_h() + 2.0, (cx - 16.0 - head.x).max(0.0), TextStyle::H2, c(p.text));
+    draw_styled_ellipsized(
+        &unit.title,
+        head.x,
+        head.y + overline_h() + 2.0,
+        (cx - 16.0 - head.x).max(0.0),
+        TextStyle::H2,
+        c(p.text),
+    );
 
     let selected = ui.selected.as_deref();
     // Row backgrounds and hits first, then the connectors, then the nodes and text over them.
@@ -873,20 +1365,37 @@ fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Re
         let node = &unit.nodes[row.node];
         let current = node.state == NodeState::Current;
         let locked = node.state == NodeState::Locked;
-        let res = interact(id("node").with(node.lesson_id.as_str()), row.rect, !locked, !locked);
+        let res = interact(
+            id("node").with(node.lesson_id.as_str()),
+            row.rect,
+            !locked,
+            !locked,
+        );
         let is_selected = selected == Some(node.lesson_id.as_str());
         let fill = current.then(|| c(p.accent_soft));
         row_chrome(&res, row.rect, ROW_RADIUS, fill, c(p.surface));
         if current || is_selected {
             let a = if current { 0.5 } else { 1.0 };
             let r = row.rect.inset(0.5);
-            draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, ROW_RADIUS - 0.5, 1.0, with_alpha(c(p.accent), a));
+            draw_rounded_rectangle_lines(
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                ROW_RADIUS - 0.5,
+                1.0,
+                with_alpha(c(p.accent), a),
+            );
         }
         hits.push(res);
     }
 
     let node_cx = |row: &NodeRow, node: &NodeView| {
-        let pad = if node.state == NodeState::Current { ROW_PAD_X_CURRENT } else { ROW_PAD_X };
+        let pad = if node.state == NodeState::Current {
+            ROW_PAD_X_CURRENT
+        } else {
+            ROW_PAD_X
+        };
         row.rect.x + pad + m.col / 2.0
     };
     for pair in rows.windows(2) {
@@ -900,7 +1409,14 @@ fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Re
             c(p.border)
         };
         let x = node_cx(a, na);
-        draw_line(x, a.rect.y + a.rect.h / 2.0, x, b.rect.y + b.rect.h / 2.0, CONNECTOR, color);
+        draw_line(
+            x,
+            a.rect.y + a.rect.h / 2.0,
+            x,
+            b.rect.y + b.rect.h / 2.0,
+            CONNECTOR,
+            color,
+        );
     }
 
     for (row, res) in rows.iter().zip(&hits) {
@@ -914,9 +1430,17 @@ fn unit_card(page: &CoursePage, ui: &UiState, m: Metrics, index: usize, rect: Re
     // The inline blocks go over the connectors.
     for row in rows {
         let Some(card) = row.inline else { continue };
-        let Some(model) = selected.and_then(|s| page.panel(s)) else { continue };
+        let Some(model) = selected.and_then(|s| page.panel(s)) else {
+            continue;
+        };
         draw_rounded_rectangle(card.x, card.y, card.w, card.h, ROW_RADIUS, c(p.accent_soft));
-        let b = block(&model, card.x + INLINE_PAD, card.y + INLINE_PAD, card.w - 2.0 * INLINE_PAD, true);
+        let b = block(
+            &model,
+            card.x + INLINE_PAD,
+            card.y + INLINE_PAD,
+            card.w - 2.0 * INLINE_PAD,
+            true,
+        );
         paint_block(&b, &model, true, out);
     }
 }
@@ -925,7 +1449,11 @@ fn node_row(m: Metrics, row: &NodeRow, node: &NodeView) {
     let p = theme();
     let current = node.state == NodeState::Current;
     let locked = node.state == NodeState::Locked;
-    let pad = if current { ROW_PAD_X_CURRENT } else { ROW_PAD_X };
+    let pad = if current {
+        ROW_PAD_X_CURRENT
+    } else {
+        ROW_PAD_X
+    };
     let cy = row.rect.y + row.rect.h / 2.0;
     let cx = row.rect.x + pad + m.col / 2.0;
     paint_node(cx, cy, m, node, row.node + 1);
@@ -940,46 +1468,97 @@ fn node_row(m: Metrics, row: &NodeRow, node: &NodeView) {
         }
         NodeState::Current => {
             let w = chip_width("Up next", false);
-            chip((right - w, cy - CHIP_H / 2.0), "Up next", ChipTone::Accent, false);
+            chip(
+                (right - w, cy - CHIP_H / 2.0),
+                "Up next",
+                ChipTone::Accent,
+                false,
+            );
             right -= w + 16.0;
         }
         _ => {}
     }
     let max_w = (right - tx).max(0.0);
     let title_color = if locked { c(p.text_muted) } else { c(p.text) };
-    let (title_h, meta_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, meta_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = cy - (title_h + meta_h) / 2.0;
-    draw_styled_ellipsized(&node.title, tx, top, max_w, TextStyle::BodyStrong, title_color);
-    draw_styled_ellipsized(&node_meta(node), tx, top + title_h, max_w, TextStyle::Caption, c(p.text_muted));
+    draw_styled_ellipsized(
+        &node.title,
+        tx,
+        top,
+        max_w,
+        TextStyle::BodyStrong,
+        title_color,
+    );
+    draw_styled_ellipsized(
+        &node_meta(node),
+        tx,
+        top + title_h,
+        max_w,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
 }
 
 fn paint_node(cx: f32, cy: f32, m: Metrics, node: &NodeView, number: usize) {
     let p = theme();
     match node.state {
         NodeState::Current => {
-            draw_circle(cx, cy, m.current / 2.0 + RING, with_alpha(c(p.accent), 0.22));
+            draw_circle(
+                cx,
+                cy,
+                m.current / 2.0 + RING,
+                with_alpha(c(p.accent), 0.22),
+            );
             draw_circle(cx, cy, m.current / 2.0, c(p.accent));
             let s = number.to_string();
             let w = text_width(&s, TextStyle::H3);
-            draw_styled(&s, cx - w / 2.0, center_y(cy, TextStyle::H3), TextStyle::H3, c(p.on_accent));
+            draw_styled(
+                &s,
+                cx - w / 2.0,
+                center_y(cy, TextStyle::H3),
+                TextStyle::H3,
+                c(p.on_accent),
+            );
         }
         NodeState::Done { .. } => {
             draw_circle(cx, cy, m.node / 2.0, c(p.surface));
             draw_circle(cx, cy, m.node / 2.0, tone_fill(ChipTone::Success));
-            draw_circle_lines(cx, cy, m.node / 2.0 - 1.0, 2.0, tone_color(ChipTone::Success));
+            draw_circle_lines(
+                cx,
+                cy,
+                m.node / 2.0 - 1.0,
+                2.0,
+                tone_color(ChipTone::Success),
+            );
             draw_icon(Icon::Check, cx, cy, 22.0, tone_color(ChipTone::Success));
         }
         NodeState::Skipped => {
             draw_circle(cx, cy, m.node / 2.0, c(p.surface_raised));
             let w = text_width("\u{bb}", TextStyle::H3);
-            draw_styled("\u{bb}", cx - w / 2.0, center_y(cy, TextStyle::H3), TextStyle::H3, c(p.text_muted));
+            draw_styled(
+                "\u{bb}",
+                cx - w / 2.0,
+                center_y(cy, TextStyle::H3),
+                TextStyle::H3,
+                c(p.text_muted),
+            );
         }
         NodeState::Open => {
             draw_circle(cx, cy, m.node / 2.0, c(p.surface_raised));
             draw_circle_lines(cx, cy, m.node / 2.0 - 1.0, 2.0, c(p.accent));
             let s = number.to_string();
             let w = text_width(&s, TextStyle::BodyStrong);
-            draw_styled(&s, cx - w / 2.0, center_y(cy, TextStyle::BodyStrong), TextStyle::BodyStrong, c(p.text));
+            draw_styled(
+                &s,
+                cx - w / 2.0,
+                center_y(cy, TextStyle::BodyStrong),
+                TextStyle::BodyStrong,
+                c(p.text),
+            );
         }
         NodeState::Locked => {
             draw_circle(cx, cy, m.node / 2.0, c(p.surface_raised));
@@ -993,17 +1572,21 @@ pub(crate) mod tests {
     use super::*;
     use crate::course::model::{NoteSource, Unit};
     use crate::course::{Course, Hands, Lesson, LessonProgress};
+    use crate::gfx::ellipsize;
     use crate::ui::kit::input::FrameInput;
     use crate::ui::kit::testing::{frame as kit_frame, keys, press as press_at, release};
     use neothesia_core::design::studio::ThemeKind;
-    use crate::gfx::ellipsize;
 
     fn lesson(id: &str, title: &str, hands: Hands, tags: &[&str]) -> Lesson {
         Lesson {
             id: id.into(),
             title: title.into(),
-            instruction: "Press the key just left of the two black keys. Say its name as you play.".into(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: Some("C3/4".into()) },
+            instruction: "Press the key just left of the two black keys. Say its name as you play."
+                .into(),
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: Some("C3/4".into()),
+            },
             hands,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             bpm: 72.0,
@@ -1013,7 +1596,11 @@ pub(crate) mod tests {
     }
 
     fn unit(id: &str, title: &str, lessons: Vec<Lesson>) -> Unit {
-        Unit { id: id.into(), title: title.into(), lessons }
+        Unit {
+            id: id.into(),
+            title: title.into(),
+            lessons,
+        }
     }
 
     fn course() -> Course {
@@ -1040,20 +1627,40 @@ pub(crate) mod tests {
                         lesson("eighth", "Eighth notes", Hands::Right, &[]),
                     ],
                 ),
-                unit("u3", "Two hands", vec![lesson("rests", "Rests and silence", Hands::Both, &[])]),
+                unit(
+                    "u3",
+                    "Two hands",
+                    vec![lesson("rests", "Rests and silence", Hands::Both, &[])],
+                ),
             ],
         }
     }
 
     fn prog(id: &str, stars: u8, skipped: bool) -> LessonProgress {
-        LessonProgress { best_stars: stars, best_accuracy: if stars > 0 { 0.9 } else { 0.0 }, skipped, attempts: 1, ..LessonProgress::new("piano", id) }
+        LessonProgress {
+            best_stars: stars,
+            best_accuracy: if stars > 0 { 0.9 } else { 0.0 },
+            skipped,
+            attempts: 1,
+            ..LessonProgress::new("piano", id)
+        }
     }
 
     fn mid_course() -> Vec<LessonProgress> {
-        vec![prog("find-c", 3, false), prog("hot-cross", 2, false), prog("steady", 3, false), prog("half", 0, true)]
+        vec![
+            prog("find-c", 3, false),
+            prog("hot-cross", 2, false),
+            prog("steady", 3, false),
+            prog("half", 0, true),
+        ]
     }
 
-    fn page_with(course: Course, progress: Vec<LessonProgress>, mic_only: bool, shareable: bool) -> CoursePage {
+    fn page_with(
+        course: Course,
+        progress: Vec<LessonProgress>,
+        mic_only: bool,
+        shareable: bool,
+    ) -> CoursePage {
         CoursePage::build(course, progress, mic_only, shareable, 100)
     }
 
@@ -1062,13 +1669,29 @@ pub(crate) mod tests {
     }
 
     fn finished() -> CoursePage {
-        let all = ["find-c", "hot-cross", "steady", "half", "quarter", "eighth", "rests"];
-        let progress = all.iter().enumerate().map(|(i, id)| prog(id, if i % 3 == 1 { 2 } else { 3 }, false)).collect();
+        let all = [
+            "find-c",
+            "hot-cross",
+            "steady",
+            "half",
+            "quarter",
+            "eighth",
+            "rests",
+        ];
+        let progress = all
+            .iter()
+            .enumerate()
+            .map(|(i, id)| prog(id, if i % 3 == 1 { 2 } else { 3 }, false))
+            .collect();
         page_with(course(), progress, false, false)
     }
 
     fn content(window: f32) -> Rect {
-        let side = if window >= 1600.0 { size::SIDEBAR } else { size::SIDEBAR_RAIL };
+        let side = if window >= 1600.0 {
+            size::SIDEBAR
+        } else {
+            size::SIDEBAR_RAIL
+        };
         Rect::new(0.0, 0.0, window - side, crate::gfx::VIRTUAL_H)
     }
 
@@ -1076,7 +1699,9 @@ pub(crate) mod tests {
     /// header stays above the path.
     #[test]
     fn course_text_stays_inside_its_boxes_at_every_text_size() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_cut};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_crossing, texts_cut,
+        };
         let mut problems = Vec::new();
         for pct in [100, 115, 130] {
             for window in [1920.0, 1440.0] {
@@ -1089,11 +1714,23 @@ pub(crate) mod tests {
                         let probe = Rect::new(f.path.x, f.path.y, f.path.w, 0.0);
                         let height = path_layout(&page, &ui, f.rail, probe).height;
                         // The path scrolls when taller than its view, losing a gutter's width.
-                        let w = if height > f.path.h { f.path.w - crate::ui::kit::containers::BAR_GUTTER } else { f.path.w };
-                        let layout = path_layout(&page, &ui, f.rail, Rect::new(f.path.x, f.path.y, w, f.path.h));
+                        let w = if height > f.path.h {
+                            f.path.w - crate::ui::kit::containers::BAR_GUTTER
+                        } else {
+                            f.path.w
+                        };
+                        let layout = path_layout(
+                            &page,
+                            &ui,
+                            f.rail,
+                            Rect::new(f.path.x, f.path.y, w, f.path.h),
+                        );
                         boxes = vec![("header", Rect::new(c.x, c.y, c.w, f.header.bottom - c.y))];
                         for item in &layout.items {
-                            if let Item::Unit { rect, head, rows, .. } = item {
+                            if let Item::Unit {
+                                rect, head, rows, ..
+                            } = item
+                            {
                                 boxes.push(("unit", *rect));
                                 boxes.push(("unit head", *head));
                                 boxes.extend(rows.iter().map(|r| ("node row", r.rect)));
@@ -1101,7 +1738,10 @@ pub(crate) mod tests {
                         }
                         draw(&page, &ui, c);
                     });
-                    for p in texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &[])) {
+                    for p in texts_crossing(&texts, &boxes)
+                        .into_iter()
+                        .chain(texts_cut(&texts, &[]))
+                    {
                         problems.push(format!("{name} at {pct}% and {window}: {p}"));
                     }
                 }
@@ -1128,14 +1768,21 @@ pub(crate) mod tests {
     /// The path as drawn at rest: the viewport's top-left is the content origin.
     fn layout(page: &CoursePage, ui: &UiState, window: f32) -> PathLayout {
         let f = frame(content(window), page);
-        path_layout(page, ui, f.rail, Rect::new(f.path.x, f.path.y, f.path.w, 0.0))
+        path_layout(
+            page,
+            ui,
+            f.rail,
+            Rect::new(f.path.x, f.path.y, f.path.w, 0.0),
+        )
     }
 
     fn node_rect(l: &PathLayout, unit: usize, node: usize) -> Rect {
         l.items
             .iter()
             .find_map(|i| match i {
-                Item::Unit { unit: u, rows, .. } if *u == unit => rows.iter().find(|r| r.node == node).map(|r| r.rect),
+                Item::Unit { unit: u, rows, .. } if *u == unit => {
+                    rows.iter().find(|r| r.node == node).map(|r| r.rect)
+                }
                 _ => None,
             })
             .expect("node on the path")
@@ -1144,13 +1791,27 @@ pub(crate) mod tests {
     #[test]
     fn a_skipped_lesson_gives_the_expected_node_and_unit_states() {
         let p = page();
-        let states: Vec<_> = p.view.units.iter().flat_map(|u| u.nodes.iter().map(|n| n.state)).collect();
+        let states: Vec<_> = p
+            .view
+            .units
+            .iter()
+            .flat_map(|u| u.nodes.iter().map(|n| n.state))
+            .collect();
         assert_eq!(
             states,
             vec![
-                NodeState::Done { stars: 3, best_pct: 90 },
-                NodeState::Done { stars: 2, best_pct: 90 },
-                NodeState::Done { stars: 3, best_pct: 90 },
+                NodeState::Done {
+                    stars: 3,
+                    best_pct: 90
+                },
+                NodeState::Done {
+                    stars: 2,
+                    best_pct: 90
+                },
+                NodeState::Done {
+                    stars: 3,
+                    best_pct: 90
+                },
                 NodeState::Skipped,
                 NodeState::Current,
                 NodeState::Locked,
@@ -1158,9 +1819,15 @@ pub(crate) mod tests {
             ]
         );
         let units: Vec<_> = p.view.units.iter().map(|u| u.state).collect();
-        assert_eq!(units, vec![UnitState::Done, UnitState::Current, UnitState::Locked]);
+        assert_eq!(
+            units,
+            vec![UnitState::Done, UnitState::Current, UnitState::Locked]
+        );
         assert_eq!(node_meta(&p.view.units[1].nodes[1]), "Skipped");
-        assert_eq!(node_meta(&p.view.units[0].nodes[1]), "Right hand \u{b7} best 90%");
+        assert_eq!(
+            node_meta(&p.view.units[0].nodes[1]),
+            "Right hand \u{b7} best 90%"
+        );
         assert_eq!(UiState::new(&p).selected.as_deref(), Some("quarter"));
     }
 
@@ -1169,14 +1836,23 @@ pub(crate) mod tests {
         let p = page();
         let ui = UiState::new(&p);
         let l = layout(&p, &ui, 1920.0);
-        assert!(matches!(l.items[0], Item::Collapsed { unit: 0, rect } if (rect.h - 64.0).abs() < 0.01));
-        let Item::Unit { rows, .. } = &l.items[1] else { panic!("the current unit is a card") };
+        assert!(
+            matches!(l.items[0], Item::Collapsed { unit: 0, rect } if (rect.h - 64.0).abs() < 0.01)
+        );
+        let Item::Unit { rows, .. } = &l.items[1] else {
+            panic!("the current unit is a card")
+        };
         assert_eq!(rows.len(), 4);
-        assert!(matches!(l.items[2], Item::Locked { unit: 2, rect } if (rect.h - 64.0).abs() < 0.01));
+        assert!(
+            matches!(l.items[2], Item::Locked { unit: 2, rect } if (rect.h - 64.0).abs() < 0.01)
+        );
 
         let mut open = ui.clone();
         open.toggle_unit(0);
-        assert!(matches!(layout(&p, &open, 1920.0).items[0], Item::Unit { unit: 0, .. }));
+        assert!(matches!(
+            layout(&p, &open, 1920.0).items[0],
+            Item::Unit { unit: 0, .. }
+        ));
     }
 
     #[test]
@@ -1196,7 +1872,10 @@ pub(crate) mod tests {
         let locked = node_rect(&l, 1, 3);
         assert_eq!(click(&p, &ui, locked, 1920.0).select, None);
         let skipped = node_rect(&l, 1, 1);
-        assert_eq!(click(&p, &ui, skipped, 1920.0).select.as_deref(), Some("half"));
+        assert_eq!(
+            click(&p, &ui, skipped, 1920.0).select.as_deref(),
+            Some("half")
+        );
     }
 
     #[test]
@@ -1219,7 +1898,9 @@ pub(crate) mod tests {
         let p = page();
         let ui = UiState::new(&p);
         let l = layout(&p, &ui, 1920.0);
-        let Item::Collapsed { rect, .. } = l.items[0] else { panic!() };
+        let Item::Collapsed { rect, .. } = l.items[0] else {
+            panic!()
+        };
         assert_eq!(click(&p, &ui, rect, 1920.0).toggle_unit, Some(0));
     }
 
@@ -1243,7 +1924,12 @@ pub(crate) mod tests {
         let b = panel_block(f.panel.unwrap(), &p.panel("quarter").unwrap());
         let out = click(&p, &ui, b.primary, 1920.0);
         assert!(out.start && !out.skip);
-        let out = click(&p, &ui, b.skip.expect("a lesson that is not passed can be skipped"), 1920.0);
+        let out = click(
+            &p,
+            &ui,
+            b.skip.expect("a lesson that is not passed can be skipped"),
+            1920.0,
+        );
         assert!(out.skip && !out.start);
     }
 
@@ -1261,7 +1947,11 @@ pub(crate) mod tests {
 
         let plain = page_with(course(), mid_course(), false, false);
         assert_eq!(plain.panel("quarter").unwrap().primary, "Start lesson");
-        assert!(panel_block(panel, &plain.panel("quarter").unwrap()).warning.is_none());
+        assert!(
+            panel_block(panel, &plain.panel("quarter").unwrap())
+                .warning
+                .is_none()
+        );
         let other = page_with(course(), mid_course(), true, false);
         assert_eq!(other.panel("half").unwrap().primary, "Start lesson");
     }
@@ -1274,7 +1964,10 @@ pub(crate) mod tests {
         assert!(open.skip.is_some() && open.caption.is_some());
         let done = panel_block(panel, &p.panel("steady").unwrap());
         assert!(done.skip.is_none() && done.caption.is_none());
-        assert!(done.primary.w > open.primary.w, "Play again takes the row Skip leaves");
+        assert!(
+            done.primary.w > open.primary.w,
+            "Play again takes the row Skip leaves"
+        );
     }
 
     #[test]
@@ -1283,19 +1976,29 @@ pub(crate) mod tests {
         let ui = UiState::new(&p);
         let wide = frame(content(1920.0), &p);
         let panel = wide.panel.unwrap();
-        assert!((panel.w - 600.0).abs() < 0.01 && (panel.right() - content(1920.0).right()).abs() < 0.01);
-        assert!(layout(&p, &ui, 1920.0).items.iter().all(|i| !matches!(i, Item::Unit { rows, .. } if rows.iter().any(|r| r.inline.is_some()))));
+        assert!(
+            (panel.w - 600.0).abs() < 0.01
+                && (panel.right() - content(1920.0).right()).abs() < 0.01
+        );
+        assert!(layout(&p, &ui, 1920.0).items.iter().all(
+            |i| !matches!(i, Item::Unit { rows, .. } if rows.iter().any(|r| r.inline.is_some()))
+        ));
 
         let rail = frame(content(1440.0), &p);
         assert!(rail.rail && rail.panel.is_none());
         let l = layout(&p, &ui, 1440.0);
-        let Item::Unit { rows, .. } = &l.items[1] else { panic!() };
+        let Item::Unit { rows, .. } = &l.items[1] else {
+            panic!()
+        };
         let inline: Vec<_> = rows.iter().filter(|r| r.inline.is_some()).collect();
         assert_eq!(inline.len(), 1);
         assert_eq!(inline[0].node, 2);
         let card = inline[0].inline.unwrap();
         assert!(card.y >= inline[0].rect.bottom() && card.right() <= rail.path.right() + 0.01);
-        assert!(rows[3].rect.y >= card.bottom(), "the next node moves below the inline block");
+        assert!(
+            rows[3].rect.y >= card.bottom(),
+            "the next node moves below the inline block"
+        );
     }
 
     #[test]
@@ -1304,7 +2007,9 @@ pub(crate) mod tests {
         let mut ui = UiState::new(&p);
         assert!(ui.select(&p, "half"));
         let l = layout(&p, &ui, 1440.0);
-        let Item::Unit { rows, .. } = &l.items[1] else { panic!() };
+        let Item::Unit { rows, .. } = &l.items[1] else {
+            panic!()
+        };
         assert_eq!(rows.iter().position(|r| r.inline.is_some()), Some(1));
     }
 
@@ -1314,8 +2019,13 @@ pub(crate) mod tests {
         assert!(p.view.finished);
         let ui = UiState::new(&p);
         let l = layout(&p, &ui, 1920.0);
-        let Item::Finished(card) = l.items[0] else { panic!("the card leads the path") };
-        assert_eq!(finished_sub(&p), format!("7 of 7 lessons \u{b7} {}", stars_text(&p)));
+        let Item::Finished(card) = l.items[0] else {
+            panic!("the card leads the path")
+        };
+        assert_eq!(
+            finished_sub(&p),
+            format!("7 of 7 lessons \u{b7} {}", stars_text(&p))
+        );
         let counts = p.finish();
         assert_eq!(counts.three_stars + counts.to_polish, 7);
         let parts = finished_parts(card, p.weakest.is_some());
@@ -1325,16 +2035,34 @@ pub(crate) mod tests {
         assert!(click(&p, &ui, parts.community, 1920.0).community);
 
         let mut ui = ui;
-        assert!(matches!(crate::scene::course::apply(&p, &mut ui, &out), crate::scene::course::Action::None));
+        assert!(matches!(
+            crate::scene::course::apply(&p, &mut ui, &out),
+            crate::scene::course::Action::None
+        ));
         assert_eq!(ui.selected, p.weakest);
     }
 
     #[test]
     fn a_perfect_course_has_nothing_to_polish() {
-        let all = ["find-c", "hot-cross", "steady", "half", "quarter", "eighth", "rests"];
-        let p = page_with(course(), all.iter().map(|id| prog(id, 3, false)).collect(), false, false);
+        let all = [
+            "find-c",
+            "hot-cross",
+            "steady",
+            "half",
+            "quarter",
+            "eighth",
+            "rests",
+        ];
+        let p = page_with(
+            course(),
+            all.iter().map(|id| prog(id, 3, false)).collect(),
+            false,
+            false,
+        );
         assert!(!can_polish(&p));
-        let Item::Finished(card) = layout(&p, &UiState::new(&p), 1920.0).items[0] else { panic!() };
+        let Item::Finished(card) = layout(&p, &UiState::new(&p), 1920.0).items[0] else {
+            panic!()
+        };
         assert!(finished_parts(card, false).polish.is_none());
         assert!(draw_headless(&p, &UiState::new(&p), ThemeKind::Dark, 1920.0) > 60);
     }
@@ -1367,14 +2095,22 @@ pub(crate) mod tests {
         for w in [1920.0, 1440.0] {
             let f = frame(content(w), &p);
             let shown = ellipsize(&long, TextStyle::H1, f.header.title.w);
-            assert!(shown.len() < long.len() && text_width(&shown, TextStyle::H1) <= f.header.title.w + 0.5);
+            assert!(
+                shown.len() < long.len()
+                    && text_width(&shown, TextStyle::H1) <= f.header.title.w + 0.5
+            );
             assert!(f.header.title.right() <= f.header.share.unwrap().x);
             assert!(draw_headless(&p, &ui, ThemeKind::Light, w) > 60);
         }
         let panel = frame(content(1920.0), &p).panel.unwrap();
         let m = p.panel("quarter").unwrap();
         let b = panel_block(panel, &m);
-        assert!(text_width(&ellipsize(&m.title, TextStyle::H1, b.title.w), TextStyle::H1) <= b.title.w + 0.5);
+        assert!(
+            text_width(
+                &ellipsize(&m.title, TextStyle::H1, b.title.w),
+                TextStyle::H1
+            ) <= b.title.w + 0.5
+        );
         assert!(b.primary.bottom() <= panel.bottom());
     }
 
@@ -1393,8 +2129,17 @@ pub(crate) mod tests {
                         for r in rows {
                             assert!(r.rect.h >= size::HIT_MIN, "{w}: {r:?}");
                             if let Some(card) = r.inline {
-                                let b = block(&p.panel("quarter").unwrap(), card.x, card.y, card.w, true);
-                                assert!(b.primary.h >= size::HIT_MIN && b.skip.unwrap().h >= size::HIT_MIN);
+                                let b = block(
+                                    &p.panel("quarter").unwrap(),
+                                    card.x,
+                                    card.y,
+                                    card.w,
+                                    true,
+                                );
+                                assert!(
+                                    b.primary.h >= size::HIT_MIN
+                                        && b.skip.unwrap().h >= size::HIT_MIN
+                                );
                             }
                         }
                     }
@@ -1402,10 +2147,15 @@ pub(crate) mod tests {
                 }
             }
         }
-        let b = panel_block(frame(content(1920.0), &p).panel.unwrap(), &p.panel("quarter").unwrap());
+        let b = panel_block(
+            frame(content(1920.0), &p).panel.unwrap(),
+            &p.panel("quarter").unwrap(),
+        );
         assert!(b.primary.h >= size::HIT_MIN && b.skip.unwrap().h >= size::HIT_MIN);
         let fin = finished();
-        let Item::Finished(card) = layout(&fin, &UiState::new(&fin), 1920.0).items[0] else { panic!() };
+        let Item::Finished(card) = layout(&fin, &UiState::new(&fin), 1920.0).items[0] else {
+            panic!()
+        };
         let parts = finished_parts(card, true);
         assert!(parts.polish.unwrap().h >= size::HIT_MIN && parts.community.h >= size::HIT_MIN);
     }
@@ -1418,8 +2168,15 @@ pub(crate) mod tests {
             for id in ["find-c", "half", "quarter", "rests"] {
                 let Some(m) = p.panel(id) else { continue };
                 let b = panel_block(panel, &m);
-                let bottom = b.caption.as_ref().map_or(b.primary.bottom(), |(y, l)| y + l.len() as f32 * 20.0);
-                assert!(panel.y + PANEL_PAD_Y + b.height <= panel.bottom() + 0.01, "{id} {mic}: {} in {panel:?}", b.height);
+                let bottom = b
+                    .caption
+                    .as_ref()
+                    .map_or(b.primary.bottom(), |(y, l)| y + l.len() as f32 * 20.0);
+                assert!(
+                    panel.y + PANEL_PAD_Y + b.height <= panel.bottom() + 0.01,
+                    "{id} {mic}: {} in {panel:?}",
+                    b.height
+                );
                 assert!(bottom <= panel.bottom());
                 assert!(b.primary.right() <= panel.right() - PANEL_PAD_R + 0.01);
             }
@@ -1433,7 +2190,14 @@ pub(crate) mod tests {
         progress[0].last_day = 40;
         let p = page_with(course(), progress, false, false);
         let m = p.panel("find-c").unwrap();
-        assert_eq!(minutes_text(&m), if m.review { "about 3 min" } else { "about 5 min" });
+        assert_eq!(
+            minutes_text(&m),
+            if m.review {
+                "about 3 min"
+            } else {
+                "about 5 min"
+            }
+        );
         assert_eq!(minutes_text(&p.panel("quarter").unwrap()), "about 5 min");
     }
 
@@ -1441,9 +2205,18 @@ pub(crate) mod tests {
     fn both_hands_show_every_rung_and_count_them_all() {
         let p = page();
         let m = p.panel("quarter").unwrap();
-        assert!(m.strip.caption.contains("Right hand, then left, then both"), "{}", m.strip.caption);
+        assert!(
+            m.strip.caption.contains("Right hand, then left, then both"),
+            "{}",
+            m.strip.caption
+        );
         assert!(m.strip.labels.len() >= 3);
-        assert!(m.strip.labels.iter().all(|l| l.starts_with("Step ") || !l.is_empty()));
+        assert!(
+            m.strip
+                .labels
+                .iter()
+                .all(|l| l.starts_with("Step ") || !l.is_empty())
+        );
     }
 
     #[test]
@@ -1464,7 +2237,10 @@ pub(crate) mod tests {
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(window, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = crate::ui::theme::with_theme(kind, || {
@@ -1492,17 +2268,29 @@ pub(crate) mod tests {
         for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
             for w in [1920.0, 1440.0] {
                 for p in [&mid, &chord, &fin] {
-                    assert!(draw_headless(p, &UiState::new(p), kind, w) > 60, "{kind:?} {w}");
+                    assert!(
+                        draw_headless(p, &UiState::new(p), kind, w) > 60,
+                        "{kind:?} {w}"
+                    );
                 }
             }
         }
     }
 
-    fn render_png(page: &CoursePage, ui: &UiState, kind: ThemeKind, window: f32) -> image::RgbaImage {
+    fn render_png(
+        page: &CoursePage,
+        ui: &UiState,
+        kind: ThemeKind,
+        window: f32,
+    ) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = crate::ui::shell::shell_layout(window);
-        let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let device = crate::ui::shell::DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: "USB MIDI \u{b7} ready".into(),
+            connected: true,
+        };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(window, gfx::VIRTUAL_H))
@@ -1516,7 +2304,11 @@ pub(crate) mod tests {
                     crate::ui::kit::begin_frame_with(FrameInput::default());
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
-                    crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Learn, &device);
+                    crate::ui::shell::sidebar(
+                        &shell,
+                        crate::ui::shell::SidebarItem::Learn,
+                        &device,
+                    );
                     draw(page, ui, shell.content);
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
@@ -1537,18 +2329,30 @@ pub(crate) mod tests {
             .expect("set COURSE_PNG_DIR to the directory to write into");
         std::fs::create_dir_all(&out).unwrap();
         let mid = page();
-        render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1920.0).save(out.join("course-page-dark.png")).unwrap();
-        render_png(&mid, &UiState::new(&mid), ThemeKind::Light, 1440.0).save(out.join("course-page-rail-light.png")).unwrap();
+        render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1920.0)
+            .save(out.join("course-page-dark.png"))
+            .unwrap();
+        render_png(&mid, &UiState::new(&mid), ThemeKind::Light, 1440.0)
+            .save(out.join("course-page-rail-light.png"))
+            .unwrap();
         let fin = finished();
-        render_png(&fin, &UiState::new(&fin), ThemeKind::Dark, 1920.0).save(out.join("course-page-finished-dark.png")).unwrap();
+        render_png(&fin, &UiState::new(&fin), ThemeKind::Dark, 1920.0)
+            .save(out.join("course-page-finished-dark.png"))
+            .unwrap();
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
     pub(crate) fn text_scale_shots() -> Vec<(&'static str, image::RgbaImage)> {
         let mid = page();
         vec![
-            ("course-page-130-dark.png", render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1920.0)),
-            ("course-page-130-rail-dark.png", render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1440.0)),
+            (
+                "course-page-130-dark.png",
+                render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1920.0),
+            ),
+            (
+                "course-page-130-rail-dark.png",
+                render_png(&mid, &UiState::new(&mid), ThemeKind::Dark, 1440.0),
+            ),
         ]
     }
 }

@@ -21,8 +21,11 @@ pub struct CheckoutCreated {
 
 pub trait Payments: Send + Sync {
     /// Create a checkout for `price_id`. Blocking.
-    fn create_checkout(&self, price_id: &str, custom: &CustomData)
-    -> Result<CheckoutCreated, String>;
+    fn create_checkout(
+        &self,
+        price_id: &str,
+        custom: &CustomData,
+    ) -> Result<CheckoutCreated, String>;
 }
 
 pub struct PaddleClient {
@@ -37,7 +40,11 @@ impl PaddleClient {
             .timeout_global(Some(Duration::from_secs(20)))
             .build()
             .into();
-        PaddleClient { agent, base: env.api_base(), api_key }
+        PaddleClient {
+            agent,
+            base: env.api_base(),
+            api_key,
+        }
     }
 }
 
@@ -67,7 +74,10 @@ impl Payments for PaddleClient {
         let txn_id = v["data"]["id"]
             .as_str()
             .ok_or_else(|| "payment provider gave no transaction id".to_string())?;
-        Ok(CheckoutCreated { txn_id: txn_id.to_string(), url: url.to_string() })
+        Ok(CheckoutCreated {
+            txn_id: txn_id.to_string(),
+            url: url.to_string(),
+        })
     }
 }
 
