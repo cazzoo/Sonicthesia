@@ -78,12 +78,18 @@ pub struct SettingsScene {
     lumi_open: Option<::devices::DeviceId>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+    /// Registry of local player profiles. Selection is persisted for the next launch.
+    profiles: crate::profiles::ProfileStore,
 }
 
 impl SettingsScene {
     /// Opens on the section last shown this session (a deep link sets it first).
     pub fn new(ctx: &mut Context) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
+        let profile_root = neothesia_core::utils::resources::user_config_dir()
+            .expect("could not resolve the Sonicthesia config directory");
+        let profiles = crate::profiles::ProfileStore::open(profile_root)
+            .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
         let settings_file = crate::utils::resources::settings_ron()
             .map(|p| data::home_relative(&p, home.as_deref()))
             .unwrap_or_default();
@@ -103,6 +109,7 @@ impl SettingsScene {
             enumerated: Enumerations::read(ctx),
             lumi_open: None,
             import_rx: None,
+            profiles,
         };
         scene.read_song_count(ctx);
         scene.read_built_in(ctx);
@@ -164,6 +171,8 @@ impl SettingsScene {
             community: self.community.view(ctx),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
+        self.values.profiles = self.profiles.profiles().to_vec();
+        self.values.active_profile_id = self.profiles.active().id.clone();
         // A LUMI that was switched off or unplugged takes its options with it.
         if self.values.lumi.is_none() {
             self.lumi_open = None;
@@ -253,6 +262,30 @@ impl SettingsScene {
                 ctx.rescan_library();
             }
             SettingsInteraction::RescanLibrary => ctx.rescan_library(),
+            SettingsInteraction::CreateLocalProfile(name) => {
+                match self.profiles.create(&name) {
+                    Ok(profile) => ctx.toast.success(format!("Created profile {}", profile.name)),
+                    Err(error) => ctx.toast.error(format!("Could not create profile: {error}")),
+                }
+            }
+            SettingsInteraction::SelectLocalProfile(id) => {
+                match self.profiles.select(&id) {
+                    Ok(()) => ctx.toast.show("Profile selected. Restart Sonicthesia to use it.".to_string()),
+                    Err(error) => ctx.toast.error(format!("Could not select profile: {error}")),
+                }
+            }
+            SettingsInteraction::RenameLocalProfile(id, name) => {
+                match self.profiles.rename(&id, &name) {
+                    Ok(()) => ctx.toast.success("Profile renamed"),
+                    Err(error) => ctx.toast.error(format!("Could not rename profile: {error}")),
+                }
+            }
+            SettingsInteraction::DeleteLocalProfile(id) => {
+                match self.profiles.delete(&id) {
+                    Ok(()) => ctx.toast.success("Profile removed. Its data is kept on disk."),
+                    Err(error) => ctx.toast.error(format!("Could not remove profile: {error}")),
+                }
+            }
             SettingsInteraction::ShareScores(on) => {
                 ctx.config.set_share_scores(on);
                 ctx.config.save();
