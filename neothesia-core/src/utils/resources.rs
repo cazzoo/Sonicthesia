@@ -38,7 +38,16 @@ pub fn installation_data_dir() -> Option<PathBuf> {
     }
 
     #[cfg(target_os = "windows")]
-    return Some(PathBuf::from("."));
+    return env::var_os("APPDATA")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .map(|p| p.join("neothesia"))
+        .or_else(|| {
+            env::var_os("USERPROFILE")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .map(|p| p.join("AppData").join("Roaming").join("neothesia"))
+        });
 
     #[cfg(target_os = "macos")]
     return macos_settings_ron(home()).and_then(|p| p.parent().map(Path::to_path_buf));
@@ -126,6 +135,13 @@ pub fn settings_ron() -> Option<PathBuf> {
     }
 
     if let Some(root) = profile_config_dir() {
+        // Windows historically stores settings.ron in the working directory, while the
+        // other user data lives under %APPDATA%/neothesia. Keep that legacy location for
+        // Default; additional profiles store settings alongside their own data.
+        #[cfg(target_os = "windows")]
+        if Some(root.as_path()) == installation_data_dir().as_deref() {
+            return Some(PathBuf::from("./settings.ron"));
+        }
         return Some(root.join("settings.ron"));
     }
 
