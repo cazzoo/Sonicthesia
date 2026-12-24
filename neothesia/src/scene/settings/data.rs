@@ -26,12 +26,13 @@ pub enum SettingsSection {
     PianoSound,
     SongFolders,
     Community,
+    Profiles,
     Accessibility,
     About,
 }
 
 impl SettingsSection {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Appearance,
         Self::Devices,
@@ -40,6 +41,7 @@ impl SettingsSection {
         Self::PianoSound,
         Self::SongFolders,
         Self::Community,
+        Self::Profiles,
         Self::Accessibility,
         Self::About,
     ];
@@ -54,6 +56,7 @@ impl SettingsSection {
             Self::PianoSound => "Piano sound",
             Self::SongFolders => "Song folders",
             Self::Community => "Community",
+            Self::Profiles => "Local profiles",
             Self::Accessibility => "Accessibility",
             Self::About => "About",
         }
@@ -69,6 +72,7 @@ impl SettingsSection {
             Self::PianoSound => Icon::Music,
             Self::SongFolders => Icon::Folder,
             Self::Community => Icon::Community,
+            Self::Profiles => Icon::Users,
             Self::Accessibility => Icon::Accessibility,
             Self::About => Icon::Info,
         }
@@ -88,6 +92,7 @@ pub fn section_description(s: SettingsSection) -> &'static str {
         SettingsSection::PianoSound => "Pick a sound bank and instrument, then shape its tone. Tone is saved for each bank.",
         SettingsSection::SongFolders => "The folders Sonicthesia looks in for MIDI songs.",
         SettingsSection::Community => "Your Community account on this computer.",
+        SettingsSection::Profiles => "Separate local player data on this device. Sound banks and MIDI instrument banks are shared.",
         SettingsSection::Accessibility => "Make Sonicthesia easier to see and use.",
         SettingsSection::About => "Version, licences and where your settings are kept.",
     }
@@ -595,6 +600,10 @@ pub struct Values {
     pub glance: Vec<GlanceRow>,
     /// Where the settings file is, with `~` for the home folder.
     pub settings_file: String,
+    /// Local profiles available on this device.
+    pub profiles: Vec<crate::profiles::Profile>,
+    /// ID of the profile used at the next application start.
+    pub active_profile_id: String,
     pub devices: Vec<DeviceRowView>,
     pub mic: MicView,
     /// The LUMI whose options are open; the Devices section shows them instead of the list.
