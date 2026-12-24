@@ -117,6 +117,9 @@ pub struct Context {
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
+    /// Settings requested a clean application exit to apply the selected local profile.
+    pub quit_to_apply_profile: bool,
+
     #[cfg(debug_assertions)]
     pub fps_ticker: FpsTicker,
 }
@@ -238,6 +241,7 @@ impl Context {
             theme_env,
             reduce_motion_env,
             library_scan: None,
+            quit_to_apply_profile: false,
 
             #[cfg(debug_assertions)]
             fps_ticker: FpsTicker::new(),
