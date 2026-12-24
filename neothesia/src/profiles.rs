@@ -105,8 +105,14 @@ impl ProfileStore {
         let data_dir = self.root.join("profiles").join(&id);
         std::fs::create_dir_all(&data_dir)
             .map_err(|e| format!("cannot create profile data directory: {e}"))?;
-        self.profiles.push(Profile { id, name: name.to_string(), data_dir });
-        self.save_registry()?;
+        self.profiles.push(Profile { id, name: name.to_string(), data_dir: data_dir.clone() });
+        if let Err(error) = self.save_registry() {
+            self.profiles.pop();
+            // The directory was created by this operation and is still empty. Remove it
+            // on rollback so a failed registry write does not leave a phantom profile.
+            let _ = std::fs::remove_dir(&data_dir);
+            return Err(error);
+        }
         Ok(self.profiles.last().expect("profile was just inserted"))
     }
 
@@ -244,6 +250,19 @@ mod tests {
         assert!(p.data_dir.starts_with(dir.path().join("profiles")));
         store.select(&p.id).unwrap();
         assert_eq!(store.active().id, p.id);
+    }
+
+    #[test]
+    fn failed_create_rolls_back_memory_and_empty_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let registry = dir.path().join(REGISTRY_FILE);
+        std::fs::remove_file(&registry).unwrap();
+        std::fs::create_dir(&registry).unwrap();
+
+        assert!(store.create("Alice").is_err());
+        assert_eq!(store.profiles().len(), 1);
+        assert!(!dir.path().join("profiles/alice").exists());
     }
 
     #[test]
