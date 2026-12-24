@@ -4,15 +4,17 @@ This plan follows the repository's Superpowers workflow: define the storage boun
 
 ## Current slice
 - [x] Registry and profile path model.
-- [x] Default profile points at the legacy data root.
+- [x] Default profile preserves legacy storage locations on Linux, macOS and Windows.
 - [x] Additional profiles receive separate data directories.
 - [x] Keep imported SF2/SF3 banks at the installation-wide `banks/` directory.
-- [x] Add registry tests for legacy compatibility, isolation and protected deletion.
-- [ ] Verify and fix all shared/profile path consumers.
-- [ ] Add profile manager and switcher UI.
-- [ ] Implement safe runtime switching and resource teardown/reinitialization.
-- [ ] Test profile isolation across settings, library, progression, courses, recordings and community.
-- [ ] Run full workspace tests, formatting and clippy; review CI output.
+- [x] Add registry tests for legacy compatibility, recovery, isolation and protected deletion.
+- [x] Audit shared/profile path consumers and remove profile-unsafe path caches.
+- [x] Add the Local profiles manager UI (create, rename, select, remove with confirmation).
+- [x] Apply a selected profile through a clean application exit and relaunch; in-process Context swapping is intentionally not supported.
+- [x] Add path-family isolation tests for settings, library, community key/downloads, courses and recordings, plus shared-bank assertions.
+- [x] Run `cargo test --workspace` and Linux/Windows release builds successfully on commit `cdc7314`.
+- [ ] Re-run CI after the Windows legacy-path correction and its regression test.
+- [ ] Run formatting and clippy checks; exercise the UI manually on desktop platforms.
 
 ## Task 1 — storage roots
 1. Keep the installation root independent of the selected profile.
