@@ -278,7 +278,7 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
 /// Draw the local profile manager. Profile directories are retained when an entry is removed.
 fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
     use crate::gfx::{draw_styled, draw_wrapped};
-    use neothesia_core::design::studio::{TextStyle, space};
+    use neothesia_core::design::studio::TextStyle;
     use crate::ui::theme::{c, theme};
 
     let row_h = 72.0;
@@ -330,6 +330,8 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
     }
     draw_wrapped("Each profile has its own settings, library, progress and recordings. MIDI instrument banks and SF2/SF3 sound banks remain shared.", rect.x, create_y + 62.0, rect.w, TextStyle::Caption, c(theme().text_muted), None);
 
+    let mut rename_result = None;
+    let mut dismiss_rename = false;
     if let Some((profile_id, field)) = ui.profile_rename.as_mut() {
         let profile_name = values.profiles.iter().find(|p| p.id == *profile_id).map(|p| p.name.as_str()).unwrap_or("profile");
         let modal = crate::ui::kit::form::FormModal { title: format!("Rename {profile_name}"), width: 520.0, dismissable: true };
@@ -337,12 +339,16 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
             text_field(id("profile-rename-field"), Rect::new(body.x, body.y, body.w, 48.0), field, None, true);
             if button(id("profile-rename-save"), Rect::new(body.right() - 132.0, body.y + 60.0, 132.0, 36.0),
                 &ButtonProps { label: "Save name", kind: ButtonKind::Primary, size: ButtonSize::Small, enabled: !field.text.trim().is_empty(), ..ButtonProps::default() }).clicked {
-                out.interactions.push(SettingsInteraction::RenameLocalProfile(profile_id.clone(), field.text.trim().to_string()));
-                ui.profile_rename = None;
+                rename_result = Some((profile_id.clone(), field.text.trim().to_string()));
+                dismiss_rename = true;
             }
         });
-        if response.dismissed { ui.profile_rename = None; }
+        dismiss_rename |= response.dismissed;
     }
+    if let Some((profile_id, name)) = rename_result {
+        out.interactions.push(SettingsInteraction::RenameLocalProfile(profile_id, name));
+    }
+    if dismiss_rename { ui.profile_rename = None; }
 }
 
 /// Draw the section's cards into `rect`.
