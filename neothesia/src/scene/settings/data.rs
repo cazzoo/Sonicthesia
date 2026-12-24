@@ -72,7 +72,7 @@ impl SettingsSection {
             Self::PianoSound => Icon::Music,
             Self::SongFolders => Icon::Folder,
             Self::Community => Icon::Community,
-            Self::Profiles => Icon::Users,
+            Self::Profiles => Icon::Community,
             Self::Accessibility => Icon::Accessibility,
             Self::About => Icon::Info,
         }
