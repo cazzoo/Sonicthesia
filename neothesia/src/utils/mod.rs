@@ -49,6 +49,51 @@ mod tests {
     }
 
     #[test]
+    fn player_data_paths_are_isolated_while_sound_banks_are_shared() {
+        let root = tempfile::tempdir().unwrap();
+        let alice = root.path().join("profiles/alice");
+        let bob = root.path().join("profiles/bob");
+        let shared = root.path();
+
+        let alice_paths = [
+            alice.join("settings.ron"),
+            alice.join("song_library.db"),
+            crate::community::keystore::key_path_in(&alice),
+            crate::community::download::songs_dir_in(&alice),
+            crate::community::download::courses_dir_in(&alice),
+            crate::create::store::recordings_dir_in(&alice),
+        ];
+        let bob_paths = [
+            bob.join("settings.ron"),
+            bob.join("song_library.db"),
+            crate::community::keystore::key_path_in(&bob),
+            crate::community::download::songs_dir_in(&bob),
+            crate::community::download::courses_dir_in(&bob),
+            crate::create::store::recordings_dir_in(&bob),
+        ];
+
+        for path in &alice_paths {
+            assert!(path.starts_with(&alice), "Alice path escaped profile root: {}", path.display());
+        }
+        for path in &bob_paths {
+            assert!(path.starts_with(&bob), "Bob path escaped profile root: {}", path.display());
+        }
+        for alice_path in &alice_paths {
+            for bob_path in &bob_paths {
+                assert_ne!(alice_path, bob_path, "profile data path collision");
+            }
+        }
+
+        // MIDI instrument definitions are currently code/bundled resources, not player
+        // state. Imported SF2/SF3 files are deliberately rooted outside both profiles.
+        let banks = crate::sound::bank::imported_dir_in(shared);
+        assert!(banks.starts_with(shared));
+        assert!(!banks.starts_with(&alice));
+        assert!(!banks.starts_with(&bob));
+        assert_eq!(banks, crate::sound::bank::imported_dir_in(shared));
+    }
+
+    #[test]
     fn a_saved_config_stays_in_the_test_root() {
         let mut config = neothesia_core::config::Config::new();
         config.set_text_scale(115);
