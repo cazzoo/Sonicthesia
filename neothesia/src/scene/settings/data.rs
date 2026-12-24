@@ -655,6 +655,8 @@ impl Values {
             text_scale: config.text_scale(),
             glance,
             settings_file,
+            profiles: Vec::new(),
+            active_profile_id: "default".into(),
             devices: device_rows(&live.devices),
             mic: MicView {
                 device: mic_device,
