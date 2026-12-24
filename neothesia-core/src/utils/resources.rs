@@ -72,6 +72,17 @@ fn profile_config_dir() -> Option<PathBuf> {
         .and_then(|p| if p.is_empty() { None } else { Some(PathBuf::from(p)) })
 }
 
+/// Resolve a profile's settings file, preserving a legacy path for the default profile
+/// when a platform historically stored settings separately from its other user data.
+fn profile_settings_path(profile_dir: &Path, installation_dir: Option<&Path>, legacy_path: Option<&Path>) -> PathBuf {
+    if Some(profile_dir) == installation_dir {
+        if let Some(path) = legacy_path {
+            return path.to_path_buf();
+        }
+    }
+    profile_dir.join("settings.ron")
+}
+
 fn xdg_config() -> Option<PathBuf> {
     user_config_dir()
 }
@@ -139,10 +150,13 @@ pub fn settings_ron() -> Option<PathBuf> {
         // other user data lives under %APPDATA%/neothesia. Keep that legacy location for
         // Default; additional profiles store settings alongside their own data.
         #[cfg(target_os = "windows")]
-        if Some(root.as_path()) == installation_data_dir().as_deref() {
-            return Some(PathBuf::from("./settings.ron"));
-        }
-        return Some(root.join("settings.ron"));
+        return Some(profile_settings_path(
+            &root,
+            installation_data_dir().as_deref(),
+            Some(Path::new("./settings.ron")),
+        ));
+        #[cfg(not(target_os = "windows"))]
+        return Some(profile_settings_path(&root, None, None));
     }
 
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
@@ -227,6 +241,17 @@ fn bundled_resource_path(name: &str, extension: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_profile_can_keep_a_legacy_settings_path_while_new_profiles_are_isolated() {
+        let installation = Path::new("/data/neothesia");
+        let default_path = profile_settings_path(installation, Some(installation), Some(Path::new("./settings.ron")));
+        assert_eq!(default_path, PathBuf::from("./settings.ron"));
+
+        let alice = installation.join("profiles/alice");
+        let alice_path = profile_settings_path(&alice, Some(installation), Some(Path::new("./settings.ron")));
+        assert_eq!(alice_path, alice.join("settings.ron"));
+    }
 
     #[test]
     fn macos_settings_path_is_user_writable_and_independent_of_bundle() {
