@@ -72,7 +72,7 @@ impl SettingsSection {
             Self::PianoSound => Icon::Music,
             Self::SongFolders => Icon::Folder,
             Self::Community => Icon::Community,
-            Self::Profiles => Icon::Community,
+            Self::Profiles => Icon::Profile,
             Self::Accessibility => Icon::Accessibility,
             Self::About => Icon::Info,
         }
@@ -746,7 +746,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_list_has_ten_sections_in_the_spec_order() {
+    fn the_list_has_eleven_sections_in_the_spec_order() {
         let labels: Vec<_> = SettingsSection::ALL.iter().map(|s| s.label()).collect();
         assert_eq!(
             labels,
@@ -759,6 +759,7 @@ mod tests {
                 "Piano sound",
                 "Song folders",
                 "Community",
+                "Local profiles",
                 "Accessibility",
                 "About"
             ]
