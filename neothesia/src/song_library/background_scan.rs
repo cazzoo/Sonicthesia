@@ -1,8 +1,10 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::SongScanner;
 use super::database::{SongRepository, SqliteSongRepository};
 use super::scanner::ProgressCallback;
 
@@ -62,12 +64,23 @@ pub struct BackgroundScan {
     rx: Receiver<Result<usize, String>>,
     done: bool,
     progress: Shared,
+    cancel: Arc<AtomicBool>,
+}
+
+/// A scan nobody waits for any more (replaced, or its player left) stops at the next file.
+impl Drop for BackgroundScan {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl BackgroundScan {
     pub fn start(db_path: PathBuf, dirs: Vec<PathBuf>) -> Self {
         let (tx, rx) = mpsc::channel();
         let progress: Shared = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        // Read here: the worker must not look up the player, who may have changed by then.
+        let scanner = SongScanner::new(crate::create::store::recordings_dir(), cancel.clone());
         let spawned = std::thread::Builder::new()
             .name("song-library-scan".into())
             .spawn({
@@ -80,8 +93,9 @@ impl BackgroundScan {
                             shared: progress,
                             state: Mutex::new((Instant::now(), 0)),
                         };
-                        repo.scan_directories(&dirs, Some(&cb))
-                            .map_err(|e| e.to_string())?;
+                        scanner
+                            .index_directories(&dirs, &repo, Some(&cb))
+                            .log_errors();
                         repo.song_count().map_err(|e| e.to_string())
                     }))
                     .unwrap_or_else(|_| Err("song scan panicked".to_string()));
@@ -95,6 +109,7 @@ impl BackgroundScan {
             rx,
             done: false,
             progress,
+            cancel,
         }
     }
 
@@ -157,6 +172,16 @@ mod tests {
                 folder: "Folk".into()
             })
         );
+    }
+
+    #[test]
+    fn dropping_a_scan_cancels_it() {
+        let db = tempfile::tempdir().unwrap();
+        let scan = BackgroundScan::start(db.path().join("lib.db"), Vec::new());
+        let cancel = scan.cancel.clone();
+        assert!(!cancel.load(Ordering::Relaxed));
+        drop(scan);
+        assert!(cancel.load(Ordering::Relaxed));
     }
 
     #[test]

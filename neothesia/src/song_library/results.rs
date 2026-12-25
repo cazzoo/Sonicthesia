@@ -9,7 +9,7 @@ pub fn resolve_song_id(repo: &dyn SongRepository, path: &Path) -> Result<i64> {
         return Ok(id);
     }
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let metadata = MidiFileParser
+    let metadata = MidiFileParser::for_current_player()
         .parse_metadata(&canonical)
         .map_err(|e| DatabaseError::InitializationFailed(e.to_string()))?;
     repo.upsert_song(&metadata, &canonical)
