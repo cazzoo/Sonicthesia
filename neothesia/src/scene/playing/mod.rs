@@ -627,6 +627,8 @@ impl PlyPlayingScene {
             },
             HudAction::AllSettings if !locked => {
                 self.paused = true;
+                // Switching player or closing from Settings drops the in-memory position.
+                self.save_resume_on_leave(ctx);
                 ctx.resume_playback_time = Some(self.playback_time);
                 // Persist scene-local speed so new_resumed restores it (wait mode
                 // travels in the song config clone below).
