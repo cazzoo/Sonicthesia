@@ -59,11 +59,10 @@ pub enum SettingsInteraction {
     ShowSection(crate::scene::settings::SettingsSection),
     /// Local player profile actions.
     CreateLocalProfile(String),
-    SelectLocalProfile(String),
+    /// Play as this profile, now.
+    SwitchLocalProfile(String),
     RenameLocalProfile(String, String),
     DeleteLocalProfile(String),
-    /// Close the application cleanly so the selected profile is loaded on next launch.
-    QuitToApplyProfile,
     /// The Community "Share my scores" switch.
     ShareScores(bool),
     /// Show the recovery code, or hide it.

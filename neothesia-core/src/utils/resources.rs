@@ -1,7 +1,19 @@
 use std::{
     env,
     path::{Path, PathBuf},
+    sync::RwLock,
 };
+
+/// The data folder of the player now playing; `None` until the app picks one.
+static ACTIVE_PROFILE_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Point every per-player path at `dir`. Change it only while nothing that reads player
+/// data is running.
+pub fn set_active_profile_dir(dir: Option<PathBuf>) {
+    *ACTIVE_PROFILE_DIR
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = dir;
+}
 
 /// A per-process folder that every user file path resolves into while testing, so a test
 /// never reads or writes the player's settings, library, courses, banks or key. `None` in a
@@ -67,20 +79,42 @@ pub fn installation_data_dir() -> Option<PathBuf> {
 
 /// Active profile's writable data root.
 pub fn user_config_dir() -> Option<PathBuf> {
-    if let Some(root) = test_root() {
-        return Some(root.to_path_buf());
-    }
-    profile_config_dir().or_else(installation_data_dir)
+    choose_user_dir(test_root(), profile_config_dir(), installation_data_dir)
 }
 
 fn profile_config_dir() -> Option<PathBuf> {
-    env::var_os("SONICTHESIA_PROFILE_DIR").and_then(|p| {
-        if p.is_empty() {
-            None
-        } else {
-            Some(PathBuf::from(p))
-        }
-    })
+    ACTIVE_PROFILE_DIR
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// The test root wins over the active profile, which wins over the installation folder.
+fn choose_user_dir(
+    test_root: Option<&Path>,
+    active: Option<PathBuf>,
+    installation: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match test_root {
+        Some(root) => Some(root.to_path_buf()),
+        None => active.or_else(installation),
+    }
+}
+
+/// Where the settings file is: in the test root, else the active profile's (`legacy` for the
+/// default profile, whose folder is the installation one), else `platform_default`.
+fn choose_settings_path(
+    test_root: Option<&Path>,
+    active: Option<&Path>,
+    installation: Option<&Path>,
+    legacy: Option<&Path>,
+    platform_default: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match (test_root, active) {
+        (Some(root), _) => Some(root.join("settings.ron")),
+        (None, Some(dir)) => Some(profile_settings_path(dir, installation, legacy)),
+        (None, None) => platform_default(),
+    }
 }
 
 /// Resolve a profile's settings file, preserving a legacy path for the default profile
@@ -96,10 +130,6 @@ fn profile_settings_path(
         return path.to_path_buf();
     }
     profile_dir.join("settings.ron")
-}
-
-fn xdg_config() -> Option<PathBuf> {
-    user_config_dir()
 }
 
 pub fn default_sf2() -> Option<PathBuf> {
@@ -160,26 +190,27 @@ fn dev_default_sf2(
 }
 
 pub fn settings_ron() -> Option<PathBuf> {
-    if let Some(root) = test_root() {
-        return Some(root.join("settings.ron"));
-    }
+    // Windows historically stores settings.ron in the working directory, while the other
+    // user data lives under %APPDATA%/neothesia. Default keeps that legacy location;
+    // additional profiles store settings alongside their own data.
+    #[cfg(target_os = "windows")]
+    let legacy = Some(Path::new("./settings.ron"));
+    #[cfg(not(target_os = "windows"))]
+    let legacy: Option<&Path> = None;
 
-    if let Some(root) = profile_config_dir() {
-        // Windows historically stores settings.ron in the working directory, while the
-        // other user data lives under %APPDATA%/neothesia. Keep that legacy location for
-        // Default; additional profiles store settings alongside their own data.
-        #[cfg(target_os = "windows")]
-        return Some(profile_settings_path(
-            &root,
-            installation_data_dir().as_deref(),
-            Some(Path::new("./settings.ron")),
-        ));
-        #[cfg(not(target_os = "windows"))]
-        return Some(profile_settings_path(&root, None, None));
-    }
+    choose_settings_path(
+        test_root(),
+        profile_config_dir().as_deref(),
+        installation_data_dir().as_deref(),
+        legacy,
+        platform_settings_ron,
+    )
+}
 
+/// The settings file when no profile is active.
+fn platform_settings_ron() -> Option<PathBuf> {
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
-    return xdg_config().map(|p| p.join("settings.ron"));
+    return installation_data_dir().map(|p| p.join("settings.ron"));
 
     #[cfg(target_os = "windows")]
     return Some(PathBuf::from("./settings.ron"));
@@ -278,6 +309,67 @@ mod tests {
             Some(Path::new("./settings.ron")),
         );
         assert_eq!(alice_path, alice.join("settings.ron"));
+    }
+
+    #[test]
+    fn the_user_folder_is_the_test_root_then_the_active_profile_then_the_installation() {
+        let install = || Some(PathBuf::from("/data/neothesia"));
+        let alice = PathBuf::from("/data/neothesia/profiles/alice");
+        assert_eq!(
+            choose_user_dir(Some(Path::new("/test")), Some(alice.clone()), install),
+            Some(PathBuf::from("/test"))
+        );
+        assert_eq!(
+            choose_user_dir(None, Some(alice.clone()), install),
+            Some(alice)
+        );
+        assert_eq!(choose_user_dir(None, None, install), install());
+    }
+
+    #[test]
+    fn the_settings_file_follows_the_active_profile_and_keeps_the_windows_default_path() {
+        let install = Path::new("/data/neothesia");
+        let alice = install.join("profiles/alice");
+        let legacy = Some(Path::new("./settings.ron"));
+        let choose = |test, active, legacy| {
+            choose_settings_path(test, active, Some(install), legacy, || {
+                Some(PathBuf::from("/platform/settings.ron"))
+            })
+        };
+        assert_eq!(
+            choose(Some(Path::new("/test")), Some(&*alice), legacy),
+            Some(PathBuf::from("/test/settings.ron"))
+        );
+        // Windows: Default keeps the file in the working folder, others have their own.
+        assert_eq!(
+            choose(None, Some(install), legacy),
+            Some(PathBuf::from("./settings.ron"))
+        );
+        assert_eq!(
+            choose(None, Some(&*alice), legacy),
+            Some(alice.join("settings.ron"))
+        );
+        // Elsewhere Default's file is in its own folder.
+        assert_eq!(
+            choose(None, Some(install), None),
+            Some(install.join("settings.ron"))
+        );
+        assert_eq!(
+            choose(None, None, legacy),
+            Some(PathBuf::from("/platform/settings.ron"))
+        );
+    }
+
+    #[test]
+    fn the_active_profile_is_set_and_cleared_at_run_time_and_never_escapes_the_test_root() {
+        set_active_profile_dir(Some(PathBuf::from("/data/neothesia/profiles/bob")));
+        assert_eq!(
+            profile_config_dir(),
+            Some(PathBuf::from("/data/neothesia/profiles/bob"))
+        );
+        assert_eq!(user_config_dir().as_deref(), test_root());
+        set_active_profile_dir(None);
+        assert_eq!(profile_config_dir(), None);
     }
 
     #[test]

@@ -18,13 +18,14 @@ pub mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
+use crate::profiles::{ProfileRequest, ProfileStore};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::settings::SettingsInteraction;
 use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
@@ -52,6 +53,53 @@ impl Enumerations {
                 .collect(),
         }
     }
+}
+
+/// What a choice in Local profiles leads to.
+#[derive(Debug, PartialEq)]
+enum ProfileAction {
+    /// The app is asked to change player.
+    Request(ProfileRequest),
+    /// The list of profiles changed; say this.
+    Changed(String),
+    Failed(String),
+}
+
+/// One registry change: the message to show when it worked, else why it did not.
+type RegistryChange<'a> = dyn Fn(&mut ProfileStore) -> Result<String, String> + 'a;
+
+/// Carry out a Local profiles choice on the registry under `root`. `None` for other choices.
+fn profile_action(root: Option<&Path>, interaction: &SettingsInteraction) -> Option<ProfileAction> {
+    use SettingsInteraction as I;
+    let (verb, change): (_, &RegistryChange) = match interaction {
+        I::SwitchLocalProfile(id) => {
+            return Some(ProfileAction::Request(ProfileRequest::Switch(id.clone())));
+        }
+        I::CreateLocalProfile(name) => ("create", &move |store| {
+            store
+                .create(name)
+                .map(|p| format!("Created profile {}", p.name))
+        }),
+        I::RenameLocalProfile(id, name) => ("rename", &move |store| {
+            store
+                .rename(id, name)
+                .map(|()| "Profile renamed".to_string())
+        }),
+        I::DeleteLocalProfile(id) => ("remove", &move |store| {
+            store
+                .delete(id)
+                .map(|()| "Profile removed. Its data is kept on disk.".to_string())
+        }),
+        _ => return None,
+    };
+    let result = root
+        .ok_or_else(|| "no config directory".to_string())
+        .and_then(ProfileStore::open)
+        .and_then(|mut store| change(&mut store));
+    Some(match result {
+        Ok(message) => ProfileAction::Changed(message),
+        Err(e) => ProfileAction::Failed(format!("Could not {verb} profile: {e}")),
+    })
 }
 
 /// The chosen bank and instrument, and the name of that instrument once read.
@@ -83,18 +131,12 @@ pub struct SettingsScene {
     lumi_open: Option<::devices::DeviceId>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
-    /// Registry of local player profiles. Selection is persisted for the next launch.
-    profiles: crate::profiles::ProfileStore,
 }
 
 impl SettingsScene {
     /// Opens on the section last shown this session (a deep link sets it first).
     pub fn new(ctx: &mut Context) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let profile_root = neothesia_core::utils::resources::installation_data_dir()
-            .expect("could not resolve the Sonicthesia config directory");
-        let profiles = crate::profiles::ProfileStore::open(profile_root)
-            .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
         let settings_file = crate::utils::resources::settings_ron()
             .map(|p| data::home_relative(&p, home.as_deref()))
             .unwrap_or_default();
@@ -114,7 +156,6 @@ impl SettingsScene {
             enumerated: Enumerations::read(ctx),
             lumi_open: None,
             import_rx: None,
-            profiles,
         };
         scene.read_song_count(ctx);
         scene.read_built_in(ctx);
@@ -186,8 +227,8 @@ impl SettingsScene {
             community: self.community.view(ctx),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
-        self.values.profiles = self.profiles.profiles().to_vec();
-        self.values.active_profile_id = self.profiles.active().id.clone();
+        self.values.profiles = ctx.players.list.clone();
+        self.values.active_profile_id = ctx.players.active.clone();
         // A LUMI that was switched off or unplugged takes its options with it.
         if self.values.lumi.is_none() {
             self.lumi_open = None;
@@ -295,44 +336,21 @@ impl SettingsScene {
                 ctx.rescan_library();
             }
             SettingsInteraction::RescanLibrary => ctx.rescan_library(),
-            SettingsInteraction::CreateLocalProfile(name) => match self.profiles.create(&name) {
-                Ok(profile) => ctx
-                    .toast
-                    .success(format!("Created profile {}", profile.name)),
-                Err(error) => ctx
-                    .toast
-                    .error(format!("Could not create profile: {error}")),
-            },
-            SettingsInteraction::SelectLocalProfile(id) => match self.profiles.select(&id) {
-                Ok(()) => ctx
-                    .toast
-                    .show("Profile selected. Restart Sonicthesia to use it.".to_string()),
-                Err(error) => ctx
-                    .toast
-                    .error(format!("Could not select profile: {error}")),
-            },
-            SettingsInteraction::RenameLocalProfile(id, name) => {
-                match self.profiles.rename(&id, &name) {
-                    Ok(()) => ctx.toast.success("Profile renamed"),
-                    Err(error) => ctx
-                        .toast
-                        .error(format!("Could not rename profile: {error}")),
+            SettingsInteraction::CreateLocalProfile(_)
+            | SettingsInteraction::SwitchLocalProfile(_)
+            | SettingsInteraction::RenameLocalProfile(..)
+            | SettingsInteraction::DeleteLocalProfile(_) => {
+                let root = neothesia_core::utils::resources::installation_data_dir();
+                match profile_action(root.as_deref(), &interaction) {
+                    Some(ProfileAction::Request(request)) => ctx.profile_request = Some(request),
+                    Some(ProfileAction::Changed(message)) => {
+                        ctx.refresh_players();
+                        ctx.toast.success(message);
+                    }
+                    Some(ProfileAction::Failed(message)) => ctx.toast.error(message),
+                    None => {}
                 }
             }
-            SettingsInteraction::QuitToApplyProfile => {
-                ctx.quit_to_apply_profile = true;
-                ctx.toast.show(
-                    "Closing Sonicthesia. Reopen it to use the selected profile.".to_string(),
-                );
-            }
-            SettingsInteraction::DeleteLocalProfile(id) => match self.profiles.delete(&id) {
-                Ok(()) => ctx
-                    .toast
-                    .success("Profile removed. Its data is kept on disk."),
-                Err(error) => ctx
-                    .toast
-                    .error(format!("Could not remove profile: {error}")),
-            },
             SettingsInteraction::ShareScores(on) => {
                 ctx.config.set_share_scores(on);
                 ctx.config.save();
@@ -636,5 +654,67 @@ impl PlyScene for SettingsScene {
             self.pending_section = out.section;
         }
         self.pending.extend(out.interactions);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SettingsInteraction as I;
+
+    #[test]
+    fn switching_asks_the_app_and_leaves_the_registry_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            profile_action(Some(dir.path()), &I::SwitchLocalProfile("nova".into())),
+            Some(ProfileAction::Request(ProfileRequest::Switch(
+                "nova".into()
+            )))
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn profiles_are_created_renamed_and_removed_without_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let act = |i: I| profile_action(Some(dir.path()), &i).unwrap();
+        let names = || {
+            let store = ProfileStore::open(dir.path()).unwrap();
+            assert_eq!(store.active().id, "default");
+            store
+                .profiles()
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            act(I::CreateLocalProfile("Nova".into())),
+            ProfileAction::Changed("Created profile Nova".into())
+        );
+        assert_eq!(names(), ["Default", "Nova"]);
+        assert!(matches!(
+            act(I::RenameLocalProfile("nova".into(), "Robin".into())),
+            ProfileAction::Changed(_)
+        ));
+        assert_eq!(names(), ["Default", "Robin"]);
+        assert!(matches!(
+            act(I::DeleteLocalProfile("nova".into())),
+            ProfileAction::Changed(_)
+        ));
+        assert_eq!(names(), ["Default"]);
+        assert!(matches!(
+            act(I::DeleteLocalProfile("default".into())),
+            ProfileAction::Failed(m) if m.starts_with("Could not remove profile: ")
+        ));
+    }
+
+    #[test]
+    fn other_choices_are_not_profile_actions() {
+        assert_eq!(profile_action(None, &I::RescanLibrary), None);
+        assert!(matches!(
+            profile_action(None, &I::CreateLocalProfile("Nova".into())),
+            Some(ProfileAction::Failed(_))
+        ));
     }
 }

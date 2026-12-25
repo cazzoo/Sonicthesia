@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::gfx::prelude::*;
+use neothesia_core::utils::resources::{installation_data_dir, set_active_profile_dir};
 
 // Use existing modules from crate root
 use crate::NeothesiaEvent;
@@ -16,8 +17,10 @@ use crate::song::Song;
 use crate::ui::toast::ToastKind;
 
 struct Sonicthesia {
-    context: Context,
+    // Fields drop in this order: the scene goes first, while the outputs it silences and the
+    // player's folder it writes a draft to are still there.
     current_scene: Box<dyn PlyScene>,
+    context: Context,
     event_queue: Vec<NeothesiaEvent>,
     /// Pages the player left, for Back.
     history: History<Route>,
@@ -184,26 +187,15 @@ fn virtual_width_for_layout(
 }
 
 impl Sonicthesia {
-    fn new() -> Self {
-        // Resolve the active local profile before any settings, database or user-data path
-        // is opened. The Default profile keeps the legacy data directory unchanged.
-        let profile_root = neothesia_core::utils::resources::user_config_dir()
-            .expect("could not resolve the Sonicthesia config directory");
-        let profiles = crate::profiles::ProfileStore::open(&profile_root)
-            .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
-        let active_profile_dir = profiles.active().data_dir.clone();
-        // This is set during single-threaded application startup, before Context creates
-        // workers or opens any user data paths.
-        unsafe {
-            std::env::set_var("SONICTHESIA_PROFILE_DIR", &active_profile_dir);
-        }
-
+    /// The app of the player whose folder is active (see `set_active_profile_dir`).
+    /// `startup_song` opens a song file given on the command line: true at launch only.
+    fn new(startup_song: bool) -> Self {
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let mut context = Context::new();
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
-        let song = if std::env::args().len() > 1 {
+        let song = if startup_song && std::env::args().len() > 1 {
             Song::from_env(&context)
         } else {
             None
@@ -469,6 +461,8 @@ impl Sonicthesia {
     /// Leave API mode before the app exits.
     fn shutdown(&mut self) {
         self.current_scene.on_window_close(&mut self.context);
+        self.context.output_manager.connection().stop_all();
+        self.context.output_manager.keyboard_connection().stop_all();
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
         self.pump_lumi();
@@ -874,9 +868,25 @@ impl Sonicthesia {
     }
 }
 
+/// Point every per-player path at the player chosen last. Call before the first
+/// [`Sonicthesia`] is built.
+fn activate_selected_profile() {
+    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
+    let profiles = crate::profiles::ProfileStore::open(root)
+        .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
+    set_active_profile_dir(Some(profiles.active().data_dir.clone()));
+}
+
+/// What the window is showing.
+enum Stage {
+    Running(Box<Sonicthesia>),
+    /// Between two players: the old app is gone and the new one is not built yet.
+    Swapping,
+}
+
 /// Runs [`Sonicthesia`] inside eframe and keeps the frame statistics.
 struct EguiApp {
-    app: Sonicthesia,
+    app: Stage,
     stats: crate::frame_stats::FrameStats,
     log_every: Option<f64>,
     last_log: f64,
@@ -886,6 +896,9 @@ struct EguiApp {
 
 impl EguiApp {
     fn frame(&mut self, cpu: Duration) {
+        let Stage::Running(app) = &mut self.app else {
+            return;
+        };
         let delta = self.last_frame.elapsed();
         self.last_frame = std::time::Instant::now();
 
@@ -894,9 +907,9 @@ impl EguiApp {
         }
 
         let t0 = std::time::Instant::now();
-        self.app.update(delta);
+        app.update(delta);
         let t1 = std::time::Instant::now();
-        self.app.render();
+        app.render();
         self.stats.draw();
         let t2 = std::time::Instant::now();
         self.stats.push(crate::frame_stats::Frame {
@@ -913,17 +926,58 @@ impl EguiApp {
             eprintln!(
                 "[FRAME] t={:.0}s scene={} {} rss={}MB",
                 self.last_log,
-                self.app.current_scene.debug_name(),
+                app.current_scene.debug_name(),
                 self.stats.label(),
                 crate::frame_stats::rss_mb().map_or("?".into(), |m| format!("{m:.0}"))
             );
         }
     }
 
+    /// Carry out a change of player, between two frames. The whole app is replaced; the
+    /// window, fonts, logger and frame statistics stay.
+    fn switch_profile_if_requested(&mut self) {
+        let Stage::Running(app) = &mut self.app else {
+            return;
+        };
+        let Some(request) = app.context.profile_request.take() else {
+            return;
+        };
+        let prepared = installation_data_dir()
+            .ok_or_else(|| "could not resolve the Sonicthesia config directory".to_string())
+            .and_then(|root| {
+                crate::profiles::prepare(&root, &app.context.players.active, &request)
+            });
+        let target = match prepared {
+            Ok(Some(target)) => target,
+            Ok(None) => return,
+            Err(e) => {
+                log::warn!("Could not switch player: {e}");
+                app.context
+                    .toast
+                    .error(format!("Could not switch player: {e}"));
+                return;
+            }
+        };
+        log::info!("Switching to profile {}", target.id);
+        self.shutdown();
+        // Dropped before the next one is built: MIDI ports, audio and the microphone are
+        // exclusive, and the old settings and draft are saved to the old folder.
+        self.app = Stage::Swapping;
+        set_active_profile_dir(Some(target.data_dir));
+        crate::mic_filter::clear_output();
+        crate::ui::kit::reset();
+        crate::ui::shell::set_nav_locked(false);
+        self.app = Stage::Running(Box::new(Sonicthesia::new(false)));
+        self.shut_down = false;
+        self.last_frame = std::time::Instant::now();
+    }
+
     /// Leave LUMI API mode once, however the app ends.
     fn shutdown(&mut self) {
-        if !std::mem::replace(&mut self.shut_down, true) {
-            self.app.shutdown();
+        if let Stage::Running(app) = &mut self.app
+            && !std::mem::replace(&mut self.shut_down, true)
+        {
+            app.shutdown();
         }
     }
 }
@@ -934,16 +988,16 @@ impl eframe::App for EguiApp {
         crate::gfx::begin_frame(&ctx);
         // CPU time of the previous frame, egui's own work included.
         let cpu = Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
-        self.app.apply_ui_prefs(ctx.system_theme());
+        if let Stage::Running(app) = &mut self.app {
+            app.apply_ui_prefs(ctx.system_theme());
+        }
         self.frame(cpu);
         crate::gfx::end_frame();
 
-        if self.app.context.quit_to_apply_profile {
-            self.shutdown();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.shutdown();
+        } else {
+            self.switch_profile_if_requested();
         }
         // The game animates every frame; vsync paces it.
         ctx.request_repaint();
@@ -986,8 +1040,9 @@ pub fn main() {
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
+            activate_selected_profile();
             Ok(Box::new(EguiApp {
-                app: Sonicthesia::new(),
+                app: Stage::Running(Box::new(Sonicthesia::new(true))),
                 stats: crate::frame_stats::FrameStats::default(),
                 log_every: crate::frame_stats::log_interval_from_env(),
                 last_log: get_time(),

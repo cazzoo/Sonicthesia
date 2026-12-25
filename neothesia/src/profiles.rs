@@ -3,16 +3,137 @@
 //! The original single-player data stays at the legacy config root and becomes the
 //! built-in "Default" profile. Additional profiles use isolated subdirectories.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::song_library::SongLibraryDatabase;
 
 const REGISTRY_FILE: &str = "profiles.tsv";
 const ACTIVE_FILE: &str = "active-profile";
+const DATABASE_FILE: &str = "song_library.db";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     pub id: String,
     pub name: String,
     pub data_dir: PathBuf,
+}
+
+/// A change of player that the running app is asked to make.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProfileRequest {
+    /// Switch to the player with this id.
+    Switch(String),
+    /// Create a player with this name, then switch to them.
+    // Sent by the New player dialog, which arrives with the profile picker.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Create(String),
+}
+
+/// One player, as lists of players show them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerCard {
+    pub id: String,
+    pub name: String,
+    /// `None` when the player has no progress that can be read.
+    // Shown by the profile picker's cards.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub level: Option<u32>,
+}
+
+/// The players on this computer and the one playing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Players {
+    pub list: Vec<PlayerCard>,
+    pub active: String,
+}
+
+impl Players {
+    /// Read the registry under `root` and each player's level. An unreadable registry gives
+    /// no players.
+    pub fn read(root: &Path) -> Self {
+        let store = match ProfileStore::open(root) {
+            Ok(store) => store,
+            Err(e) => {
+                log::warn!("Could not read the local profiles: {e}");
+                return Self::default();
+            }
+        };
+        Self {
+            list: store
+                .profiles()
+                .iter()
+                .map(|p| PlayerCard {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    level: level_of(&p.data_dir.join(DATABASE_FILE)),
+                })
+                .collect(),
+            active: store.active().id.clone(),
+        }
+    }
+}
+
+/// The level stored in a player's database, opened read-only: it is never created or
+/// migrated here.
+fn level_of(database: &Path) -> Option<u32> {
+    use rusqlite::{Connection, OpenFlags};
+    let conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.busy_timeout(std::time::Duration::from_millis(200))
+        .ok()?;
+    let xp = crate::progress::store::total_xp(&conn).ok()?;
+    Some(crate::progress::xp::level_for(xp).0)
+}
+
+/// Where the app has to move to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwitchTarget {
+    pub id: String,
+    pub data_dir: PathBuf,
+}
+
+/// Do everything that can fail in a change of player, while the current one still runs:
+/// create the player if asked, open their data folder and database, and save the choice.
+/// `Ok(None)` when `running` already is that player. On an error nothing has changed: the
+/// choice is as it was, and a player created here is removed again.
+pub fn prepare(
+    root: &Path,
+    running: &str,
+    request: &ProfileRequest,
+) -> Result<Option<SwitchTarget>, String> {
+    let mut store = ProfileStore::open(root)?;
+    let (id, created) = match request {
+        ProfileRequest::Switch(id) if id == running => return Ok(None),
+        ProfileRequest::Switch(id) => (id.clone(), false),
+        ProfileRequest::Create(name) => (store.create(name)?.id.clone(), true),
+    };
+    let data_dir = store
+        .profiles()
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.data_dir.clone())
+        .ok_or_else(|| format!("unknown profile: {id}"))?;
+    if let Err(error) = open_data(&data_dir).and_then(|()| store.select(&id)) {
+        if created {
+            match store.delete(&id) {
+                // `create` only ever takes a folder that did not exist.
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(&data_dir);
+                }
+                Err(e) => log::warn!("Could not undo the new profile: {e}"),
+            }
+        }
+        return Err(error);
+    }
+    Ok(Some(SwitchTarget { id, data_dir }))
+}
+
+/// Make sure a player's folder and database can be opened.
+fn open_data(data_dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| format!("cannot open the profile data directory: {e}"))?;
+    SongLibraryDatabase::new(data_dir.join(DATABASE_FILE))
+        .map_err(|e| format!("cannot open the profile database: {e}"))?;
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -370,5 +491,129 @@ mod tests {
         let p = store.create("Bob").unwrap().clone();
         store.select(&p.id).unwrap();
         assert!(store.delete(&p.id).is_err());
+    }
+
+    fn database_with_xp(dir: &Path, xp: u32) {
+        let conn = rusqlite::Connection::open(dir.join(DATABASE_FILE)).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        crate::progress::store::ensure_schema(&conn).unwrap();
+        crate::progress::store::add_xp_event(&conn, 1, "run", "song", xp, 1).unwrap();
+    }
+
+    #[test]
+    fn players_are_listed_with_their_level_and_no_database_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let bare = store.create("Bare").unwrap().clone();
+        let levelled = store.create("Levelled").unwrap().clone();
+        rusqlite::Connection::open(bare.data_dir.join(DATABASE_FILE))
+            .unwrap()
+            .execute_batch("CREATE TABLE other (x)")
+            .unwrap();
+        database_with_xp(&levelled.data_dir, 250);
+        store.select(&levelled.id).unwrap();
+
+        let players = Players::read(dir.path());
+
+        assert_eq!(players.active, levelled.id);
+        let levels: Vec<_> = players
+            .list
+            .iter()
+            .map(|p| (p.name.as_str(), p.level))
+            .collect();
+        // Default has no database, Bare has one without the progress tables.
+        assert_eq!(
+            levels,
+            [("Default", None), ("Bare", None), ("Levelled", Some(3))]
+        );
+        assert!(!dir.path().join(DATABASE_FILE).exists());
+        let tables: i64 = rusqlite::Connection::open(bare.data_dir.join(DATABASE_FILE))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tables, 1, "reading must not migrate");
+    }
+
+    fn switch(id: &str) -> ProfileRequest {
+        ProfileRequest::Switch(id.to_string())
+    }
+
+    fn selected(root: &Path) -> String {
+        ProfileStore::open(root).unwrap().active().id.clone()
+    }
+
+    #[test]
+    fn preparing_a_switch_opens_the_target_and_saves_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let alice = store.create("Alice").unwrap().clone();
+
+        let target = prepare(dir.path(), "default", &switch(&alice.id)).unwrap();
+
+        assert_eq!(
+            target,
+            Some(SwitchTarget {
+                id: alice.id.clone(),
+                data_dir: alice.data_dir.clone(),
+            })
+        );
+        assert!(alice.data_dir.join(DATABASE_FILE).is_file());
+        assert_eq!(selected(dir.path()), alice.id);
+    }
+
+    #[test]
+    fn preparing_the_running_player_or_an_unknown_one_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        ProfileStore::open(dir.path()).unwrap();
+
+        assert_eq!(prepare(dir.path(), "default", &switch("default")), Ok(None));
+        assert!(prepare(dir.path(), "default", &switch("nobody")).is_err());
+
+        assert!(!dir.path().join(ACTIVE_FILE).exists());
+        assert!(!dir.path().join(DATABASE_FILE).exists());
+    }
+
+    #[test]
+    fn a_target_whose_database_cannot_open_is_not_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let alice = store.create("Alice").unwrap().clone();
+        std::fs::create_dir(alice.data_dir.join(DATABASE_FILE)).unwrap();
+
+        assert!(prepare(dir.path(), "default", &switch(&alice.id)).is_err());
+
+        assert_eq!(selected(dir.path()), "default");
+        // It existed before the request, so it stays.
+        assert!(alice.data_dir.is_dir());
+        assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 2);
+    }
+
+    #[test]
+    fn preparing_a_new_player_creates_and_selects_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = ProfileRequest::Create("Nova".to_string());
+
+        let target = prepare(dir.path(), "default", &request).unwrap().unwrap();
+
+        assert_eq!(target.id, "nova");
+        assert!(target.data_dir.join(DATABASE_FILE).is_file());
+        assert!(!target.data_dir.join("settings.ron").exists());
+        assert_eq!(selected(dir.path()), "nova");
+    }
+
+    #[test]
+    fn a_failed_new_player_leaves_no_phantom() {
+        let dir = tempfile::tempdir().unwrap();
+        ProfileStore::open(dir.path()).unwrap();
+        // The choice cannot be saved, after the player and their database were made.
+        std::fs::create_dir(dir.path().join(ACTIVE_FILE)).unwrap();
+        let request = ProfileRequest::Create("Nova".to_string());
+
+        assert!(prepare(dir.path(), "default", &request).is_err());
+
+        assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 1);
+        assert!(!dir.path().join("profiles/nova").exists());
+        let bad = ProfileRequest::Create("  ".to_string());
+        assert!(prepare(dir.path(), "default", &bad).is_err());
     }
 }

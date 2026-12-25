@@ -734,8 +734,8 @@ pub struct Values {
     /// Where the settings file is, with `~` for the home folder.
     pub settings_file: String,
     /// Local profiles available on this device.
-    pub profiles: Vec<crate::profiles::Profile>,
-    /// ID of the profile used at the next application start.
+    pub profiles: Vec<crate::profiles::PlayerCard>,
+    /// ID of the profile now playing.
     pub active_profile_id: String,
     pub devices: Vec<DeviceRowView>,
     pub mic: MicView,

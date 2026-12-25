@@ -321,7 +321,7 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
         SettingsSection::PianoSound => piano_sound::height(&ui.piano, values, w),
         SettingsSection::SongFolders => folders::height(values, w),
         SettingsSection::Community => community::height(values, w),
-        SettingsSection::Profiles => values.profiles.len() as f32 * 84.0 + 180.0,
+        SettingsSection::Profiles => values.profiles.len() as f32 * 84.0 + 136.0,
     }
 }
 
@@ -343,8 +343,9 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
             TextStyle::BodyStrong,
             c(theme().text),
         );
-        let detail = if profile.id == values.active_profile_id {
-            "In use for the next launch"
+        let playing = profile.id == values.active_profile_id;
+        let detail = if playing {
+            "Playing now"
         } else if profile.id == "default" {
             "Legacy profile"
         } else {
@@ -360,28 +361,24 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
 
         let mut x = row.right() - 16.0;
         let button_y = row.y + 18.0;
-        let select_w = 112.0;
-        x -= select_w;
-        let selected = profile.id == values.active_profile_id;
-        if button(
-            id("profile-select").with(&profile.id),
-            Rect::new(x, button_y, select_w, 36.0),
-            &ButtonProps {
-                label: if selected { "Selected" } else { "Use profile" },
-                kind: if selected {
-                    ButtonKind::Secondary
-                } else {
-                    ButtonKind::Primary
+        let switch_w = 112.0;
+        x -= switch_w;
+        // The player already playing has nothing to switch to; the space keeps rows aligned.
+        if !playing
+            && button(
+                id("profile-switch").with(&profile.id),
+                Rect::new(x, button_y, switch_w, 36.0),
+                &ButtonProps {
+                    label: "Switch",
+                    kind: ButtonKind::Primary,
+                    size: ButtonSize::Small,
+                    ..ButtonProps::default()
                 },
-                size: ButtonSize::Small,
-                enabled: !selected,
-                ..ButtonProps::default()
-            },
-        )
-        .clicked
+            )
+            .clicked
         {
             out.interactions
-                .push(SettingsInteraction::SelectLocalProfile(profile.id.clone()));
+                .push(SettingsInteraction::SwitchLocalProfile(profile.id.clone()));
         }
         x -= 8.0 + 92.0;
         if button(
@@ -401,7 +398,7 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
                 TextInput::new(40, "New profile name").with_text(&profile.name),
             ));
         }
-        if profile.id != "default" && !selected {
+        if profile.id != "default" && !playing {
             x -= 8.0 + 84.0;
             if button(
                 id("profile-delete").with(&profile.id),
@@ -460,23 +457,6 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
         c(theme().text_muted),
         None,
     );
-    if button(
-        id("profile-quit-apply"),
-        Rect::new(rect.x, create_y + 94.0, 220.0, 36.0),
-        &ButtonProps {
-            label: "Quit and apply profile",
-            kind: ButtonKind::Secondary,
-            size: ButtonSize::Small,
-            enabled: true,
-            ..ButtonProps::default()
-        },
-    )
-    .clicked
-    {
-        out.interactions
-            .push(SettingsInteraction::QuitToApplyProfile);
-    }
-
     let mut rename_result = None;
     let mut dismiss_rename = false;
     if let Some((profile_id, field)) = ui.profile_rename.as_mut() {
@@ -1130,6 +1110,36 @@ pub(crate) mod tests {
         let mut all = out.interactions;
         assert_eq!(all.len(), 1, "one choice per click");
         all.remove(0)
+    }
+
+    #[test]
+    fn a_profile_row_switches_to_that_player_and_the_playing_one_has_no_switch() {
+        let mut values = sample_values();
+        values.profiles = ["Default", "Nova"]
+            .map(|name| crate::profiles::PlayerCard {
+                id: name.to_lowercase(),
+                name: name.into(),
+                level: None,
+            })
+            .to_vec();
+        values.active_profile_id = "default".into();
+        let window = 1920.0;
+        let p = with_values(SettingsSection::Profiles, window, values);
+        let body = section_body(SettingsSection::Profiles, window);
+        // The Switch button of each 84 px row, at its right edge.
+        let switch = |row: f32| {
+            Rect::new(
+                body.right() - 16.0 - 112.0,
+                body.y + row * 84.0 + 18.0,
+                112.0,
+                36.0,
+            )
+        };
+        assert!(matches!(
+            only(click(&p, switch(1.0), window)),
+            SettingsInteraction::SwitchLocalProfile(id) if id == "nova"
+        ));
+        assert!(click(&p, switch(0.0), window).interactions.is_empty());
     }
 
     #[test]

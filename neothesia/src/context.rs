@@ -1,7 +1,10 @@
 //! The app context shared by all scenes: devices, audio, library, progress.
 
 use crate::{
-    midi_input::MidiInputManager, output_manager::OutputManager, song_library::SongLibraryDatabase,
+    midi_input::MidiInputManager,
+    output_manager::OutputManager,
+    profiles::{Players, ProfileRequest},
+    song_library::SongLibraryDatabase,
     ui::toast::ToastManager,
 };
 
@@ -115,8 +118,11 @@ pub struct Context {
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
-    /// Settings requested a clean application exit to apply the selected local profile.
-    pub quit_to_apply_profile: bool,
+    /// A change of player was asked for; the app carries it out after the frame.
+    pub profile_request: Option<ProfileRequest>,
+
+    /// The local players, read at start and after the list changes.
+    pub players: Players,
 
     #[cfg(debug_assertions)]
     pub fps_ticker: FpsTicker,
@@ -126,6 +132,12 @@ impl Drop for Context {
     fn drop(&mut self) {
         self.config.save();
     }
+}
+
+fn read_players() -> Players {
+    neothesia_core::utils::resources::installation_data_dir()
+        .map(|root| Players::read(&root))
+        .unwrap_or_default()
 }
 
 /// Where the library database goes when the real one cannot be opened: the test root while
@@ -247,7 +259,8 @@ impl Context {
             theme_env,
             reduce_motion_env,
             library_scan: None,
-            quit_to_apply_profile: false,
+            profile_request: None,
+            players: read_players(),
 
             #[cfg(debug_assertions)]
             fps_ticker: FpsTicker::new(),
@@ -295,6 +308,11 @@ impl Context {
         if events.contains(&AppEvent::Shared) {
             self.toast.show("Shared with the community".to_string());
         }
+    }
+
+    /// Read the players again, after one was added, renamed or removed.
+    pub fn refresh_players(&mut self) {
+        self.players = read_players();
     }
 
     /// The running library scan's latest progress, if a scan is running and has reported.
