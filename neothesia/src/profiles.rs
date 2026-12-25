@@ -4,12 +4,21 @@
 //! built-in "Default" profile. Additional profiles use isolated subdirectories.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::song_library::SongLibraryDatabase;
 
 const REGISTRY_FILE: &str = "profiles.tsv";
 const ACTIVE_FILE: &str = "active-profile";
 const DATABASE_FILE: &str = "song_library.db";
+
+/// Set when a damaged registry was rebuilt, until the app has said so.
+static REPAIRED: AtomicBool = AtomicBool::new(false);
+
+/// True once after the player list was rebuilt.
+pub fn take_repair_notice() -> bool {
+    REPAIRED.swap(false, Ordering::Relaxed)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -143,44 +152,31 @@ pub struct ProfileStore {
 impl ProfileStore {
     /// Open the registry, creating the default profile on first use.
     /// The default profile deliberately points at `root` to preserve existing user data.
+    /// A registry with invalid content is rebuilt; one that cannot be read is an error and is
+    /// left as it is.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, String> {
         let root = root.into();
         std::fs::create_dir_all(&root)
             .map_err(|e| format!("cannot create profile root {}: {e}", root.display()))?;
         let registry = root.join(REGISTRY_FILE);
-        if !registry.exists() {
-            std::fs::write(&registry, "default\tDefault\n")
-                .map_err(|e| format!("cannot initialise profile registry: {e}"))?;
-        }
-
-        let contents = std::fs::read_to_string(&registry);
-        let mut profiles = contents
-            .as_deref()
+        let contents = match std::fs::read(&registry) {
+            Ok(contents) => contents,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let contents = b"default\tDefault\n".to_vec();
+                std::fs::write(&registry, &contents)
+                    .map_err(|e| format!("cannot initialise profile registry: {e}"))?;
+                contents
+            }
+            Err(e) => return Err(format!("cannot read profile registry: {e}")),
+        };
+        let parsed = String::from_utf8(contents)
             .ok()
-            .and_then(|text| parse_registry(text, &root).ok())
-            .unwrap_or_default();
-
-        if profiles.is_empty() {
-            // Preserve a damaged registry for diagnosis/recovery; profile directories and
-            // all user data remain untouched. Recreate only the registry with Default.
-            let mut backup = root.join("profiles.tsv.corrupt");
-            let mut suffix = 1;
-            while backup.exists() {
-                backup = root.join(format!("profiles.tsv.corrupt.{suffix}"));
-                suffix += 1;
-            }
-            if registry.exists() {
-                std::fs::rename(&registry, &backup)
-                    .map_err(|e| format!("cannot back up corrupt profile registry: {e}"))?;
-            }
-            profiles.push(Profile {
-                id: "default".to_string(),
-                name: "Default".to_string(),
-                data_dir: root.clone(),
-            });
-            std::fs::write(&registry, "default\tDefault\n")
-                .map_err(|e| format!("cannot restore profile registry: {e}"))?;
-        }
+            .filter(|text| text.lines().any(|line| !line.trim().is_empty()))
+            .and_then(|text| parse_registry(&text, &root).ok());
+        let profiles = match parsed {
+            Some(profiles) => profiles,
+            None => rebuild_registry(&root)?,
+        };
 
         let active_path = root.join(ACTIVE_FILE);
         let active_id = std::fs::read_to_string(active_path)
@@ -292,15 +288,70 @@ impl ProfileStore {
     }
 
     fn save_registry(&self) -> Result<(), String> {
-        let mut text = String::new();
-        for p in &self.profiles {
-            text.push_str(&format!("{}\t{}\n", p.id, p.name));
-        }
-        // Write in place for Windows compatibility: std::fs::rename does not replace an
-        // existing destination there. Callers roll back their in-memory mutation on error.
-        std::fs::write(self.root.join(REGISTRY_FILE), text)
-            .map_err(|e| format!("cannot save profile registry: {e}"))
+        // Callers roll back their in-memory mutation on error.
+        write_registry(&self.root, &self.profiles)
     }
+}
+
+fn write_registry(root: &Path, profiles: &[Profile]) -> Result<(), String> {
+    let mut text = String::new();
+    for p in profiles {
+        text.push_str(&format!("{}\t{}\n", p.id, p.name));
+    }
+    // Write in place for Windows compatibility: std::fs::rename does not replace an
+    // existing destination there.
+    std::fs::write(root.join(REGISTRY_FILE), text)
+        .map_err(|e| format!("cannot save profile registry: {e}"))
+}
+
+/// Replace a damaged registry with Default and every player who has a folder, named by their
+/// id. The damaged file is copied aside first, so it stays in place if the new one cannot be
+/// written.
+fn rebuild_registry(root: &Path) -> Result<Vec<Profile>, String> {
+    let mut profiles = vec![Profile {
+        id: "default".to_string(),
+        name: "Default".to_string(),
+        data_dir: root.to_path_buf(),
+    }];
+    let players = root.join("profiles");
+    let scan = |e| format!("cannot list the profile folders: {e}");
+    match std::fs::read_dir(&players) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(scan)?;
+                let data_dir = entry.path();
+                let Ok(id) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if id != "default" && valid_id(&id) && data_dir.is_dir() {
+                    profiles.push(Profile {
+                        name: id.chars().take(40).collect(),
+                        id,
+                        data_dir,
+                    });
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(scan(e)),
+    }
+    profiles[1..].sort_by(|a, b| a.id.cmp(&b.id));
+
+    let mut backup = root.join("profiles.tsv.corrupt");
+    let mut suffix = 1;
+    while backup.exists() {
+        backup = root.join(format!("profiles.tsv.corrupt.{suffix}"));
+        suffix += 1;
+    }
+    std::fs::copy(root.join(REGISTRY_FILE), &backup)
+        .map_err(|e| format!("cannot back up corrupt profile registry: {e}"))?;
+    write_registry(root, &profiles)?;
+    log::warn!(
+        "The profile registry was damaged and has been rebuilt; the old one is at {}",
+        backup.display()
+    );
+    REPAIRED.store(true, Ordering::Relaxed);
+    Ok(profiles)
 }
 
 fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>, String> {
@@ -432,21 +483,57 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_registry_is_backed_up_and_default_is_restored() {
+    fn corrupt_registry_is_backed_up_and_the_players_on_disk_return() {
         let dir = tempfile::tempdir().unwrap();
         let registry = dir.path().join(REGISTRY_FILE);
         std::fs::write(&registry, "not-a-valid-registry").unwrap();
-        std::fs::create_dir_all(dir.path().join("profiles/alice")).unwrap();
+        for folder in ["noa", "alice", "Not An Id", "default"] {
+            std::fs::create_dir_all(dir.path().join("profiles").join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("profiles/a-file"), "").unwrap();
+        std::fs::write(dir.path().join(ACTIVE_FILE), "noa").unwrap();
 
         let store = ProfileStore::open(dir.path()).unwrap();
 
-        assert_eq!(store.active().id, "default");
-        assert!(dir.path().join("profiles.tsv.corrupt").is_file());
-        assert!(dir.path().join("profiles/alice").is_dir());
+        assert!(take_repair_notice());
+        assert_eq!(store.active().id, "noa");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("profiles.tsv.corrupt")).unwrap(),
+            "not-a-valid-registry"
+        );
         assert_eq!(
             std::fs::read_to_string(&registry).unwrap(),
-            "default\tDefault\n"
+            "default\tDefault\nalice\talice\nnoa\tnoa\n"
         );
+    }
+
+    #[test]
+    fn invalid_utf8_and_an_empty_registry_are_repaired() {
+        for contents in [&b"default\t\xff\n"[..], b"", b"\n  \n"] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(REGISTRY_FILE), contents).unwrap();
+
+            let store = ProfileStore::open(dir.path()).unwrap();
+
+            assert_eq!(store.profiles().len(), 1);
+            assert_eq!(
+                std::fs::read(dir.path().join("profiles.tsv.corrupt")).unwrap(),
+                contents
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_registry_is_an_error_and_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in its place: reading fails with something other than "not found".
+        let registry = dir.path().join(REGISTRY_FILE);
+        std::fs::create_dir(&registry).unwrap();
+
+        assert!(ProfileStore::open(dir.path()).is_err());
+
+        assert!(registry.is_dir());
+        assert!(!dir.path().join("profiles.tsv.corrupt").exists());
     }
 
     #[test]

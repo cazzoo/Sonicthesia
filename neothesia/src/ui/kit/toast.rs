@@ -36,6 +36,8 @@ const SLIDE: f32 = 12.0;
 /// Seconds an Info, Success or Warning toast stays.
 const LIFETIME: f64 = 4.0;
 const TEXT: TextStyle = TextStyle::Small;
+/// Longer messages are cut.
+const TEXT_LINES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ToastKind {
@@ -98,10 +100,10 @@ fn geometry(rect: Rect, action: Option<&str>) -> Geometry {
     }
 }
 
-/// Text lines of a toast (at most two) for a toast of this width.
+/// Text lines of a toast (at most [`TEXT_LINES`]) for a toast of this width.
 fn text_lines(text: &str, action: Option<&str>) -> Vec<String> {
     let g = geometry(Rect::new(0.0, 0.0, TOAST_W, MIN_H), action);
-    wrap_lines(text, TEXT, g.text_w, Some(2))
+    wrap_lines(text, TEXT, g.text_w, Some(TEXT_LINES))
 }
 
 pub fn toast_height(text: &str, action: Option<&str>) -> f32 {
@@ -167,7 +169,7 @@ fn paint_toast_alpha(
     draw_icon(icon(kind), g.icon_cx, cy, 20.0, with_alpha(tone_col, alpha));
 
     let lh = TEXT.spec().line_height;
-    let lines = wrap_lines(text, TEXT, g.text_w, Some(2));
+    let lines = wrap_lines(text, TEXT, g.text_w, Some(TEXT_LINES));
     let top = cy - lines.len() as f32 * lh / 2.0;
     for (i, line) in lines.iter().enumerate() {
         draw_styled(
@@ -227,6 +229,25 @@ impl Toast {
     fn height(&self) -> f32 {
         toast_height(&self.message, self.action_label())
     }
+}
+
+/// Whether a toast without an action shows `text` whole at `pct` % text size, measured with
+/// the app's fonts.
+#[cfg(test)]
+pub(crate) fn whole_in_a_toast(text: &str, pct: u16) -> bool {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::gfx::font_definitions());
+    let mut whole = false;
+    neothesia_core::design::studio::with_text_scale(pct, || {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::gfx::begin_frame(ui.ctx());
+            let g = geometry(Rect::new(0.0, 0.0, TOAST_W, MIN_H), None);
+            whole = wrap_lines(text, TEXT, g.text_w, None) == text_lines(text, None);
+            crate::gfx::end_frame();
+        });
+        out.textures_delta.clear();
+    });
+    whole
 }
 
 #[derive(Default)]

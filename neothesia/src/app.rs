@@ -77,6 +77,70 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     })
 }
 
+/// How this app came to be built.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    /// At launch, with one player.
+    Direct,
+    /// At launch, after "Who's playing?".
+    Picker,
+    /// A change of player in the running window.
+    Switch,
+}
+
+/// The screen a new app shows first.
+#[derive(Debug, PartialEq, Eq)]
+enum FirstScreen {
+    Home,
+    FirstRun,
+    /// The page of the song file given on the command line.
+    Song,
+}
+
+/// A song file skips setup on a launch straight into the app (the documented CLI-song first
+/// launch). A player chosen on the picker who still needs setup gets it instead of the song.
+fn first_screen(has_song: bool, needs_first_run: bool, through_picker: bool) -> FirstScreen {
+    match (has_song, needs_first_run) {
+        (true, true) if through_picker => FirstScreen::FirstRun,
+        (true, _) => FirstScreen::Song,
+        (false, true) => FirstScreen::FirstRun,
+        (false, false) => FirstScreen::Home,
+    }
+}
+
+/// Shown once after the player list had to be rebuilt.
+const REGISTRY_REPAIRED: &str =
+    "The player list was damaged and has been rebuilt. Check the player names in Settings.";
+
+const SWITCH_FAILED: &str = "Could not switch player. Check that the profile folder can be opened.";
+
+/// What a failed change of player tells the user: what is wrong with a new name, else a
+/// short message (the full error goes to the log).
+fn switch_error_message(request: &ProfileRequest, error: &str) -> String {
+    match request {
+        ProfileRequest::Create(name) if crate::profiles::validate_name(name.trim()).is_err() => {
+            format!("Could not switch player: {error}")
+        }
+        _ => SWITCH_FAILED.to_string(),
+    }
+}
+
+/// Run `attempt` up to `tries` times, `pause` apart, until it succeeds.
+fn with_retries<T>(
+    tries: u32,
+    pause: Duration,
+    mut attempt: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    for _ in 1..tries {
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(e) => log::warn!("{e}; trying again"),
+        }
+        std::thread::sleep(pause);
+    }
+    attempt()
+}
+
 /// A deep link to a Settings section sets the section Settings shows.
 fn apply_deep_link(event: &NeothesiaEvent, section: &mut crate::scene::settings::SettingsSection) {
     if let NeothesiaEvent::ShowSettingsSection(s) = event {
@@ -192,14 +256,14 @@ fn virtual_width_for_layout(
 
 impl Sonicthesia {
     /// The app of the player whose folder is active (see `set_active_profile_dir`).
-    /// `startup_song` opens a song file given on the command line: true at launch only.
-    fn new(startup_song: bool) -> Self {
+    /// A song file given on the command line opens at launch only.
+    fn new(launch: Launch) -> Self {
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let mut context = Context::new();
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
-        let song = if startup_song && std::env::args().len() > 1 {
+        let song = if launch != Launch::Switch && std::env::args().len() > 1 {
             Song::from_env(&context)
         } else {
             None
@@ -224,18 +288,22 @@ impl Sonicthesia {
             app.set_scene(Box::new(crate::scene::kit_gallery::KitGalleryScene::new()));
             return app;
         }
-        match song {
-            Some(song) => {
+        let needs_first_run = app.context.config.needs_first_run(settings_file_existed);
+        match (
+            first_screen(song.is_some(), needs_first_run, launch == Launch::Picker),
+            song,
+        ) {
+            (FirstScreen::Song, Some(song)) => {
                 app.history.leave(Some(Route::Home), None);
                 app.open(Route::Song(Box::new(song)));
             }
-            None if app.context.config.needs_first_run(settings_file_existed) => {
+            (FirstScreen::FirstRun, _) => {
                 // Written now, so a quit half way through shows setup again next time.
                 app.context.config.set_setup_completed(false);
                 app.context.config.save();
                 app.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
-            None => app.open(Route::Home),
+            _ => app.open(Route::Home),
         }
         app
     }
@@ -296,6 +364,9 @@ impl Sonicthesia {
                 }
                 crate::output_manager::NoticeKind::Error => self.context.toast.error(notice.text),
             }
+        }
+        if crate::profiles::take_repair_notice() {
+            self.context.toast.error(REGISTRY_REPAIRED);
         }
         self.context.pump_community();
 
@@ -919,8 +990,11 @@ fn canvas_frame(width: f32, draw: impl FnOnce()) {
 /// [`Sonicthesia`] is built.
 fn activate_selected_profile() {
     let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
-    let profiles = crate::profiles::ProfileStore::open(root)
-        .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
+    // A passing read error at launch must not stop the app.
+    let profiles = with_retries(3, Duration::from_millis(200), || {
+        crate::profiles::ProfileStore::open(root.clone())
+    })
+    .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
     set_active_profile_dir(Some(profiles.active().data_dir.clone()));
 }
 
@@ -936,7 +1010,7 @@ fn launch_stage() -> Stage {
     if starts_on_picker(players.list.len(), dev_kit()) {
         Stage::Picking(Box::new(Picker::new(&players)))
     } else {
-        Stage::Running(Box::new(Sonicthesia::new(true)))
+        Stage::Running(Box::new(Sonicthesia::new(Launch::Direct)))
     }
 }
 
@@ -1034,7 +1108,7 @@ impl EguiApp {
             Ok(None) => return,
             Err(e) => {
                 log::warn!("Could not switch player: {e}");
-                let message = format!("Could not switch player: {e}");
+                let message = switch_error_message(&request, &e);
                 match &mut self.app {
                     Stage::Running(app) => app.context.toast.error(message),
                     Stage::Picking(picker) => picker.toast.error(message),
@@ -1054,7 +1128,12 @@ impl EguiApp {
         crate::mic_filter::clear_output();
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
-        self.app = Stage::Running(Box::new(Sonicthesia::new(at_launch)));
+        let launch = if at_launch {
+            Launch::Picker
+        } else {
+            Launch::Switch
+        };
+        self.app = Stage::Running(Box::new(Sonicthesia::new(launch)));
         self.shut_down = false;
         self.last_frame = std::time::Instant::now();
     }
@@ -1157,6 +1236,70 @@ mod tests {
         assert!(!super::starts_on_picker(1, false));
         assert!(super::starts_on_picker(2, false));
         assert!(!super::starts_on_picker(2, true));
+    }
+
+    #[test]
+    fn a_song_file_skips_setup_only_without_the_picker() {
+        use super::FirstScreen::{FirstRun, Home, Song};
+        for (has_song, needs_setup, through_picker, screen) in [
+            (false, false, false, Home),
+            (false, false, true, Home),
+            (false, true, false, FirstRun),
+            (false, true, true, FirstRun),
+            (true, false, false, Song),
+            (true, false, true, Song),
+            (true, true, false, Song),
+            (true, true, true, FirstRun),
+        ] {
+            assert_eq!(
+                super::first_screen(has_song, needs_setup, through_picker),
+                screen,
+                "song {has_song}, setup {needs_setup}, picker {through_picker}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_keeps_only_the_name_error_in_full() {
+        use super::{ProfileRequest, SWITCH_FAILED, switch_error_message};
+        let io = "cannot open the profile database: disk I/O error";
+        let switch = ProfileRequest::Switch("nova".into());
+        assert_eq!(switch_error_message(&switch, io), SWITCH_FAILED);
+        let create = ProfileRequest::Create("Nova".into());
+        assert_eq!(switch_error_message(&create, io), SWITCH_FAILED);
+        let blank = ProfileRequest::Create("  ".into());
+        let name = "profile name must contain 1 to 40 characters";
+        assert!(switch_error_message(&blank, name).ends_with(name));
+    }
+
+    #[test]
+    fn a_passing_error_is_retried_and_a_lasting_one_returned() {
+        let run = |failures: u32| {
+            let mut calls = 0;
+            let result = super::with_retries(3, std::time::Duration::ZERO, || {
+                calls += 1;
+                if calls > failures {
+                    Ok(())
+                } else {
+                    Err("busy".to_string())
+                }
+            });
+            (result.is_ok(), calls)
+        };
+        assert_eq!(run(0), (true, 1));
+        assert_eq!(run(2), (true, 3));
+        assert_eq!(run(9), (false, 3));
+    }
+
+    #[test]
+    fn the_player_list_messages_fit_their_toast() {
+        use crate::ui::kit::toast::whole_in_a_toast;
+        let name = "Could not switch player: profile name cannot contain control characters";
+        for message in [super::REGISTRY_REPAIRED, super::SWITCH_FAILED, name] {
+            for pct in [100, 130] {
+                assert!(whole_in_a_toast(message, pct), "{pct}%: {message}");
+            }
+        }
     }
 
     #[test]
