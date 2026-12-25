@@ -17,7 +17,9 @@ pub enum Route {
     /// Song details (mode choice, Start session).
     Song(Box<Song>),
     /// Course list, or one course's lesson path when `course` is set.
-    Courses { course: Option<String> },
+    Courses {
+        course: Option<String>,
+    },
     Practice,
     Create,
     Community,
@@ -108,7 +110,10 @@ impl<P: Page> Default for History<P> {
 
 impl<P: Page> History<P> {
     pub fn with_capacity(cap: usize) -> Self {
-        Self { stack: Vec::new(), cap: cap.max(1) }
+        Self {
+            stack: Vec::new(),
+            cap: cap.max(1),
+        }
     }
 
     #[cfg(test)]
@@ -133,7 +138,10 @@ impl<P: Page> History<P> {
 
     /// The page [`back`](Self::back) would return to, without taking it off the history.
     pub fn peek_back(&self, current: Option<&P::Key>) -> Option<&P> {
-        self.stack.iter().rev().find(|p| current != Some(&p.page_key()))
+        self.stack
+            .iter()
+            .rev()
+            .find(|p| current != Some(&p.page_key()))
     }
 
     /// The page Back leads to from `current`: the most recent entry that is not `current`
@@ -197,7 +205,11 @@ mod tests {
         h.leave(Some(P("song")), Some(&"courses"));
         assert_eq!(back(&mut h, "courses"), Some("song"));
         assert_eq!(back(&mut h, "song"), Some("library"));
-        assert_eq!(back(&mut h, "library"), None, "empty history: caller shows Library");
+        assert_eq!(
+            back(&mut h, "library"),
+            None,
+            "empty history: caller shows Library"
+        );
     }
 
     #[test]

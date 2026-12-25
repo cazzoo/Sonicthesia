@@ -1,10 +1,11 @@
 use crate::{
     Capabilities, DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings, OutputHandle,
-    PortBackend, PortHandle, classify, default_settings, normalize_port_name,
+    PortBackend, PortHandle, classify, default_settings,
     mic::{
         AudioCapture, DetectorConfig, MicSettings, MicStatus, MonophonicDetector, NoteDetector,
         rms_db,
     },
+    normalize_port_name,
 };
 use midi_file::midly::{MidiMessage, live::LiveEvent, num::u7};
 use std::{
@@ -305,7 +306,10 @@ impl<B: PortBackend> DeviceManager<B> {
                 let _ = tx.send((device.clone(), bytes, std::time::Instant::now()));
             }
         });
-        match mic.capture.start(mic.settings.input_device.as_deref(), sink) {
+        match mic
+            .capture
+            .start(mic.settings.input_device.as_deref(), sink)
+        {
             Ok(()) => {
                 mic.pending = true;
                 mic.status = MicStatus::Starting;
@@ -403,8 +407,13 @@ impl<B: PortBackend> DeviceManager<B> {
                 );
                 // Off and silent unless the user turned it on.
                 let game_sound = self.settings.get(&id).is_some_and(|s| s.game_sound);
-                self.settings
-                    .insert(id, DeviceSettings { enabled, game_sound });
+                self.settings.insert(
+                    id,
+                    DeviceSettings {
+                        enabled,
+                        game_sound,
+                    },
+                );
             }
             None => {
                 // Without a capture the device is gone; the close path emits the NoteOffs.
@@ -427,7 +436,9 @@ impl<B: PortBackend> DeviceManager<B> {
     }
 
     pub fn microphone_status(&self) -> MicStatus {
-        self.mic.as_ref().map_or(MicStatus::Off, |m| m.status.clone())
+        self.mic
+            .as_ref()
+            .map_or(MicStatus::Off, |m| m.status.clone())
     }
 
     /// RMS of the latest audio frame in dBFS, for a level meter.
@@ -1108,10 +1119,8 @@ mod tests {
         let mut m = mic_mgr(&cap, true);
         let t0 = Instant::now();
         let ev = m.poll(t0);
-        assert!(
-            matches!(&ev[..], [DeviceEvent::Connected(i)]
-                if i.id == id(MIC) && i.kind == DeviceKind::Microphone)
-        );
+        assert!(matches!(&ev[..], [DeviceEvent::Connected(i)]
+                if i.id == id(MIC) && i.kind == DeviceKind::Microphone));
         assert_eq!(m.microphone_status(), MicStatus::Running);
 
         let mut audio = vec![0.0; 4410];
@@ -1220,7 +1229,10 @@ mod tests {
         };
         m.set_microphone(Some(Box::new(cap.clone())), settings, true);
         m.poll(Instant::now());
-        assert_eq!(*cap.started.lock().unwrap(), vec![Some("USB Mic".to_string())]);
+        assert_eq!(
+            *cap.started.lock().unwrap(),
+            vec![Some("USB Mic".to_string())]
+        );
         assert_eq!(m.microphone_inputs(), vec!["Built-in", "USB Mic"]);
     }
 
@@ -1236,7 +1248,10 @@ mod tests {
         };
         m.set_microphone(Some(Box::new(cap.clone())), loud, true);
         let ev = m.poll(t0 + Duration::from_millis(10));
-        assert!(matches!(&ev[..], [DeviceEvent::Disconnected(_), DeviceEvent::Connected(_)]));
+        assert!(matches!(
+            &ev[..],
+            [DeviceEvent::Disconnected(_), DeviceEvent::Connected(_)]
+        ));
         assert_eq!(cap.started.lock().unwrap().len(), 2);
         assert_eq!(m.microphone_status(), MicStatus::Running);
     }
@@ -1251,7 +1266,10 @@ mod tests {
         let quiet_note = sine(440.0, 0.3, 44100, 0.01);
         m.set_microphone_sensitivity_db(12.0); // threshold -36 dB
         cap.feed(&quiet_note, 44100);
-        assert!(keys(&m.poll(t0)).is_empty(), "too quiet at the raised threshold");
+        assert!(
+            keys(&m.poll(t0)).is_empty(),
+            "too quiet at the raised threshold"
+        );
         cap.feed(&vec![0.0; 22050], 44100);
         assert!(keys(&m.poll(t0)).is_empty());
         m.set_microphone_sensitivity_db(-12.0);
@@ -1290,7 +1308,10 @@ mod tests {
         m.poll(t0);
         assert_eq!(m.microphone_status(), MicStatus::Starting);
         m.poll(t0);
-        assert_eq!(m.microphone_status(), MicStatus::Unavailable("denied".into()));
+        assert_eq!(
+            m.microphone_status(),
+            MicStatus::Unavailable("denied".into())
+        );
 
         let cap = FakeCapture::default();
         *cap.opening_polls.lock().unwrap() = 5;
@@ -1298,11 +1319,17 @@ mod tests {
         m.poll(t0);
         m.set_settings(
             &id(MIC),
-            DeviceSettings { enabled: false, game_sound: false },
+            DeviceSettings {
+                enabled: false,
+                game_sound: false,
+            },
         );
         m.poll(t0);
         assert_eq!(m.microphone_status(), MicStatus::Off);
-        assert!(cap.sink.lock().unwrap().is_none(), "pending capture stopped");
+        assert!(
+            cap.sink.lock().unwrap().is_none(),
+            "pending capture stopped"
+        );
     }
 
     #[test]

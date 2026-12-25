@@ -22,7 +22,11 @@ const CHART_TEXT_GAP: f32 = space::S8;
 
 /// The value limited to 0..=1; NaN counts as 0.
 fn clamp01(value: f32) -> f32 {
-    if value.is_nan() { 0.0 } else { value.clamp(0.0, 1.0) }
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
 }
 
 /// A 6 px track with a filled value. With a label or value text, a text row sits above it;
@@ -41,24 +45,52 @@ pub fn progress_bar(
         let line = style.spec().line_height;
         let value_w = value_text.map_or(0.0, |t| text_width(t, TextStyle::BodyStrong));
         if let Some(t) = value_text {
-            draw_styled(t, rect.right() - value_w, y, TextStyle::BodyStrong, c(p.text));
+            draw_styled(
+                t,
+                rect.right() - value_w,
+                y,
+                TextStyle::BodyStrong,
+                c(p.text),
+            );
         }
         if let Some(t) = label {
-            let gap = if value_text.is_some() { space::S12 } else { 0.0 };
-            draw_styled_ellipsized(t, rect.x, y, (rect.w - value_w - gap).max(0.0), style, c(p.text_muted));
+            let gap = if value_text.is_some() {
+                space::S12
+            } else {
+                0.0
+            };
+            draw_styled_ellipsized(
+                t,
+                rect.x,
+                y,
+                (rect.w - value_w - gap).max(0.0),
+                style,
+                c(p.text_muted),
+            );
         }
         y += line + BAR_LABEL_GAP;
     }
     draw_rounded_rectangle(rect.x, y, rect.w, BAR_H, radius::FULL, c(p.track));
     let w = rect.w * clamp01(value);
     if w > 0.0 {
-        draw_rounded_rectangle(rect.x, y, w.max(BAR_H.min(rect.w)), BAR_H, radius::FULL, tone_color(tone));
+        draw_rounded_rectangle(
+            rect.x,
+            y,
+            w.max(BAR_H.min(rect.w)),
+            BAR_H,
+            radius::FULL,
+            tone_color(tone),
+        );
     }
 }
 
 /// The start angle of a [`spinner`] arc: one turn in 0.8 s, still when motion is reduced.
 fn spinner_start(now: f64, reduced: bool) -> f32 {
-    if reduced { 0.0 } else { TAU * ((now % 0.8) / 0.8) as f32 }
+    if reduced {
+        0.0
+    } else {
+        TAU * ((now % 0.8) / 0.8) as f32
+    }
 }
 
 /// A busy ring of diameter `d` centred at (`cx`, `cy`): a track with a three-quarter arc turning on it.
@@ -103,7 +135,17 @@ pub fn progress_ring_with(
     center_text: &str,
     caption: Option<&str>,
 ) {
-    progress_ring_sized(cx, cy, d, value, tone, thickness, center_text, HeroNumber::Grow, caption);
+    progress_ring_sized(
+        cx,
+        cy,
+        d,
+        value,
+        tone,
+        thickness,
+        center_text,
+        HeroNumber::Grow,
+        caption,
+    );
 }
 
 /// [`progress_ring_with`] with a choice of how a hero ring makes room for its number.
@@ -123,20 +165,42 @@ pub fn progress_ring_sized(
     let r = (d - thickness) / 2.0;
     // Both colours are opaque, so the round end caps of `draw_arc` do not double-paint.
     draw_arc(cx, cy, r, 0.0, TAU, thickness, c(p.track));
-    draw_arc(cx, cy, r, -FRAC_PI_2, ring_sweep(value), thickness, tone_color(tone));
+    draw_arc(
+        cx,
+        cy,
+        r,
+        -FRAC_PI_2,
+        ring_sweep(value),
+        thickness,
+        tone_color(tone),
+    );
     let inner = (d - 2.0 * thickness - 4.0).max(0.0);
     let hero = thickness > RING_STROKE;
-    let style = if hero { hero_number_style(center_text, d, thickness, number) } else { ring_style(center_text, inner, false) };
+    let style = if hero {
+        hero_number_style(center_text, d, thickness, number)
+    } else {
+        ring_style(center_text, inner, false)
+    };
     let text = ellipsize(center_text, style, inner);
     let w = text_width(&text, style);
     let layout = ring_text_layout(cy, d, style, caption.is_some() && hero);
     draw_styled(&text, cx - w / 2.0, layout.text_top, style, c(p.text));
     if let Some(caption) = caption {
-        let cap = if hero { TextStyle::Overline } else { TextStyle::Caption };
+        let cap = if hero {
+            TextStyle::Overline
+        } else {
+            TextStyle::Caption
+        };
         let max_w = if hero { inner } else { d + 2.0 * space::S12 };
         let text = ellipsize(caption, cap, max_w);
         let w = text_width(&text, cap);
-        draw_styled(&text, cx - w / 2.0, layout.caption_top, cap, c(p.text_muted));
+        draw_styled(
+            &text,
+            cx - w / 2.0,
+            layout.caption_top,
+            cap,
+            c(p.text_muted),
+        );
     }
 }
 
@@ -179,7 +243,15 @@ pub fn hero_number_style(text: &str, d: f32, thickness: f32, number: HeroNumber)
         HeroNumber::Grow => ring_style(text, d - 2.0 * thickness - 4.0, true),
         HeroNumber::Shrink => [TextStyle::Display, TextStyle::H1, TextStyle::H3]
             .into_iter()
-            .find(|style| clears_stroke(text, d, thickness, ring_text_layout(0.0, d, *style, true).text_top, *style))
+            .find(|style| {
+                clears_stroke(
+                    text,
+                    d,
+                    thickness,
+                    ring_text_layout(0.0, d, *style, true).text_top,
+                    *style,
+                )
+            })
             .unwrap_or(TextStyle::H3),
     }
 }
@@ -193,7 +265,13 @@ pub fn clears_stroke(text: &str, d: f32, thickness: f32, top: f32, style: TextSt
 
 /// Whether the number and the caption of a hero ring of diameter `d` each have the opening to
 /// themselves. In [`HeroNumber::Shrink`] only the caption is checked: the number's style fits.
-fn hero_ring_text_fits(d: f32, thickness: f32, text: &str, caption: &str, number: HeroNumber) -> bool {
+fn hero_ring_text_fits(
+    d: f32,
+    thickness: f32,
+    text: &str,
+    caption: &str,
+    number: HeroNumber,
+) -> bool {
     let style = hero_number_style(text, d, thickness, number);
     let at = ring_text_layout(0.0, d, style, true);
     clears_stroke(caption, d, thickness, at.caption_top, TextStyle::Overline)
@@ -202,7 +280,13 @@ fn hero_ring_text_fits(d: f32, thickness: f32, text: &str, caption: &str, number
 
 /// The diameter of a hero ring: `min_d`, or larger when its number (only in
 /// [`HeroNumber::Grow`]) or caption would otherwise touch the stroke.
-pub fn hero_ring_diameter(min_d: f32, thickness: f32, text: &str, caption: &str, number: HeroNumber) -> f32 {
+pub fn hero_ring_diameter(
+    min_d: f32,
+    thickness: f32,
+    text: &str,
+    caption: &str,
+    number: HeroNumber,
+) -> f32 {
     let mut d = min_d;
     while d < 4.0 * min_d && !hero_ring_text_fits(d, thickness, text, caption, number) {
         d += 2.0;
@@ -225,15 +309,27 @@ pub fn ring_text_layout(cy: f32, d: f32, style: TextStyle, caption_inside: bool)
         let cap = TextStyle::Overline.spec().line_height;
         let total = line + space::S8 + cap;
         let top = cy - total / 2.0;
-        RingText { text_top: top, caption_top: top + line + space::S8 }
+        RingText {
+            text_top: top,
+            caption_top: top + line + space::S8,
+        }
     } else {
-        RingText { text_top: cy - line / 2.0, caption_top: cy + d / 2.0 + space::S8 }
+        RingText {
+            text_top: cy - line / 2.0,
+            caption_top: cy + d / 2.0 + space::S8,
+        }
     }
 }
 
 /// Bottom-aligned bars across `rect`, one per value (0..=1 of the height), `gap` apart. A
 /// bar is at least 3 px high, so an empty slot still shows. `color` gets the index and value.
-pub fn bar_series(rect: Rect, values: &[f32], gap: f32, radius: f32, color: impl Fn(usize, f32) -> Color) {
+pub fn bar_series(
+    rect: Rect,
+    values: &[f32],
+    gap: f32,
+    radius: f32,
+    color: impl Fn(usize, f32) -> Color,
+) {
     if values.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
@@ -243,7 +339,14 @@ pub fn bar_series(rect: Rect, values: &[f32], gap: f32, radius: f32, color: impl
         let v = clamp01(v);
         let h = (v * rect.h).max(SERIES_MIN_H).min(rect.h);
         let x = rect.x + i as f32 * (w + gap);
-        draw_rounded_rectangle(x, rect.bottom() - h, w, h, radius.min(h / 2.0).min(w / 2.0), color(i, v));
+        draw_rounded_rectangle(
+            x,
+            rect.bottom() - h,
+            w,
+            h,
+            radius.min(h / 2.0).min(w / 2.0),
+            color(i, v),
+        );
     }
 }
 
@@ -251,7 +354,11 @@ pub fn bar_series(rect: Rect, values: &[f32], gap: f32, radius: f32, color: impl
 pub fn bar_heights(minutes: [u32; 7], max_h: f32) -> [f32; 7] {
     let max = minutes.iter().copied().max().unwrap_or(0).max(1) as f32;
     minutes.map(|m| {
-        if m == 0 { STUB_H } else { (m as f32 / max * max_h).max(STUB_H) }
+        if m == 0 {
+            STUB_H
+        } else {
+            (m as f32 / max * max_h).max(STUB_H)
+        }
     })
 }
 
@@ -283,7 +390,13 @@ pub fn week_columns(rect: Rect, labels: [&str; 7], minutes: Option<[u32; 7]>) ->
     let narrow = need.iter().filter(|n| **n <= equal).count().max(1) as f32;
     let weights: Vec<f32> = need
         .iter()
-        .map(|n| if *n > equal { *n } else { equal - wide / narrow })
+        .map(|n| {
+            if *n > equal {
+                *n
+            } else {
+                equal - wide / narrow
+            }
+        })
         .collect();
     rect.columns(&weights, CHART_GAP)
 }
@@ -314,8 +427,16 @@ pub fn bar_chart_week(rect: Rect, minutes: [u32; 7], day_labels: [&str; 7], toda
             draw_styled(&text, col.x + (col.w - w) / 2.0, y, style, color);
         };
         if i <= today {
-            let ink = if i == today { c(p.text) } else { c(p.text_muted) };
-            centered(&minutes[i].to_string(), base - h - CHART_TEXT_GAP - line, ink);
+            let ink = if i == today {
+                c(p.text)
+            } else {
+                c(p.text_muted)
+            };
+            centered(
+                &minutes[i].to_string(),
+                base - h - CHART_TEXT_GAP - line,
+                ink,
+            );
         }
         centered(day_labels[i], base + CHART_TEXT_GAP, c(p.text_muted));
     }
@@ -340,15 +461,27 @@ mod tests {
                             let at = format!("{number:?} {pct}% {base} {text}");
                             let d = hero_ring_diameter(base, 20.0, text, "Accuracy", number);
                             assert!(d >= base);
-                            assert!(hero_ring_text_fits(d, 20.0, text, "Accuracy", number), "{at}: in {d}");
+                            assert!(
+                                hero_ring_text_fits(d, 20.0, text, "Accuracy", number),
+                                "{at}: in {d}"
+                            );
                             if d > base {
-                                assert!(!hero_ring_text_fits(d - 2.0, 20.0, text, "Accuracy", number), "{at}: {d} is larger than needed");
+                                assert!(
+                                    !hero_ring_text_fits(d - 2.0, 20.0, text, "Accuracy", number),
+                                    "{at}: {d} is larger than needed"
+                                );
                             }
                             let style = hero_number_style(text, d, 20.0, number);
                             let top = ring_text_layout(0.0, d, style, true).text_top;
-                            assert!(clears_stroke(text, d, 20.0, top, style), "{at}: {style:?} touches the stroke");
+                            assert!(
+                                clears_stroke(text, d, 20.0, top, style),
+                                "{at}: {style:?} touches the stroke"
+                            );
                             // A growing ring's base is enough for the usual numbers; "100%" and the narrow base need more, as they always did.
-                            if pct == 100 && (number == HeroNumber::Shrink || (base == 260.0 && text != "100%")) {
+                            if pct == 100
+                                && (number == HeroNumber::Shrink
+                                    || (base == 260.0 && text != "100%"))
+                            {
                                 assert_eq!(d, base, "{at}: the ring changed at 100%");
                             }
                         });
@@ -360,8 +493,14 @@ mod tests {
         with_text_scale(130, || {
             let d = hero_ring_diameter(200.0, 20.0, "92%", "Accuracy", HeroNumber::Shrink);
             assert!(d < 220.0);
-            assert_eq!(hero_number_style("92%", d, 20.0, HeroNumber::Shrink), TextStyle::H1);
-            assert_eq!(hero_number_style("92%", 296.0, 20.0, HeroNumber::Grow), TextStyle::Display);
+            assert_eq!(
+                hero_number_style("92%", d, 20.0, HeroNumber::Shrink),
+                TextStyle::H1
+            );
+            assert_eq!(
+                hero_number_style("92%", 296.0, 20.0, HeroNumber::Grow),
+                TextStyle::Display
+            );
         });
     }
 
@@ -397,8 +536,13 @@ mod tests {
         let hero = ring_text_layout(cy, 260.0, TextStyle::Display, true);
         assert!(hero.caption_top > hero.text_top + TextStyle::Display.spec().line_height - 0.01);
         assert!(hero.caption_top < cy + 130.0, "inside the ring");
-        let total = TextStyle::Display.spec().line_height + space::S8 + TextStyle::Overline.spec().line_height;
-        assert!(((hero.text_top + total / 2.0) - cy).abs() < 0.01, "the pair is centred");
+        let total = TextStyle::Display.spec().line_height
+            + space::S8
+            + TextStyle::Overline.spec().line_height;
+        assert!(
+            ((hero.text_top + total / 2.0) - cy).abs() < 0.01,
+            "the pair is centred"
+        );
         let thin = ring_text_layout(cy, 80.0, TextStyle::H3, false);
         assert_eq!(thin.caption_top, cy + 40.0 + space::S8);
         assert_eq!(thin.text_top, cy - TextStyle::H3.spec().line_height / 2.0);
@@ -425,7 +569,10 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
         let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 300.0),
+            )),
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |egui_ui| {

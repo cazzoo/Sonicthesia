@@ -3,9 +3,9 @@
 
 use crate::progress::achievements::AchGroup;
 use crate::progress::engine::{AchievementView, CalendarDay, ProfileSnapshot};
-use crate::song_library::models::{RecentRun, run_meta};
 use crate::progress::toasts::challenge_title;
 use crate::scene::song_details::data::thousands;
+use crate::song_library::models::{RecentRun, run_meta};
 use crate::ui::kit::display::initials;
 
 /// Columns of the streak calendar (12 weeks).
@@ -53,7 +53,11 @@ pub fn calendar_cells(days: &[CalendarDay], today_weekday: u8) -> Vec<(u8, u8, C
             } else {
                 CellTone::None
             };
-            Some(((slot / CAL_ROWS as i64) as u8, (slot % CAL_ROWS as i64) as u8, tone))
+            Some((
+                (slot / CAL_ROWS as i64) as u8,
+                (slot % CAL_ROWS as i64) as u8,
+                tone,
+            ))
         })
         .collect()
 }
@@ -66,11 +70,19 @@ pub fn compact_count(n: u32) -> String {
     if n < 1_000_000 {
         let tenths = n / 100;
         let (whole, frac) = (tenths / 10, tenths % 10);
-        return if frac == 0 || whole >= 100 { format!("{whole}k") } else { format!("{whole}.{frac}k") };
+        return if frac == 0 || whole >= 100 {
+            format!("{whole}k")
+        } else {
+            format!("{whole}.{frac}k")
+        };
     }
     let tenths = n / 100_000;
     let (whole, frac) = (tenths / 10, tenths % 10);
-    if frac == 0 { format!("{whole}M") } else { format!("{whole}.{frac}M") }
+    if frac == 0 {
+        format!("{whole}M")
+    } else {
+        format!("{whole}.{frac}M")
+    }
 }
 
 /// The name shown: the community nickname, else "You".
@@ -84,7 +96,11 @@ pub fn display_name(nickname: Option<&str>) -> String {
 /// The avatar's letters: the nickname's initials, else "ME".
 pub fn avatar_initials(nickname: Option<&str>) -> String {
     let letters = nickname.map(initials).unwrap_or_default();
-    if letters.is_empty() { "ME".to_string() } else { letters }
+    if letters.is_empty() {
+        "ME".to_string()
+    } else {
+        letters
+    }
 }
 
 /// "{n}-day streak", hidden at 0 days.
@@ -120,7 +136,11 @@ pub struct ChallengeView {
 
 /// The progress fraction in 0..=1; a zero target counts as empty.
 pub fn challenge_fraction(progress: u32, target: u32) -> f32 {
-    if target == 0 { 0.0 } else { (progress as f32 / target as f32).clamp(0.0, 1.0) }
+    if target == 0 {
+        0.0
+    } else {
+        (progress as f32 / target as f32).clamp(0.0, 1.0)
+    }
 }
 
 /// What the Totals card shows: (value, label) for minutes, notes, lessons and songs.
@@ -164,7 +184,10 @@ pub fn ordered_achievements(list: &[AchievementView], filter: AchFilter) -> Vec<
         _ => 0.0,
     };
     let unlocked = list.iter().filter(|a| a.unlocked);
-    let mut visible: Vec<&AchievementView> = list.iter().filter(|a| !a.unlocked && !a.def.hidden).collect();
+    let mut visible: Vec<&AchievementView> = list
+        .iter()
+        .filter(|a| !a.unlocked && !a.def.hidden)
+        .collect();
     visible.sort_by(|a, b| fraction(b).total_cmp(&fraction(a)));
     let hidden = list.iter().filter(|a| !a.unlocked && a.def.hidden);
     match filter {
@@ -256,7 +279,11 @@ pub fn ach_cols(rail: bool) -> usize {
 
 /// How many of `len` tiles show.
 pub fn ach_shown(len: usize, rail: bool, expanded: bool) -> usize {
-    if expanded { len } else { len.min(ach_cap(rail)) }
+    if expanded {
+        len
+    } else {
+        len.min(ach_cap(rail))
+    }
 }
 
 /// The expand link's label; `None` when everything already fits.
@@ -269,7 +296,11 @@ pub fn ach_toggle(len: usize, rail: bool, expanded: bool) -> Option<String> {
 
 /// "{u} of {n}" next to the Achievements title.
 pub fn ach_count_text(list: &[AchievementView]) -> String {
-    format!("{} of {}", list.iter().filter(|a| a.unlocked).count(), list.len())
+    format!(
+        "{} of {}",
+        list.iter().filter(|a| a.unlocked).count(),
+        list.len()
+    )
 }
 
 /// Recent runs shown: six wide, four in the rail layout.
@@ -372,7 +403,11 @@ impl ProfileView {
             streak_pill: streak_pill(snap.streak.current),
             following_pill: following_pill(following),
             cells: calendar_cells(&snap.calendar, weekday),
-            streak_line: streak_line(snap.streak.current, snap.streak.longest, snap.streak.freezes),
+            streak_line: streak_line(
+                snap.streak.current,
+                snap.streak.longest,
+                snap.streak.freezes,
+            ),
             challenges,
             totals: totals_tiles(&snap.totals),
             achievements: snap.achievements.clone(),
@@ -401,10 +436,20 @@ pub(crate) mod tests {
     use crate::progress::streak::StreakState;
 
     pub fn day(i: i64, secs: f32, counted: bool) -> CalendarDay {
-        CalendarDay { day: i, active_secs: secs, counted }
+        CalendarDay {
+            day: i,
+            active_secs: secs,
+            counted,
+        }
     }
 
-    fn challenge(kind: ChallengeKind, target: u32, progress: u32, reward: u32, weekly: bool) -> Challenge {
+    fn challenge(
+        kind: ChallengeKind,
+        target: u32,
+        progress: u32,
+        reward: u32,
+        weekly: bool,
+    ) -> Challenge {
         Challenge {
             id: "c".into(),
             kind,
@@ -425,13 +470,25 @@ pub(crate) mod tests {
             xp_into_level: 340,
             level_cost: 400,
             total_xp: 2940,
-            streak: StreakState { current: 12, longest: 21, freezes: 1, ..StreakState::default() },
+            streak: StreakState {
+                current: 12,
+                longest: 21,
+                freezes: 1,
+                ..StreakState::default()
+            },
             daily: vec![challenge(ChallengeKind::NoteStreak, 300, 216, 50, false)],
             weekly: Some(challenge(ChallengeKind::WeekPracticeDays, 5, 3, 150, true)),
             swap_available: true,
             achievements: achievements(),
-            totals: Totals { minutes: 1286, notes_hit: 48_249, lessons: 34, songs: 27 },
-            calendar: (0..84).map(|i| day(i, if i % 3 == 0 { 0.0 } else { 900.0 }, i % 3 == 1)).collect(),
+            totals: Totals {
+                minutes: 1286,
+                notes_hit: 48_249,
+                lessons: 34,
+                songs: 27,
+            },
+            calendar: (0..84)
+                .map(|i| day(i, if i % 3 == 0 { 0.0 } else { 900.0 }, i % 3 == 1))
+                .collect(),
         }
     }
 
@@ -461,7 +518,11 @@ pub(crate) mod tests {
             swap_available: false,
             achievements: crate::progress::achievements::all_achievements()
                 .iter()
-                .map(|def| AchievementView { def, unlocked: false, progress: def.goal.map(|g| (0, g)) })
+                .map(|def| AchievementView {
+                    def,
+                    unlocked: false,
+                    progress: def.goal.map(|g| (0, g)),
+                })
                 .collect(),
             totals: Totals::default(),
             calendar: (0..84).map(|i| day(i, 0.0, false)).collect(),
@@ -498,9 +559,22 @@ pub(crate) mod tests {
 
     #[test]
     fn calendar_tones() {
-        let days = vec![day(0, 0.0, false), day(1, 60.0, false), day(2, 900.0, true), day(3, 0.0, true)];
+        let days = vec![
+            day(0, 0.0, false),
+            day(1, 60.0, false),
+            day(2, 900.0, true),
+            day(3, 0.0, true),
+        ];
         let tones: Vec<CellTone> = calendar_cells(&days, 6).iter().map(|c| c.2).collect();
-        assert_eq!(tones, [CellTone::None, CellTone::Some, CellTone::Counted, CellTone::Today]);
+        assert_eq!(
+            tones,
+            [
+                CellTone::None,
+                CellTone::Some,
+                CellTone::Counted,
+                CellTone::Today
+            ]
+        );
     }
 
     #[test]
@@ -536,7 +610,10 @@ pub(crate) mod tests {
         assert_eq!(streak_pill(1).as_deref(), Some("1-day streak"));
         assert_eq!(streak_pill(12).as_deref(), Some("12-day streak"));
         assert_eq!(following_pill(None), None);
-        assert_eq!(following_pill(Some(6)).as_deref(), Some("Following 6 \u{2192}"));
+        assert_eq!(
+            following_pill(Some(6)).as_deref(),
+            Some("Following 6 \u{2192}")
+        );
     }
 
     #[test]
@@ -545,7 +622,10 @@ pub(crate) mod tests {
         assert_eq!(v.name, "MeloMouse");
         assert_eq!(v.xp_text, "340 / 400 XP \u{b7} 2,940 in total");
         assert!((v.xp_fraction - 0.85).abs() < 1e-6);
-        assert_eq!(v.streak_line, "12 current \u{b7} 21 longest \u{b7} 1/2 freezes");
+        assert_eq!(
+            v.streak_line,
+            "12 current \u{b7} 21 longest \u{b7} 1/2 freezes"
+        );
         assert_eq!(v.challenges.len(), 2);
         assert_eq!(v.challenges[0].overline, "Today");
         assert_eq!(v.challenges[0].progress, "216 / 300");
@@ -565,7 +645,10 @@ pub(crate) mod tests {
         assert!(v.streak_pill.is_none() && v.following_pill.is_none());
         assert!(v.challenges.is_empty());
         assert!(v.cells.len() >= 78, "empty cells, not no cells");
-        assert_eq!(v.achievements.len(), crate::progress::achievements::all_achievements().len());
+        assert_eq!(
+            v.achievements.len(),
+            crate::progress::achievements::all_achievements().len()
+        );
         assert!(v.achievements.iter().all(|a| !a.unlocked));
         assert_eq!(v.xp_fraction, 0.0);
     }
@@ -582,8 +665,15 @@ pub(crate) mod tests {
     }
 
     fn ach(id: &str, unlocked: bool, progress: Option<(u32, u32)>) -> AchievementView {
-        let def = crate::progress::achievements::all_achievements().iter().find(|a| a.id == id).unwrap();
-        AchievementView { def, unlocked, progress }
+        let def = crate::progress::achievements::all_achievements()
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap();
+        AchievementView {
+            def,
+            unlocked,
+            progress,
+        }
     }
 
     fn ids(list: &[&AchievementView]) -> Vec<&'static str> {
@@ -592,7 +682,11 @@ pub(crate) mod tests {
 
     #[test]
     fn achievements_order_unlocked_then_locked_by_fraction_then_hidden() {
-        let hidden = crate::progress::achievements::all_achievements().iter().find(|a| a.hidden).unwrap().id;
+        let hidden = crate::progress::achievements::all_achievements()
+            .iter()
+            .find(|a| a.hidden)
+            .unwrap()
+            .id;
         let list = vec![
             ach("songs_10", false, Some((2, 10))),
             ach(hidden, false, None),
@@ -600,9 +694,18 @@ pub(crate) mod tests {
             ach("songs_50", false, Some((40, 50))),
             ach("level_5", true, None),
         ];
-        assert_eq!(ids(&ordered_achievements(&list, AchFilter::All)), ["first_lesson", "level_5", "songs_50", "songs_10", hidden]);
-        assert_eq!(ids(&ordered_achievements(&list, AchFilter::Unlocked)), ["first_lesson", "level_5"]);
-        assert_eq!(ids(&ordered_achievements(&list, AchFilter::Locked)), ["songs_50", "songs_10", hidden]);
+        assert_eq!(
+            ids(&ordered_achievements(&list, AchFilter::All)),
+            ["first_lesson", "level_5", "songs_50", "songs_10", hidden]
+        );
+        assert_eq!(
+            ids(&ordered_achievements(&list, AchFilter::Unlocked)),
+            ["first_lesson", "level_5"]
+        );
+        assert_eq!(
+            ids(&ordered_achievements(&list, AchFilter::Locked)),
+            ["songs_50", "songs_10", hidden]
+        );
         assert!(ordered_achievements(&[], AchFilter::All).is_empty());
     }
 
@@ -620,14 +723,25 @@ pub(crate) mod tests {
 
     #[test]
     fn tiles_show_progress_and_hide_secrets() {
-        let hidden = crate::progress::achievements::all_achievements().iter().find(|a| a.hidden).unwrap().id;
+        let hidden = crate::progress::achievements::all_achievements()
+            .iter()
+            .find(|a| a.hidden)
+            .unwrap()
+            .id;
         let t = AchTile::of(&ach(hidden, false, None));
-        assert_eq!((t.name.as_str(), t.description.as_str(), t.glyph.as_str()), ("???", "Hidden \u{b7} keep playing", "?"));
+        assert_eq!(
+            (t.name.as_str(), t.description.as_str(), t.glyph.as_str()),
+            ("???", "Hidden \u{b7} keep playing", "?")
+        );
         assert_eq!(t.fraction, None);
         // A hidden achievement shows itself once unlocked.
         assert_ne!(AchTile::of(&ach(hidden, true, None)).name, "???");
         let t = AchTile::of(&ach("songs_10", false, Some((7, 10))));
-        assert!(t.description.ends_with(" \u{b7} 7 / 10"), "{}", t.description);
+        assert!(
+            t.description.ends_with(" \u{b7} 7 / 10"),
+            "{}",
+            t.description
+        );
         assert_eq!(t.fraction, Some(0.7));
         let t = AchTile::of(&ach("songs_10", true, Some((10, 10))));
         assert_eq!(t.fraction, None);
@@ -642,12 +756,28 @@ pub(crate) mod tests {
         assert_eq!(ach_shown(31, true, false), 6);
         assert_eq!(ach_shown(31, false, true), 31);
         assert_eq!(ach_shown(4, false, false), 4);
-        assert_eq!(ach_toggle(31, false, false).as_deref(), Some("Show all 31 \u{2192}"));
+        assert_eq!(
+            ach_toggle(31, false, false).as_deref(),
+            Some("Show all 31 \u{2192}")
+        );
         assert_eq!(ach_toggle(31, false, true).as_deref(), Some("Show fewer"));
         assert_eq!(ach_toggle(9, false, false), None);
-        assert_eq!(ach_toggle(9, true, false).as_deref(), Some("Show all 9 \u{2192}"));
-        assert_eq!(ach_count_text(&achievements()), format!("14 of {}", achievements().len()));
-        assert_eq!(PageState { filter: 2, expanded: false }.filter(), AchFilter::Locked);
+        assert_eq!(
+            ach_toggle(9, true, false).as_deref(),
+            Some("Show all 9 \u{2192}")
+        );
+        assert_eq!(
+            ach_count_text(&achievements()),
+            format!("14 of {}", achievements().len())
+        );
+        assert_eq!(
+            PageState {
+                filter: 2,
+                expanded: false
+            }
+            .filter(),
+            AchFilter::Locked
+        );
     }
 
     #[test]
@@ -662,7 +792,13 @@ pub(crate) mod tests {
             accuracy,
             stars,
         };
-        let rows = run_rows(&[run("Fur Elise", 0.924, 4, Some("play")), run("Canon in D", 0.0, 0, None)], 1000);
+        let rows = run_rows(
+            &[
+                run("Fur Elise", 0.924, 4, Some("play")),
+                run("Canon in D", 0.0, 0, None),
+            ],
+            1000,
+        );
         assert_eq!(rows[0].meta, "Play \u{b7} 2 min ago");
         assert_eq!((rows[0].accuracy.as_str(), rows[0].stars), ("92%", 4));
         assert_eq!(rows[1].meta, "2 min ago");

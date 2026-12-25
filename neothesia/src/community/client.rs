@@ -1,12 +1,12 @@
 //! Blocking HTTP client for the community server. Always called from the worker thread.
 
 use community_proto::api::{
-    Account, ApiError, ApiErrorCode, Board, CreateAccount, FeedItem, ItemKind, ItemSummary, ListPage,
-    ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, ScoreAck, ScoreSubmit, Scope,
-    ServerInfo, ShareMeta, Sort,
+    Account, ApiError, ApiErrorCode, Board, CreateAccount, FeedItem, ItemKind, ItemSummary,
+    ListPage, ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, Scope, ScoreAck,
+    ScoreSubmit, ServerInfo, ShareMeta, Sort,
 };
-use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
 use community_proto::auth::Identity;
+use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -97,7 +97,12 @@ impl Client {
             .http_status_as_error(false)
             .build()
             .into();
-        Client { base: base.trim().trim_end_matches('/').to_string(), identity, agent, last_time: 0.into() }
+        Client {
+            base: base.trim().trim_end_matches('/').to_string(),
+            identity,
+            agent,
+            last_time: 0.into(),
+        }
     }
 
     pub fn identity(&self) -> Option<&Identity> {
@@ -153,14 +158,22 @@ impl Client {
         }
         let result = match method {
             "GET" | "DELETE" => {
-                let mut r = if method == "GET" { self.agent.get(&url) } else { self.agent.delete(&url) };
+                let mut r = if method == "GET" {
+                    self.agent.get(&url)
+                } else {
+                    self.agent.delete(&url)
+                };
                 for (k, v) in &headers {
                     r = r.header(*k, v);
                 }
                 r.call()
             }
             _ => {
-                let mut r = if method == "PUT" { self.agent.put(&url) } else { self.agent.post(&url) };
+                let mut r = if method == "PUT" {
+                    self.agent.put(&url)
+                } else {
+                    self.agent.post(&url)
+                };
                 for (k, v) in &headers {
                     r = r.header(*k, v);
                 }
@@ -169,7 +182,10 @@ impl Client {
                 }
                 if body.len() > UPLOAD_SLOW_FROM {
                     // A recording is megabytes: give a slow connection time.
-                    r.config().timeout_global(Some(upload_timeout(body.len()))).build().send(body)
+                    r.config()
+                        .timeout_global(Some(upload_timeout(body.len())))
+                        .build()
+                        .send(body)
                 } else {
                     r.send(body)
                 }
@@ -192,7 +208,9 @@ impl Client {
         }
         match serde_json::from_slice::<ApiError>(&bytes) {
             Ok(e) => Err(ClientError::Api(e)),
-            Err(_) => Err(ClientError::BadResponse(format!("server answered HTTP {status}"))),
+            Err(_) => Err(ClientError::BadResponse(format!(
+                "server answered HTTP {status}"
+            ))),
         }
     }
 
@@ -205,9 +223,17 @@ impl Client {
     }
 
     pub fn create_account(&self, nick: &str) -> ClientResult<Account> {
-        let body = serde_json::to_vec(&CreateAccount { nickname: nick.to_string() })
-            .expect("serialises");
-        Self::json(&self.send("POST", "/v1/accounts", true, Some("application/json"), &body)?)
+        let body = serde_json::to_vec(&CreateAccount {
+            nickname: nick.to_string(),
+        })
+        .expect("serialises");
+        Self::json(&self.send(
+            "POST",
+            "/v1/accounts",
+            true,
+            Some("application/json"),
+            &body,
+        )?)
     }
 
     /// The account registered for this identity's key.
@@ -217,11 +243,18 @@ impl Client {
             .as_ref()
             .map(|i| i.public_hex())
             .ok_or(ClientError::BadResponse("no key".into()))?;
-        Self::json(&self.send("GET", &format!("/v1/accounts/by-key/{key}"), false, None, b"")?)
+        Self::json(&self.send(
+            "GET",
+            &format!("/v1/accounts/by-key/{key}"),
+            false,
+            None,
+            b"",
+        )?)
     }
 
     pub fn delete_account(&self) -> ClientResult<()> {
-        self.send("DELETE", "/v1/accounts/me", true, None, b"").map(|_| ())
+        self.send("DELETE", "/v1/accounts/me", true, None, b"")
+            .map(|_| ())
     }
 
     pub fn list(&self, kind: ItemKind, q: &ListQuery) -> ClientResult<ListPage> {
@@ -242,10 +275,21 @@ impl Client {
             // `<nick>/<course id>`: the slash separates two path segments.
             ItemKind::Course => id.split('/').map(enc).collect::<Vec<_>>().join("/"),
         };
-        self.send("GET", &format!("/v1/{}/{id}/file", kind_path(kind)), false, None, b"")
+        self.send(
+            "GET",
+            &format!("/v1/{}/{id}/file", kind_path(kind)),
+            false,
+            None,
+            b"",
+        )
     }
 
-    pub fn share(&self, kind: ItemKind, file: Vec<u8>, meta: &ShareMeta) -> ClientResult<ItemSummary> {
+    pub fn share(
+        &self,
+        kind: ItemKind,
+        file: Vec<u8>,
+        meta: &ShareMeta,
+    ) -> ClientResult<ItemSummary> {
         let (ct, body) = multipart(&file, meta);
         let path = format!("/v1/{}", kind_path(kind));
         Self::json(&self.send("POST", &path, true, Some(&ct), &body)?)
@@ -253,7 +297,8 @@ impl Client {
 
     pub fn report(&self, report: &Report) -> ClientResult<()> {
         let body = serde_json::to_vec(report).expect("serialises");
-        self.send("POST", "/v1/reports", true, Some("application/json"), &body).map(|_| ())
+        self.send("POST", "/v1/reports", true, Some("application/json"), &body)
+            .map(|_| ())
     }
 }
 
@@ -275,15 +320,36 @@ impl Client {
 
     pub fn put_stats(&self, stats: &PlayerStats) -> ClientResult<()> {
         let body = serde_json::to_vec(stats).expect("serialises");
-        self.send("PUT", "/v1/players/me/stats", true, Some("application/json"), &body).map(|_| ())
+        self.send(
+            "PUT",
+            "/v1/players/me/stats",
+            true,
+            Some("application/json"),
+            &body,
+        )
+        .map(|_| ())
     }
 
     pub fn follow(&self, nickname: &str) -> ClientResult<()> {
-        self.send("POST", &format!("/v1/follows/{}", enc(nickname)), true, None, b"").map(|_| ())
+        self.send(
+            "POST",
+            &format!("/v1/follows/{}", enc(nickname)),
+            true,
+            None,
+            b"",
+        )
+        .map(|_| ())
     }
 
     pub fn unfollow(&self, nickname: &str) -> ClientResult<()> {
-        self.send("DELETE", &format!("/v1/follows/{}", enc(nickname)), true, None, b"").map(|_| ())
+        self.send(
+            "DELETE",
+            &format!("/v1/follows/{}", enc(nickname)),
+            true,
+            None,
+            b"",
+        )
+        .map(|_| ())
     }
 
     pub fn following(&self) -> ClientResult<Vec<PlayerSummary>> {
@@ -312,9 +378,17 @@ impl Client {
 
     /// The page to pay on for this pack.
     pub fn checkout(&self, pack_id: &str) -> ClientResult<Checkout> {
-        let body = serde_json::to_vec(&CheckoutReq { pack_id: pack_id.to_string() })
-            .expect("serialises");
-        Self::json(&self.send("POST", "/v1/credits/checkout", true, Some("application/json"), &body)?)
+        let body = serde_json::to_vec(&CheckoutReq {
+            pack_id: pack_id.to_string(),
+        })
+        .expect("serialises");
+        Self::json(&self.send(
+            "POST",
+            "/v1/credits/checkout",
+            true,
+            Some("application/json"),
+            &body,
+        )?)
     }
 
     /// Queue a transcription of this 16 kHz mono WAV. A repeated `upload_id` gets the first job
@@ -332,11 +406,23 @@ impl Client {
     }
 
     pub fn job(&self, id: &str) -> ClientResult<JobState> {
-        Self::json(&self.send("GET", &format!("/v1/transcriptions/{}", enc(id)), true, None, b"")?)
+        Self::json(&self.send(
+            "GET",
+            &format!("/v1/transcriptions/{}", enc(id)),
+            true,
+            None,
+            b"",
+        )?)
     }
 
     /// Cancel a queued job; answers its state afterwards.
     pub fn cancel_job(&self, id: &str) -> ClientResult<JobState> {
-        Self::json(&self.send("DELETE", &format!("/v1/transcriptions/{}", enc(id)), true, None, b"")?)
+        Self::json(&self.send(
+            "DELETE",
+            &format!("/v1/transcriptions/{}", enc(id)),
+            true,
+            None,
+            b"",
+        )?)
     }
 }

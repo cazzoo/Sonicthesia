@@ -1,6 +1,6 @@
 mod backend;
-pub mod mic;
 mod manager;
+pub mod mic;
 mod types;
 
 #[cfg(any(test, feature = "fake"))]

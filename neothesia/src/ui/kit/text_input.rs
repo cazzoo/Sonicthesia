@@ -1,19 +1,19 @@
 //! Single-line text field and the pill-shaped search field. Typing comes from
 //! `FrameInput.typed` / `backspaces`; the field types only while it has focus.
 
-use neothesia_core::design::studio::{radius, space, TextStyle};
+use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::button::{hit_rect, with_alpha};
 use super::focus;
-use super::icon::{draw_icon, Icon};
+use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
 use super::interact::{
-    current_layer, interact, paint_focus_ring, prev_modal_layer, Response, Visual,
+    Response, Visual, current_layer, interact, paint_focus_ring, prev_modal_layer,
 };
 use crate::gfx::{
-    draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, ellipsize,
-    text_width, KeyCode,
+    KeyCode, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
+    ellipsize, text_width,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, reduce_motion, theme};
@@ -338,7 +338,12 @@ fn clear_rect(rect: Rect) -> Rect {
 /// A pill-shaped search field. The × button appears once the text is non-empty and clears it;
 /// the field keeps focus. `Response.clicked` means Enter was pressed. Escape clears the text,
 /// then blurs.
-pub fn search_field(id: WidgetId, rect: Rect, input_state: &mut TextInput, enabled: bool) -> Response {
+pub fn search_field(
+    id: WidgetId,
+    rect: Rect,
+    input_state: &mut TextInput,
+    enabled: bool,
+) -> Response {
     let res = field_response(id, hit_rect(rect), input_state, enabled);
     let props = TextFieldProps {
         text: &input_state.text,
@@ -569,10 +574,24 @@ mod tests {
             for (x, y) in [(50.0, 24.0), (50.0, 124.0)] {
                 run(press(x, y), &mut a, &mut b);
                 run(release(x, y), &mut a, &mut b);
-                run(FrameInput { typed: "x".into(), ..at(x, y) }, &mut a, &mut b);
+                run(
+                    FrameInput {
+                        typed: "x".into(),
+                        ..at(x, y)
+                    },
+                    &mut a,
+                    &mut b,
+                );
             }
             run(keys(&[crate::gfx::KeyCode::Tab]), &mut a, &mut b);
-            run(FrameInput { typed: "y".into(), ..FrameInput::default() }, &mut a, &mut b);
+            run(
+                FrameInput {
+                    typed: "y".into(),
+                    ..FrameInput::default()
+                },
+                &mut a,
+                &mut b,
+            );
             assert!(a.text.is_empty() && b.text.is_empty());
             assert!(focused().is_none());
             assert!(vis.0.disabled && vis.1.disabled);

@@ -22,7 +22,12 @@ fn bundled_courses_candidates(exe: Option<&Path>) -> Vec<PathBuf> {
     }
     out.push(PathBuf::from("/app/share/neothesia/courses"));
     // Dev builds run from anywhere inside the repo.
-    out.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("assets").join("courses"));
+    out.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("assets")
+            .join("courses"),
+    );
     out
 }
 
@@ -115,7 +120,9 @@ Course(
     #[test]
     fn load_skips_broken_file() {
         let bad_token = VALID.replace("C4/4 D4/4", "H4/4").replace("c1", "c2");
-        let unknown_field = VALID.replace("bpm: 60.0,", "bpm: 60.0, bogus: 1,").replace("c1", "c3");
+        let unknown_field = VALID
+            .replace("bpm: 60.0,", "bpm: 60.0, bogus: 1,")
+            .replace("c1", "c3");
         let missing_field = VALID.replace("bpm: 60.0,", "").replace("c1", "c4");
         let dir = dir_with(&[
             ("a_valid.ron", VALID),
@@ -149,13 +156,25 @@ Course(
         assert!(parse_course(&ok).is_ok());
 
         let dup_lesson = course(unit("u1", lesson("l1") + &lesson("l1")));
-        assert!(parse_course(&dup_lesson).unwrap_err().contains("duplicate lesson"));
+        assert!(
+            parse_course(&dup_lesson)
+                .unwrap_err()
+                .contains("duplicate lesson")
+        );
 
         let dup_lesson_across = course(unit("u1", lesson("l1")) + &unit("u2", lesson("l1")));
-        assert!(parse_course(&dup_lesson_across).unwrap_err().contains("duplicate lesson"));
+        assert!(
+            parse_course(&dup_lesson_across)
+                .unwrap_err()
+                .contains("duplicate lesson")
+        );
 
         let dup_unit = course(unit("u1", lesson("l1")) + &unit("u1", lesson("l2")));
-        assert!(parse_course(&dup_unit).unwrap_err().contains("duplicate unit"));
+        assert!(
+            parse_course(&dup_unit)
+                .unwrap_err()
+                .contains("duplicate unit")
+        );
 
         // Same course id in two files: the second file is skipped.
         let dir = dir_with(&[("a.ron", VALID), ("b.ron", VALID)]);
@@ -167,8 +186,15 @@ Course(
         let empty = VALID.replace("C4/4 D4/4", "r/4");
         assert!(parse_course(&empty).unwrap_err().contains("no notes"));
         // Right hand claimed, only the left hand has notes.
-        let wrong_hand = VALID.replace(r#"Melody(right: "C4/4 D4/4")"#, r#"Melody(right: "r/4", left: "C3/4")"#);
-        assert!(parse_course(&wrong_hand).unwrap_err().contains("declared hands"));
+        let wrong_hand = VALID.replace(
+            r#"Melody(right: "C4/4 D4/4")"#,
+            r#"Melody(right: "r/4", left: "C3/4")"#,
+        );
+        assert!(
+            parse_course(&wrong_hand)
+                .unwrap_err()
+                .contains("declared hands")
+        );
         // Both claimed, one hand missing.
         let both = VALID.replace("hands: Right", "hands: Both");
         assert!(parse_course(&both).unwrap_err().contains("declared hands"));
@@ -195,7 +221,12 @@ Course(
         assert!(c.contains(&PathBuf::from("C:/Games/N/courses")));
         let c = bundled_courses_candidates(Some(Path::new("/usr/bin/neothesia")));
         assert!(c.contains(&PathBuf::from("/usr/share/neothesia/courses")));
-        assert!(bundled_courses_candidates(None).last().unwrap().ends_with("assets/courses"));
+        assert!(
+            bundled_courses_candidates(None)
+                .last()
+                .unwrap()
+                .ends_with("assets/courses")
+        );
         // In the repo the dev fallback resolves.
         assert!(bundled_courses_dir().is_dir());
     }
@@ -211,7 +242,7 @@ Course(
     #[test]
     fn bundled_course_is_valid() {
         use crate::course::model::TECHNIQUE_TAGS;
-        use crate::course::{lesson_song, lesson_notes, render_smf};
+        use crate::course::{lesson_notes, lesson_song, render_smf};
         use std::collections::HashSet;
 
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/courses");
@@ -244,7 +275,8 @@ Course(
                 lesson_song(&l.id, &notes, l.bpm, l.beats_per_bar)
                     .unwrap_or_else(|e| panic!("{}: {e}", l.id));
                 assert!(
-                    !l.tags.is_empty() && l.tags.iter().all(|t| TECHNIQUE_TAGS.contains(&t.as_str())),
+                    !l.tags.is_empty()
+                        && l.tags.iter().all(|t| TECHNIQUE_TAGS.contains(&t.as_str())),
                     "{} tags {:?}",
                     l.id,
                     l.tags
@@ -252,7 +284,11 @@ Course(
                 assert!((50.0..=110.0).contains(&l.bpm), "{} bpm {}", l.id, l.bpm);
                 assert!(!l.instruction.trim().is_empty() && !l.title.trim().is_empty());
                 if i == 5 {
-                    assert!(l.tags.iter().any(|t| t == "chord"), "{} needs chord tag", l.id);
+                    assert!(
+                        l.tags.iter().any(|t| t == "chord"),
+                        "{} needs chord tag",
+                        l.id
+                    );
                 }
             }
         }

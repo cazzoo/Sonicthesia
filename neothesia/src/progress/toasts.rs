@@ -16,7 +16,13 @@ pub struct Toast {
 /// Short sentence for a challenge ("Play 15 minutes").
 pub fn challenge_title(c: &Challenge) -> String {
     let t = c.target;
-    let plural = |n: u32, one: &str, many: &str| if n == 1 { one.to_string() } else { many.to_string() };
+    let plural = |n: u32, one: &str, many: &str| {
+        if n == 1 {
+            one.to_string()
+        } else {
+            many.to_string()
+        }
+    };
     match &c.kind {
         ChallengeKind::PlayMinutes => format!("Play {t} minutes"),
         ChallengeKind::FinishLessons => format!("Finish {t} {}", plural(t, "lesson", "lessons")),
@@ -30,7 +36,9 @@ pub fn challenge_title(c: &Challenge) -> String {
         ChallengeKind::WeekPracticeDays => format!("Practise on {t} days this week"),
         ChallengeKind::WeekStars => format!("Earn {t} stars this week"),
         ChallengeKind::WeekUnit => "Finish a unit this week".to_string(),
-        ChallengeKind::WeekImprove => format!("Improve {t} {} this week", plural(t, "passage", "passages")),
+        ChallengeKind::WeekImprove => {
+            format!("Improve {t} {} this week", plural(t, "passage", "passages"))
+        }
     }
 }
 
@@ -79,7 +87,11 @@ impl ToastQueue {
 
     /// Advance to `now` (seconds, any monotonic origin) and return the toast to show.
     pub fn update(&mut self, now: f64) -> Option<&Toast> {
-        if self.current.as_ref().is_some_and(|t| now - t.started >= TOAST_SECS) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|t| now - t.started >= TOAST_SECS)
+        {
             self.current = None;
         }
         if self.current.is_none()
@@ -114,9 +126,9 @@ impl CelebrationGate {
 
 /// Draw a toast near the top of the screen, fading in and out.
 pub fn draw(toast: &Toast, now: f64) {
+    use crate::gfx::prelude::*;
     use crate::scene::ply_fonts;
     use crate::virtual_resolution::vw;
-    use crate::gfx::prelude::*;
     use neothesia_core::design::colors;
 
     let age = (now - toast.started).max(0.0);
@@ -135,7 +147,13 @@ pub fn draw(toast: &Toast, now: f64) {
     let (r, g, b) = colors::to_normalized(colors::PRIMARY);
     draw_rectangle(x, y, 3.0, h, Color::new(r, g, b, alpha));
     let (r, g, b) = colors::to_normalized(colors::ON_SURFACE);
-    ply_fonts::draw_body(&toast.text, x + 24.0, y + 28.0, 18.0, Color::new(r, g, b, alpha));
+    ply_fonts::draw_body(
+        &toast.text,
+        x + 24.0,
+        y + 28.0,
+        18.0,
+        Color::new(r, g, b, alpha),
+    );
 }
 
 #[cfg(test)]
@@ -161,27 +179,48 @@ mod tests {
     #[test]
     fn toast_texts() {
         let first = &all_achievements()[0];
-        assert_eq!(toast_text(&Reward::Xp(XpLine { label: "x".into(), xp: 5 })), None);
+        assert_eq!(
+            toast_text(&Reward::Xp(XpLine {
+                label: "x".into(),
+                xp: 5
+            })),
+            None
+        );
         assert_eq!(toast_text(&Reward::LevelUp(7)).unwrap(), "Level 7!");
-        assert_eq!(toast_text(&Reward::Achievement(first)).unwrap(), format!("Achievement: {}", first.name));
+        assert_eq!(
+            toast_text(&Reward::Achievement(first)).unwrap(),
+            format!("Achievement: {}", first.name)
+        );
         assert_eq!(
             toast_text(&Reward::ChallengeDone(challenge())).unwrap(),
             "Challenge complete: Play 15 minutes"
         );
-        assert_eq!(toast_text(&Reward::Streak(StreakNote::Milestone(7))).unwrap(), "Streak: 7 days");
-        assert_eq!(toast_text(&Reward::Streak(StreakNote::FreezeEarned)).unwrap(), "Freeze earned");
+        assert_eq!(
+            toast_text(&Reward::Streak(StreakNote::Milestone(7))).unwrap(),
+            "Streak: 7 days"
+        );
+        assert_eq!(
+            toast_text(&Reward::Streak(StreakNote::FreezeEarned)).unwrap(),
+            "Freeze earned"
+        );
         assert_eq!(
             toast_text(&Reward::Streak(StreakNote::FreezeUsed { day: 1 })).unwrap(),
             "Freeze used \u{2014} streak safe"
         );
-        assert_eq!(toast_text(&Reward::Streak(StreakNote::Reset)).unwrap(), "New streak starts today");
+        assert_eq!(
+            toast_text(&Reward::Streak(StreakNote::Reset)).unwrap(),
+            "New streak starts today"
+        );
     }
 
     #[test]
     fn toast_queue_fifo_3s() {
         let mut q = ToastQueue::default();
         assert!(q.update(0.0).is_none());
-        q.push(&Reward::Xp(XpLine { label: "x".into(), xp: 1 })); // no toast
+        q.push(&Reward::Xp(XpLine {
+            label: "x".into(),
+            xp: 1,
+        })); // no toast
         q.push(&Reward::LevelUp(2));
         q.push(&Reward::LevelUp(3));
         assert_eq!(q.update(10.0).unwrap().text, "Level 2!");
@@ -201,11 +240,16 @@ mod tests {
         q.push_all(&rewards);
         assert!(wants_celebration(&rewards));
         g.request();
-        assert!(q.update(0.0).is_some(), "toast is not held back by the song");
+        assert!(
+            q.update(0.0).is_some(),
+            "toast is not held back by the song"
+        );
         assert!(!g.poll(true));
         assert!(!g.poll(true));
         assert!(g.poll(false), "fires once the song has ended");
         assert!(!g.poll(false), "only once");
-        assert!(!wants_celebration(&[Reward::Streak(StreakNote::FreezeEarned)]));
+        assert!(!wants_celebration(&[Reward::Streak(
+            StreakNote::FreezeEarned
+        )]));
     }
 }

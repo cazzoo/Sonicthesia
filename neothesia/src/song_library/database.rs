@@ -1,13 +1,13 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 use crate::song_library::models::{
-    calculate_difficulty, FilterState, HighScoreEntry, LengthBucket, Played, RecentSong, SongEntry, SongRef, SongMetadata, SortPreference,
+    FilterState, HighScoreEntry, LengthBucket, Played, RecentSong, SongEntry, SongMetadata,
+    SongRef, SortPreference, calculate_difficulty,
 };
-use crate::song_library::scanner::SongScanner;
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -52,13 +52,6 @@ pub trait SongRepository: Send + Sync {
     fn recent_songs(&self, limit: usize) -> Result<Vec<RecentSong>>;
     /// The shortest songs with a known duration, shortest first.
     fn shortest_songs(&self, limit: usize) -> Result<Vec<SongRef>>;
-    fn scan_directories(
-        &self,
-        _directories: &[PathBuf],
-        _progress: Option<&dyn crate::song_library::scanner::ProgressCallback>,
-    ) -> Result<usize> {
-        Ok(0)
-    }
 }
 
 const RUNS_SCHEMA: &str = "
@@ -313,8 +306,10 @@ impl DatabaseConnection {
             [],
         )?;
 
-        self.conn.execute("DROP TABLE IF EXISTS learning_progress", [])?;
-        self.conn.execute("DROP TABLE IF EXISTS skill_metrics", [])?;
+        self.conn
+            .execute("DROP TABLE IF EXISTS learning_progress", [])?;
+        self.conn
+            .execute("DROP TABLE IF EXISTS skill_metrics", [])?;
 
         self.conn
             .execute("UPDATE schema_version SET version = 4", [])?;
@@ -350,7 +345,8 @@ impl DatabaseConnection {
 
     /// Song fingerprints and ranked scores waiting to be sent.
     fn migrate_to_v8(&mut self) -> Result<()> {
-        self.conn.execute_batch(crate::community::fingerprint::SCHEMA)?;
+        self.conn
+            .execute_batch(crate::community::fingerprint::SCHEMA)?;
         self.conn.execute_batch(crate::community::scores::SCHEMA)?;
         self.conn
             .execute("UPDATE schema_version SET version = 8", [])?;
@@ -373,11 +369,20 @@ impl DatabaseConnection {
         // `RUNS_SCHEMA` already has the columns, so a table made by it needs no ALTER.
         self.conn.execute_batch(RUNS_SCHEMA)?;
         let has = |c: &Connection, col: &str| -> Result<bool> {
-            Ok(c.query_row("SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?1", [col], |r| r.get::<_, i64>(0))? > 0)
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?1",
+                [col],
+                |r| r.get::<_, i64>(0),
+            )? > 0)
         };
-        for (col, ty) in [("mode", "TEXT"), ("hands", "TEXT"), ("speed_pct", "INTEGER")] {
+        for (col, ty) in [
+            ("mode", "TEXT"),
+            ("hands", "TEXT"),
+            ("speed_pct", "INTEGER"),
+        ] {
             if !has(&self.conn, col)? {
-                self.conn.execute(&format!("ALTER TABLE runs ADD COLUMN {col} {ty}"), [])?;
+                self.conn
+                    .execute(&format!("ALTER TABLE runs ADD COLUMN {col} {ty}"), [])?;
             }
         }
         self.conn
@@ -388,7 +393,8 @@ impl DatabaseConnection {
     fn create_schema(&mut self) -> Result<()> {
         self.conn.execute_batch(RUNS_SCHEMA)?;
         self.conn.execute_batch(crate::community::local::SCHEMA)?;
-        self.conn.execute_batch(crate::community::fingerprint::SCHEMA)?;
+        self.conn
+            .execute_batch(crate::community::fingerprint::SCHEMA)?;
         self.conn.execute_batch(crate::community::scores::SCHEMA)?;
         self.conn.execute_batch(crate::progress::store::SCHEMA)?;
         self.conn.execute(
@@ -504,9 +510,12 @@ impl DatabaseConnection {
 fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     use rusqlite::functions::FunctionFlags;
     let conn = Connection::open(path)?;
-    conn.create_scalar_function("lower_u", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
-        Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase()))
-    })?;
+    conn.create_scalar_function(
+        "lower_u",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
+    )?;
     Ok(conn)
 }
 
@@ -620,15 +629,17 @@ impl SqliteSongRepository {
         match filter.played {
             Played::Any => {}
             Played::Played => conditions.push("(stats.play_count > 0)".to_string()),
-            Played::NotYet => conditions
-                .push("(stats.play_count = 0 OR stats.play_count IS NULL)".to_string()),
+            Played::NotYet => {
+                conditions.push("(stats.play_count = 0 OR stats.play_count IS NULL)".to_string())
+            }
         }
 
         if let Some(query) = &filter.search_query {
             let query = query.trim();
             if !query.is_empty() {
                 conditions.push(
-                    "(instr(lower_u(s.name), ?) > 0 OR instr(lower_u(s.composer), ?) > 0)".to_string(),
+                    "(instr(lower_u(s.name), ?) > 0 OR instr(lower_u(s.composer), ?) > 0)"
+                        .to_string(),
                 );
                 let needle = query.to_lowercase();
                 params.push(Box::new(needle.clone()));
@@ -842,7 +853,8 @@ impl SongRepository for SqliteSongRepository {
                 last_played_at: DateTime::from_timestamp(row.get(3)?, 0).unwrap_or_default(),
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     fn shortest_songs(&self, limit: usize) -> Result<Vec<SongRef>> {
@@ -860,7 +872,8 @@ impl SongRepository for SqliteSongRepository {
                 duration_secs: row.get::<_, i64>(2)?.max(0) as u32,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
 
     fn update_stats(&self, song_id: i64, score: Option<f32>) -> Result<()> {
@@ -908,30 +921,6 @@ impl SongRepository for SqliteSongRepository {
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))?;
 
         Ok(count as usize)
-    }
-
-    fn scan_directories(
-        &self,
-        directories: &[PathBuf],
-        progress: Option<&dyn crate::song_library::scanner::ProgressCallback>,
-    ) -> Result<usize> {
-        let scanner = SongScanner::new();
-        let summary = scanner.index_directories(directories, self, progress);
-
-        if !summary.errors.is_empty() {
-            log::warn!(
-                "Song library scan completed with {} errors:",
-                summary.errors.len()
-            );
-            for error in summary.errors.iter().take(10) {
-                log::warn!("  {}", error);
-            }
-            if summary.errors.len() > 10 {
-                log::warn!("  ... and {} more", summary.errors.len() - 10);
-            }
-        }
-
-        Ok(summary.songs_added)
     }
 
     fn update_genre(&self, song_id: i64, genre: Option<String>) -> Result<()> {
@@ -1132,13 +1121,26 @@ mod tests {
         let repo = SqliteSongRepository::new(path).unwrap();
         let c = repo.connection().unwrap();
         let has = |t: &str| -> bool {
-            c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = ?1", [t], |r| r.get::<_, i64>(0)).unwrap() > 0
+            c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1",
+                [t],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+                > 0
         };
         assert!(has("progress_state") && has("xp_events") && has("streak_days"));
-        assert!(has("challenge_state") && has("achievement_state") && has("weak_tag_snapshots") && has("song_first_play"));
+        assert!(
+            has("challenge_state")
+                && has("achievement_state")
+                && has("weak_tag_snapshots")
+                && has("song_first_play")
+        );
         assert!(!has("achievements") && !has("challenges"));
         assert!(has("community_items"));
-        let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = c
+            .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap();
         assert!(has("song_fingerprints") && has("pending_scores"));
         assert_eq!(v, 10);
     }
@@ -1212,7 +1214,11 @@ mod tests {
         assert_eq!(names, ["Ode to Joy", "Greensleeves"]);
         assert_eq!(two[0].duration_secs, 90);
         assert_eq!(two[0].path, PathBuf::from("/s/b.mid"));
-        assert_eq!(repo.shortest_songs(10).unwrap().len(), 3, "the zero-length song is skipped");
+        assert_eq!(
+            repo.shortest_songs(10).unwrap().len(),
+            3,
+            "the zero-length song is skipped"
+        );
     }
 
     #[test]
@@ -1284,7 +1290,8 @@ mod tests {
         let id = repo.upsert_song(&metadata, path).unwrap();
         assert_eq!(repo.find_song_id_by_path(path).unwrap(), Some(id));
         assert_eq!(
-            repo.find_song_id_by_path(Path::new("/test/other.mid")).unwrap(),
+            repo.find_song_id_by_path(Path::new("/test/other.mid"))
+                .unwrap(),
             None
         );
     }
@@ -1387,7 +1394,14 @@ mod tests {
         assert_eq!(repo.song_count().unwrap(), 1);
     }
 
-    fn add_full(repo: &SqliteSongRepository, name: &str, composer: Option<&str>, secs: u32, notes: usize, path: &str) -> i64 {
+    fn add_full(
+        repo: &SqliteSongRepository,
+        name: &str,
+        composer: Option<&str>,
+        secs: u32,
+        notes: usize,
+        path: &str,
+    ) -> i64 {
         let metadata = SongMetadata {
             name: name.to_string(),
             duration_secs: secs,
@@ -1402,15 +1416,26 @@ mod tests {
         repo.upsert_song(&metadata, Path::new(path)).unwrap()
     }
 
-    fn names(repo: &SqliteSongRepository, sort: SortPreference, filter: &FilterState) -> Vec<String> {
-        repo.list_songs(&sort, filter).unwrap().into_iter().map(|s| s.name).collect()
+    fn names(
+        repo: &SqliteSongRepository,
+        sort: SortPreference,
+        filter: &FilterState,
+    ) -> Vec<String> {
+        repo.list_songs(&sort, filter)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
     }
 
     #[test]
     fn tied_sorts_fall_back_to_id_order() {
         let (_dir, repo) = create_test_repo();
         // Same duration and difficulty, no plays: every key ties. Ids ascend in insertion order.
-        for (i, n) in ["Greensleeves", "Ode to Joy", "Amazing Grace"].iter().enumerate() {
+        for (i, n) in ["Greensleeves", "Ode to Joy", "Amazing Grace"]
+            .iter()
+            .enumerate()
+        {
             add_full(&repo, n, None, 60, 10, &format!("/s/{i}.mid"));
         }
         let expect = ["Greensleeves", "Ode to Joy", "Amazing Grace"];
@@ -1428,7 +1453,11 @@ mod tests {
             SortPreference::DurationAsc,
             SortPreference::BestScoreDesc,
         ] {
-            assert_eq!(names(&repo, sort, &FilterState::default()), expect, "{sort:?}");
+            assert_eq!(
+                names(&repo, sort, &FilterState::default()),
+                expect,
+                "{sort:?}"
+            );
         }
     }
 
@@ -1436,7 +1465,9 @@ mod tests {
     fn fresh_database_is_v10_with_new_columns() {
         let (_dir, repo) = create_test_repo();
         let c = repo.connection().unwrap();
-        let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = c
+            .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, 10);
         c.prepare("SELECT composer, cover_path FROM songs").unwrap();
     }
@@ -1449,10 +1480,21 @@ mod tests {
             // The real schema, then the v9 columns taken off to make it a v8 database.
             let mut db = DatabaseConnection::new(&path).unwrap();
             db.create_schema().unwrap();
-            db.conn.execute("ALTER TABLE songs DROP COLUMN composer", []).unwrap();
-            db.conn.execute("ALTER TABLE songs DROP COLUMN cover_path", []).unwrap();
-            db.conn.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)", []).unwrap();
-            db.conn.execute("INSERT INTO schema_version VALUES (8)", []).unwrap();
+            db.conn
+                .execute("ALTER TABLE songs DROP COLUMN composer", [])
+                .unwrap();
+            db.conn
+                .execute("ALTER TABLE songs DROP COLUMN cover_path", [])
+                .unwrap();
+            db.conn
+                .execute(
+                    "CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",
+                    [],
+                )
+                .unwrap();
+            db.conn
+                .execute("INSERT INTO schema_version VALUES (8)", [])
+                .unwrap();
             db.conn
                 .execute(
                     "INSERT INTO songs (file_path, name, difficulty, duration, track_count, note_count,
@@ -1464,9 +1506,13 @@ mod tests {
         }
         let repo = SqliteSongRepository::new(path).unwrap();
         let c = repo.connection().unwrap();
-        let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = c
+            .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, 10);
-        let all = repo.list_songs(&SortPreference::NameAsc, &FilterState::default()).unwrap();
+        let all = repo
+            .list_songs(&SortPreference::NameAsc, &FilterState::default())
+            .unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name, "Ode to Joy");
         assert_eq!(all[0].composer, None);
@@ -1500,32 +1546,88 @@ mod tests {
         add_full(&repo, "100 percent off", None, 100, 10, "/s/b.mid");
         add_full(&repo, "Gymnopedie", Some("Erik Satie"), 100, 10, "/s/c.mid");
         add_full(&repo, "Back\\slash", None, 100, 10, "/s/d.mid");
-        let f = |q: &str| FilterState { search_query: Some(q.to_string()), ..FilterState::default() };
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("100%_off")), ["100%_off sale"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("%")), ["100%_off sale"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("_")), ["100%_off sale"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("\\")), ["Back\\slash"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("SATIE")), ["Gymnopedie"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("  gymn  ")), ["Gymnopedie"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("it's \"x\"")).len(), 0);
+        let f = |q: &str| FilterState {
+            search_query: Some(q.to_string()),
+            ..FilterState::default()
+        };
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("100%_off")),
+            ["100%_off sale"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("%")),
+            ["100%_off sale"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("_")),
+            ["100%_off sale"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("\\")),
+            ["Back\\slash"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("SATIE")),
+            ["Gymnopedie"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("  gymn  ")),
+            ["Gymnopedie"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("it's \"x\"")).len(),
+            0
+        );
     }
 
     #[test]
     fn search_ignores_case_for_every_letter_and_matches_genre_the_same_way() {
         let (_dir, repo) = create_test_repo();
         add_full(&repo, "\u{c9}l\u{e9}gie", None, 100, 10, "/s/a.mid");
-        add_full(&repo, "Humoresque", Some("Anton\u{ed}n Dvo\u{159}\u{e1}k"), 100, 10, "/s/b.mid");
+        add_full(
+            &repo,
+            "Humoresque",
+            Some("Anton\u{ed}n Dvo\u{159}\u{e1}k"),
+            100,
+            10,
+            "/s/b.mid",
+        );
         add_full(&repo, "L'Isle joyeuse", None, 100, 10, "/s/c.mid");
         let tagged = add_full(&repo, "Gnossienne", None, 100, 10, "/s/d.mid");
-        repo.update_genre(tagged, Some("\u{c9}tude 50%".into())).unwrap();
-        let f = |q: &str| FilterState { search_query: Some(q.to_string()), ..FilterState::default() };
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("\u{e9}l\u{e9}gie")), ["\u{c9}l\u{e9}gie"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("DVO\u{158}\u{c1}K")), ["Humoresque"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f("l'")), ["L'Isle joyeuse"]);
-        let g = |q: &str| FilterState { genre: Some(q.to_string()), ..FilterState::default() };
-        assert_eq!(names(&repo, SortPreference::NameAsc, &g("\u{e9}tude")), ["Gnossienne"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &g("50%")), ["Gnossienne"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &g("%")), ["Gnossienne"]);
+        repo.update_genre(tagged, Some("\u{c9}tude 50%".into()))
+            .unwrap();
+        let f = |q: &str| FilterState {
+            search_query: Some(q.to_string()),
+            ..FilterState::default()
+        };
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("\u{e9}l\u{e9}gie")),
+            ["\u{c9}l\u{e9}gie"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("DVO\u{158}\u{c1}K")),
+            ["Humoresque"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f("l'")),
+            ["L'Isle joyeuse"]
+        );
+        let g = |q: &str| FilterState {
+            genre: Some(q.to_string()),
+            ..FilterState::default()
+        };
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &g("\u{e9}tude")),
+            ["Gnossienne"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &g("50%")),
+            ["Gnossienne"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &g("%")),
+            ["Gnossienne"]
+        );
     }
 
     #[test]
@@ -1538,7 +1640,10 @@ mod tests {
         set_last_played(&repo, easy_played, 10, None);
         repo.connection()
             .unwrap()
-            .execute("UPDATE song_stats SET play_count = 1 WHERE song_id = ?1", params![easy_played])
+            .execute(
+                "UPDATE song_stats SET play_count = 1 WHERE song_id = ?1",
+                params![easy_played],
+            )
             .unwrap();
         let diffs: Vec<u8> = [easy_unplayed, hard_unplayed]
             .iter()
@@ -1551,9 +1656,18 @@ mod tests {
             ..FilterState::default()
         };
         assert_eq!(names(&repo, SortPreference::NameAsc, &f), ["Easy unplayed"]);
-        let f = FilterState { played: Played::NotYet, ..FilterState::default() };
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f), ["Easy unplayed", "Hard unplayed"]);
-        let f = FilterState { played: Played::Played, ..FilterState::default() };
+        let f = FilterState {
+            played: Played::NotYet,
+            ..FilterState::default()
+        };
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f),
+            ["Easy unplayed", "Hard unplayed"]
+        );
+        let f = FilterState {
+            played: Played::Played,
+            ..FilterState::default()
+        };
         assert_eq!(names(&repo, SortPreference::NameAsc, &f), ["Easy played"]);
     }
 
@@ -1564,10 +1678,22 @@ mod tests {
         add_full(&repo, "b120", None, 120, 10, "/s/b.mid");
         add_full(&repo, "c300", None, 300, 10, "/s/c.mid");
         add_full(&repo, "d301", None, 301, 10, "/s/d.mid");
-        let f = |l| FilterState { length: Some(l), ..FilterState::default() };
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f(LengthBucket::Under2)), ["a119"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f(LengthBucket::From2To5)), ["b120", "c300"]);
-        assert_eq!(names(&repo, SortPreference::NameAsc, &f(LengthBucket::Over5)), ["d301"]);
+        let f = |l| FilterState {
+            length: Some(l),
+            ..FilterState::default()
+        };
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f(LengthBucket::Under2)),
+            ["a119"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f(LengthBucket::From2To5)),
+            ["b120", "c300"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::NameAsc, &f(LengthBucket::Over5)),
+            ["d301"]
+        );
     }
 
     #[test]
@@ -1580,7 +1706,10 @@ mod tests {
             ..FilterState::default()
         };
         assert_eq!(names(&repo, SortPreference::NameAsc, &f), ["Easy", "Hard"]);
-        let f = FilterState { difficulty_bands: vec![DifficultyBand::Medium], ..FilterState::default() };
+        let f = FilterState {
+            difficulty_bands: vec![DifficultyBand::Medium],
+            ..FilterState::default()
+        };
         assert!(names(&repo, SortPreference::NameAsc, &f).is_empty());
     }
 
@@ -1594,17 +1723,30 @@ mod tests {
         {
             let conn = repo.connection().unwrap();
             for (id, created) in [(a, 100), (b, 400), (c, 300), (d, 200)] {
-                conn.execute("UPDATE songs SET created_at = ?1 WHERE id = ?2", params![created, id]).unwrap();
+                conn.execute(
+                    "UPDATE songs SET created_at = ?1 WHERE id = ?2",
+                    params![created, id],
+                )
+                .unwrap();
             }
         }
         set_last_played(&repo, a, 1, Some(50.0));
         set_last_played(&repo, c, 2, Some(90.0));
         set_last_played(&repo, d, 3, Some(70.0));
         let all = FilterState::default();
-        assert_eq!(names(&repo, SortPreference::CreatedDesc, &all), ["B", "C", "D", "A"]);
-        assert_eq!(names(&repo, SortPreference::DurationAsc, &all), ["B", "C", "A", "D"]);
+        assert_eq!(
+            names(&repo, SortPreference::CreatedDesc, &all),
+            ["B", "C", "D", "A"]
+        );
+        assert_eq!(
+            names(&repo, SortPreference::DurationAsc, &all),
+            ["B", "C", "A", "D"]
+        );
         // Unscored songs go last.
-        assert_eq!(names(&repo, SortPreference::BestScoreDesc, &all), ["C", "D", "A", "B"]);
+        assert_eq!(
+            names(&repo, SortPreference::BestScoreDesc, &all),
+            ["C", "D", "A", "B"]
+        );
     }
 
     #[test]
@@ -1612,7 +1754,10 @@ mod tests {
         let (_dir, repo) = create_test_repo();
         let id = add_full(&repo, "Gymnopedie", None, 100, 10, "/s/g.mid");
         add_full(&repo, "Gymnopedie", Some("Erik Satie"), 100, 10, "/s/g.mid");
-        assert_eq!(repo.get_song(id).unwrap().unwrap().composer.as_deref(), Some("Erik Satie"));
+        assert_eq!(
+            repo.get_song(id).unwrap().unwrap().composer.as_deref(),
+            Some("Erik Satie")
+        );
     }
 
     #[test]
@@ -1623,20 +1768,33 @@ mod tests {
             let mut db = DatabaseConnection::new(&path).unwrap();
             db.create_schema().unwrap();
             for col in ["mode", "hands", "speed_pct"] {
-                db.conn.execute(&format!("ALTER TABLE runs DROP COLUMN {col}"), []).unwrap();
+                db.conn
+                    .execute(&format!("ALTER TABLE runs DROP COLUMN {col}"), [])
+                    .unwrap();
             }
-            db.conn.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)", []).unwrap();
-            db.conn.execute("INSERT INTO schema_version VALUES (9)", []).unwrap();
+            db.conn
+                .execute(
+                    "CREATE TABLE schema_version (version INTEGER PRIMARY KEY)",
+                    [],
+                )
+                .unwrap();
+            db.conn
+                .execute("INSERT INTO schema_version VALUES (9)", [])
+                .unwrap();
             db.conn
                 .execute("INSERT INTO runs (song_key, started_at, speed, timed) VALUES ('/s/a.mid', 5, 1.0, 1)", [])
                 .unwrap();
         }
         let repo = SqliteSongRepository::new(path).unwrap();
         let c = repo.connection().unwrap();
-        let v: i32 = c.query_row("SELECT version FROM schema_version", [], |r| r.get(0)).unwrap();
+        let v: i32 = c
+            .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(v, 10);
         let (m, h, s): (Option<String>, Option<String>, Option<i64>) = c
-            .query_row("SELECT mode, hands, speed_pct FROM runs", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row("SELECT mode, hands, speed_pct FROM runs", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .unwrap();
         assert_eq!((m, h, s), (None, None, None));
     }

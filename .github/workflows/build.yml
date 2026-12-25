@@ -1,5 +1,14 @@
 name: Build
 
+# Pull-request CI uses the supported Linux and Windows hosted runners.
+# macOS packaging remains in the release workflow, where a macOS-capable runner is required.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 on: 
   push:
     branches:    
@@ -25,15 +34,3 @@ jobs:
       - name: ls
         run: ls -l target/release/neothesia.exe
 
-  build_macos:
-    runs-on: macos-latest
-
-    env:
-      MACOSX_DEPLOYMENT_TARGET: 11.0
-
-    steps:
-      - uses: actions/checkout@v4
-      - id: Build
-        uses: ./.github/actions/macos
-      - name: ls
-        run: ls -l .github/app/app.zip

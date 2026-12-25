@@ -4,35 +4,35 @@
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::data::{
-    BoardMode, LocalRun, Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine, SongDetailsData,
-    TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing, drag_select, fit_rows, snap_to_columns,
-    players_line, section_label, selection_columns,
+    BoardMode, LocalRun, Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine,
+    SongDetailsData, TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing,
+    drag_select, fit_rows, players_line, section_label, selection_columns, snap_to_columns,
 };
-use crate::scene::leaderboard_panel::{LeaderboardPanel, PanelRow, SIGN_IN_TEXT};
-use community_proto::api::Scope;
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
     KeyCode, WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, drop_parts, text_width, wrap_lines,
+    draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, drop_parts, text_width,
+    wrap_lines,
 };
+use crate::scene::leaderboard_panel::{LeaderboardPanel, PanelRow, SIGN_IN_TEXT};
+use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
 };
-use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::display::{
-    CHIP_H, ChipTone, avatar, card_shadow, initials, nickname_avatar, chip, chip_width, paint_card, star_rating,
+    CHIP_H, ChipTone, avatar, card_shadow, chip, chip_width, initials, nickname_avatar, paint_card,
+    star_rating,
 };
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::{CoverState, ImageCache, paint_generated_cover};
-use crate::ui::kit::interact::{
-    interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip,
-};
+use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
+use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::segmented::{segmented, segmented_fit, segmented_fit_width, slider};
 use crate::ui::kit::{focus, input};
-use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
+use community_proto::api::Scope;
 use neothesia_core::design::studio::ThemeKind;
 
 const BACK_H: f32 = 44.0;
@@ -98,7 +98,10 @@ pub struct SectionData {
 
 impl SectionData {
     pub fn new(file: &midi_file::MidiFile, bars: BarMap) -> Self {
-        Self { density: bar_density(file, &bars), bars }
+        Self {
+            density: bar_density(file, &bars),
+            bars,
+        }
     }
 
     pub fn total(&self) -> u32 {
@@ -122,17 +125,29 @@ const MODE_PAD: f32 = 18.0;
 fn mode_h(w: f32) -> f32 {
     let lines = MODES
         .iter()
-        .map(|(_, _, copy)| wrap_lines(copy, TextStyle::Small, (w - 2.0 * MODE_PAD).max(0.0), None).len())
+        .map(|(_, _, copy)| {
+            wrap_lines(copy, TextStyle::Small, (w - 2.0 * MODE_PAD).max(0.0), None).len()
+        })
         .max()
         .unwrap_or(2)
         .max(2);
-    let inside = 16.0 + TextStyle::BodyStrong.spec().line_height + 4.0 + lines as f32 * TextStyle::Small.spec().line_height + 14.0;
+    let inside = 16.0
+        + TextStyle::BodyStrong.spec().line_height
+        + 4.0
+        + lines as f32 * TextStyle::Small.spec().line_height
+        + 14.0;
     MODE_H_MIN.max(inside)
 }
 
 /// The Play-mode speed note beside its lock icon, in a row `w` wide: as tall as its lines.
 fn lock_h(w: f32) -> f32 {
-    let lines = wrap_lines(LOCK_COPY, TextStyle::Small, (w - LOCK_TEXT_X).max(0.0), None).len();
+    let lines = wrap_lines(
+        LOCK_COPY,
+        TextStyle::Small,
+        (w - LOCK_TEXT_X).max(0.0),
+        None,
+    )
+    .len();
     LOCK_H.max(lines as f32 * TextStyle::Small.spec().line_height)
 }
 
@@ -140,11 +155,16 @@ fn lock_h(w: f32) -> f32 {
 pub const MODES: [(PlayMode, Icon, &str); 3] = [
     (PlayMode::Learn, Icon::Clock, "Waits for you at every note."),
     (PlayMode::Practice, Icon::Keys, "Real time, at any speed."),
-    (PlayMode::Play, Icon::Trophy, "Full speed, scored and ranked."),
+    (
+        PlayMode::Play,
+        Icon::Trophy,
+        "Full speed, scored and ranked.",
+    ),
 ];
 
 /// "Play mode runs at full speed so scores are fair. Use Learn to slow down."
-pub const LOCK_COPY: &str = "Play mode runs at full speed so scores are fair. Use Learn to slow down.";
+pub const LOCK_COPY: &str =
+    "Play mode runs at full speed so scores are fair. Use Learn to slow down.";
 
 /// Where everything goes inside the content area.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,9 +194,17 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     let x = content.x + space::PAGE_X;
     let w = (content.w - 2.0 * space::PAGE_X).max(0.0);
     let top = content.y + space::PAGE_TOP;
-    let (hero_h, hero_gap, actions_w): (f32, f32, f32) = if rail { (240.0, 36.0, 240.0) } else { (300.0, 44.0, 300.0) };
+    let (hero_h, hero_gap, actions_w): (f32, f32, f32) = if rail {
+        (240.0, 36.0, 240.0)
+    } else {
+        (300.0, 44.0, 300.0)
+    };
     // The Resume button is as wide as its longest label needs.
-    let resume = ButtonProps { label: "Resume at bar 999", size: ButtonSize::Large, ..ButtonProps::default() };
+    let resume = ButtonProps {
+        label: "Resume at bar 999",
+        size: ButtonSize::Large,
+        ..ButtonProps::default()
+    };
     let actions_w = actions_w.max(button_width(&resume));
     let card_gap = if rail { 22.0 } else { space::CARD_GAP };
 
@@ -185,10 +213,20 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     let cover = Rect::new(x, hero_y, hero_h, hero_h);
     let actions = Rect::new(x + w - actions_w, hero_y, actions_w, hero_h);
     let info_x = cover.right() + hero_gap;
-    let info = Rect::new(info_x, hero_y, (actions.x - hero_gap - info_x).max(0.0), hero_h);
+    let info = Rect::new(
+        info_x,
+        hero_y,
+        (actions.x - hero_gap - info_x).max(0.0),
+        hero_h,
+    );
 
     let cards_y = hero_y + hero_h + card_gap;
-    let cards = Rect::new(x, cards_y, w, (content.bottom() - space::PAGE_TOP - cards_y).max(0.0));
+    let cards = Rect::new(
+        x,
+        cards_y,
+        w,
+        (content.bottom() - space::PAGE_TOP - cards_y).max(0.0),
+    );
     let weights: [f32; 2] = if rail { [1.2, 0.8] } else { [1.15, 0.85] };
     let cols = cards.columns(&weights, card_gap);
     let (left_card, right_col) = (cols[0], cols[1]);
@@ -202,7 +240,8 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     let gap = if rail { MODE_GAP_RAIL } else { MODE_GAP };
     let mode_w = ((inner.w - 2.0 * gap) / 3.0).max(0.0);
     let mode_h = mode_h(mode_w);
-    let modes = std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, mode_h));
+    let modes =
+        std::array::from_fn(|i| Rect::new(inner.x + i as f32 * (mode_w + gap), y, mode_w, mode_h));
     y += mode_h + SECTION_GAP;
     let col_gap = if rail { 24.0 } else { 28.0 };
     let (hands, speed) = if show_hands {
@@ -212,7 +251,10 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
             Rect::new(inner.x + half + col_gap, y, half, CONTROLS_H),
         )
     } else {
-        (Rect::new(inner.x, y, 0.0, 0.0), Rect::new(inner.x, y, inner.w, CONTROLS_H))
+        (
+            Rect::new(inner.x, y, 0.0, 0.0),
+            Rect::new(inner.x, y, inner.w, CONTROLS_H),
+        )
     };
     y += CONTROLS_H;
     let lock = locked.then(|| {
@@ -221,8 +263,27 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
         r
     });
     y += SECTION_GAP;
-    let strip = Rect::new(inner.x, y, inner.w, STRIP_H.min((inner.bottom() - y).max(0.0)));
-    Layout { back, cover, info, actions, left_card, right_col, heading, mode_label, modes, hands, speed, lock, strip }
+    let strip = Rect::new(
+        inner.x,
+        y,
+        inner.w,
+        STRIP_H.min((inner.bottom() - y).max(0.0)),
+    );
+    Layout {
+        back,
+        cover,
+        info,
+        actions,
+        left_card,
+        right_col,
+        heading,
+        mode_label,
+        modes,
+        hands,
+        speed,
+        lock,
+        strip,
+    }
 }
 
 const TRACK_ROW_H: f32 = 64.0;
@@ -264,16 +325,27 @@ pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
     let fixed = 2.0 * space::CARD_PAD + head_h + CARD_HEAD_GAP;
     let room = (col.h - gap - BOARD_MIN_H - fixed).max(0.0);
     let height_of = |k: usize, more: bool| {
-        let rows = if k == 0 { 0.0 } else { row_hs[..k].iter().sum::<f32>() + (k - 1) as f32 * TRACK_GAP };
+        let rows = if k == 0 {
+            0.0
+        } else {
+            row_hs[..k].iter().sum::<f32>() + (k - 1) as f32 * TRACK_GAP
+        };
         rows + if more { MORE_H + TRACK_GAP } else { 0.0 }
     };
     let shown = if height_of(tracks, false) <= room {
         tracks
     } else {
-        (1..tracks).rev().find(|k| height_of(*k, true) <= room).unwrap_or(1.min(tracks))
+        (1..tracks)
+            .rev()
+            .find(|k| height_of(*k, true) <= room)
+            .unwrap_or(1.min(tracks))
     };
     let more = shown < tracks;
-    let body_h = if tracks == 0 { 24.0 } else { height_of(shown, more) };
+    let body_h = if tracks == 0 {
+        24.0
+    } else {
+        height_of(shown, more)
+    };
     let tracks_card = Rect::new(col.x, col.y, col.w, (fixed + body_h).min(col.h));
     let inner = tracks_card.inset(space::CARD_PAD);
     let tracks_heading = Rect::new(inner.x, inner.y, inner.w, head_h);
@@ -289,13 +361,27 @@ pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
     let more = more.then(|| Rect::new(inner.x, y, inner.w, MORE_H));
     let board_y = tracks_card.bottom() + gap;
     let board_card = Rect::new(col.x, board_y, col.w, (col.bottom() - board_y).max(0.0));
-    SideLayout { tracks_card, tracks_heading, rows, more, board_card }
+    SideLayout {
+        tracks_card,
+        tracks_heading,
+        rows,
+        more,
+        board_card,
+    }
 }
 
 fn card_chrome(rect: Rect) {
     paint_card(rect, true);
     if theme_kind() == ThemeKind::HighContrast {
-        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CARD, 1.0, c(theme().border));
+        draw_rounded_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CARD,
+            1.0,
+            c(theme().border),
+        );
     }
 }
 
@@ -305,7 +391,15 @@ fn paint_cover(rect: Rect, cover: Option<&CoverState>, seed: &str) {
     }
     match cover {
         Some(CoverState::Ready(handle)) => {
-            draw_image_cover_corners(handle, rect.x, rect.y, rect.w, rect.h, [radius::HERO; 4], WHITE);
+            draw_image_cover_corners(
+                handle,
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                [radius::HERO; 4],
+                WHITE,
+            );
         }
         _ => paint_generated_cover(rect, radius::HERO, seed),
     }
@@ -360,7 +454,11 @@ pub fn draw(
     }
 
     how_youll_play(ui, plan, section, &l);
-    let sl = side_layout_with(l.right_col, rail, &track_heights(l.right_col, &side.tracks.rows));
+    let sl = side_layout_with(
+        l.right_col,
+        rail,
+        &track_heights(l.right_col, &side.tracks.rows),
+    );
     tracks_card(&sl, plan, &mut side.tracks);
     leaderboard_card(sl.board_card, side, &mut out);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
@@ -385,10 +483,18 @@ fn info(data: &SongDetailsData, area: Rect, rail: bool) {
     let title_h = style.spec().line_height;
     let score_h = TextStyle::H2.spec().line_height;
     let has_over = data.overline.is_some();
-    let total = if has_over { label_h() + gap } else { 0.0 } + title_h + gap + CHIP_H + gap + score_h;
+    let total =
+        if has_over { label_h() + gap } else { 0.0 } + title_h + gap + CHIP_H + gap + score_h;
     let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
     if let Some(over) = &data.overline {
-        draw_styled_ellipsized(over, area.x, y, area.w, TextStyle::Overline, c(p.accent_text));
+        draw_styled_ellipsized(
+            over,
+            area.x,
+            y,
+            area.w,
+            TextStyle::Overline,
+            c(p.accent_text),
+        );
         y += label_h() + gap;
     }
     draw_styled_ellipsized(&data.title, area.x, y, area.w, style, c(p.text));
@@ -422,9 +528,22 @@ fn score_line(score: Option<&ScoreLine>, x: f32, y: f32, w: f32) {
     let mut cx = x;
     cx += draw_styled(&s.percent, cx, y, TextStyle::H2, c(p.text)) + space::S12 + 2.0;
     let star_size = 22.0;
-    star_rating(cx, y + (TextStyle::H2.spec().line_height - star_size) / 2.0, star_size, s.stars, 5);
+    star_rating(
+        cx,
+        y + (TextStyle::H2.spec().line_height - star_size) / 2.0,
+        star_size,
+        s.stars,
+        5,
+    );
     cx += 5.0 * star_size + 4.0 * space::S4 + space::S12 + 2.0;
-    draw_styled_ellipsized(&s.note, cx, y + 4.0, (x + w - cx).max(0.0), TextStyle::Small, muted);
+    draw_styled_ellipsized(
+        &s.note,
+        cx,
+        y + 4.0,
+        (x + w - cx).max(0.0),
+        TextStyle::Small,
+        muted,
+    );
 }
 
 /// Start, Resume and the summary under them, centred in the hero's height.
@@ -440,7 +559,14 @@ fn actions(
     let start_h = if rail { 68.0 } else { 72.0 };
     let resume_h = 56.0;
     let caption_h = TextStyle::Caption.spec().line_height;
-    let total = start_h + gap + if data.resume.is_some() { resume_h + gap } else { 0.0 } + caption_h;
+    let total = start_h
+        + gap
+        + if data.resume.is_some() {
+            resume_h + gap
+        } else {
+            0.0
+        }
+        + caption_h;
     let mut y = area.y + ((area.h - total) / 2.0).max(0.0);
 
     let start = ButtonProps {
@@ -450,12 +576,35 @@ fn actions(
         icon: Some(Icon::Play),
         ..ButtonProps::default()
     };
-    let more_w = if overflow.is_empty() { 0.0 } else { MORE_SIZE + space::S8 };
-    let started = button(id("start"), Rect::new(area.x, y, area.w - more_w, start_h), &start).clicked;
+    let more_w = if overflow.is_empty() {
+        0.0
+    } else {
+        MORE_SIZE + space::S8
+    };
+    let started = button(
+        id("start"),
+        Rect::new(area.x, y, area.w - more_w, start_h),
+        &start,
+    )
+    .clicked;
     let mut more = None;
     if !overflow.is_empty() {
-        let rect = Rect::new(area.right() - MORE_SIZE, y + (start_h - MORE_SIZE) / 2.0, MORE_SIZE, MORE_SIZE);
-        if icon_button(id("more"), rect, Icon::More, "More actions", ButtonKind::Secondary, true).clicked {
+        let rect = Rect::new(
+            area.right() - MORE_SIZE,
+            y + (start_h - MORE_SIZE) / 2.0,
+            MORE_SIZE,
+            MORE_SIZE,
+        );
+        if icon_button(
+            id("more"),
+            rect,
+            Icon::More,
+            "More actions",
+            ButtonKind::Secondary,
+            true,
+        )
+        .clicked
+        {
             more = Some(rect);
         }
     }
@@ -476,7 +625,13 @@ fn actions(
     let text = drop_parts(summary, |t| text_width(t, TextStyle::Caption) <= area.w);
     let text = crate::gfx::ellipsize(&text, TextStyle::Caption, area.w);
     let tw = text_width(&text, TextStyle::Caption);
-    draw_styled(&text, area.x + (area.w - tw) / 2.0, y, TextStyle::Caption, c(theme().text_muted));
+    draw_styled(
+        &text,
+        area.x + (area.w - tw) / 2.0,
+        y,
+        TextStyle::Caption,
+        c(theme().text_muted),
+    );
     (started, resumed, more)
 }
 
@@ -501,16 +656,42 @@ fn hands_of(i: usize) -> HandSelection {
 fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData, l: &Layout) {
     let p = theme();
     card_chrome(l.left_card);
-    draw_styled_ellipsized("How you'll play", l.heading.x, l.heading.y, l.heading.w, TextStyle::H2, c(p.text));
-    draw_styled("Mode", l.mode_label.x, l.mode_label.y, TextStyle::Overline, c(p.text_muted));
+    draw_styled_ellipsized(
+        "How you'll play",
+        l.heading.x,
+        l.heading.y,
+        l.heading.w,
+        TextStyle::H2,
+        c(p.text),
+    );
+    draw_styled(
+        "Mode",
+        l.mode_label.x,
+        l.mode_label.y,
+        TextStyle::Overline,
+        c(p.text_muted),
+    );
     for (i, (mode, icon, copy)) in MODES.iter().enumerate() {
-        if mode_card(id("mode").with(i), l.modes[i], *mode, *icon, copy, plan.mode == *mode) {
+        if mode_card(
+            id("mode").with(i),
+            l.modes[i],
+            *mode,
+            *icon,
+            copy,
+            plan.mode == *mode,
+        ) {
             plan.set_mode(*mode);
         }
     }
 
     if l.hands.w > 0.0 {
-        draw_styled("Hands", l.hands.x, l.hands.y, TextStyle::Overline, c(p.text_muted));
+        draw_styled(
+            "Hands",
+            l.hands.x,
+            l.hands.y,
+            TextStyle::Overline,
+            c(p.text_muted),
+        );
         let seg = Rect::new(l.hands.x, l.hands.bottom() - SEG_H, l.hands.w, SEG_H);
         let mut idx = hands_index(plan.hands);
         if segmented(id("hands"), seg, &["Both", "Left", "Right"], &mut idx, true).clicked {
@@ -535,8 +716,22 @@ fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionDat
         plan.set_speed_percent(percent);
     }
     if let Some(lock) = l.lock {
-        draw_icon(Icon::Lock, lock.x + 9.0, lock.y + LOCK_H / 2.0, 18.0, c(p.text_muted));
-        draw_wrapped(LOCK_COPY, lock.x + LOCK_TEXT_X, lock.y, lock.w - LOCK_TEXT_X, TextStyle::Small, c(p.text_muted), None);
+        draw_icon(
+            Icon::Lock,
+            lock.x + 9.0,
+            lock.y + LOCK_H / 2.0,
+            18.0,
+            c(p.text_muted),
+        );
+        draw_wrapped(
+            LOCK_COPY,
+            lock.x + LOCK_TEXT_X,
+            lock.y,
+            lock.w - LOCK_TEXT_X,
+            TextStyle::Small,
+            c(p.text_muted),
+            None,
+        );
     }
     section_strip(ui, plan, section, l.strip);
 }
@@ -552,7 +747,11 @@ const TRACK_CHIPS: [&str; 2] = ["You play", "Plays for you"];
 /// The width left for the text of a row `w` wide: beside the chip `label`, or, when `stacked`,
 /// the chip is under the text and only the number badge and the eye take room.
 fn track_text_w(w: f32, stacked: bool, label: &str) -> f32 {
-    let chip = if stacked { 0.0 } else { chip_width(label, false) + 12.0 };
+    let chip = if stacked {
+        0.0
+    } else {
+        chip_width(label, false) + 12.0
+    };
     (w - TRACK_EYE_GAP - size::HIT_MIN - TRACK_EYE_GAP - chip - TRACK_TEXT_X).max(0.0)
 }
 
@@ -560,8 +759,12 @@ fn track_text_w(w: f32, stacked: bool, label: &str) -> f32 {
 /// "who plays it" chips (so the choice does not change with the hands). When it does not, the chip
 /// goes under the text and the row grows.
 fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
-    let beside = TRACK_CHIPS.iter().map(|l| track_text_w(w, false, l)).fold(f32::MAX, f32::min);
-    text_width(&row.name, TextStyle::BodyStrong) > beside || text_width(&row.instrument, TextStyle::Caption) > beside
+    let beside = TRACK_CHIPS
+        .iter()
+        .map(|l| track_text_w(w, false, l))
+        .fold(f32::MAX, f32::min);
+    text_width(&row.name, TextStyle::BodyStrong) > beside
+        || text_width(&row.instrument, TextStyle::Caption) > beside
 }
 
 /// The lines of the instrument name: one, or more when a stacked row is still too narrow.
@@ -569,8 +772,17 @@ fn track_instrument_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
     if !track_stacked(w, row) {
         return vec![row.instrument.clone()];
     }
-    let lines = wrap_lines(&row.instrument, TextStyle::Caption, track_text_w(w, true, ""), None);
-    if lines.is_empty() { vec![String::new()] } else { lines }
+    let lines = wrap_lines(
+        &row.instrument,
+        TextStyle::Caption,
+        track_text_w(w, true, ""),
+        None,
+    );
+    if lines.is_empty() {
+        vec![String::new()]
+    } else {
+        lines
+    }
 }
 
 /// The heights of the track rows in a column `col` wide.
@@ -579,7 +791,9 @@ fn track_heights(col: Rect, rows: &[super::data::TrackRow]) -> Vec<f32> {
     rows.iter()
         .map(|row| {
             if track_stacked(w, row) {
-                let text = TextStyle::BodyStrong.spec().line_height + track_instrument_lines(w, row).len() as f32 * TextStyle::Caption.spec().line_height;
+                let text = TextStyle::BodyStrong.spec().line_height
+                    + track_instrument_lines(w, row).len() as f32
+                        * TextStyle::Caption.spec().line_height;
                 TRACK_ROW_H.max(12.0 + text + 6.0 + CHIP_H + 12.0)
             } else {
                 TRACK_ROW_H
@@ -589,22 +803,69 @@ fn track_heights(col: Rect, rows: &[super::data::TrackRow]) -> Vec<f32> {
 }
 
 /// A row of the Tracks card: swatch, name and instrument, who plays it, the visibility toggle.
-fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::TrackRow, you_play: bool) {
+fn track_row(
+    rect: Rect,
+    wid: WidgetId,
+    number: usize,
+    row: &mut super::data::TrackRow,
+    you_play: bool,
+) {
     let p = theme();
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_raised));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        c(p.surface_raised),
+    );
     if theme_kind() == ThemeKind::HighContrast {
-        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
+        draw_rounded_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            1.0,
+            c(p.border),
+        );
     }
     // A neutral numbered badge: the track's number, in surface and text tokens only.
     let badge = Rect::new(rect.x + 16.0, rect.y + (rect.h - 36.0) / 2.0, 36.0, 36.0);
-    draw_rounded_rectangle(badge.x, badge.y, badge.w, badge.h, radius::CHIP, c(p.surface_hover));
+    draw_rounded_rectangle(
+        badge.x,
+        badge.y,
+        badge.w,
+        badge.h,
+        radius::CHIP,
+        c(p.surface_hover),
+    );
     let num = number.to_string();
-    let badge_color = if row.visible { c(p.text) } else { c(p.text_muted) };
+    let badge_color = if row.visible {
+        c(p.text)
+    } else {
+        c(p.text_muted)
+    };
     let nw = text_width(&num, TextStyle::Caption);
-    draw_styled(&num, badge.x + (badge.w - nw) / 2.0, badge.y + (badge.h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, badge_color);
+    draw_styled(
+        &num,
+        badge.x + (badge.w - nw) / 2.0,
+        badge.y + (badge.h - TextStyle::Caption.spec().line_height) / 2.0,
+        TextStyle::Caption,
+        badge_color,
+    );
 
-    let eye = Rect::new(rect.right() - TRACK_EYE_GAP - size::HIT_MIN, rect.y + (rect.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN);
-    let (label, tone) = if you_play { ("You play", ChipTone::Accent) } else { ("Plays for you", ChipTone::Neutral) };
+    let eye = Rect::new(
+        rect.right() - TRACK_EYE_GAP - size::HIT_MIN,
+        rect.y + (rect.h - size::HIT_MIN) / 2.0,
+        size::HIT_MIN,
+        size::HIT_MIN,
+    );
+    let (label, tone) = if you_play {
+        ("You play", ChipTone::Accent)
+    } else {
+        ("Plays for you", ChipTone::Neutral)
+    };
     let text_x = rect.x + TRACK_TEXT_X;
     let name_h = TextStyle::BodyStrong.spec().line_height;
     let cap_h = TextStyle::Caption.spec().line_height;
@@ -616,13 +877,39 @@ fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::Tr
         (track_text_w(rect.w, true, label), top)
     } else {
         let chip_x = eye.x - TRACK_EYE_GAP - chip_width(label, false);
-        chip((chip_x, rect.y + (rect.h - CHIP_H) / 2.0), label, tone, false);
-        (track_text_w(rect.w, false, label), rect.y + (rect.h - name_h - cap_h) / 2.0)
+        chip(
+            (chip_x, rect.y + (rect.h - CHIP_H) / 2.0),
+            label,
+            tone,
+            false,
+        );
+        (
+            track_text_w(rect.w, false, label),
+            rect.y + (rect.h - name_h - cap_h) / 2.0,
+        )
     };
-    let name_color = if row.visible { c(p.text) } else { c(p.text_muted) };
-    draw_styled_ellipsized(&row.name, text_x, top, text_w, TextStyle::BodyStrong, name_color);
+    let name_color = if row.visible {
+        c(p.text)
+    } else {
+        c(p.text_muted)
+    };
+    draw_styled_ellipsized(
+        &row.name,
+        text_x,
+        top,
+        text_w,
+        TextStyle::BodyStrong,
+        name_color,
+    );
     for (i, line) in lines.iter().enumerate() {
-        draw_styled_ellipsized(line, text_x, top + name_h + i as f32 * cap_h, text_w, TextStyle::Caption, c(p.text_muted));
+        draw_styled_ellipsized(
+            line,
+            text_x,
+            top + name_h + i as f32 * cap_h,
+            text_w,
+            TextStyle::Caption,
+            c(p.text_muted),
+        );
     }
 
     let (icon, tip) = if row.visible {
@@ -631,7 +918,16 @@ fn track_row(rect: Rect, wid: WidgetId, number: usize, row: &mut super::data::Tr
         (Icon::EyeOff, format!("Show {}", row.name))
     };
     // Only a track that plays for you can be hidden: on a "You play" row the eye is disabled.
-    if icon_button(wid.with("eye"), eye, icon, &tip, ButtonKind::Ghost, !you_play).clicked {
+    if icon_button(
+        wid.with("eye"),
+        eye,
+        icon,
+        &tip,
+        ButtonKind::Ghost,
+        !you_play,
+    )
+    .clicked
+    {
         row.visible = !row.visible;
     }
 }
@@ -642,16 +938,31 @@ fn tracks_card(sl: &SideLayout, plan: &PlanState, tracks: &mut TracksData) {
     let h = sl.tracks_heading;
     draw_styled("Tracks", h.x, h.y, TextStyle::H2, c(p.text));
     if tracks.rows.is_empty() {
-        draw_styled("No notes in this song.", h.x, h.bottom() + CARD_HEAD_GAP, TextStyle::Small, c(p.text_muted));
+        draw_styled(
+            "No notes in this song.",
+            h.x,
+            h.bottom() + CARD_HEAD_GAP,
+            TextStyle::Small,
+            c(p.text_muted),
+        );
         return;
     }
     for (i, rect) in sl.rows.iter().enumerate() {
         let you_play = tracks.you_play(tracks.rows[i].track_id, plan.hands);
-        track_row(*rect, id("track").with(i), i + 1, &mut tracks.rows[i], you_play);
+        track_row(
+            *rect,
+            id("track").with(i),
+            i + 1,
+            &mut tracks.rows[i],
+            you_play,
+        );
     }
     if let Some(more) = sl.more {
         let hidden = tracks.rows.len() - sl.rows.len();
-        let text = format!("+{hidden} more {}", if hidden == 1 { "track" } else { "tracks" });
+        let text = format!(
+            "+{hidden} more {}",
+            if hidden == 1 { "track" } else { "tracks" }
+        );
         draw_styled(&text, more.x, more.y, TextStyle::Caption, c(p.text_muted));
     }
 }
@@ -660,14 +971,33 @@ fn tracks_card(sl: &SideLayout, plan: &PlanState, tracks: &mut TracksData) {
 
 /// One line of the board: rank, avatar (ranked board only), name, stars and the value.
 #[allow(clippy::too_many_arguments)]
-fn board_row(rect: Rect, rank: &str, avatar_for: Option<&str>, name: &str, stars: u8, value: &str, me: bool) {
+fn board_row(
+    rect: Rect,
+    rank: &str,
+    avatar_for: Option<&str>,
+    name: &str,
+    stars: u8,
+    value: &str,
+    me: bool,
+) {
     let p = theme();
     if me {
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP + 2.0, c(p.accent_soft));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CHIP + 2.0,
+            c(p.accent_soft),
+        );
     }
     let top = |style: TextStyle| rect.y + (rect.h - style.spec().line_height) / 2.0;
     let rank_style = TextStyle::BodyStrong;
-    let rank_color = if me { c(p.accent_text) } else { c(p.text_muted) };
+    let rank_color = if me {
+        c(p.accent_text)
+    } else {
+        c(p.text_muted)
+    };
     let mut x = rect.x + 12.0;
     draw_styled(rank, x, top(rank_style), rank_style, rank_color);
     x += 40.0;
@@ -686,18 +1016,47 @@ fn board_row(rect: Rect, rank: &str, avatar_for: Option<&str>, name: &str, stars
     let stars_w = 5.0 * star_size + 4.0 * space::S4;
     let value_x = rect.right() - 12.0 - value_w;
     let stars_x = value_x - 14.0 - stars_w;
-    let name_style = if me { TextStyle::BodyStrong } else { TextStyle::Body };
-    draw_styled_ellipsized(name, x, top(name_style), (stars_x - 14.0 - x).max(0.0), name_style, c(p.text));
-    star_rating(stars_x, rect.y + (rect.h - star_size) / 2.0, star_size, stars.min(5), 5);
+    let name_style = if me {
+        TextStyle::BodyStrong
+    } else {
+        TextStyle::Body
+    };
+    draw_styled_ellipsized(
+        name,
+        x,
+        top(name_style),
+        (stars_x - 14.0 - x).max(0.0),
+        name_style,
+        c(p.text),
+    );
+    star_rating(
+        stars_x,
+        rect.y + (rect.h - star_size) / 2.0,
+        star_size,
+        stars.min(5),
+        5,
+    );
     let vw = text_width(value, TextStyle::BodyStrong);
-    draw_styled(value, value_x + value_w - vw, top(TextStyle::BodyStrong), TextStyle::BodyStrong, c(p.text));
+    draw_styled(
+        value,
+        value_x + value_w - vw,
+        top(TextStyle::BodyStrong),
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
 }
 
 /// `text` wrapped to `area`'s width, each line centred, from `y`.
 fn centred_wrapped(text: &str, area: Rect, y: f32, style: TextStyle, color: crate::gfx::Color) {
     for (i, line) in wrap_lines(text, style, area.w, None).iter().enumerate() {
         let w = text_width(line, style);
-        draw_styled(line, area.x + (area.w - w) / 2.0, y + i as f32 * style.spec().line_height, style, color);
+        draw_styled(
+            line,
+            area.x + (area.w - w) / 2.0,
+            y + i as f32 * style.spec().line_height,
+            style,
+            color,
+        );
     }
 }
 
@@ -711,7 +1070,12 @@ fn centred_line(text: &str, area: Rect, y: f32, style: TextStyle, color: crate::
 fn board_parts(card: Rect) -> (Rect, Rect) {
     let inner = card.inset(space::CARD_PAD);
     let head = Rect::new(inner.x, inner.y, inner.w, BOARD_HEAD_H);
-    let body = Rect::new(inner.x, head.bottom() + 14.0, inner.w, (inner.bottom() - head.bottom() - 14.0).max(0.0));
+    let body = Rect::new(
+        inner.x,
+        head.bottom() + 14.0,
+        inner.w,
+        (inner.bottom() - head.bottom() - 14.0).max(0.0),
+    );
     (head, body)
 }
 
@@ -726,16 +1090,35 @@ fn scope_rect(head: Rect) -> Rect {
 /// The signed-out group's pieces: trophy centre y, title y, best-line y, the Sign in button.
 fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
     let icon = 40.0;
-    let title_h = wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, body.w, None).len() as f32 * TextStyle::BodyStrong.spec().line_height;
-    let best_h = if has_best { 6.0 + TextStyle::Small.spec().line_height } else { 0.0 };
+    let title_h = wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, body.w, None).len() as f32
+        * TextStyle::BodyStrong.spec().line_height;
+    let best_h = if has_best {
+        6.0 + TextStyle::Small.spec().line_height
+    } else {
+        0.0
+    };
     let total = icon + 12.0 + title_h + best_h + 16.0 + ButtonSize::Medium.height();
     let top = body.y + ((body.h - total) / 2.0).max(0.0);
     let title_y = top + icon + 12.0;
     let best_y = title_y + title_h + 6.0;
     let button_y = title_y + title_h + best_h + 16.0;
-    let props = ButtonProps { label: "Sign in", size: ButtonSize::Medium, ..ButtonProps::default() };
+    let props = ButtonProps {
+        label: "Sign in",
+        size: ButtonSize::Medium,
+        ..ButtonProps::default()
+    };
     let bw = button_width(&props);
-    (top + icon / 2.0, title_y, best_y, Rect::new(body.x + (body.w - bw) / 2.0, button_y, bw, ButtonSize::Medium.height()))
+    (
+        top + icon / 2.0,
+        title_y,
+        best_y,
+        Rect::new(
+            body.x + (body.w - bw) / 2.0,
+            button_y,
+            bw,
+            ButtonSize::Medium.height(),
+        ),
+    )
 }
 
 fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
@@ -748,33 +1131,80 @@ fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
     let mode = side.board_mode;
     let (head, body) = board_parts(card);
     let title_h = TextStyle::H2.spec().line_height;
-    draw_styled(mode.title(), head.x, head.y + (head.h - title_h) / 2.0, TextStyle::H2, c(p.text));
+    draw_styled(
+        mode.title(),
+        head.x,
+        head.y + (head.h - title_h) / 2.0,
+        TextStyle::H2,
+        c(p.text),
+    );
 
     match mode {
         BoardMode::Ranked => {
-            let Some(panel) = side.panel.as_ref() else { return };
+            let Some(panel) = side.panel.as_ref() else {
+                return;
+            };
             let mut idx = usize::from(panel.scope == Scope::Following);
-            if segmented_fit(id("board-scope"), scope_rect(head), &SCOPE_OPTIONS, &mut idx, true, true).clicked {
-                out.board_scope = Some(if idx == 1 { Scope::Following } else { Scope::All });
+            if segmented_fit(
+                id("board-scope"),
+                scope_rect(head),
+                &SCOPE_OPTIONS,
+                &mut idx,
+                true,
+                true,
+            )
+            .clicked
+            {
+                out.board_scope = Some(if idx == 1 {
+                    Scope::Following
+                } else {
+                    Scope::All
+                });
             }
             let footer_h = TextStyle::Caption.spec().line_height;
-            let list = Rect::new(body.x, body.y, body.w, (body.h - footer_h - space::S8).max(0.0));
+            let list = Rect::new(
+                body.x,
+                body.y,
+                body.w,
+                (body.h - footer_h - space::S8).max(0.0),
+            );
             if let Some(msg) = panel.message() {
                 let y = list.y + (list.h - TextStyle::Body.spec().line_height).max(0.0) / 2.0;
                 centred_line(&msg, list, y, TextStyle::Body, c(p.text_muted));
             } else {
                 let mut y = list.y;
-                for row in fit_rows(&panel.rows(), list.h, BOARD_ROW_H, BOARD_SEP_H, BOARD_ROW_GAP) {
+                for row in fit_rows(
+                    &panel.rows(),
+                    list.h,
+                    BOARD_ROW_H,
+                    BOARD_SEP_H,
+                    BOARD_ROW_GAP,
+                ) {
                     match row {
                         PanelRow::Separator => {
-                            draw_rounded_rectangle(list.x, y + BOARD_SEP_H / 2.0 - 1.0, list.w, 2.0, 1.0, c(p.border));
+                            draw_rounded_rectangle(
+                                list.x,
+                                y + BOARD_SEP_H / 2.0 - 1.0,
+                                list.w,
+                                2.0,
+                                1.0,
+                                c(p.border),
+                            );
                             y += BOARD_SEP_H + BOARD_ROW_GAP;
                             continue;
                         }
                         PanelRow::Entry { entry, me } => {
                             let rect = Rect::new(list.x, y, list.w, BOARD_ROW_H);
                             let value = format!("{:.0}%", entry.accuracy * 100.0);
-                            board_row(rect, &entry.rank.to_string(), Some(&entry.nickname), &entry.nickname, entry.stars, &value, me);
+                            board_row(
+                                rect,
+                                &entry.rank.to_string(),
+                                Some(&entry.nickname),
+                                &entry.nickname,
+                                entry.stars,
+                                &value,
+                                me,
+                            );
                         }
                     }
                     y += BOARD_ROW_H + BOARD_ROW_GAP;
@@ -782,18 +1212,41 @@ fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
             }
             if let Some(n) = panel.total_players() {
                 let y = inner.bottom() - footer_h;
-                draw_styled(&players_line(n), inner.x, y, TextStyle::Caption, c(p.text_muted));
+                draw_styled(
+                    &players_line(n),
+                    inner.x,
+                    y,
+                    TextStyle::Caption,
+                    c(p.text_muted),
+                );
             }
         }
         BoardMode::SignedOut => {
             let best = best_line(&side.runs);
             let (icon_y, title_y, best_y, button_rect) = signed_out_parts(body, best.is_some());
-            draw_icon(Icon::Trophy, body.x + body.w / 2.0, icon_y, 40.0, c(p.text_muted));
-            centred_wrapped(SIGN_IN_TEXT, body, title_y, TextStyle::BodyStrong, c(p.text));
+            draw_icon(
+                Icon::Trophy,
+                body.x + body.w / 2.0,
+                icon_y,
+                40.0,
+                c(p.text_muted),
+            );
+            centred_wrapped(
+                SIGN_IN_TEXT,
+                body,
+                title_y,
+                TextStyle::BodyStrong,
+                c(p.text),
+            );
             if let Some(b) = best {
                 centred_line(&b, body, best_y, TextStyle::Small, c(p.text_muted));
             }
-            let props = ButtonProps { label: "Sign in", kind: ButtonKind::Secondary, size: ButtonSize::Medium, ..ButtonProps::default() };
+            let props = ButtonProps {
+                label: "Sign in",
+                kind: ButtonKind::Secondary,
+                size: ButtonSize::Medium,
+                ..ButtonProps::default()
+            };
             if button(id("sign-in"), button_rect, &props).clicked {
                 out.sign_in = true;
             }
@@ -807,7 +1260,15 @@ fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
             let mut y = body.y;
             for (i, run) in side.runs.iter().enumerate() {
                 let rect = Rect::new(body.x, y, body.w, BOARD_ROW_H);
-                board_row(rect, &format!("{}", i + 1), None, &run.date, run.stars, &run.percent, i == 0);
+                board_row(
+                    rect,
+                    &format!("{}", i + 1),
+                    None,
+                    &run.date,
+                    run.stars,
+                    &run.percent,
+                    i == 0,
+                );
                 y += BOARD_ROW_H + BOARD_ROW_GAP;
             }
         }
@@ -829,9 +1290,19 @@ struct StripRects {
 fn strip_rects(strip: Rect) -> StripRects {
     let label = Rect::new(strip.x, strip.y, strip.w, STRIP_LABEL_H);
     let plot = Rect::new(strip.x, label.bottom() + STRIP_GAP, strip.w, STRIP_PLOT_H);
-    let bars = Rect::new(plot.x + 12.0, plot.y + 10.0, (plot.w - 24.0).max(0.0), (plot.h - 20.0).max(0.0));
+    let bars = Rect::new(
+        plot.x + 12.0,
+        plot.y + 10.0,
+        (plot.w - 24.0).max(0.0),
+        (plot.h - 20.0).max(0.0),
+    );
     let caption = Rect::new(strip.x, plot.bottom() + STRIP_CAPTION_GAP, strip.w, 20.0);
-    StripRects { label, plot, bars, caption }
+    StripRects {
+        label,
+        plot,
+        bars,
+        caption,
+    }
 }
 
 /// The x range a selection covers inside `bars`: the columns it touches, bucketed exactly
@@ -840,36 +1311,67 @@ fn selection_x(sel: (u32, u32), bars: Rect, total: u32) -> (f32, f32) {
     let (_, cols) = bucketing(total);
     let (first, last) = selection_columns(sel, total);
     let col_w = bars.w / cols as f32;
-    (bars.x + first as f32 * col_w, bars.x + (last + 1) as f32 * col_w)
+    (
+        bars.x + first as f32 * col_w,
+        bars.x + (last + 1) as f32 * col_w,
+    )
 }
 
 /// The label over the strip. Play mode runs no loop, so it reads "Whole song" there even
 /// though the chosen section is kept for when the player switches back.
 fn strip_label(plan: &PlanState, section: &SectionData) -> String {
     let sel = plan.loop_bars.filter(|_| plan.mode != PlayMode::Play);
-    section_label(sel.map(|(a, b)| drag_select(a, b, section.total())), &section.bars)
+    section_label(
+        sel.map(|(a, b)| drag_select(a, b, section.total())),
+        &section.bars,
+    )
 }
 
 fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: bool, focused: bool) {
     let p = theme();
     let total = section.total();
     // A dimmed strip (Play mode) shows no section: nothing loops there.
-    let sel = plan.loop_bars.filter(|_| !dim).map(|(a, b)| drag_select(a, b, total));
+    let sel = plan
+        .loop_bars
+        .filter(|_| !dim)
+        .map(|(a, b)| drag_select(a, b, total));
     let fade = |mut col: crate::gfx::Color| {
         if dim {
             col.a *= 0.45;
         }
         col
     };
-    draw_rounded_rectangle(r.plot.x, r.plot.y, r.plot.w, r.plot.h, radius::CONTROL, fade(c(p.bg)));
+    draw_rounded_rectangle(
+        r.plot.x,
+        r.plot.y,
+        r.plot.w,
+        r.plot.h,
+        radius::CONTROL,
+        fade(c(p.bg)),
+    );
     if theme_kind() == ThemeKind::HighContrast {
-        draw_rounded_rectangle_lines(r.plot.x, r.plot.y, r.plot.w, r.plot.h, radius::CONTROL, 1.0, fade(c(p.border)));
+        draw_rounded_rectangle_lines(
+            r.plot.x,
+            r.plot.y,
+            r.plot.w,
+            r.plot.h,
+            radius::CONTROL,
+            1.0,
+            fade(c(p.border)),
+        );
     }
     let sel_x = sel.map(|s| selection_x(s, r.bars, total));
     if let Some((x0, x1)) = sel_x {
         let mut tint = c(p.accent);
         tint.a = 0.12;
-        draw_rounded_rectangle(x0, r.plot.y + 4.0, x1 - x0, r.plot.h - 8.0, radius::CHIP, fade(tint));
+        draw_rounded_rectangle(
+            x0,
+            r.plot.y + 4.0,
+            x1 - x0,
+            r.plot.h - 8.0,
+            radius::CHIP,
+            fade(tint),
+        );
     }
 
     let (per, cols) = bucketing(total);
@@ -879,13 +1381,32 @@ fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: boo
     let gap = if col_w >= 6.0 { 3.0 } else { 1.0 };
     for (i, h) in heights.iter().enumerate() {
         let inside = col_range.is_some_and(|(a, b)| (a..=b).contains(&(i as u32)));
-        let color = if inside { c(p.accent) } else { lerp(c(p.bg), c(p.text_muted), 0.55) };
+        let color = if inside {
+            c(p.accent)
+        } else {
+            lerp(c(p.bg), c(p.text_muted), 0.55)
+        };
         let bar_h = (h.clamp(0.0, 1.0) * r.bars.h).max(4.0);
         let x = r.bars.x + i as f32 * col_w;
-        draw_rounded_rectangle(x, r.bars.bottom() - bar_h, (col_w - gap).max(1.0), bar_h, 2.0, fade(color));
+        draw_rounded_rectangle(
+            x,
+            r.bars.bottom() - bar_h,
+            (col_w - gap).max(1.0),
+            bar_h,
+            2.0,
+            fade(color),
+        );
     }
     if let Some((x0, x1)) = sel_x {
-        draw_rounded_rectangle_lines(x0, r.plot.y + 4.0, x1 - x0, r.plot.h - 8.0, radius::CHIP, 2.0, fade(c(p.accent)));
+        draw_rounded_rectangle_lines(
+            x0,
+            r.plot.y + 4.0,
+            x1 - x0,
+            r.plot.h - 8.0,
+            radius::CHIP,
+            2.0,
+            fade(c(p.accent)),
+        );
     }
     if focused {
         paint_focus_ring(r.plot, radius::CONTROL, c(p.surface));
@@ -905,8 +1426,17 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
     let sid = id("section");
 
     // Label row: "Practice a section" left, the section and a Clear link right.
-    draw_styled("Practice a section", r.label.x, r.label.y, TextStyle::Overline, c(p.text_muted));
-    let sel = plan.loop_bars.filter(|_| enabled).map(|(a, b)| drag_select(a, b, total));
+    draw_styled(
+        "Practice a section",
+        r.label.x,
+        r.label.y,
+        TextStyle::Overline,
+        c(p.text_muted),
+    );
+    let sel = plan
+        .loop_bars
+        .filter(|_| enabled)
+        .map(|(a, b)| drag_select(a, b, total));
     let text = strip_label(plan, section);
     let style = TextStyle::Small;
     let line_h = style.spec().line_height;
@@ -916,21 +1446,44 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
     let link_gap = 14.0;
     let mut right = r.label.right();
     if show_clear {
-        let hit = Rect::new(right - clear_w - 16.0, r.label.y + (r.label.h - size::HIT_MIN) / 2.0, clear_w + 16.0, size::HIT_MIN);
+        let hit = Rect::new(
+            right - clear_w - 16.0,
+            r.label.y + (r.label.h - size::HIT_MIN) / 2.0,
+            clear_w + 16.0,
+            size::HIT_MIN,
+        );
         let res = interact(sid.with("clear"), hit, true, true);
-        let color = if res.hovered { c(p.accent_hover) } else { c(p.accent_text) };
+        let color = if res.hovered {
+            c(p.accent_hover)
+        } else {
+            c(p.accent_text)
+        };
         draw_styled("Clear", right - clear_w, text_y, style, color);
         if res.visual.focused {
-            paint_focus_ring(Rect::new(right - clear_w - 4.0, text_y, clear_w + 8.0, line_h), radius::CHIP, c(p.surface));
+            paint_focus_ring(
+                Rect::new(right - clear_w - 4.0, text_y, clear_w + 8.0, line_h),
+                radius::CHIP,
+                c(p.surface),
+            );
         }
         if res.clicked {
             plan.loop_bars = None;
         }
         right -= clear_w + link_gap;
     }
-    let label_color = if sel.is_some() && enabled { c(p.text) } else { c(p.text_muted) };
+    let label_color = if sel.is_some() && enabled {
+        c(p.text)
+    } else {
+        c(p.text_muted)
+    };
     let shown = crate::gfx::ellipsize(&text, style, (right - r.label.x - 220.0).max(0.0));
-    draw_styled(&shown, right - text_width(&shown, style), text_y, style, label_color);
+    draw_styled(
+        &shown,
+        right - text_width(&shown, style),
+        text_y,
+        style,
+        label_color,
+    );
 
     // The plot: pointer drag.
     let res = interact(sid, r.plot, enabled, true);
@@ -974,46 +1527,114 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
     }
     // Whole columns: what is shown is what loops.
     if enabled {
-        plan.loop_bars = plan.loop_bars.map(|s| snap_to_columns(drag_select(s.0, s.1, total), total));
+        plan.loop_bars = plan
+            .loop_bars
+            .map(|s| snap_to_columns(drag_select(s.0, s.1, total), total));
     }
     paint_strip(plan, section, &r, !enabled, res.visual.focused);
 
     // Captions under the plot.
     let muted = c(p.text_muted);
     let cap = TextStyle::Caption;
-    let (left, mid, end) = ("Bar 1".to_string(), centre_caption(enabled), format!("Bar {total}"));
+    let (left, mid, end) = (
+        "Bar 1".to_string(),
+        centre_caption(enabled),
+        format!("Bar {total}"),
+    );
     draw_styled(&left, r.caption.x, r.caption.y, cap, muted);
     let ew = text_width(&end, cap);
     draw_styled(&end, r.caption.right() - ew, r.caption.y, cap, muted);
     let room = (r.caption.w - text_width(&left, cap) - ew - 2.0 * space::S16).max(0.0);
     let mid = crate::gfx::ellipsize(mid, cap, room);
     let mw = text_width(&mid, cap);
-    draw_styled(&mid, r.caption.x + (r.caption.w - mw) / 2.0, r.caption.y, cap, muted);
+    draw_styled(
+        &mid,
+        r.caption.x + (r.caption.w - mw) / 2.0,
+        r.caption.y,
+        cap,
+        muted,
+    );
 }
 
 fn centre_caption(enabled: bool) -> &'static str {
-    if enabled { "Drag to pick bars. Loops until you stop." } else { "Loops are off in Play mode." }
+    if enabled {
+        "Drag to pick bars. Loops until you stop."
+    } else {
+        "Loops are off in Play mode."
+    }
 }
 
 /// One mode choice. Returns whether it was clicked.
-fn mode_card(wid: WidgetId, rect: Rect, mode: PlayMode, icon: Icon, copy: &str, selected: bool) -> bool {
+fn mode_card(
+    wid: WidgetId,
+    rect: Rect,
+    mode: PlayMode,
+    icon: Icon,
+    copy: &str,
+    selected: bool,
+) -> bool {
     let p = theme();
     let res = interact(wid, rect, true, true);
     let hover = res.visual.hover.clamp(0.0, 1.0);
-    let base = if selected { c(p.accent_soft) } else { lerp(c(p.surface_raised), c(p.surface_hover), hover) };
+    let base = if selected {
+        c(p.accent_soft)
+    } else {
+        lerp(c(p.surface_raised), c(p.surface_hover), hover)
+    };
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, base);
     if selected {
-        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 2.0, c(p.accent));
+        draw_rounded_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            2.0,
+            c(p.accent),
+        );
     } else if theme_kind() == ThemeKind::HighContrast {
-        draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
+        draw_rounded_rectangle_lines(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            1.0,
+            c(p.border),
+        );
     }
     let pad = MODE_PAD;
     let head_h = TextStyle::BodyStrong.spec().line_height;
     let y = rect.y + 16.0;
-    draw_icon(icon, rect.x + pad + 11.0, y + head_h / 2.0, 22.0, if selected { c(p.accent_text) } else { c(p.text) });
-    draw_styled_ellipsized(mode.label(), rect.x + pad + 32.0, y, (rect.w - 2.0 * pad - 32.0).max(0.0), TextStyle::BodyStrong, c(p.text));
+    draw_icon(
+        icon,
+        rect.x + pad + 11.0,
+        y + head_h / 2.0,
+        22.0,
+        if selected {
+            c(p.accent_text)
+        } else {
+            c(p.text)
+        },
+    );
+    draw_styled_ellipsized(
+        mode.label(),
+        rect.x + pad + 32.0,
+        y,
+        (rect.w - 2.0 * pad - 32.0).max(0.0),
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
     let desc = if selected { c(p.text) } else { c(p.text_muted) };
-    draw_wrapped(copy, rect.x + pad, y + head_h + 4.0, (rect.w - 2.0 * pad).max(0.0), TextStyle::Small, desc, None);
+    draw_wrapped(
+        copy,
+        rect.x + pad,
+        y + head_h + 4.0,
+        (rect.w - 2.0 * pad).max(0.0),
+        TextStyle::Small,
+        desc,
+        None,
+    );
     if res.visual.focused {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
     }
@@ -1023,15 +1644,15 @@ fn mode_card(wid: WidgetId, rect: Rect, mode: PlayMode, icon: Icon, copy: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coach::bars::BarMap;
     use crate::common::PlayMode;
+    use crate::gfx::KeyCode;
     use crate::progress::store::ResumeRecord;
-    use crate::scene::song_details::data::tests::{entry, song};
     use crate::scene::song_details::data::SongDetailsData;
+    use crate::scene::song_details::data::tests::{entry, song};
     use crate::ui::kit::testing::*;
     use crate::ui::kit::{self, FrameInput};
     use crate::ui::shell::shell_layout;
-    use crate::coach::bars::BarMap;
-    use crate::gfx::KeyCode;
 
     /// Two note tracks (Melody on the right hand, Accompaniment on the left) and a board.
     pub(crate) fn side_of(hands: bool, mode: BoardMode) -> SideData {
@@ -1058,7 +1679,11 @@ mod tests {
             &crate::community::SongRef::Path(path),
             Scope::All,
             Board {
-                top: vec![entry(1, "PianoFox", 0.99), entry(2, "tempo_quill", 0.98), entry(3, "ArpeggioRay", 0.97)],
+                top: vec![
+                    entry(1, "PianoFox", 0.99),
+                    entry(2, "tempo_quill", 0.98),
+                    entry(3, "ArpeggioRay", 0.97),
+                ],
                 me: Some(entry(14, "MeloMouse", 0.88)),
                 total_players: 1204,
             },
@@ -1070,8 +1695,16 @@ mod tests {
             },
             board_mode: mode,
             runs: vec![
-                LocalRun { percent: "91%".into(), stars: 4, date: "Dec 18".into() },
-                LocalRun { percent: "84%".into(), stars: 3, date: "Dec 12".into() },
+                LocalRun {
+                    percent: "91%".into(),
+                    stars: 4,
+                    date: "Dec 18".into(),
+                },
+                LocalRun {
+                    percent: "84%".into(),
+                    stars: 3,
+                    date: "Dec 12".into(),
+                },
             ],
             panel: (mode == BoardMode::Ranked).then_some(panel),
         }
@@ -1102,7 +1735,12 @@ mod tests {
     }
 
     /// Run kit frames of the page with the given inputs; returns each frame's outcome.
-    fn frames(inputs: &[FrameInput], data: &SongDetailsData, plan: &mut PlanState, w: f32) -> Vec<Outcome> {
+    fn frames(
+        inputs: &[FrameInput],
+        data: &SongDetailsData,
+        plan: &mut PlanState,
+        w: f32,
+    ) -> Vec<Outcome> {
         let layout = shell_layout(w);
         let mut ui = DetailsUi::default();
         let mut images = ImageCache::new(4);
@@ -1111,7 +1749,19 @@ mod tests {
         for input in inputs {
             frame(input.clone(), || {
                 let summary = plan.summary();
-                outs.push(draw(&mut ui, data, plan, &section_of(), &summary, "Library", &[], &mut images, layout.content, layout.rail, &mut side_of(true, BoardMode::Ranked)));
+                outs.push(draw(
+                    &mut ui,
+                    data,
+                    plan,
+                    &section_of(),
+                    &summary,
+                    "Library",
+                    &[],
+                    &mut images,
+                    layout.content,
+                    layout.rail,
+                    &mut side_of(true, BoardMode::Ranked),
+                ));
             });
         }
         kit::reset();
@@ -1126,12 +1776,54 @@ mod tests {
         for pct in [100, 115, 130] {
             for w in [1920.0, 1440.0] {
                 for (name, resume, played, mode, board, loop_bars) in [
-                    ("learn", true, true, PlayMode::Learn, BoardMode::Ranked, Some((9, 16))),
-                    ("learn, signed out", true, true, PlayMode::Learn, BoardMode::SignedOut, None),
-                    ("learn, local", true, true, PlayMode::Learn, BoardMode::Local, Some((9, 16))),
-                    ("play", false, true, PlayMode::Play, BoardMode::SignedOut, None),
-                    ("play, ranked", false, true, PlayMode::Play, BoardMode::Ranked, None),
-                    ("unplayed", false, false, PlayMode::Learn, BoardMode::Ranked, None),
+                    (
+                        "learn",
+                        true,
+                        true,
+                        PlayMode::Learn,
+                        BoardMode::Ranked,
+                        Some((9, 16)),
+                    ),
+                    (
+                        "learn, signed out",
+                        true,
+                        true,
+                        PlayMode::Learn,
+                        BoardMode::SignedOut,
+                        None,
+                    ),
+                    (
+                        "learn, local",
+                        true,
+                        true,
+                        PlayMode::Learn,
+                        BoardMode::Local,
+                        Some((9, 16)),
+                    ),
+                    (
+                        "play",
+                        false,
+                        true,
+                        PlayMode::Play,
+                        BoardMode::SignedOut,
+                        None,
+                    ),
+                    (
+                        "play, ranked",
+                        false,
+                        true,
+                        PlayMode::Play,
+                        BoardMode::Ranked,
+                        None,
+                    ),
+                    (
+                        "unplayed",
+                        false,
+                        false,
+                        PlayMode::Learn,
+                        BoardMode::Ranked,
+                        None,
+                    ),
                 ] {
                     let d = data(resume, played);
                     let mut plan = PlanState::new(PlayMode::Learn);
@@ -1146,8 +1838,17 @@ mod tests {
                     let mut images = ImageCache::new(4);
                     let mut boxes = Vec::new();
                     let texts = drawn_at_scale(pct, || {
-                        let l = layout(shell.content, shell.rail, plan.speed_locked(), side.tracks.show_hands());
-                        let sl = side_layout_with(l.right_col, shell.rail, &track_heights(l.right_col, &side.tracks.rows));
+                        let l = layout(
+                            shell.content,
+                            shell.rail,
+                            plan.speed_locked(),
+                            side.tracks.show_hands(),
+                        );
+                        let sl = side_layout_with(
+                            l.right_col,
+                            shell.rail,
+                            &track_heights(l.right_col, &side.tracks.rows),
+                        );
                         boxes = vec![
                             ("learn card", l.modes[0]),
                             ("practice card", l.modes[1]),
@@ -1157,11 +1858,34 @@ mod tests {
                             ("leaderboard", sl.board_card),
                         ];
                         let summary = plan.summary();
-                        draw(&mut ui, &d, &mut plan, &super::snapshot::mockup_section(), &summary, "Library", &[Overflow::Share], &mut images, shell.content, shell.rail, &mut side);
+                        draw(
+                            &mut ui,
+                            &d,
+                            &mut plan,
+                            &super::snapshot::mockup_section(),
+                            &summary,
+                            "Library",
+                            &[Overflow::Share],
+                            &mut images,
+                            shell.content,
+                            shell.rail,
+                            &mut side,
+                        );
                     });
                     // The song's title, its track names and the players' names come from files and the server.
-                    let allowed = vec![d.title.as_str(), "Melody", "Accompaniment", "tempo_quill", "ArpeggioRay", "PianoFox", "MeloMouse"];
-                    let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_cut(&texts, &allowed)).chain(texts_overlapping(&texts));
+                    let allowed = vec![
+                        d.title.as_str(),
+                        "Melody",
+                        "Accompaniment",
+                        "tempo_quill",
+                        "ArpeggioRay",
+                        "PianoFox",
+                        "MeloMouse",
+                    ];
+                    let found = texts_crossing(&texts, &boxes)
+                        .into_iter()
+                        .chain(texts_cut(&texts, &allowed))
+                        .chain(texts_overlapping(&texts));
                     for p in found {
                         problems.push(format!("{name} at {pct}% and {w}: {p}"));
                     }
@@ -1185,7 +1909,13 @@ mod tests {
                     let l = layout(shell.content, shell.rail, false, true);
                     let row_w = l.right_col.w - 2.0 * space::CARD_PAD;
                     for name in &names {
-                        let row = crate::scene::song_details::data::TrackRow { track_id: 0, name: "Melody".into(), instrument: (*name).into(), visible: true, drums: false };
+                        let row = crate::scene::song_details::data::TrackRow {
+                            track_id: 0,
+                            name: "Melody".into(),
+                            instrument: (*name).into(),
+                            visible: true,
+                            drums: false,
+                        };
                         let stacked = track_stacked(row_w, &row);
                         let lines = track_instrument_lines(row_w, &row);
                         for label in TRACK_CHIPS {
@@ -1197,10 +1927,17 @@ mod tests {
                             }
                         }
                         let h = track_heights(l.right_col, std::slice::from_ref(&row))[0];
-                        let needed = TextStyle::BodyStrong.spec().line_height + lines.len() as f32 * TextStyle::Caption.spec().line_height;
-                        let needed = if stacked { 12.0 + needed + 6.0 + CHIP_H + 12.0 } else { 0.0 };
+                        let needed = TextStyle::BodyStrong.spec().line_height
+                            + lines.len() as f32 * TextStyle::Caption.spec().line_height;
+                        let needed = if stacked {
+                            12.0 + needed + 6.0 + CHIP_H + 12.0
+                        } else {
+                            0.0
+                        };
                         if h + 0.01 < needed {
-                            problems.push(format!("{name:?} row is {h:.0} high, needs {needed:.0} at {pct}% and {w}"));
+                            problems.push(format!(
+                                "{name:?} row is {h:.0} high, needs {needed:.0} at {pct}% and {w}"
+                            ));
                         }
                     }
                 });
@@ -1210,11 +1947,19 @@ mod tests {
     }
 
     fn held(x: f32, y: f32) -> FrameInput {
-        FrameInput { primary_down: true, ..at(x, y) }
+        FrameInput {
+            primary_down: true,
+            ..at(x, y)
+        }
     }
 
     fn strip_plot(w: f32, plan: &PlanState) -> StripRects {
-        let l = layout(shell_layout(w).content, w < 1600.0, plan.speed_locked(), true);
+        let l = layout(
+            shell_layout(w).content,
+            w < 1600.0,
+            plan.speed_locked(),
+            true,
+        );
         strip_rects(l.strip)
     }
 
@@ -1232,7 +1977,12 @@ mod tests {
             let r = strip_plot(1440.0, &plan);
             let y = r.bars.y + 20.0;
             let (x0, x1) = (bar_x(&r, from, total), bar_x(&r, to, total));
-            frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
+            frames(
+                &[at(x0, y), press(x0, y), held(x1, y), release(x1, y)],
+                &d,
+                &mut plan,
+                1440.0,
+            );
             assert_eq!(plan.loop_bars, Some(want), "drag {from} to {to}");
         }
     }
@@ -1244,10 +1994,22 @@ mod tests {
         let r = strip_plot(1440.0, &plan);
         let y = r.bars.y + 20.0;
         let (x1, x2, x3) = (bar_x(&r, 1, 4), bar_x(&r, 2, 4), bar_x(&r, 4, 4));
-        let lost = FrameInput { focus_lost: true, ..held(x2, y) };
+        let lost = FrameInput {
+            focus_lost: true,
+            ..held(x2, y)
+        };
         // The button is still reported down, as when the release happened in another window.
-        frames(&[at(x1, y), press(x1, y), lost, held(x3, y)], &d, &mut plan, 1440.0);
-        assert_eq!(plan.loop_bars, Some((1, 2)), "the pointer moving on does not extend it");
+        frames(
+            &[at(x1, y), press(x1, y), lost, held(x3, y)],
+            &d,
+            &mut plan,
+            1440.0,
+        );
+        assert_eq!(
+            plan.loop_bars,
+            Some((1, 2)),
+            "the pointer moving on does not extend it"
+        );
     }
 
     #[test]
@@ -1257,8 +2019,17 @@ mod tests {
         let r = strip_plot(1440.0, &plan);
         let y = r.bars.y + 20.0;
         let (x0, x1) = (bar_x(&r, 2, 4), bar_x(&r, 3, 4));
-        frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
-        assert!(plan.summary().ends_with("bars 2\u{2013}3"), "{}", plan.summary());
+        frames(
+            &[at(x0, y), press(x0, y), held(x1, y), release(x1, y)],
+            &d,
+            &mut plan,
+            1440.0,
+        );
+        assert!(
+            plan.summary().ends_with("bars 2\u{2013}3"),
+            "{}",
+            plan.summary()
+        );
     }
 
     #[test]
@@ -1273,12 +2044,31 @@ mod tests {
         let section = section_of();
         kit::reset();
         let mut escape_free = true;
-        let inputs = [at(x, y), press(x, y), release(x, y), shift_keys(&[KeyCode::Right]), shift_keys(&[KeyCode::Right]), keys(&[KeyCode::Escape])];
+        let inputs = [
+            at(x, y),
+            press(x, y),
+            release(x, y),
+            shift_keys(&[KeyCode::Right]),
+            shift_keys(&[KeyCode::Right]),
+            keys(&[KeyCode::Escape]),
+        ];
         let mut seen = Vec::new();
         for input in inputs {
             frame(input, || {
                 let summary = plan.summary();
-                draw(&mut ui, &d, &mut plan, &section, &summary, "Library", &[], &mut images, layout_.content, layout_.rail, &mut side_of(true, BoardMode::Ranked));
+                draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &section,
+                    &summary,
+                    "Library",
+                    &[],
+                    &mut images,
+                    layout_.content,
+                    layout_.rail,
+                    &mut side_of(true, BoardMode::Ranked),
+                );
                 escape_free = kit::focus::consume_unclaimed(KeyCode::Escape);
             });
             seen.push((plan.loop_bars, escape_free));
@@ -1288,7 +2078,10 @@ mod tests {
         assert_eq!(seen[3].0, Some((2, 3)));
         assert_eq!(seen[4].0, Some((2, 4)));
         assert_eq!(seen[5].0, None, "Escape clears the section");
-        assert!(!seen[5].1, "and the strip claimed it, so Back does not fire");
+        assert!(
+            !seen[5].1,
+            "and the strip claimed it, so Back does not fire"
+        );
     }
 
     #[test]
@@ -1303,13 +2096,30 @@ mod tests {
         let section = section_of();
         kit::reset();
         let mut free = false;
-        for input in [at(x, y), press(x, y), release(x, y), keys(&[KeyCode::Escape])] {
+        for input in [
+            at(x, y),
+            press(x, y),
+            release(x, y),
+            keys(&[KeyCode::Escape]),
+        ] {
             if input.keys.contains(&KeyCode::Escape) {
                 plan.loop_bars = None;
             }
             frame(input, || {
                 let summary = plan.summary();
-                draw(&mut ui, &d, &mut plan, &section, &summary, "Library", &[], &mut images, layout_.content, layout_.rail, &mut side_of(true, BoardMode::Ranked));
+                draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &section,
+                    &summary,
+                    "Library",
+                    &[],
+                    &mut images,
+                    layout_.content,
+                    layout_.rail,
+                    &mut side_of(true, BoardMode::Ranked),
+                );
                 free = kit::focus::consume_unclaimed(KeyCode::Escape);
             });
         }
@@ -1325,7 +2135,12 @@ mod tests {
         let l = layout(shell_layout(1440.0).content, true, false, true);
         let r = strip_rects(l.strip);
         let (x, y) = (r.label.right() - 10.0, r.label.y + r.label.h / 2.0);
-        frames(&[at(x, y), press(x, y), release(x, y)], &d, &mut plan, 1440.0);
+        frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &d,
+            &mut plan,
+            1440.0,
+        );
         assert_eq!(plan.loop_bars, None);
     }
 
@@ -1336,7 +2151,12 @@ mod tests {
         let r = strip_plot(1440.0, &plan);
         let y = r.bars.y + 20.0;
         let (x0, x1) = (bar_x(&r, 1, 4), bar_x(&r, 3, 4));
-        frames(&[at(x0, y), press(x0, y), held(x1, y), release(x1, y)], &d, &mut plan, 1440.0);
+        frames(
+            &[at(x0, y), press(x0, y), held(x1, y), release(x1, y)],
+            &d,
+            &mut plan,
+            1440.0,
+        );
         assert_eq!(plan.loop_bars, None);
         assert_eq!(centre_caption(false), "Loops are off in Play mode.");
     }
@@ -1359,9 +2179,15 @@ mod tests {
         let bars = Rect::new(100.0, 0.0, 610.0, 40.0);
         // 121 bars, two a column: 61 columns of 10 px.
         let (x0, x1) = selection_x((121, 121), bars, 121);
-        assert!((x0 - 700.0).abs() < 0.01 && (x1 - 710.0).abs() < 0.01, "{x0} {x1}");
+        assert!(
+            (x0 - 700.0).abs() < 0.01 && (x1 - 710.0).abs() < 0.01,
+            "{x0} {x1}"
+        );
         let (x0, x1) = selection_x((3, 6), bars, 121);
-        assert!((x0 - 110.0).abs() < 0.01 && (x1 - 130.0).abs() < 0.01, "{x0} {x1}");
+        assert!(
+            (x0 - 110.0).abs() < 0.01 && (x1 - 130.0).abs() < 0.01,
+            "{x0} {x1}"
+        );
         // The whole song spans the whole plot.
         let (x0, x1) = selection_x((1, 121), bars, 121);
         assert!((x0 - 100.0).abs() < 0.01 && (x1 - 710.0).abs() < 0.01);
@@ -1376,9 +2202,16 @@ mod tests {
             let col = layout(shell_layout(w).content, w < 1600.0, false, true).right_col;
             for n in [0usize, 1, 2, 3, 6, 16, 64] {
                 let sl = side_layout(col, w < 1600.0, n);
-                assert!(sl.tracks_card.bottom() <= sl.board_card.y, "no overlap, {n} tracks at {w}");
+                assert!(
+                    sl.tracks_card.bottom() <= sl.board_card.y,
+                    "no overlap, {n} tracks at {w}"
+                );
                 assert!(sl.board_card.bottom() <= col.bottom() + 0.01);
-                assert!(sl.board_card.h >= BOARD_MIN_H - 0.01, "the board keeps room: {n} tracks at {w}: {}", sl.board_card.h);
+                assert!(
+                    sl.board_card.h >= BOARD_MIN_H - 0.01,
+                    "the board keeps room: {n} tracks at {w}: {}",
+                    sl.board_card.h
+                );
                 for r in &sl.rows {
                     assert!(r.h >= size::HIT_MIN && r.bottom() <= sl.tracks_card.bottom());
                 }
@@ -1390,17 +2223,31 @@ mod tests {
                     assert!(!sl.rows.is_empty(), "at least one row");
                 }
             }
-            assert_eq!(side_layout(col, w < 1600.0, 2).rows.len(), 2, "two tracks both show at {w}");
+            assert_eq!(
+                side_layout(col, w < 1600.0, 2).rows.len(),
+                2,
+                "two tracks both show at {w}"
+            );
         }
     }
 
     fn eye_rect(sl: &SideLayout, i: usize) -> Rect {
         let r = sl.rows[i];
-        Rect::new(r.right() - 8.0 - size::HIT_MIN, r.y + (r.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN)
+        Rect::new(
+            r.right() - 8.0 - size::HIT_MIN,
+            r.y + (r.h - size::HIT_MIN) / 2.0,
+            size::HIT_MIN,
+            size::HIT_MIN,
+        )
     }
 
     /// Frames with one persistent side, for tests that click in the cards.
-    fn side_frames(inputs: &[FrameInput], side: &mut SideData, plan: &mut PlanState, w: f32) -> Vec<Outcome> {
+    fn side_frames(
+        inputs: &[FrameInput],
+        side: &mut SideData,
+        plan: &mut PlanState,
+        w: f32,
+    ) -> Vec<Outcome> {
         let layout = shell_layout(w);
         let mut ui = DetailsUi::default();
         let mut images = ImageCache::new(4);
@@ -1409,7 +2256,19 @@ mod tests {
         for input in inputs {
             frame(input.clone(), || {
                 let summary = plan.summary();
-                outs.push(draw(&mut ui, &data(false, true), plan, &section_of(), &summary, "Library", &[], &mut images, layout.content, layout.rail, side));
+                outs.push(draw(
+                    &mut ui,
+                    &data(false, true),
+                    plan,
+                    &section_of(),
+                    &summary,
+                    "Library",
+                    &[],
+                    &mut images,
+                    layout.content,
+                    layout.rail,
+                    side,
+                ));
             });
         }
         kit::reset();
@@ -1425,10 +2284,20 @@ mod tests {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let sl = side_layout(l.right_col, false, 2);
         let (x, y) = centre(eye_rect(&sl, 1));
-        side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
         assert!(side.tracks.rows[0].visible);
         assert!(!side.tracks.rows[1].visible, "the second track is hidden");
-        side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
         assert!(side.tracks.rows[1].visible, "and shown again");
     }
 
@@ -1441,7 +2310,12 @@ mod tests {
         let sl = side_layout(l.right_col, false, 2);
         // Row 0 is the right hand: it is yours, so a click does nothing.
         let (x, y) = centre(eye_rect(&sl, 0));
-        side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
         assert!(side.tracks.rows[0].visible);
     }
 
@@ -1452,7 +2326,12 @@ mod tests {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let seg = Rect::new(l.hands.x, l.hands.bottom() - SEG_H, l.hands.w, SEG_H);
         let (x, y) = (seg.x + seg.w * 0.9, seg.y + seg.h / 2.0);
-        side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
         assert_eq!(plan.hands, HandSelection::Both, "no Hands segment to click");
         let hidden = layout(shell_layout(1920.0).content, false, false, false);
         assert_eq!(hidden.hands.w, 0.0);
@@ -1463,12 +2342,24 @@ mod tests {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1920.0).content, false, false, true);
-        let sl = side_layout_with(l.right_col, false, &track_heights(l.right_col, &side.tracks.rows));
+        let sl = side_layout_with(
+            l.right_col,
+            false,
+            &track_heights(l.right_col, &side.tracks.rows),
+        );
         let (head, _) = board_parts(sl.board_card);
         let seg = scope_rect(head);
         let (x, y) = (seg.x + seg.w * 0.85, seg.y + seg.h / 2.0);
-        let outs = side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
-        assert_eq!(outs.iter().find_map(|o| o.board_scope), Some(Scope::Following));
+        let outs = side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
+        assert_eq!(
+            outs.iter().find_map(|o| o.board_scope),
+            Some(Scope::Following)
+        );
     }
 
     #[test]
@@ -1476,12 +2367,21 @@ mod tests {
         let mut side = side_of(true, BoardMode::SignedOut);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1440.0).content, true, false, true);
-        let sl = side_layout_with(l.right_col, true, &track_heights(l.right_col, &side.tracks.rows));
+        let sl = side_layout_with(
+            l.right_col,
+            true,
+            &track_heights(l.right_col, &side.tracks.rows),
+        );
         let (_, body) = board_parts(sl.board_card);
         let (_, _, _, button) = signed_out_parts(body, true);
         assert!(button.h >= size::HIT_MIN && button.w >= size::HIT_MIN);
         let (x, y) = centre(button);
-        let outs = side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1440.0);
+        let outs = side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1440.0,
+        );
         assert!(outs.iter().any(|o| o.sign_in));
         assert!(outs.iter().all(|o| o.board_scope.is_none()));
     }
@@ -1493,7 +2393,12 @@ mod tests {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let sl = side_layout(l.right_col, false, 2);
         let (x, y) = centre(sl.board_card);
-        let outs = side_frames(&[at(x, y), press(x, y), release(x, y)], &mut side, &mut plan, 1920.0);
+        let outs = side_frames(
+            &[at(x, y), press(x, y), release(x, y)],
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
         assert!(outs.iter().all(|o| !o.sign_in && o.board_scope.is_none()));
     }
 
@@ -1504,7 +2409,10 @@ mod tests {
     fn click(data: &SongDetailsData, plan: &mut PlanState, w: f32, at_: (f32, f32)) -> Outcome {
         let (x, y) = at_;
         let outs = frames(&[at(x, y), press(x, y), release(x, y)], data, plan, w);
-        *outs.iter().find(|o| **o != Outcome::default()).unwrap_or(&Outcome::default())
+        *outs
+            .iter()
+            .find(|o| **o != Outcome::default())
+            .unwrap_or(&Outcome::default())
     }
 
     #[test]
@@ -1520,12 +2428,28 @@ mod tests {
                     ("left", l.left_card),
                     ("right", l.right_col),
                 ] {
-                    assert!(r.x >= content.x && r.right() <= content.right() + 0.01, "{name} at {w}: {r:?}");
-                    assert!(r.y >= content.y && r.bottom() <= content.bottom() + 0.01, "{name} at {w}: {r:?}");
+                    assert!(
+                        r.x >= content.x && r.right() <= content.right() + 0.01,
+                        "{name} at {w}: {r:?}"
+                    );
+                    assert!(
+                        r.y >= content.y && r.bottom() <= content.bottom() + 0.01,
+                        "{name} at {w}: {r:?}"
+                    );
                 }
-                assert!(l.left_card.right() < l.right_col.x, "the cards do not overlap");
-                assert!(l.strip.bottom() <= l.left_card.bottom(), "the strip fits in the card at {w}");
-                assert!(l.strip.h >= 76.0, "room for the strip at {w}: {}", l.strip.h);
+                assert!(
+                    l.left_card.right() < l.right_col.x,
+                    "the cards do not overlap"
+                );
+                assert!(
+                    l.strip.bottom() <= l.left_card.bottom(),
+                    "the strip fits in the card at {w}"
+                );
+                assert!(
+                    l.strip.h >= 76.0,
+                    "room for the strip at {w}: {}",
+                    l.strip.h
+                );
                 for m in &l.modes {
                     assert!(m.h >= 44.0 && m.w >= 44.0);
                 }
@@ -1537,7 +2461,10 @@ mod tests {
     #[test]
     fn the_hero_follows_the_mockup_sizes() {
         let wide = layout(shell_layout(1920.0).content, false, false, true);
-        assert_eq!((wide.cover.w, wide.cover.h, wide.actions.w), (300.0, 300.0, 300.0));
+        assert_eq!(
+            (wide.cover.w, wide.cover.h, wide.actions.w),
+            (300.0, 300.0, 300.0)
+        );
         let rail = layout(shell_layout(1440.0).content, true, false, true);
         assert_eq!((rail.cover.w, rail.actions.w), (240.0, 240.0));
         // Left 1.15fr, right 0.85fr.
@@ -1552,7 +2479,12 @@ mod tests {
         let mut plan = PlanState::new(PlayMode::Learn);
         // Start 72, gap 14, Resume 56, gap 14, caption: centred in 300.
         let top = l.actions.y + (l.actions.h - (72.0 + 14.0 + 56.0 + 14.0 + 20.0)) / 2.0;
-        let start = click(&d, &mut plan, 1920.0, (l.actions.x + l.actions.w / 2.0, top + 36.0));
+        let start = click(
+            &d,
+            &mut plan,
+            1920.0,
+            (l.actions.x + l.actions.w / 2.0, top + 36.0),
+        );
         assert!(start.start && !start.resume && !start.back);
         let back = click(&d, &mut plan, 1920.0, (l.back.x + 40.0, l.back.y + 22.0));
         assert!(back.back && !back.start);
@@ -1572,10 +2504,29 @@ mod tests {
         let (x, y) = (l.actions.right() - 22.0, top + 36.0);
         let mut chosen = Vec::new();
         kit::reset();
-        for input in [at(x, y), press(x, y), release(x, y), at(x, y), keys(&[crate::gfx::KeyCode::Enter]), at(x, y)] {
+        for input in [
+            at(x, y),
+            press(x, y),
+            release(x, y),
+            at(x, y),
+            keys(&[crate::gfx::KeyCode::Enter]),
+            at(x, y),
+        ] {
             frame(input, || {
                 let summary = plan.summary();
-                let out = draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &items, &mut images, layout_.content, layout_.rail, &mut side_of(true, BoardMode::Ranked));
+                let out = draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &section_of(),
+                    &summary,
+                    "Library",
+                    &items,
+                    &mut images,
+                    layout_.content,
+                    layout_.rail,
+                    &mut side_of(true, BoardMode::Ranked),
+                );
                 chosen.push((ui.overlays.is_open(), out.overflow));
             });
         }
@@ -1617,9 +2568,19 @@ mod tests {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let mut plan = PlanState::new(PlayMode::Learn);
         let seg = Rect::new(l.hands.x, l.hands.bottom() - SEG_H, l.hands.w, SEG_H);
-        click(&d, &mut plan, 1920.0, (seg.x + seg.w * 0.9, seg.y + seg.h / 2.0));
+        click(
+            &d,
+            &mut plan,
+            1920.0,
+            (seg.x + seg.w * 0.9, seg.y + seg.h / 2.0),
+        );
         assert_eq!(plan.hands, HandSelection::Right);
-        click(&d, &mut plan, 1920.0, (seg.x + seg.w * 0.5, seg.y + seg.h / 2.0));
+        click(
+            &d,
+            &mut plan,
+            1920.0,
+            (seg.x + seg.w * 0.5, seg.y + seg.h / 2.0),
+        );
         assert_eq!(plan.hands, HandSelection::Left);
     }
 
@@ -1634,7 +2595,12 @@ mod tests {
         assert_eq!(plan.speed_percent(), 50.0);
         plan.set_mode(PlayMode::Play);
         let lp = layout(shell_layout(1920.0).content, false, true, true);
-        click(&d, &mut plan, 1920.0, (lp.speed.x + 14.0, lp.speed.bottom() - 22.0));
+        click(
+            &d,
+            &mut plan,
+            1920.0,
+            (lp.speed.x + 14.0, lp.speed.bottom() - 22.0),
+        );
         assert_eq!(plan.speed_percent(), 100.0, "Play mode keeps full speed");
     }
 
@@ -1652,7 +2618,19 @@ mod tests {
         for input in inputs {
             frame(input, || {
                 let summary = plan.summary();
-                draw(&mut ui, &d, &mut plan, &section_of(), &summary, "Library", &[Overflow::Share], &mut images, layout_.content, layout_.rail, &mut side_of(true, BoardMode::Ranked));
+                draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &section_of(),
+                    &summary,
+                    "Library",
+                    &[Overflow::Share],
+                    &mut images,
+                    layout_.content,
+                    layout_.rail,
+                    &mut side_of(true, BoardMode::Ranked),
+                );
                 if let Some(f) = kit::focused() {
                     seen.insert(f);
                 }
@@ -1668,7 +2646,14 @@ mod tests {
         draw_headless_with(d, plan, kind, w, BoardMode::Ranked, true)
     }
 
-    fn draw_headless_with(d: &SongDetailsData, plan: &mut PlanState, kind: ThemeKind, w: f32, mode: BoardMode, hands: bool) -> usize {
+    fn draw_headless_with(
+        d: &SongDetailsData,
+        plan: &mut PlanState,
+        kind: ThemeKind,
+        w: f32,
+        mode: BoardMode,
+        hands: bool,
+    ) -> usize {
         use crate::gfx;
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
@@ -1679,7 +2664,10 @@ mod tests {
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = crate::ui::theme::with_theme(kind, || {
@@ -1688,7 +2676,19 @@ mod tests {
                     gfx::set_virtual_camera(w);
                     kit::begin_frame_with(FrameInput::default());
                     let summary = plan.summary();
-                    draw(&mut ui, d, plan, &section_of(), &summary, "Home", &[Overflow::Share, Overflow::EditRecording], &mut images, layout.content, layout.rail, &mut side);
+                    draw(
+                        &mut ui,
+                        d,
+                        plan,
+                        &section_of(),
+                        &summary,
+                        "Home",
+                        &[Overflow::Share, Overflow::EditRecording],
+                        &mut images,
+                        layout.content,
+                        layout.rail,
+                        &mut side,
+                    );
                     kit::end_frame();
                     gfx::end_frame();
                 })
@@ -1705,7 +2705,11 @@ mod tests {
         looped.loop_bars = Some((9, 16));
         let mut play = PlanState::new(PlayMode::Learn);
         play.set_mode(PlayMode::Play);
-        vec![("learn", PlanState::new(PlayMode::Learn)), ("learn, loop", looped), ("play", play)]
+        vec![
+            ("learn", PlanState::new(PlayMode::Learn)),
+            ("learn, loop", looped),
+            ("play", play),
+        ]
     }
 
     #[test]
@@ -1715,7 +2719,10 @@ mod tests {
                 for (resume, played) in [(true, true), (false, false)] {
                     for (name, mut plan) in plans() {
                         let shapes = draw_headless(&data(resume, played), &mut plan, kind, w);
-                        assert!(shapes > 30, "{name} resume={resume} in {kind:?} at {w} drew {shapes} shapes");
+                        assert!(
+                            shapes > 30,
+                            "{name} resume={resume} in {kind:?} at {w} drew {shapes} shapes"
+                        );
                     }
                 }
             }
@@ -1728,8 +2735,18 @@ mod tests {
             for w in [1440.0, 1920.0] {
                 for mode in [BoardMode::Ranked, BoardMode::SignedOut, BoardMode::Local] {
                     for hands in [true, false] {
-                        let shapes = draw_headless_with(&data(false, true), &mut PlanState::new(PlayMode::Learn), kind, w, mode, hands);
-                        assert!(shapes > 30, "{mode:?} hands={hands} in {kind:?} at {w} drew {shapes} shapes");
+                        let shapes = draw_headless_with(
+                            &data(false, true),
+                            &mut PlanState::new(PlayMode::Learn),
+                            kind,
+                            w,
+                            mode,
+                            hands,
+                        );
+                        assert!(
+                            shapes > 30,
+                            "{mode:?} hands={hands} in {kind:?} at {w} drew {shapes} shapes"
+                        );
                     }
                 }
             }
@@ -1746,13 +2763,22 @@ mod tests {
         let mut side = side_of(true, BoardMode::Local);
         side.runs.clear();
         side.tracks.rows = (0..20)
-            .map(|i| TrackRow { track_id: i, name: format!("Track {}", i + 1), instrument: "Drums".into(), visible: i % 2 == 0, drums: false })
+            .map(|i| TrackRow {
+                track_id: i,
+                name: format!("Track {}", i + 1),
+                instrument: "Drums".into(),
+                visible: i % 2 == 0,
+                drums: false,
+            })
             .collect();
         let mut images = ImageCache::new(4);
         let mut ui = DetailsUi::default();
         let mut plan = PlanState::new(PlayMode::Learn);
         let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, crate::gfx::VIRTUAL_H))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, crate::gfx::VIRTUAL_H),
+            )),
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |egui_ui| {
@@ -1760,7 +2786,19 @@ mod tests {
             crate::gfx::set_virtual_camera(w);
             kit::begin_frame_with(FrameInput::default());
             let summary = plan.summary();
-            draw(&mut ui, &data(false, true), &mut plan, &section_of(), &summary, "Library", &[], &mut images, layout.content, layout.rail, &mut side);
+            draw(
+                &mut ui,
+                &data(false, true),
+                &mut plan,
+                &section_of(),
+                &summary,
+                "Library",
+                &[],
+                &mut images,
+                layout.content,
+                layout.rail,
+                &mut side,
+            );
             kit::end_frame();
             crate::gfx::end_frame();
         });
@@ -1772,7 +2810,12 @@ mod tests {
     #[test]
     fn song_details_draws_with_reduce_motion() {
         let total = crate::ui::theme::with_reduce_motion(true, || {
-            draw_headless(&data(true, true), &mut PlanState::new(PlayMode::Learn), ThemeKind::Dark, 1920.0)
+            draw_headless(
+                &data(true, true),
+                &mut PlanState::new(PlayMode::Learn),
+                ThemeKind::Dark,
+                1920.0,
+            )
         });
         assert!(total > 0);
     }
@@ -1780,10 +2823,14 @@ mod tests {
     #[test]
     fn a_long_title_and_no_composer_still_draw() {
         let mut d = data(true, true);
-        d.title = "Piano Sonata No. 14 in C-sharp minor, Op. 27 No. 2, \"Moonlight\" (first movement)".into();
+        d.title =
+            "Piano Sonata No. 14 in C-sharp minor, Op. 27 No. 2, \"Moonlight\" (first movement)"
+                .into();
         d.overline = None;
         for w in [1440.0, 1920.0] {
-            assert!(draw_headless(&d, &mut PlanState::new(PlayMode::Learn), ThemeKind::Dark, w) > 30);
+            assert!(
+                draw_headless(&d, &mut PlanState::new(PlayMode::Learn), ThemeKind::Dark, w) > 30
+            );
         }
     }
 }
@@ -1793,8 +2840,13 @@ pub(crate) mod snapshot {
     /// 48 bars of a made-up density, so the strip looks like a real song.
     pub(super) fn mockup_section() -> super::SectionData {
         let s = crate::scene::song_details::data::tests::song();
-        let density = (0..48u32).map(|i| 0.25 + 0.75 * (((i * 37 + 11) % 17) as f32 / 16.0)).collect();
-        super::SectionData { density, bars: crate::coach::bars::BarMap::from_file(&s.file) }
+        let density = (0..48u32)
+            .map(|i| 0.25 + 0.75 * (((i * 37 + 11) % 17) as f32 / 16.0))
+            .collect();
+        super::SectionData {
+            density,
+            bars: crate::coach::bars::BarMap::from_file(&s.file),
+        }
     }
 
     use super::tests::{data, side_of};
@@ -1803,13 +2855,23 @@ pub(crate) mod snapshot {
     use crate::ui::kit::{self, FrameInput};
     use crate::ui::shell::{DeviceStatus, SidebarItem, shell_layout, sidebar};
 
-    fn render_png(d: &SongDetailsData, plan: &mut PlanState, kind: ThemeKind, w: f32, mode: BoardMode) -> image::RgbaImage {
+    fn render_png(
+        d: &SongDetailsData,
+        plan: &mut PlanState,
+        kind: ThemeKind,
+        w: f32,
+        mode: BoardMode,
+    ) -> image::RgbaImage {
         kit::reset();
         let mut side = side_of(true, mode);
         let layout = shell_layout(w);
         let mut images = ImageCache::new(8);
         let mut ui = DetailsUi::default();
-        let device = DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let device = DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: "USB MIDI \u{b7} ready".into(),
+            connected: true,
+        };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(w, gfx::VIRTUAL_H))
@@ -1824,9 +2886,21 @@ pub(crate) mod snapshot {
                     images.poll();
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
-                    sidebar(&layout, SidebarItem::Library, &device);
+                    sidebar(&layout, SidebarItem::Library, &device, &Default::default());
                     let summary = plan.summary();
-                    draw(&mut ui, d, plan, &mockup_section(), &summary, "Library", &[Overflow::Share], &mut images, layout.content, layout.rail, &mut side);
+                    draw(
+                        &mut ui,
+                        d,
+                        plan,
+                        &mockup_section(),
+                        &summary,
+                        "Library",
+                        &[Overflow::Share],
+                        &mut images,
+                        layout.content,
+                        layout.rail,
+                        &mut side,
+                    );
                     kit::end_frame();
                     gfx::end_frame();
                 });
@@ -1844,27 +2918,53 @@ pub(crate) mod snapshot {
     fn write_song_details_pngs() {
         let out = std::env::var_os("DETAILS_PNG_DIR")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/1"));
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/studio-stage/1")
+            });
         std::fs::create_dir_all(&out).unwrap();
         let mut learn = PlanState::new(PlayMode::Learn);
         learn.loop_bars = Some((9, 16));
         // Dark and light: the ranking. High contrast: the player's own runs (no server).
-        render_png(&data(true, true), &mut learn, ThemeKind::Dark, 1920.0, BoardMode::Ranked)
-            .save(out.join("song-details-dark.png"))
-            .unwrap();
-        render_png(&data(true, true), &mut learn, ThemeKind::Light, 1920.0, BoardMode::Ranked)
-            .save(out.join("song-details-light.png"))
-            .unwrap();
-        render_png(&data(true, true), &mut learn, ThemeKind::HighContrast, 1920.0, BoardMode::Local)
-            .save(out.join("song-details-high_contrast.png"))
-            .unwrap();
+        render_png(
+            &data(true, true),
+            &mut learn,
+            ThemeKind::Dark,
+            1920.0,
+            BoardMode::Ranked,
+        )
+        .save(out.join("song-details-dark.png"))
+        .unwrap();
+        render_png(
+            &data(true, true),
+            &mut learn,
+            ThemeKind::Light,
+            1920.0,
+            BoardMode::Ranked,
+        )
+        .save(out.join("song-details-light.png"))
+        .unwrap();
+        render_png(
+            &data(true, true),
+            &mut learn,
+            ThemeKind::HighContrast,
+            1920.0,
+            BoardMode::Local,
+        )
+        .save(out.join("song-details-high_contrast.png"))
+        .unwrap();
         // The narrow layout in Play mode, signed out.
         let mut play = PlanState::new(PlayMode::Learn);
         play.set_mode(PlayMode::Play);
         play.hands = crate::common::HandSelection::Right;
-        render_png(&data(false, true), &mut play, ThemeKind::Light, 1440.0, BoardMode::SignedOut)
-            .save(out.join("song-details-rail-light.png"))
-            .unwrap();
+        render_png(
+            &data(false, true),
+            &mut play,
+            ThemeKind::Light,
+            1440.0,
+            BoardMode::SignedOut,
+        )
+        .save(out.join("song-details-rail-light.png"))
+        .unwrap();
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.
@@ -1875,8 +2975,26 @@ pub(crate) mod snapshot {
         play.set_mode(PlayMode::Play);
         play.hands = crate::common::HandSelection::Right;
         vec![
-            ("song-details-130-dark.png", render_png(&data(true, true), &mut learn, ThemeKind::Dark, 1920.0, BoardMode::Ranked)),
-            ("song-details-130-rail-dark.png", render_png(&data(false, true), &mut play, ThemeKind::Dark, 1440.0, BoardMode::SignedOut)),
+            (
+                "song-details-130-dark.png",
+                render_png(
+                    &data(true, true),
+                    &mut learn,
+                    ThemeKind::Dark,
+                    1920.0,
+                    BoardMode::Ranked,
+                ),
+            ),
+            (
+                "song-details-130-rail-dark.png",
+                render_png(
+                    &data(false, true),
+                    &mut play,
+                    ThemeKind::Dark,
+                    1440.0,
+                    BoardMode::SignedOut,
+                ),
+            ),
         ]
     }
 }

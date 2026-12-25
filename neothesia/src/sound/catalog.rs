@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
-use super::bank::{piano_presets, read_presets, BankEntry, PresetInfo};
+use super::bank::{BankEntry, PresetInfo, piano_presets, read_presets};
 
 pub type PresetResult = Result<Vec<PresetInfo>, String>;
 
@@ -120,11 +120,23 @@ mod tests {
     #[test]
     fn freeplay_next_bank_wraps() {
         let l = list();
-        assert_eq!(walk_banks(&l, Some(Path::new("a")), 1).unwrap().0, PathBuf::from("b"));
-        assert_eq!(walk_banks(&l, Some(Path::new("c")), 1).unwrap().0, PathBuf::from("a"));
-        assert_eq!(walk_banks(&l, Some(Path::new("a")), -1).unwrap().0, PathBuf::from("c"));
+        assert_eq!(
+            walk_banks(&l, Some(Path::new("a")), 1).unwrap().0,
+            PathBuf::from("b")
+        );
+        assert_eq!(
+            walk_banks(&l, Some(Path::new("c")), 1).unwrap().0,
+            PathBuf::from("a")
+        );
+        assert_eq!(
+            walk_banks(&l, Some(Path::new("a")), -1).unwrap().0,
+            PathBuf::from("c")
+        );
         assert_eq!(walk_banks(&l, None, 1).unwrap().0, PathBuf::from("a"));
-        assert_eq!(walk_banks(&l, Some(Path::new("gone")), -1).unwrap().0, PathBuf::from("c"));
+        assert_eq!(
+            walk_banks(&l, Some(Path::new("gone")), -1).unwrap().0,
+            PathBuf::from("c")
+        );
         assert!(walk_banks(&[], None, 1).is_none());
     }
 

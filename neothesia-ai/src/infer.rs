@@ -254,10 +254,13 @@ fn note_detection_with_onset_offset_regress(
         }
     }
 
-    notes.sort_by(|a, b| a.start_secs.total_cmp(&b.start_secs).then(a.pitch.cmp(&b.pitch)));
+    notes.sort_by(|a, b| {
+        a.start_secs
+            .total_cmp(&b.start_secs)
+            .then(a.pitch.cmp(&b.pitch))
+    });
     notes
 }
-
 
 fn note_detection_with_onset_offset_regress_inner(
     frame: ArrayView1<f32>,
@@ -353,4 +356,3 @@ fn note_detection_with_onset_offset_regress_inner(
 
     output_tuples
 }
-

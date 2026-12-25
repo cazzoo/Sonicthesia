@@ -57,7 +57,10 @@ pub fn recording_rows(entries: &[RecordingEntry], today: NaiveDate) -> Vec<Recor
                 subtitle: e.artist.clone().unwrap_or_else(|| "No artist".to_string()),
                 muted_subtitle: e.artist.is_none(),
                 length: mmss(e.secs),
-                tempo: e.bpm.zip(e.metre).map(|(bpm, m)| format!("{bpm} BPM · {}", m.label())),
+                tempo: e
+                    .bpm
+                    .zip(e.metre)
+                    .map(|(bpm, m)| format!("{bpm} BPM · {}", m.label())),
                 edited: format!("Edited {}", edited_label(modified, today)),
             }
         })
@@ -74,7 +77,13 @@ pub enum TakeView {
     /// `beat` of `of` clicks, counting down; `chip` reads "Keyboard · 100 BPM · 4/4".
     CountIn { beat: u32, of: u32, chip: String },
     /// `chip` reads "Recording · keyboard"; `mic` is the meter fill for a microphone take.
-    Recording { bar: u32, beat: u32, clock: String, mic: Option<f32>, chip: String },
+    Recording {
+        bar: u32,
+        beat: u32,
+        clock: String,
+        mic: Option<f32>,
+        chip: String,
+    },
 }
 
 fn input_name(input: Input) -> &'static str {
@@ -90,7 +99,11 @@ impl TakeView {
         if let Some((beat, of)) = take.count_in_click(now) {
             let mut head = name.to_string();
             head[..1].make_ascii_uppercase();
-            let chip = format!("{head} · {} BPM · {}", take.bpm().round() as i32, take.metre().label());
+            let chip = format!(
+                "{head} · {} BPM · {}",
+                take.bpm().round() as i32,
+                take.metre().label()
+            );
             return Self::CountIn { beat, of, chip };
         }
         let (bar, beat) = take.bar_beat_at(now).unwrap_or((1, 1));
@@ -127,21 +140,43 @@ pub fn status_line(notes: usize, start_bar: u32, end_bar: Option<u32>) -> String
 #[derive(Debug, Clone, PartialEq)]
 pub enum TxCard {
     /// Choose Record or Import; `mic` is whether the microphone can record.
-    Idle { mic: bool },
-    Recording { clock: String, level: f32 },
+    Idle {
+        mic: bool,
+    },
+    Recording {
+        clock: String,
+        level: f32,
+    },
     /// A step without controls: "Preparing audio…", "Reading the file…", "Uploading…" or
     /// "Checking your transcription…".
-    Busy { headline: String },
-    Waiting { ahead: u32 },
-    Running { pct: u8 },
+    Busy {
+        headline: String,
+    },
+    Waiting {
+        ahead: u32,
+    },
+    Running {
+        pct: u8,
+    },
     /// Audio is ready; `balance` is in minutes, once the server has answered.
-    Ready { file: String, length: String, cost: u32, balance: Option<u32> },
+    Ready {
+        file: String,
+        length: String,
+        cost: u32,
+        balance: Option<u32>,
+    },
     /// The nickname dialog was declined: "An account is needed to transcribe".
     NeedAccount,
     /// Ready, but the known balance is below the cost.
-    NotEnough { cost: u32, have: u32 },
+    NotEnough {
+        cost: u32,
+        have: u32,
+    },
     /// `message` has the refund sentence removed; `refunded` says it was there.
-    Failed { message: String, refunded: bool },
+    Failed {
+        message: String,
+        refunded: bool,
+    },
 }
 
 pub fn tx_card(state: &TranscribeState, panel: &TranscribePanel) -> TxCard {
@@ -149,13 +184,20 @@ pub fn tx_card(state: &TranscribeState, panel: &TranscribePanel) -> TxCard {
         return TxCard::NeedAccount;
     }
     match state {
-        TranscribeState::Idle | TranscribeState::Done => TxCard::Idle { mic: panel.mic_ready() },
+        TranscribeState::Idle | TranscribeState::Done => TxCard::Idle {
+            mic: panel.mic_ready(),
+        },
         TranscribeState::Recording => TxCard::Recording {
             clock: mmss(panel.recorded_secs() as u32),
             level: panel.mic_level(),
         },
         TranscribeState::Preparing => TxCard::Busy {
-            headline: if panel.importing() { "Reading the file…" } else { "Preparing audio…" }.to_string(),
+            headline: if panel.importing() {
+                "Reading the file…"
+            } else {
+                "Preparing audio…"
+            }
+            .to_string(),
         },
         TranscribeState::Ready { secs, .. } => {
             let cost = cost_minutes(*secs);
@@ -169,15 +211,25 @@ pub fn tx_card(state: &TranscribeState, panel: &TranscribePanel) -> TxCard {
                 },
             }
         }
-        TranscribeState::Uploading => TxCard::Busy { headline: "Uploading…".to_string() },
-        TranscribeState::Queued(0) => TxCard::Busy { headline: "Checking your transcription…".to_string() },
+        TranscribeState::Uploading => TxCard::Busy {
+            headline: "Uploading…".to_string(),
+        },
+        TranscribeState::Queued(0) => TxCard::Busy {
+            headline: "Checking your transcription…".to_string(),
+        },
         TranscribeState::Queued(n) => TxCard::Waiting { ahead: *n },
         TranscribeState::Running(p) => TxCard::Running { pct: *p },
         TranscribeState::Failed(text) => {
             let suffix = format!(". {REFUNDED}");
             match text.strip_suffix(&suffix) {
-                Some(message) => TxCard::Failed { message: message.to_string(), refunded: true },
-                None => TxCard::Failed { message: text.clone(), refunded: false },
+                Some(message) => TxCard::Failed {
+                    message: message.to_string(),
+                    refunded: true,
+                },
+                None => TxCard::Failed {
+                    message: text.clone(),
+                    refunded: false,
+                },
             }
         }
     }
@@ -202,7 +254,11 @@ mod tests {
     fn edited_label_boundaries() {
         let today = day(2026, 12, 22);
         let at = |days: i64| edited_label(today - chrono::Duration::days(days), today);
-        assert_eq!(edited_label(day(2026, 12, 23), today), "today", "a future date is today");
+        assert_eq!(
+            edited_label(day(2026, 12, 23), today),
+            "today",
+            "a future date is today"
+        );
         for (days, want) in [
             (0, "today"),
             (1, "yesterday"),
@@ -223,7 +279,12 @@ mod tests {
         }
     }
 
-    fn entry(title: &str, artist: Option<&str>, secs: u32, tempo: Option<(u16, Metre)>) -> RecordingEntry {
+    fn entry(
+        title: &str,
+        artist: Option<&str>,
+        secs: u32,
+        tempo: Option<(u16, Metre)>,
+    ) -> RecordingEntry {
         RecordingEntry {
             path: PathBuf::from(format!("{title}.mid")),
             title: title.to_string(),
@@ -240,7 +301,12 @@ mod tests {
         let today = local_date(SystemTime::now());
         let rows = recording_rows(
             &[
-                entry("Ode to Joy", Some("Beethoven"), 125, Some((96, Metre::SixEight))),
+                entry(
+                    "Ode to Joy",
+                    Some("Beethoven"),
+                    125,
+                    Some((96, Metre::SixEight)),
+                ),
                 entry("Sketch", None, 9, None),
             ],
             today,
@@ -257,7 +323,13 @@ mod tests {
     }
 
     fn settings(count_in: bool, input: Input) -> RecordSettings {
-        RecordSettings { input, bpm: 100.0, metre: Metre::FourFour, metronome: true, count_in }
+        RecordSettings {
+            input,
+            bpm: 100.0,
+            metre: Metre::FourFour,
+            metronome: true,
+            count_in,
+        }
     }
 
     #[test]
@@ -268,7 +340,11 @@ mod tests {
         let view = TakeView::of(&take, t0 + Duration::from_millis(900), None);
         assert_eq!(
             view,
-            TakeView::CountIn { beat: 3, of: 4, chip: "Keyboard · 100 BPM · 4/4".to_string() }
+            TakeView::CountIn {
+                beat: 3,
+                of: 4,
+                chip: "Keyboard · 100 BPM · 4/4".to_string()
+            }
         );
         // The take starts 2.4 s in; 10.8 s later is beat 18 from the start: bar 5, beat 3.
         let view = TakeView::of(&take, t0 + Duration::from_millis(2400 + 10_800), Some(0.5));
@@ -284,7 +360,13 @@ mod tests {
         );
         let mic = Take::begin(&settings(false, Input::Microphone), t0);
         match TakeView::of(&mic, t0 + Duration::from_secs(1), Some(0.5)) {
-            TakeView::Recording { bar: 1, beat: 2, mic: Some(m), chip, .. } => {
+            TakeView::Recording {
+                bar: 1,
+                beat: 2,
+                mic: Some(m),
+                chip,
+                ..
+            } => {
                 assert_eq!(m, 0.5);
                 assert_eq!(chip, "Recording · microphone");
             }
@@ -294,15 +376,24 @@ mod tests {
 
     #[test]
     fn overline_has_three_cases() {
-        assert_eq!(editor_overline(Some(12), false), "Create · draft saved 12 s ago");
+        assert_eq!(
+            editor_overline(Some(12), false),
+            "Create · draft saved 12 s ago"
+        );
         assert_eq!(editor_overline(None, false), "Create · not saved yet");
         assert_eq!(editor_overline(None, true), "Create");
     }
 
     #[test]
     fn status_line_with_and_without_an_end_marker() {
-        assert_eq!(status_line(42, 1, Some(9)), "Notes 42 · Start bar 1 · End bar 9");
-        assert_eq!(status_line(42, 3, None), "Notes 42 · Start bar 3 · End: last note");
+        assert_eq!(
+            status_line(42, 1, Some(9)),
+            "Notes 42 · Start bar 1 · End bar 9"
+        );
+        assert_eq!(
+            status_line(42, 3, None),
+            "Notes 42 · Start bar 3 · End: last note"
+        );
     }
 
     fn panel() -> TranscribePanel {
@@ -310,11 +401,18 @@ mod tests {
     }
 
     fn credits(balance_secs: i64) -> Credits {
-        Credits { balance_secs, packs: Vec::new(), transcription_available: true }
+        Credits {
+            balance_secs,
+            packs: Vec::new(),
+            transcription_available: true,
+        }
     }
 
     fn ready(secs: f32) -> TranscribeState {
-        TranscribeState::Ready { secs, wav: Vec::new() }
+        TranscribeState::Ready {
+            secs,
+            wav: Vec::new(),
+        }
     }
 
     #[test]
@@ -326,17 +424,31 @@ mod tests {
         assert_eq!(card(&TranscribeState::Done, &p), TxCard::Idle { mic: true });
         assert_eq!(
             card(&TranscribeState::Recording, &p),
-            TxCard::Recording { clock: "0:00".to_string(), level: 0.0 }
+            TxCard::Recording {
+                clock: "0:00".to_string(),
+                level: 0.0
+            }
         );
         for (s, text) in [
             (TranscribeState::Preparing, "Preparing audio…"),
             (TranscribeState::Uploading, "Uploading…"),
             (TranscribeState::Queued(0), "Checking your transcription…"),
         ] {
-            assert_eq!(card(&s, &p), TxCard::Busy { headline: text.to_string() });
+            assert_eq!(
+                card(&s, &p),
+                TxCard::Busy {
+                    headline: text.to_string()
+                }
+            );
         }
-        assert_eq!(card(&TranscribeState::Queued(2), &p), TxCard::Waiting { ahead: 2 });
-        assert_eq!(card(&TranscribeState::Running(64), &p), TxCard::Running { pct: 64 });
+        assert_eq!(
+            card(&TranscribeState::Queued(2), &p),
+            TxCard::Waiting { ahead: 2 }
+        );
+        assert_eq!(
+            card(&TranscribeState::Running(64), &p),
+            TxCard::Running { pct: 64 }
+        );
     }
 
     #[test]
@@ -345,17 +457,36 @@ mod tests {
         // 192 s is 4 minutes. The balance is unknown until the server answers.
         assert_eq!(
             tx_card(&ready(192.0), &p),
-            TxCard::Ready { file: "Recording".to_string(), length: "3:12".to_string(), cost: 4, balance: None }
+            TxCard::Ready {
+                file: "Recording".to_string(),
+                length: "3:12".to_string(),
+                cost: 4,
+                balance: None
+            }
         );
         p.set_for_test(Some(credits(42 * 60)), false, true);
         assert_eq!(
             tx_card(&ready(192.0), &p),
-            TxCard::Ready { file: "Recording".to_string(), length: "3:12".to_string(), cost: 4, balance: Some(42) }
+            TxCard::Ready {
+                file: "Recording".to_string(),
+                length: "3:12".to_string(),
+                cost: 4,
+                balance: Some(42)
+            }
         );
         p.set_for_test(Some(credits(2 * 60 + 30)), false, true);
-        assert_eq!(tx_card(&ready(192.0), &p), TxCard::NotEnough { cost: 4, have: 2 });
+        assert_eq!(
+            tx_card(&ready(192.0), &p),
+            TxCard::NotEnough { cost: 4, have: 2 }
+        );
         p.set_for_test(Some(credits(4 * 60)), false, true);
-        assert!(matches!(tx_card(&ready(192.0), &p), TxCard::Ready { balance: Some(4), .. }));
+        assert!(matches!(
+            tx_card(&ready(192.0), &p),
+            TxCard::Ready {
+                balance: Some(4),
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -364,11 +495,17 @@ mod tests {
         let failed = |t: &str| tx_card(&TranscribeState::Failed(t.to_string()), &p);
         assert_eq!(
             failed(&format!("No notes were found in the audio. {REFUNDED}")),
-            TxCard::Failed { message: "No notes were found in the audio".to_string(), refunded: true }
+            TxCard::Failed {
+                message: "No notes were found in the audio".to_string(),
+                refunded: true
+            }
         );
         assert_eq!(
             failed("The server no longer has this transcription"),
-            TxCard::Failed { message: "The server no longer has this transcription".to_string(), refunded: false }
+            TxCard::Failed {
+                message: "The server no longer has this transcription".to_string(),
+                refunded: false
+            }
         );
     }
 

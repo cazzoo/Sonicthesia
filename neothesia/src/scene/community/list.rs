@@ -73,7 +73,10 @@ impl ListState {
     }
 
     pub fn request(&self) -> Request {
-        Request::List { kind: self.kind, query: self.query() }
+        Request::List {
+            kind: self.kind,
+            query: self.query(),
+        }
     }
 
     pub fn set_kind(&mut self, kind: ItemKind) {
@@ -134,14 +137,24 @@ impl ListState {
             }
             ListAction::Retry => Step::Send(vec![Request::Info, self.request()]),
             ListAction::Prev => {
-                if self.prev_page() { Step::Send(vec![self.request()]) } else { Step::Nothing }
+                if self.prev_page() {
+                    Step::Send(vec![self.request()])
+                } else {
+                    Step::Nothing
+                }
             }
             ListAction::Next => {
-                if self.next_page() { Step::Send(vec![self.request()]) } else { Step::Nothing }
+                if self.next_page() {
+                    Step::Send(vec![self.request()])
+                } else {
+                    Step::Nothing
+                }
             }
-            ListAction::Download(item) => {
-                Step::Send(vec![Request::Download { kind: item.kind, id: item.id, version: item.version }])
-            }
+            ListAction::Download(item) => Step::Send(vec![Request::Download {
+                kind: item.kind,
+                id: item.id,
+                version: item.version,
+            }]),
             ListAction::Report(item) => Step::Report(item),
         }
     }
@@ -161,7 +174,10 @@ impl ListState {
 
 /// A server error as the page's inline line, with whether Retry applies.
 pub fn error_line(e: &ClientError) -> (String, bool) {
-    (super::user_message(e), matches!(e, ClientError::Unreachable))
+    (
+        super::user_message(e),
+        matches!(e, ClientError::Unreachable),
+    )
 }
 
 #[cfg(test)]
@@ -211,7 +227,11 @@ mod tests {
     #[test]
     fn answer_for_the_other_tab_is_dropped() {
         let mut l = ListState::new();
-        let page = ListPage { items: vec![item("a", 1)], page: 0, has_more: true };
+        let page = ListPage {
+            items: vec![item("a", 1)],
+            page: 0,
+            has_more: true,
+        };
         l.apply_page(ItemKind::Course, page.clone(), HashMap::new());
         assert!(l.items.is_empty());
         l.apply_page(ItemKind::Song, page, HashMap::new());

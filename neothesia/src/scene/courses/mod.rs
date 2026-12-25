@@ -1,8 +1,8 @@
 //! The lesson player and what it shares with the course page.
 
 pub mod lesson_data;
-pub mod lesson_view;
 pub mod lesson_scene;
+pub mod lesson_view;
 
 use crate::course::{Course, Hands, Ladder, Lesson};
 use midi_file::MidiNote;
@@ -51,7 +51,11 @@ impl HandFocus {
             HandSelection::Left => Hands::Left,
             HandSelection::Right => Hands::Right,
         };
-        Some(Self { active, rh_track, lh_track })
+        Some(Self {
+            active,
+            rh_track,
+            lh_track,
+        })
     }
 
     /// Does the player play this track?
@@ -153,11 +157,16 @@ pub struct LessonPlay {
 impl LessonPlay {
     /// A drill on a song passage (recorded under its own "drill:<song>" key).
     pub fn is_drill(&self) -> bool {
-        self.song_key.starts_with(crate::coach::recorder::DRILL_PREFIX)
+        self.song_key
+            .starts_with(crate::coach::recorder::DRILL_PREFIX)
     }
 
     pub fn focus(&self) -> HandFocus {
-        HandFocus { active: self.active, rh_track: self.rh_track, lh_track: self.lh_track }
+        HandFocus {
+            active: self.active,
+            rh_track: self.rh_track,
+            lh_track: self.lh_track,
+        }
     }
 
     pub fn is_scored(&self, note: &MidiNote) -> bool {
@@ -228,8 +237,8 @@ pub fn load_all_courses() -> Vec<Course> {
 // ---- small immediate-mode UI helpers shared by the course screens ----
 
 pub(crate) mod ui {
-    use crate::scene::ply_fonts;
     use crate::gfx::prelude::*;
+    use crate::scene::ply_fonts;
     use neothesia_core::design::colors;
 
     pub fn rgb(c: (u8, u8, u8)) -> Color {
@@ -270,7 +279,10 @@ mod tests {
             id: "l".into(),
             title: "t".into(),
             instruction: "i".into(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands: Hands::Right,
             tags: tags.iter().map(|s| s.to_string()).collect(),
             bpm: 60.0,
@@ -281,7 +293,12 @@ mod tests {
 
     #[test]
     fn scored_notes_one_hand() {
-        let all = vec![note(60, 0.0, 1), note(48, 0.0, 2), note(62, 1.0, 1), note(50, 1.0, 2)];
+        let all = vec![
+            note(60, 0.0, 1),
+            note(48, 0.0, 2),
+            note(62, 1.0, 1),
+            note(50, 1.0, 2),
+        ];
         let rh = scored_notes(&all, Hands::Right, 1, 2);
         assert_eq!(rh.len(), 2);
         assert!(rh.iter().all(|n| n.track_id == 1));
@@ -292,7 +309,12 @@ mod tests {
 
     #[test]
     fn other_hand_notes_ignored() {
-        let all = vec![note(60, 0.0, 1), note(62, 1.0, 1), note(48, 0.0, 2), note(50, 1.0, 2)];
+        let all = vec![
+            note(60, 0.0, 1),
+            note(62, 1.0, 1),
+            note(48, 0.0, 2),
+            note(50, 1.0, 2),
+        ];
         let expected = scored_notes(&all, Hands::Right, 1, 2);
         let right_only = [(60u8, 0.02f32), (62, 1.0)];
         let with_left = [(60u8, 0.02f32), (48, 0.0), (62, 1.0), (50, 1.0), (48, 0.5)];

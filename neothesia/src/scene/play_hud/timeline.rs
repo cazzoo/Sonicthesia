@@ -44,12 +44,7 @@ pub fn time_to_y(track: &Rect, song_len: f32, t: f32) -> f32 {
 }
 
 /// The loop handle a press at height `y` grabs: the nearer one, if within reach.
-pub fn pick_handle(
-    track: &Rect,
-    song_len: f32,
-    region: (f32, f32),
-    y: f32,
-) -> Option<LoopHandle> {
+pub fn pick_handle(track: &Rect, song_len: f32, region: (f32, f32), y: f32) -> Option<LoopHandle> {
     let to_start = (y - time_to_y(track, song_len, region.0)).abs();
     let to_end = (y - time_to_y(track, song_len, region.1)).abs();
     let (handle, dist) = if to_end <= to_start {
@@ -82,7 +77,12 @@ fn enabled(view: &HudView) -> bool {
 }
 
 fn hit_area(track: &Rect) -> Rect {
-    Rect::new(track.x, track.y - END_SLACK, track.w, track.h + 2.0 * END_SLACK)
+    Rect::new(
+        track.x,
+        track.y - END_SLACK,
+        track.w,
+        track.h + 2.0 * END_SLACK,
+    )
 }
 
 impl Timeline {
@@ -92,7 +92,13 @@ impl Timeline {
     }
 
     /// Presses and drags on the track become seeks or loop-region changes.
-    pub fn update(&mut self, track: &Rect, view: &HudView, p: &Pointer, actions: &mut Vec<HudAction>) {
+    pub fn update(
+        &mut self,
+        track: &Rect,
+        view: &HudView,
+        p: &Pointer,
+        actions: &mut Vec<HudAction>,
+    ) {
         if !enabled(view) || !p.down {
             self.drag = None;
             return;
@@ -156,11 +162,21 @@ impl Timeline {
 
         // The loop region and its handles.
         if let Some((start, end)) = view.looper {
-            let (sy, ey) = (time_to_y(track, song_len, start), time_to_y(track, song_len, end));
-            draw_rectangle(cx - 6.0, ey, 12.0, sy - ey, with_alpha(c(pal.info), LOOP_BAND_ALPHA));
+            let (sy, ey) = (
+                time_to_y(track, song_len, start),
+                time_to_y(track, song_len, end),
+            );
+            draw_rectangle(
+                cx - 6.0,
+                ey,
+                12.0,
+                sy - ey,
+                with_alpha(c(pal.info), LOOP_BAND_ALPHA),
+            );
             let grabbed = match self.drag {
                 Some(Drag::Handle(h)) => Some(h),
-                _ if on => pick_handle(track, song_len, (start, end), p.y).filter(|_| Self::hovered(track, p)),
+                _ if on => pick_handle(track, song_len, (start, end), p.y)
+                    .filter(|_| Self::hovered(track, p)),
                 _ => None,
             };
             for (handle, y) in [(LoopHandle::Start, sy), (LoopHandle::End, ey)] {
@@ -175,8 +191,20 @@ impl Timeline {
         // Labels sit clear of the thumb: remaining above the track, elapsed below it.
         let line = TextStyle::Caption.spec().line_height;
         let remaining = (song_len - view.playback_time).max(0.0);
-        draw_styled(&format_clock(remaining), track.x, top - LABEL_GAP - line, TextStyle::Caption, c(pal.text_muted));
-        draw_styled(&format_clock(view.playback_time), track.x, bottom + LABEL_GAP, TextStyle::Caption, c(pal.accent_text));
+        draw_styled(
+            &format_clock(remaining),
+            track.x,
+            top - LABEL_GAP - line,
+            TextStyle::Caption,
+            c(pal.text_muted),
+        );
+        draw_styled(
+            &format_clock(view.playback_time),
+            track.x,
+            bottom + LABEL_GAP,
+            TextStyle::Caption,
+            c(pal.accent_text),
+        );
 
         // Hover: the time under the pointer, or why the timeline does nothing.
         if logic::tooltip_alpha(fade) > 0.0 && Self::hovered(track, p) && self.drag.is_none() {
@@ -230,9 +258,18 @@ mod tests {
         let region = (30.0, 90.0);
         let start_y = time_to_y(&t, 120.0, 30.0);
         let end_y = time_to_y(&t, 120.0, 90.0);
-        assert_eq!(pick_handle(&t, 120.0, region, end_y - 3.0), Some(LoopHandle::End));
-        assert_eq!(pick_handle(&t, 120.0, region, start_y + 4.0), Some(LoopHandle::Start));
-        assert_eq!(pick_handle(&t, 120.0, region, (start_y + end_y) / 2.0), None);
+        assert_eq!(
+            pick_handle(&t, 120.0, region, end_y - 3.0),
+            Some(LoopHandle::End)
+        );
+        assert_eq!(
+            pick_handle(&t, 120.0, region, start_y + 4.0),
+            Some(LoopHandle::Start)
+        );
+        assert_eq!(
+            pick_handle(&t, 120.0, region, (start_y + end_y) / 2.0),
+            None
+        );
         // A region squeezed to nothing: the press goes to the closer handle.
         let tight = (60.0, 60.5);
         let y = time_to_y(&t, 120.0, 60.5) - 1.0;

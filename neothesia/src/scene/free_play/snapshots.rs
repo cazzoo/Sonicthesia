@@ -35,7 +35,14 @@ fn render_shot(width: f32, kind: ThemeKind) -> image::RgbaImage {
         piano.update(1.0);
         piano.render();
         let layout = view::free_play_layout(vw(), kb.y, text_scale());
-        view::draw(&FreePlayView { sound: &sound, gain: 0.8, popover_open: true }, &layout);
+        view::draw(
+            &FreePlayView {
+                sound: &sound,
+                gain: 0.8,
+                popover_open: true,
+            },
+            &layout,
+        );
     })
 }
 
@@ -46,7 +53,11 @@ fn file_name(kind: ThemeKind, width: f32) -> String {
         ThemeKind::Light => "light",
         ThemeKind::HighContrast => "high_contrast",
     };
-    let width = if width == 1920.0 { String::new() } else { format!("-{}", width as u32) };
+    let width = if width == 1920.0 {
+        String::new()
+    } else {
+        format!("-{}", width as u32)
+    };
     format!("free-play-{theme}{width}.png")
 }
 
@@ -57,12 +68,15 @@ fn write_free_play_pngs() {
         .map(std::path::PathBuf::from)
         .expect("set FREEPLAY_PNG_DIR to the directory to write into");
     std::fs::create_dir_all(&out).unwrap();
-    let mut shots: Vec<(f32, ThemeKind)> = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast]
-        .into_iter()
-        .map(|kind| (1920.0, kind))
-        .collect();
+    let mut shots: Vec<(f32, ThemeKind)> =
+        [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast]
+            .into_iter()
+            .map(|kind| (1920.0, kind))
+            .collect();
     shots.push((1440.0, ThemeKind::Dark));
     for (width, kind) in shots {
-        render_shot(width, kind).save(out.join(file_name(kind, width))).unwrap();
+        render_shot(width, kind)
+            .save(out.join(file_name(kind, width)))
+            .unwrap();
     }
 }

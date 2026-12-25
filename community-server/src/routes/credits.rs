@@ -21,7 +21,11 @@ pub async fn get(State(state): State<AppState>, s: Signed) -> ApiResult<Json<Cre
         .config
         .packs
         .iter()
-        .map(|p| Pack { id: p.id.clone(), minutes: p.minutes, price_label: p.price_label.clone() })
+        .map(|p| Pack {
+            id: p.id.clone(),
+            minutes: p.minutes,
+            price_label: p.price_label.clone(),
+        })
         .collect();
     Ok(Json(Credits {
         balance_secs: balance,
@@ -42,9 +46,15 @@ pub async fn checkout(State(state): State<AppState>, s: Signed) -> ApiResult<Jso
         .clone();
     state.with_db(|c| live_account(c, &s.key))?;
     let payments = state.payments().ok_or_else(|| {
-        ApiFail::new(ApiErrorCode::TranscriptionUnavailable, "purchases are not available")
+        ApiFail::new(
+            ApiErrorCode::TranscriptionUnavailable,
+            "purchases are not available",
+        )
     })?;
-    let custom = CustomData { player_key: s.key.clone(), pack_id: pack.id.clone() };
+    let custom = CustomData {
+        player_key: s.key.clone(),
+        pack_id: pack.id.clone(),
+    };
     let pack_id = pack.id.clone();
     // The provider call blocks, so it runs off the async runtime.
     let created = tokio::task::spawn_blocking(move || {
@@ -54,7 +64,10 @@ pub async fn checkout(State(state): State<AppState>, s: Signed) -> ApiResult<Jso
     .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?
     .map_err(|e| {
         log::error!("checkout failed: {e}");
-        ApiFail::new(ApiErrorCode::Unknown, "could not start the checkout, try again later")
+        ApiFail::new(
+            ApiErrorCode::Unknown,
+            "could not start the checkout, try again later",
+        )
     })?;
     // Only transactions recorded here are ever credited by the webhook.
     let now = state.now();
@@ -62,5 +75,7 @@ pub async fn checkout(State(state): State<AppState>, s: Signed) -> ApiResult<Jso
         credits::record_checkout(c, &created.txn_id, &s.key, &pack_id, now)?;
         Ok(())
     })?;
-    Ok(Json(Checkout { checkout_url: created.url }))
+    Ok(Json(Checkout {
+        checkout_url: created.url,
+    }))
 }

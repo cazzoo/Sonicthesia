@@ -33,9 +33,11 @@ pub fn song_fingerprint(db_path: &Path, path: &Path) -> io::Result<String> {
     let c = Connection::open(db_path).map_err(other)?;
     c.execute_batch(SCHEMA).map_err(other)?;
     let cached: Option<(i64, i64, String)> = c
-        .query_row("SELECT size, mtime, sha FROM song_fingerprints WHERE path = ?1", params![key], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_row(
+            "SELECT size, mtime, sha FROM song_fingerprints WHERE path = ?1",
+            params![key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()
         .map_err(other)?;
     if let Some((s, m, sha)) = cached
@@ -56,10 +58,14 @@ pub fn song_fingerprint(db_path: &Path, path: &Path) -> io::Result<String> {
 
 /// Local file of a song with this fingerprint, from the cache (for titles on profiles).
 pub fn path_for(c: &Connection, sha: &str) -> Option<String> {
-    c.query_row("SELECT path FROM song_fingerprints WHERE sha = ?1 LIMIT 1", params![sha], |r| r.get(0))
-        .optional()
-        .ok()
-        .flatten()
+    c.query_row(
+        "SELECT path FROM song_fingerprints WHERE sha = ?1 LIMIT 1",
+        params![sha],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]
@@ -77,14 +83,18 @@ mod tests {
         // Cached: the stored hash is returned while size and mtime match, even if it was
         // tampered with in the table.
         let c = Connection::open(&db).unwrap();
-        c.execute("UPDATE song_fingerprints SET sha = 'cached'", []).unwrap();
+        c.execute("UPDATE song_fingerprints SET sha = 'cached'", [])
+            .unwrap();
         assert_eq!(song_fingerprint(&db, &f).unwrap(), "cached");
         // A change of size recomputes.
         std::fs::write(&f, b"second!").unwrap();
         let b = song_fingerprint(&db, &f).unwrap();
         assert_eq!(b, community_proto::ids::song_id(b"second!"));
         assert_ne!(a, b);
-        assert_eq!(path_for(&c, &b).as_deref(), Some(f.to_string_lossy().as_ref()));
+        assert_eq!(
+            path_for(&c, &b).as_deref(),
+            Some(f.to_string_lossy().as_ref())
+        );
         assert!(song_fingerprint(&db, &dir.path().join("none.mid")).is_err());
     }
 }

@@ -12,9 +12,24 @@ pub struct ReverbSetting {
 
 pub fn reverb_for(room: RoomV1) -> ReverbSetting {
     match room {
-        RoomV1::Dry => ReverbSetting { roomsize: 0.5, damp: 0.3, width: 0.8, level: 0.0 },
-        RoomV1::SmallRoom => ReverbSetting { roomsize: 0.5, damp: 0.3, width: 0.8, level: 0.7 },
-        RoomV1::Hall => ReverbSetting { roomsize: 0.9, damp: 0.2, width: 1.0, level: 0.9 },
+        RoomV1::Dry => ReverbSetting {
+            roomsize: 0.5,
+            damp: 0.3,
+            width: 0.8,
+            level: 0.0,
+        },
+        RoomV1::SmallRoom => ReverbSetting {
+            roomsize: 0.5,
+            damp: 0.3,
+            width: 0.8,
+            level: 0.7,
+        },
+        RoomV1::Hall => ReverbSetting {
+            roomsize: 0.9,
+            damp: 0.2,
+            width: 1.0,
+            level: 0.9,
+        },
     }
 }
 
@@ -93,7 +108,12 @@ mod tests {
     fn touch_fixed_90_and_zero_stays_zero() {
         assert_eq!(apply_touch(TouchV1::Fixed, 20), 90);
         assert_eq!(apply_touch(TouchV1::Fixed, 127), 90);
-        for t in [TouchV1::Soft, TouchV1::Normal, TouchV1::Hard, TouchV1::Fixed] {
+        for t in [
+            TouchV1::Soft,
+            TouchV1::Normal,
+            TouchV1::Hard,
+            TouchV1::Fixed,
+        ] {
             assert_eq!(apply_touch(t, 0), 0);
         }
     }

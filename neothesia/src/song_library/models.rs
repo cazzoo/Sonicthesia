@@ -227,16 +227,25 @@ mod tests {
     fn split_title_composer_cases() {
         assert_eq!(
             split_title_composer("Erik Satie - Gymnop\u{e9}die No. 1"),
-            ("Gymnop\u{e9}die No. 1".to_string(), Some("Erik Satie".to_string()))
+            (
+                "Gymnop\u{e9}die No. 1".to_string(),
+                Some("Erik Satie".to_string())
+            )
         );
-        assert_eq!(split_title_composer("F\u{fc}r Elise"), ("F\u{fc}r Elise".to_string(), None));
+        assert_eq!(
+            split_title_composer("F\u{fc}r Elise"),
+            ("F\u{fc}r Elise".to_string(), None)
+        );
         assert_eq!(split_title_composer(" - x"), ("- x".to_string(), None));
         assert_eq!(split_title_composer("x - "), ("x -".to_string(), None));
         assert_eq!(
             split_title_composer("  Bach  -  Air - Suite 3 "),
             ("Air - Suite 3".to_string(), Some("Bach".to_string()))
         );
-        assert_eq!(split_title_composer("Well-Tempered"), ("Well-Tempered".to_string(), None));
+        assert_eq!(
+            split_title_composer("Well-Tempered"),
+            ("Well-Tempered".to_string(), None)
+        );
     }
 
     #[test]
@@ -301,9 +310,16 @@ pub fn run_meta(r: &RecentRun, now: i64) -> String {
         1 => "yesterday".to_string(),
         d => format!("{d} days ago"),
     };
-    let Some(mode) = r.mode.as_deref() else { return when };
+    let Some(mode) = r.mode.as_deref() else {
+        return when;
+    };
     let mut chars = mode.chars();
-    let mut parts = vec![chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()];
+    let mut parts = vec![
+        chars
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+            .unwrap_or_default(),
+    ];
     if let Some(s) = r.speed_pct.filter(|&s| s != 100) {
         parts.push(format!("{s}%"));
     }
@@ -343,15 +359,24 @@ mod run_meta_tests {
     #[test]
     fn run_meta_examples() {
         let now = 1_000_000;
-        assert_eq!(run_meta(&run(Some("play"), Some("both"), Some(100), 120), now), "Play \u{b7} 2 min ago");
+        assert_eq!(
+            run_meta(&run(Some("play"), Some("both"), Some(100), 120), now),
+            "Play \u{b7} 2 min ago"
+        );
         assert_eq!(
             run_meta(&run(Some("practice"), Some("both"), Some(80), 86400), now),
             "Practice \u{b7} 80% \u{b7} yesterday"
         );
         assert_eq!(
-            run_meta(&run(Some("learn"), Some("right"), Some(100), 86400 + 5), now),
+            run_meta(
+                &run(Some("learn"), Some("right"), Some(100), 86400 + 5),
+                now
+            ),
             "Learn \u{b7} right hand \u{b7} yesterday"
         );
-        assert_eq!(run_meta(&run(None, None, None, 2 * 86400), now), "2 days ago");
+        assert_eq!(
+            run_meta(&run(None, None, None, 2 * 86400), now),
+            "2 days ago"
+        );
     }
 }

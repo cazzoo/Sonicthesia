@@ -63,7 +63,11 @@ fn longest_hit_streak(r: &RunRecord) -> u32 {
 
 /// `RunFinished` for a song or lesson run that played to its end. Untimed (Learn or
 /// disturbed) runs are never perfect and never "at full speed".
-pub fn run_event_from_record(r: &RunRecord, active_secs: f32, devices: Vec<Feature>) -> ProgressEvent {
+pub fn run_event_from_record(
+    r: &RunRecord,
+    active_secs: f32,
+    devices: Vec<Feature>,
+) -> ProgressEvent {
     let played = r.notes.len() as u32;
     let hit = r.notes.iter().filter(|n| !n.outcome.is_error()).count() as u32;
     ProgressEvent::RunFinished {
@@ -73,7 +77,11 @@ pub fn run_event_from_record(r: &RunRecord, active_secs: f32, devices: Vec<Featu
         active_secs,
         notes_played: played,
         notes_hit: hit,
-        accuracy: if played == 0 { 0.0 } else { hit as f32 / played as f32 },
+        accuracy: if played == 0 {
+            0.0
+        } else {
+            hit as f32 / played as f32
+        },
         max_streak: longest_hit_streak(r),
         perfect: r.timed && played > 0 && hit == played,
         at_full_speed: r.timed && r.speed >= 0.999,
@@ -100,7 +108,11 @@ pub fn partial_run_event(
         active_secs,
         notes_played,
         notes_hit,
-        accuracy: if notes_played == 0 { 0.0 } else { notes_hit as f32 / notes_played as f32 },
+        accuracy: if notes_played == 0 {
+            0.0
+        } else {
+            notes_hit as f32 / notes_played as f32
+        },
         max_streak,
         perfect: false,
         at_full_speed: false,
@@ -133,7 +145,11 @@ pub struct ActivityTracker {
 
 impl Default for ActivityTracker {
     fn default() -> Self {
-        Self { now: 0.0, last_note_on: f32::NEG_INFINITY, active: 0.0 }
+        Self {
+            now: 0.0,
+            last_note_on: f32::NEG_INFINITY,
+            active: 0.0,
+        }
     }
 }
 
@@ -189,7 +205,11 @@ mod tests {
                     time_s: i as f32,
                     pitch: 60,
                     hand: Hand::Right,
-                    outcome: if *hit { NoteOutcome::Hit { timing_ms: 0.0 } } else { NoteOutcome::Miss },
+                    outcome: if *hit {
+                        NoteOutcome::Hit { timing_ms: 0.0 }
+                    } else {
+                        NoteOutcome::Miss
+                    },
                     wrong_near: 0,
                 })
                 .collect(),
@@ -198,9 +218,24 @@ mod tests {
 
     #[test]
     fn run_event_from_record() {
-        let ev = super::run_event_from_record(&rec(true, 1.0, &[true, true, false, true, true, true]), 42.0, vec![Feature::Lumi]);
+        let ev = super::run_event_from_record(
+            &rec(true, 1.0, &[true, true, false, true, true, true]),
+            42.0,
+            vec![Feature::Lumi],
+        );
         match ev {
-            ProgressEvent::RunFinished { notes_played, notes_hit, max_streak, perfect, at_full_speed, timed, accuracy, active_secs, devices, .. } => {
+            ProgressEvent::RunFinished {
+                notes_played,
+                notes_hit,
+                max_streak,
+                perfect,
+                at_full_speed,
+                timed,
+                accuracy,
+                active_secs,
+                devices,
+                ..
+            } => {
                 assert_eq!((notes_played, notes_hit, max_streak), (6, 5, 3));
                 assert!(timed && at_full_speed && !perfect);
                 assert!((accuracy - 5.0 / 6.0).abs() < 1e-6);
@@ -211,17 +246,41 @@ mod tests {
         }
         // Perfect only when timed; untimed never counts as full speed either.
         let perfect = super::run_event_from_record(&rec(true, 1.0, &[true; 5]), 10.0, vec![]);
-        assert!(matches!(perfect, ProgressEvent::RunFinished { perfect: true, .. }));
+        assert!(matches!(
+            perfect,
+            ProgressEvent::RunFinished { perfect: true, .. }
+        ));
         let learn = super::run_event_from_record(&rec(false, 1.0, &[true; 5]), 10.0, vec![]);
-        assert!(matches!(learn, ProgressEvent::RunFinished { perfect: false, at_full_speed: false, timed: false, .. }));
+        assert!(matches!(
+            learn,
+            ProgressEvent::RunFinished {
+                perfect: false,
+                at_full_speed: false,
+                timed: false,
+                ..
+            }
+        ));
         let slow = super::run_event_from_record(&rec(true, 0.75, &[true; 5]), 10.0, vec![]);
-        assert!(matches!(slow, ProgressEvent::RunFinished { at_full_speed: false, .. }));
+        assert!(matches!(
+            slow,
+            ProgressEvent::RunFinished {
+                at_full_speed: false,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn partial_run_is_never_perfect() {
         let ev = partial_run_event("s.mid", true, 1.0, 40.0, 10, 10, 10, vec![]);
-        assert!(matches!(ev, ProgressEvent::RunFinished { perfect: false, at_full_speed: false, .. }));
+        assert!(matches!(
+            ev,
+            ProgressEvent::RunFinished {
+                perfect: false,
+                at_full_speed: false,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -151,7 +151,12 @@ impl PlyScene for FirstRunScene {
         let on_sound_check = self.flow.step() == steps::Step::SoundCheck;
         let since = self.outputs_read_at.map(|t| t.elapsed());
         if outputs_refresh_due(on_sound_check, since) {
-            self.output_names = ctx.output_manager.outputs().iter().map(|o| o.to_string()).collect();
+            self.output_names = ctx
+                .output_manager
+                .outputs()
+                .iter()
+                .map(|o| o.to_string())
+                .collect();
             self.outputs_read_at = Some(Instant::now());
         }
         let (outputs, output_selected) = output_options(&self.output_names, ctx.config.output());
@@ -197,10 +202,16 @@ mod tests {
     #[test]
     fn outputs_are_read_only_on_sound_check_and_once_a_second() {
         let ms = Duration::from_millis;
-        assert!(!outputs_refresh_due(false, None), "never off the Sound check step");
+        assert!(
+            !outputs_refresh_due(false, None),
+            "never off the Sound check step"
+        );
         assert!(!outputs_refresh_due(false, Some(ms(5000))));
         assert!(outputs_refresh_due(true, None), "first read on arrival");
-        assert!(!outputs_refresh_due(true, Some(ms(999))), "cached within a second");
+        assert!(
+            !outputs_refresh_due(true, Some(ms(999))),
+            "cached within a second"
+        );
         assert!(outputs_refresh_due(true, Some(ms(1000))));
     }
 
@@ -412,7 +423,13 @@ mod tests {
                     kit::begin_frame_with(FrameInput::default());
                     let canvas = Rect::new(0.0, 0.0, w, gfx::VIRTUAL_H);
                     // The app clears to the page colour before the scene draws.
-                    gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, crate::ui::theme::c(crate::ui::theme::theme().bg));
+                    gfx::draw_rectangle(
+                        0.0,
+                        0.0,
+                        w,
+                        gfx::VIRTUAL_H,
+                        crate::ui::theme::c(crate::ui::theme::theme().bg),
+                    );
                     view::draw(vm, canvas, &mut overlays);
                     kit::end_frame();
                     gfx::end_frame();
@@ -447,15 +464,30 @@ mod tests {
             (Step::Welcome, 1920.0, "first-run-130-welcome-1920-dark.png"),
             (Step::Keyboard, 1920.0, "first-run-130-dark.png"),
             (Step::Songs, 1920.0, "first-run-130-songs-1920-dark.png"),
-            (Step::SoundCheck, 1920.0, "first-run-130-sound-1920-dark.png"),
+            (
+                Step::SoundCheck,
+                1920.0,
+                "first-run-130-sound-1920-dark.png",
+            ),
             (Step::Done, 1920.0, "first-run-130-done-1920-dark.png"),
             (Step::Welcome, 1440.0, "first-run-130-welcome-1440-dark.png"),
-            (Step::Keyboard, 1440.0, "first-run-130-keyboard-1440-dark.png"),
+            (
+                Step::Keyboard,
+                1440.0,
+                "first-run-130-keyboard-1440-dark.png",
+            ),
             (Step::Songs, 1440.0, "first-run-130-songs-1440-dark.png"),
-            (Step::SoundCheck, 1440.0, "first-run-130-sound-1440-dark.png"),
+            (
+                Step::SoundCheck,
+                1440.0,
+                "first-run-130-sound-1440-dark.png",
+            ),
             (Step::Done, 1440.0, "first-run-130-done-1440-dark.png"),
         ];
-        let shots = SHOTS.iter().map(|(step, w, name)| (*name, shot(*step, *w))).collect();
+        let shots = SHOTS
+            .iter()
+            .map(|(step, w, name)| (*name, shot(*step, *w)))
+            .collect();
         kit::reset();
         shots
     }
@@ -489,13 +521,49 @@ mod tests {
         let lit = [60u8, 64, 67];
         let qwerty = ComputerKeyboardLayout::Qwerty;
         let shots = [
-            (Step::Welcome, ThemeKind::Dark, "welcome-dark", false, qwerty),
-            (Step::Keyboard, ThemeKind::Dark, "keyboard-dark", false, qwerty),
-            (Step::Keyboard, ThemeKind::Light, "keyboard-light", false, qwerty),
-            (Step::Keyboard, ThemeKind::Dark, "keyboard-azerty-dark", true, ComputerKeyboardLayout::Azerty),
-            (Step::Keyboard, ThemeKind::Dark, "keyboard-qwertz-detected-dark", true, ComputerKeyboardLayout::Qwertz),
+            (
+                Step::Welcome,
+                ThemeKind::Dark,
+                "welcome-dark",
+                false,
+                qwerty,
+            ),
+            (
+                Step::Keyboard,
+                ThemeKind::Dark,
+                "keyboard-dark",
+                false,
+                qwerty,
+            ),
+            (
+                Step::Keyboard,
+                ThemeKind::Light,
+                "keyboard-light",
+                false,
+                qwerty,
+            ),
+            (
+                Step::Keyboard,
+                ThemeKind::Dark,
+                "keyboard-azerty-dark",
+                true,
+                ComputerKeyboardLayout::Azerty,
+            ),
+            (
+                Step::Keyboard,
+                ThemeKind::Dark,
+                "keyboard-qwertz-detected-dark",
+                true,
+                ComputerKeyboardLayout::Qwertz,
+            ),
             (Step::Songs, ThemeKind::Dark, "songs-dark", false, qwerty),
-            (Step::SoundCheck, ThemeKind::Dark, "sound-dark", false, qwerty),
+            (
+                Step::SoundCheck,
+                ThemeKind::Dark,
+                "sound-dark",
+                false,
+                qwerty,
+            ),
             (Step::Done, ThemeKind::Dark, "done-dark", false, qwerty),
         ];
         for (step, kind, name, keyboard_on, layout) in shots {

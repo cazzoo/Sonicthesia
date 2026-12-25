@@ -1,6 +1,6 @@
 //! The `PlyScene` trait and `SceneLayout`. The scenes live in `playing` and `free_play`.
 
-use crate::{context::Context, NeothesiaEvent};
+use crate::{NeothesiaEvent, context::Context};
 use std::time::Duration;
 
 /// How a scene wants the virtual canvas laid out in the window.

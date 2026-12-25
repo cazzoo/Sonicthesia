@@ -7,12 +7,12 @@ use std::ops::RangeInclusive;
 use neothesia_core::design::studio::{TextStyle, size};
 
 use crate::gfx::{draw_styled, text_width};
+use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::with_alpha;
 use crate::ui::kit::overlay::{Overlays, select};
 use crate::ui::kit::segmented::slider;
 use crate::ui::kit::settings::{SettingRow, setting_row};
 use crate::ui::kit::toggle::toggle;
-use crate::ui::kit::WidgetId;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -44,13 +44,26 @@ pub fn toggle_rect(slot: Rect) -> Rect {
 pub fn toggle_row(id: WidgetId, rect: Rect, row: &SettingRow, on: bool) -> Option<bool> {
     let slot = setting_row(id, rect, row);
     let mut value = on;
-    toggle(id.with("switch"), toggle_rect(slot), &mut value, "", row.enabled).clicked.then_some(value)
+    toggle(
+        id.with("switch"),
+        toggle_rect(slot),
+        &mut value,
+        "",
+        row.enabled,
+    )
+    .clicked
+    .then_some(value)
 }
 
 /// Where the track and the value go in a slider row's slot.
 pub fn slider_parts(slot: Rect) -> (Rect, Rect) {
     let value = Rect::new(slot.right() - VALUE_W, slot.y, VALUE_W, slot.h);
-    let track = Rect::new(slot.x, slot.y, (slot.w - VALUE_GAP - VALUE_W).max(0.0), slot.h);
+    let track = Rect::new(
+        slot.x,
+        slot.y,
+        (slot.w - VALUE_GAP - VALUE_W).max(0.0),
+        slot.h,
+    );
     (track, value)
 }
 
@@ -76,7 +89,16 @@ pub fn slider_row(
     let slot = setting_row(id, rect, row);
     let (track, value_rect) = slider_parts(slot);
     let mut v = value;
-    let res = slider(id.with("slider"), track, &mut v, range, step, "", |_| String::new(), row.enabled);
+    let res = slider(
+        id.with("slider"),
+        track,
+        &mut v,
+        range,
+        step,
+        "",
+        |_| String::new(),
+        row.enabled,
+    );
     let p = theme();
     let text = shown(v);
     let style = TextStyle::BodyStrong;
@@ -88,7 +110,10 @@ pub fn slider_row(
         style,
         with_alpha(c(p.text), alpha),
     );
-    SliderOut { changed: res.clicked.then_some(v), held: res.visual.pressed }
+    SliderOut {
+        changed: res.clicked.then_some(v),
+        held: res.visual.pressed,
+    }
 }
 
 /// A row with a select `w` wide: the chosen index, once, after the menu closes.
@@ -101,8 +126,20 @@ pub fn select_row(
     selected: usize,
 ) -> Option<usize> {
     let slot = setting_row(id, rect, row);
-    let r = Rect::new(slot.x, slot.y + (slot.h - size::CONTROL) / 2.0, slot.w, size::CONTROL);
-    select(id.with("select"), r, options, selected, overlays, row.enabled)
+    let r = Rect::new(
+        slot.x,
+        slot.y + (slot.h - size::CONTROL) / 2.0,
+        slot.w,
+        size::CONTROL,
+    );
+    select(
+        id.with("select"),
+        r,
+        options,
+        selected,
+        overlays,
+        row.enabled,
+    )
 }
 
 /// Borrowed labels of owned option names, for the kit's `select`.

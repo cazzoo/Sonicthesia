@@ -96,11 +96,11 @@ pub fn todays_practice(
 
     // Warm-up: weakest technique first, else the most recently passed lesson.
     let candidates = || {
-        passed_lessons
-            .iter()
-            .filter(|(_, c, l, _)| {
-                review.as_ref().is_none_or(|(rc, rl)| !(rc == c && rl == &l.id))
-            })
+        passed_lessons.iter().filter(|(_, c, l, _)| {
+            review
+                .as_ref()
+                .is_none_or(|(rc, rl)| !(rc == c && rl == &l.id))
+        })
     };
     let by_tag = weak_tags.iter().find_map(|tag| {
         candidates()
@@ -156,7 +156,10 @@ mod tests {
             id: id.into(),
             title: id.into(),
             instruction: String::new(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands: Hands::Right,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             bpm: 60.0,
@@ -280,24 +283,27 @@ mod tests {
         let got = todays_practice(&courses, &one, &[], 100);
         assert_eq!(
             got,
-            vec![
-                (PracticePart::Review, k("a")),
-                (PracticePart::New, k("b"))
-            ]
+            vec![(PracticePart::Review, k("a")), (PracticePart::New, k("b"))]
         );
 
         // Earliest due wins; skipped lessons are not offered as New again.
         let many = vec![
             prog("a", 1, 90, 95),
             prog("b", 1, 90, 92),
-            LessonProgress { skipped: true, ..prog("c", 0, 90, 0) },
+            LessonProgress {
+                skipped: true,
+                ..prog("c", 0, 90, 0)
+            },
         ];
         let got = todays_practice(&courses, &many, &[], 100);
         assert!(got.contains(&(PracticePart::Review, k("b"))));
         assert!(got.contains(&(PracticePart::New, k("d"))));
 
         // Everything finished: only review/warm-up remain.
-        let done: Vec<_> = ["a", "b", "c", "d"].iter().map(|id| prog(id, 3, 100, 101)).collect();
+        let done: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| prog(id, 3, 100, 101))
+            .collect();
         let got = todays_practice(&courses, &done, &[], 100);
         assert!(got.iter().all(|(part, _)| *part != PracticePart::New));
     }
@@ -316,7 +322,10 @@ mod tests {
         assert_eq!(got[0], (PracticePart::WarmUp, k("b")));
         // The first weak tag with a matching passed lesson wins.
         let both = vec!["chord".to_string(), "right_hand".to_string()];
-        assert_eq!(todays_practice(&courses, &progress, &both, 100)[0], (PracticePart::WarmUp, k("a")));
+        assert_eq!(
+            todays_practice(&courses, &progress, &both, 100)[0],
+            (PracticePart::WarmUp, k("a"))
+        );
     }
 
     #[test]
@@ -332,7 +341,10 @@ mod tests {
             ..LessonProgress::new("d", "a")
         }];
         let got = todays_practice(&courses, &progress, &[], 100);
-        assert_eq!(got[0], (PracticePart::Review, ("d".to_string(), "a".to_string())));
+        assert_eq!(
+            got[0],
+            (PracticePart::Review, ("d".to_string(), "a".to_string()))
+        );
         assert_eq!(got.last().unwrap(), &(PracticePart::New, k("a")));
     }
 }

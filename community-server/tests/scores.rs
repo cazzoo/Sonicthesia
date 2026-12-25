@@ -24,7 +24,13 @@ fn sub(score: u64, played_at: i64) -> ScoreSubmit {
 }
 
 async fn post(t: &TestApp, id: &Identity, s: &ScoreSubmit) -> (StatusCode, serde_json::Value) {
-    t.json("POST", "/v1/scores", Some(id), &serde_json::to_value(s).unwrap()).await
+    t.json(
+        "POST",
+        "/v1/scores",
+        Some(id),
+        &serde_json::to_value(s).unwrap(),
+    )
+    .await
 }
 
 async fn ack(t: &TestApp, id: &Identity, s: &ScoreSubmit) -> ScoreAck {
@@ -56,7 +62,10 @@ async fn submit_keeps_only_best() {
     let a = t.account("alice").await;
     let first = ack(&t, &a, &sub(1000, t.now())).await;
     assert!(first.improved);
-    assert_eq!((first.rank, first.total_players, first.following_rank), (1, 1, None));
+    assert_eq!(
+        (first.rank, first.total_players, first.following_rank),
+        (1, 1, None)
+    );
     let lower = ack(&t, &a, &sub(500, t.now())).await;
     assert!(!lower.improved);
     assert_eq!(lower.rank, 1);
@@ -74,7 +83,10 @@ async fn implausible_score_rejected() {
     let a = t.account("alice").await;
     let mut s = sub(100 * 400 + 1, t.now());
     let (st, v) = post(&t, &a, &s).await;
-    assert_eq!((st, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_score")));
+    assert_eq!(
+        (st, v["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_score"))
+    );
     s = sub(10, t.now() + 301);
     assert_eq!(post(&t, &a, &s).await.1["code"], "invalid_score");
     s = sub(10, t.now());
@@ -94,7 +106,11 @@ async fn ties_share_rank_earliest_first() {
     assert_eq!(ac.rank, 3);
     let (_, bd) = board(&t, &format!("/v1/scores/{}", song()), None).await;
     let bd = bd.unwrap();
-    let order: Vec<_> = bd.top.iter().map(|e| (e.nickname.as_str(), e.rank)).collect();
+    let order: Vec<_> = bd
+        .top
+        .iter()
+        .map(|e| (e.nickname.as_str(), e.rank))
+        .collect();
     assert_eq!(order, vec![("bob", 1), ("alice", 1), ("carol", 3)]);
 }
 
@@ -148,15 +164,22 @@ async fn banned_player_hidden_and_refused() {
     let b = t.account("bob").await;
     ack(&t, &a, &sub(900, t.now())).await;
     ack(&t, &b, &sub(800, t.now())).await;
-    t.state.with_db(|c| Ok(admin::set_banned(c, "alice", true).unwrap())).unwrap();
+    t.state
+        .with_db(|c| Ok(admin::set_banned(c, "alice", true).unwrap()))
+        .unwrap();
     let (st, v) = post(&t, &a, &sub(950, t.now())).await;
-    assert_eq!((st, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("banned")));
+    assert_eq!(
+        (st, v["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("banned"))
+    );
     let (_, bd) = board(&t, &format!("/v1/scores/{}", song()), None).await;
     let bd = bd.unwrap();
     assert_eq!(bd.top.len(), 1);
     assert_eq!(bd.top[0].rank, 1);
     // Unbanning brings the score back.
-    t.state.with_db(|c| Ok(admin::set_banned(c, "alice", false).unwrap())).unwrap();
+    t.state
+        .with_db(|c| Ok(admin::set_banned(c, "alice", false).unwrap()))
+        .unwrap();
     let (_, bd) = board(&t, &format!("/v1/scores/{}", song()), None).await;
     assert_eq!(bd.unwrap().top.len(), 2);
 }
@@ -187,7 +210,10 @@ async fn score_rate_limit_30_per_hour() {
     }
     t.advance(1);
     let (s, v) = post(&t, &a, &sub(99, t.now())).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited")));
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited"))
+    );
     t.advance(3600);
     let (s, _) = post(&t, &a, &sub(99, t.now())).await;
     assert_eq!(s, StatusCode::OK);
@@ -197,14 +223,30 @@ async fn score_rate_limit_30_per_hour() {
 async fn stats_upsert() {
     let t = test_app();
     let a = t.account("alice").await;
-    let put = |level| serde_json::to_value(PlayerStats { level, current_streak: 2, best_streak: 4 }).unwrap();
-    let (s, _) = t.json("PUT", "/v1/players/me/stats", Some(&a), &put(3)).await;
+    let put = |level| {
+        serde_json::to_value(PlayerStats {
+            level,
+            current_streak: 2,
+            best_streak: 4,
+        })
+        .unwrap()
+    };
+    let (s, _) = t
+        .json("PUT", "/v1/players/me/stats", Some(&a), &put(3))
+        .await;
     assert_eq!(s, StatusCode::OK);
     t.advance(1);
-    t.json("PUT", "/v1/players/me/stats", Some(&a), &put(5)).await;
+    t.json("PUT", "/v1/players/me/stats", Some(&a), &put(5))
+        .await;
     let (n, level): (i64, i64) = t
         .state
-        .with_db(|c| Ok(c.query_row("SELECT count(*), max(level) FROM player_stats", [], |r| Ok((r.get(0)?, r.get(1)?)))?))
+        .with_db(|c| {
+            Ok(
+                c.query_row("SELECT count(*), max(level) FROM player_stats", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?,
+            )
+        })
         .unwrap();
     assert_eq!((n, level), (1, 5));
     let (s, _) = t.json("PUT", "/v1/players/me/stats", None, &put(5)).await;

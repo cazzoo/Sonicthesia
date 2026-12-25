@@ -1,11 +1,13 @@
 //! The top HUD: score card, title, control pill and close button.
 
-use crate::gfx::{Color, draw_rectangle, draw_styled, draw_styled_ellipsized, text_width, with_opacity};
+use crate::gfx::{
+    Color, draw_rectangle, draw_styled, draw_styled_ellipsized, text_width, with_opacity,
+};
+use crate::ui::kit::Visual;
 use crate::ui::kit::button::{ButtonKind, paint_icon_button, paint_play_button};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::overlay::paint_tooltip_below;
 use crate::ui::kit::stage::{paint_floating_panel, paint_lock_badge, paint_toggle_chip};
-use crate::ui::kit::Visual;
 use crate::ui::theme::{c, theme};
 use neothesia_core::design::studio::{TextStyle, radius};
 
@@ -55,12 +57,17 @@ pub fn control_rect(l: &HudLayout, c: Control) -> Rect {
 }
 
 pub fn control_at(l: &HudLayout, x: f32, y: f32) -> Option<Control> {
-    CONTROLS.into_iter().find(|c| control_rect(l, *c).contains(x, y))
+    CONTROLS
+        .into_iter()
+        .find(|c| control_rect(l, *c).contains(x, y))
 }
 
 /// Controls a lesson rung fixes (the rung sets the speed, mode and passage).
 fn is_locked_in_lessons(c: Control) -> bool {
-    matches!(c, Control::SpeedMinus | Control::SpeedPlus | Control::Wait | Control::Loop)
+    matches!(
+        c,
+        Control::SpeedMinus | Control::SpeedPlus | Control::Wait | Control::Loop
+    )
 }
 
 pub fn action_for_control(c: Control, locked: bool) -> Option<HudAction> {
@@ -87,7 +94,11 @@ pub fn action_for_click(l: &HudLayout, locked: bool, x: f32, y: f32) -> Option<H
 
 /// The speaker the volume button shows: crossed out while muted or silent.
 pub fn speaker_icon(gain: f32, muted: bool) -> Icon {
-    if muted || gain <= 0.0 { Icon::SpeakerOff } else { Icon::Speaker }
+    if muted || gain <= 0.0 {
+        Icon::SpeakerOff
+    } else {
+        Icon::Speaker
+    }
 }
 
 fn tooltip_for(c: Control, view: &HudView) -> (&'static str, Option<&'static str>) {
@@ -116,7 +127,12 @@ pub fn render_top(l: &HudLayout, view: &HudView, p: &Pointer, fade: f32, tip: Op
         draw_pill(l, view, p);
         let close = l.close.kit();
         paint_floating_panel(close, radius::CONTROL);
-        paint_icon_button(close, Icon::Close, ButtonKind::Secondary, visual(interact(l.close, p, true), true, false));
+        paint_icon_button(
+            close,
+            Icon::Close,
+            ButtonKind::Secondary,
+            visual(interact(l.close, p, true), true, false),
+        );
         // A dimmed HUD shows no tooltip.
         if let Some(c) = tip.filter(|_| logic::tooltip_alpha(fade) > 0.0) {
             let (text, key) = tooltip_for(c, view);
@@ -143,7 +159,14 @@ fn draw_score_card(card: Rect, view: &HudView) {
 
     draw_styled("Score", x0, y, TextStyle::Overline, c(pal.text_muted));
     y += overline;
-    draw_styled_ellipsized(&logic::format_score(view.score), x0, y, inner_w, TextStyle::H1, c(pal.text));
+    draw_styled_ellipsized(
+        &logic::format_score(view.score),
+        x0,
+        y,
+        inner_w,
+        TextStyle::H1,
+        c(pal.text),
+    );
     y += TextStyle::H1.spec().line_height + CARD_ROW_GAP;
 
     let value = TextStyle::BodyStrong.spec().line_height;
@@ -156,15 +179,46 @@ fn draw_score_card(card: Rect, view: &HudView) {
     y += overline;
     // The flame swells with the streak's pulse.
     let flame = FLAME * view.streak_scale.max(1.0);
-    draw_icon(Icon::Flame, x0 + FLAME / 2.0, y + value / 2.0, flame, c(pal.accent_text));
-    draw_styled(&format!("x{}", view.streak), x0 + FLAME + FLAME_GAP, y, TextStyle::BodyStrong, c(pal.accent_text));
-    draw_styled(&format!("{:.1}%", view.accuracy), col2, y, TextStyle::BodyStrong, c(pal.text));
+    draw_icon(
+        Icon::Flame,
+        x0 + FLAME / 2.0,
+        y + value / 2.0,
+        flame,
+        c(pal.accent_text),
+    );
+    draw_styled(
+        &format!("x{}", view.streak),
+        x0 + FLAME + FLAME_GAP,
+        y,
+        TextStyle::BodyStrong,
+        c(pal.accent_text),
+    );
+    draw_styled(
+        &format!("{:.1}%", view.accuracy),
+        col2,
+        y,
+        TextStyle::BodyStrong,
+        c(pal.text),
+    );
 }
 
 /// `text` drawn centred on `cx`, trimmed with an ellipsis to fit `max_w`.
-pub(crate) fn draw_centered(text: &str, cx: f32, top: f32, max_w: f32, style: TextStyle, color: Color) {
+pub(crate) fn draw_centered(
+    text: &str,
+    cx: f32,
+    top: f32,
+    max_w: f32,
+    style: TextStyle,
+    color: Color,
+) {
     let shown = logic::truncate_to_width(text, max_w, |s| text_width(s, style));
-    draw_styled(&shown, cx - text_width(&shown, style) / 2.0, top, style, color);
+    draw_styled(
+        &shown,
+        cx - text_width(&shown, style) / 2.0,
+        top,
+        style,
+        color,
+    );
 }
 
 fn draw_title(area: Rect, view: &HudView) {
@@ -172,12 +226,22 @@ fn draw_title(area: Rect, view: &HudView) {
     let (cx, _) = area.center();
     draw_centered(view.title, cx, area.y, area.w, TextStyle::H2, c(pal.text));
     let top = area.y + TextStyle::H2.spec().line_height;
-    draw_centered(view.subtitle, cx, top, area.w, TextStyle::Small, c(pal.text_muted));
+    draw_centered(
+        view.subtitle,
+        cx,
+        top,
+        area.w,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
 }
 
 /// The icon-only buttons take the open popover's state as a held hover.
 fn held(v: Visual, open: bool) -> Visual {
-    Visual { hover: if open { 1.0 } else { v.hover }, ..v }
+    Visual {
+        hover: if open { 1.0 } else { v.hover },
+        ..v
+    }
 }
 
 fn draw_pill(l: &HudLayout, view: &HudView, p: &Pointer) {
@@ -188,22 +252,50 @@ fn draw_pill(l: &HudLayout, view: &HudView, p: &Pointer) {
     // Speed: - 75 % +. A lesson fixes it: dimmed, with a lock badge.
     let speed_on = !view.locked;
     for (r, icon) in [(l.speed_minus, Icon::Minus), (l.speed_plus, Icon::Plus)] {
-        paint_icon_button(r.kit(), icon, ButtonKind::Ghost, visual(interact(r, p, speed_on), speed_on, false));
+        paint_icon_button(
+            r.kit(),
+            icon,
+            ButtonKind::Ghost,
+            visual(interact(r, p, speed_on), speed_on, false),
+        );
     }
     let (vx, _) = l.speed_value.center();
-    let (overline, value) = (TextStyle::Overline.spec().line_height, TextStyle::BodyStrong.spec().line_height);
+    let (overline, value) = (
+        TextStyle::Overline.spec().line_height,
+        TextStyle::BodyStrong.spec().line_height,
+    );
     let top = l.speed_value.y + (l.speed_value.h - overline - value) / 2.0;
     with_opacity(if speed_on { 1.0 } else { LOCKED_ALPHA }, || {
-        draw_centered("Speed", vx, top, l.speed_value.w, TextStyle::Overline, c(pal.text_muted));
+        draw_centered(
+            "Speed",
+            vx,
+            top,
+            l.speed_value.w,
+            TextStyle::Overline,
+            c(pal.text_muted),
+        );
         let pct = format!("{}%", (view.speed * 100.0).round() as i32);
-        draw_centered(&pct, vx, top + overline, l.speed_value.w, TextStyle::BodyStrong, c(pal.text));
+        draw_centered(
+            &pct,
+            vx,
+            top + overline,
+            l.speed_value.w,
+            TextStyle::BodyStrong,
+            c(pal.text),
+        );
     });
     if view.locked {
         paint_lock_badge(l.speed_plus.right() - 4.0, l.speed_plus.y + 4.0);
     }
 
     let (cx, cy) = l.play.center();
-    paint_play_button(cx, cy, l.play.w, !view.paused, visual(interact(l.play, p, true), true, false));
+    paint_play_button(
+        cx,
+        cy,
+        l.play.w,
+        !view.paused,
+        visual(interact(l.play, p, true), true, false),
+    );
 
     let chips = [
         (l.wait, Icon::Clock, "Wait", view.wait_mode),
@@ -216,17 +308,27 @@ fn draw_pill(l: &HudLayout, view: &HudView, p: &Pointer) {
 
     let volume = visual(interact(l.volume, p, true), true, false);
     let open = view.modal == Modal::Volume;
-    paint_icon_button(l.volume.kit(), speaker_icon(view.gain, view.muted), ButtonKind::Ghost, held(volume, open));
+    paint_icon_button(
+        l.volume.kit(),
+        speaker_icon(view.gain, view.muted),
+        ButtonKind::Ghost,
+        held(volume, open),
+    );
     let settings = visual(interact(l.settings, p, true), true, false);
     let open = view.modal == Modal::Settings;
-    paint_icon_button(l.settings.kit(), Icon::Settings, ButtonKind::Ghost, held(settings, open));
+    paint_icon_button(
+        l.settings.kit(),
+        Icon::Settings,
+        ButtonKind::Ghost,
+        held(settings, open),
+    );
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::HudAction;
     use super::super::layout::hud_layout;
     use super::super::logic::Modal;
-    use super::super::HudAction;
     use super::*;
 
     fn click(l: &HudLayout, locked: bool, r: super::super::layout::Rect) -> Option<HudAction> {
@@ -237,15 +339,30 @@ mod tests {
     #[test]
     fn pill_actions_match_controls() {
         let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
-        assert_eq!(click(&l, false, l.speed_minus), Some(HudAction::SpeedSteps(-1)));
-        assert_eq!(click(&l, false, l.speed_plus), Some(HudAction::SpeedSteps(1)));
+        assert_eq!(
+            click(&l, false, l.speed_minus),
+            Some(HudAction::SpeedSteps(-1))
+        );
+        assert_eq!(
+            click(&l, false, l.speed_plus),
+            Some(HudAction::SpeedSteps(1))
+        );
         assert_eq!(click(&l, false, l.play), Some(HudAction::TogglePause));
         assert_eq!(click(&l, false, l.wait), Some(HudAction::ToggleWait));
         assert_eq!(click(&l, false, l.looped), Some(HudAction::ToggleLoop));
-        assert_eq!(click(&l, false, l.volume), Some(HudAction::SetModal(Modal::Volume)));
-        assert_eq!(click(&l, false, l.settings), Some(HudAction::SetModal(Modal::Settings)));
+        assert_eq!(
+            click(&l, false, l.volume),
+            Some(HudAction::SetModal(Modal::Volume))
+        );
+        assert_eq!(
+            click(&l, false, l.settings),
+            Some(HudAction::SetModal(Modal::Settings))
+        );
         // The close button opens the pause card; leaving is the card's Leave button.
-        assert_eq!(click(&l, false, l.close), Some(HudAction::SetModal(Modal::Pause)));
+        assert_eq!(
+            click(&l, false, l.close),
+            Some(HudAction::SetModal(Modal::Pause))
+        );
         assert_eq!(action_for_click(&l, false, 5.0, 900.0), None);
     }
 
@@ -254,7 +371,9 @@ mod tests {
         let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
         crate::ui::kit::reset();
         crate::gfx::record::capture(|| {
-            frame(Default::default(), || render_top(&l, view, &Pointer::default(), fade, None));
+            frame(Default::default(), || {
+                render_top(&l, view, &Pointer::default(), fade, None)
+            });
         })
     }
 
@@ -269,10 +388,25 @@ mod tests {
         };
         let drawn = drawn_top(0.3, &view);
         let alpha = |text: &str| {
-            drawn.iter().find(|d| d.text == text).unwrap_or_else(|| panic!("{text} not drawn")).alpha
+            drawn
+                .iter()
+                .find(|d| d.text == text)
+                .unwrap_or_else(|| panic!("{text} not drawn"))
+                .alpha
         };
-        for faded in ["Gymnop\u{e9}die No. 1", "Practice", "SPEED", "100%", "Wait", "Loop"] {
-            assert!((alpha(faded) - 0.3).abs() < 1e-4, "{faded} is at {}", alpha(faded));
+        for faded in [
+            "Gymnop\u{e9}die No. 1",
+            "Practice",
+            "SPEED",
+            "100%",
+            "Wait",
+            "Loop",
+        ] {
+            assert!(
+                (alpha(faded) - 0.3).abs() < 1e-4,
+                "{faded} is at {}",
+                alpha(faded)
+            );
         }
         for steady in ["SCORE", "48,250", "STREAK", "ACCURACY"] {
             assert_eq!(alpha(steady), 1.0, "{steady} does not fade");
@@ -282,7 +416,9 @@ mod tests {
 
     #[test]
     fn hud_text_stays_inside_its_panels_at_every_text_scale() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping,
+        };
         for pct in [100u16, 115, 130] {
             for locked in [false, true] {
                 let view = long_view(locked);
@@ -325,8 +461,14 @@ mod tests {
         }
         // Pause, volume, settings and close still work in a lesson.
         assert_eq!(click(&l, true, l.play), Some(HudAction::TogglePause));
-        assert_eq!(click(&l, true, l.volume), Some(HudAction::SetModal(Modal::Volume)));
-        assert_eq!(click(&l, true, l.close), Some(HudAction::SetModal(Modal::Pause)));
+        assert_eq!(
+            click(&l, true, l.volume),
+            Some(HudAction::SetModal(Modal::Volume))
+        );
+        assert_eq!(
+            click(&l, true, l.close),
+            Some(HudAction::SetModal(Modal::Pause))
+        );
     }
 
     #[test]

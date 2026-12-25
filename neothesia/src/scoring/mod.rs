@@ -4,12 +4,12 @@
 //! and performance evaluation inspired by rhythm games like Guitar Hero.
 
 pub mod live_score;
+pub mod run_summary;
+pub mod stars;
 pub mod streak;
 pub mod timing;
-pub mod stars;
-pub mod run_summary;
 
 pub use live_score::LiveScoreTracker;
-pub use streak::{StreakTracker, StreakMilestone};
-pub use timing::TimingQuality;
 pub use stars::StarRating;
+pub use streak::{StreakMilestone, StreakTracker};
+pub use timing::TimingQuality;

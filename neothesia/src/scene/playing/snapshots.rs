@@ -57,11 +57,25 @@ pub(crate) fn render_png(
 fn phrase_song(name: &str) -> Song {
     const BEAT: u32 = 480;
     // (start beat, pitch, beats)
-    let right: [(u32, u8, u32); 7] =
-        [(0, 78, 2), (2, 76, 1), (3, 79, 3), (6, 74, 2), (8, 72, 1), (9, 71, 2), (10, 72, 2)];
+    let right: [(u32, u8, u32); 7] = [
+        (0, 78, 2),
+        (2, 76, 1),
+        (3, 79, 3),
+        (6, 74, 2),
+        (8, 72, 1),
+        (9, 71, 2),
+        (10, 72, 2),
+    ];
     let left: [(u32, u8, u32); 9] = [
-        (0, 43, 1), (1, 59, 2), (3, 38, 1), (4, 57, 2), (6, 45, 1), (7, 60, 2),
-        (9, 40, 1), (10, 59, 2), (11, 62, 1),
+        (0, 43, 1),
+        (1, 59, 2),
+        (3, 38, 1),
+        (4, 57, 2),
+        (6, 45, 1),
+        (7, 60, 2),
+        (9, 40, 1),
+        (10, 59, 2),
+        (11, 62, 1),
     ];
     let track = |notes: &[(u32, u8, u32)], channel: u8, meta: &[u8]| {
         let mut events: Vec<(u32, bool, u8)> = Vec::new();
@@ -81,7 +95,11 @@ fn phrase_song(name: &str) -> Song {
                 delta.insert(0, ((v & 0x7F) as u8) | 0x80);
             }
             t.extend(delta);
-            t.extend([if on { 0x90 } else { 0x80 } | channel, pitch, if on { 80 } else { 0 }]);
+            t.extend([
+                if on { 0x90 } else { 0x80 } | channel,
+                pitch,
+                if on { 80 } else { 0 },
+            ]);
             at = tick;
         }
         t.extend([0, 0xFF, 0x2F, 0]);
@@ -138,8 +156,16 @@ impl Shot {
             ThemeKind::Light => "light",
             ThemeKind::HighContrast => "high_contrast",
         };
-        let width = if self.width == 1920.0 { String::new() } else { format!("-{}", self.width as u32) };
-        let scale = if self.pct == 100 { String::new() } else { format!("-{}", self.pct) };
+        let width = if self.width == 1920.0 {
+            String::new()
+        } else {
+            format!("-{}", self.width as u32)
+        };
+        let scale = if self.pct == 100 {
+            String::new()
+        } else {
+            format!("-{}", self.pct)
+        };
         format!("play-{}-{theme}{width}{scale}.png", self.state.name())
     }
 }
@@ -147,15 +173,38 @@ impl Shot {
 fn shots() -> Vec<Shot> {
     let themes = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast];
     let mut out = Vec::new();
-    for state in [State::Play, State::Paused, State::Practice, State::Lesson, State::Volume, State::Settings, State::Idle] {
+    for state in [
+        State::Play,
+        State::Paused,
+        State::Practice,
+        State::Lesson,
+        State::Volume,
+        State::Settings,
+        State::Idle,
+    ] {
         for kind in themes {
-            out.push(Shot { state, kind, width: 1920.0, pct: 100 });
+            out.push(Shot {
+                state,
+                kind,
+                width: 1920.0,
+                pct: 100,
+            });
         }
     }
     for width in [1440.0, 2560.0] {
-        out.push(Shot { state: State::Play, kind: ThemeKind::Dark, width, pct: 100 });
+        out.push(Shot {
+            state: State::Play,
+            kind: ThemeKind::Dark,
+            width,
+            pct: 100,
+        });
     }
-    out.push(Shot { state: State::Play, kind: ThemeKind::HighContrast, width: 1920.0, pct: 130 });
+    out.push(Shot {
+        state: State::Play,
+        kind: ThemeKind::HighContrast,
+        width: 1920.0,
+        pct: 130,
+    });
     out
 }
 
@@ -175,14 +224,21 @@ fn lesson_play() -> crate::scene::courses::LessonPlay {
 fn scene_for(state: State) -> PlyPlayingScene {
     let config = Config::for_tests();
     let mut scene = if state == State::Lesson {
-        PlyPlayingScene::new_lesson_with_config(phrase_song("Ode to Joy.mid"), lesson_play(), &config)
+        PlyPlayingScene::new_lesson_with_config(
+            phrase_song("Ode to Joy.mid"),
+            lesson_play(),
+            &config,
+        )
     } else {
         let mut scene = PlyPlayingScene::with_config(
             phrase_song("Erik Satie - Gymnop\u{e9}die No. 1.mid"),
             &SessionConfig::default(),
             &config,
         );
-        scene.set_hands(HandSelection::Right, midi_file::hand_tracks(&scene.song.file));
+        scene.set_hands(
+            HandSelection::Right,
+            midi_file::hand_tracks(&scene.song.file),
+        );
         scene
     };
     scene.build_waterfall(&config);
@@ -232,11 +288,15 @@ fn render_shot(shot: &Shot) -> image::RgbaImage {
     let mut scene = scene_for(state);
     // The Wait button is hovered with its tooltip up (the lesson's is locked).
     let hover = matches!(state, State::Play | State::Lesson).then(|| {
-        let layout = with_text_scale(pct, || hud_layout(w, 1080.0, scene.keyboard_top(), text_scale()));
+        let layout = with_text_scale(pct, || {
+            hud_layout(w, 1080.0, scene.keyboard_top(), text_scale())
+        });
         layout.wait.center()
     });
     let alpha = if state == State::Idle { 0.3 } else { 1.0 };
-    scene.hud.pose(alpha, hover.map(|_| (Control::Wait, 0.6)), 0.0);
+    scene
+        .hud
+        .pose(alpha, hover.map(|_| (Control::Wait, 0.6)), 0.0);
     render_png(w, shot.kind, pct, hover, || {
         // The keys follow the canvas width.
         scene.piano_keyboard.update_window_size();

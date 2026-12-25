@@ -1,7 +1,6 @@
 //! Saving, reopening and autosaving recordings.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use course_model::smf::{SmfMeta, read_smf, render_smf_with};
@@ -18,12 +17,10 @@ pub fn recordings_dir_in(base: &Path) -> PathBuf {
 }
 
 /// `<config dir>/neothesia/recordings`, when the platform has a config dir.
+///
+/// Resolve on every call so a new profile never reuses a previous profile's path.
 pub fn recordings_dir() -> Option<PathBuf> {
-    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        crate::community::download::base_dir().map(|b| recordings_dir_in(&b))
-    })
-    .clone()
+    crate::community::download::base_dir().map(|b| recordings_dir_in(&b))
 }
 
 /// Lower-case `[a-z0-9_-]`; spaces become `-`, anything else is dropped. Empty gives `recording`.
@@ -48,9 +45,10 @@ pub fn slug(title: &str) -> String {
 /// Names Windows treats as devices whatever the extension (`con.mid` is the console).
 fn is_reserved_name(s: &str) -> bool {
     matches!(s, "con" | "prn" | "aux" | "nul")
-        || ["com", "lpt"]
-            .iter()
-            .any(|p| s.strip_prefix(p).is_some_and(|d| matches!(d.as_bytes(), [b'1'..=b'9'])))
+        || ["com", "lpt"].iter().any(|p| {
+            s.strip_prefix(p)
+                .is_some_and(|d| matches!(d.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// Write through a temp file in the same folder, flush it, then rename it over `path`, so a
@@ -165,7 +163,10 @@ pub fn save(
     let io = |e: std::io::Error| SaveError::Io(e.to_string());
     std::fs::create_dir_all(dir).map_err(io)?;
     write_atomic(&path, &bytes).map_err(io)?;
-    let side = Sidecar { sha256: sha_hex(&bytes), doc: doc.clone() };
+    let side = Sidecar {
+        sha256: sha_hex(&bytes),
+        doc: doc.clone(),
+    };
     let text = ron::ser::to_string_pretty(&side, ron::ser::PrettyConfig::default())
         .map_err(|e| SaveError::Io(e.to_string()))?;
     write_atomic(&sidecar_path(&path), text.as_bytes()).map_err(io)?;
@@ -196,7 +197,10 @@ pub fn read_sidecar_summary(path: &Path) -> Option<SidecarSummary> {
 fn sidecar_summary(path: &Path, bytes: &[u8]) -> Option<SidecarSummary> {
     let text = std::fs::read_to_string(sidecar_path(path)).ok()?;
     let side = ron::from_str::<Sidecar>(&text).ok()?;
-    (side.sha256 == sha_hex(bytes)).then_some(SidecarSummary { bpm: side.doc.bpm, metre: side.doc.metre })
+    (side.sha256 == sha_hex(bytes)).then_some(SidecarSummary {
+        bpm: side.doc.bpm,
+        metre: side.doc.metre,
+    })
 }
 
 /// One row of "My recordings".
@@ -216,14 +220,20 @@ pub struct RecordingEntry {
 /// read are skipped.
 #[allow(dead_code)] // drawn by the Create landing in the next tasks
 pub fn list_recordings(dir: &Path) -> Vec<RecordingEntry> {
-    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut out: Vec<RecordingEntry> = read
         .flatten()
         .map(|e| e.path())
         .filter(|p| is_recording(p, dir) && p.is_file())
         .filter_map(|p| recording_entry(&p))
         .collect();
-    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    out.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     out
 }
 
@@ -231,8 +241,15 @@ fn recording_entry(path: &Path) -> Option<RecordingEntry> {
     let bytes = std::fs::read(path).ok()?;
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     let (notes, meta) = read_smf(&bytes).ok()?;
-    let end_beats = notes.iter().map(|n| n.start_beats + n.len_beats).fold(0.0f32, f32::max);
-    let secs = if meta.bpm > 0.0 { (end_beats * 60.0 / meta.bpm).round() as u32 } else { 0 };
+    let end_beats = notes
+        .iter()
+        .map(|n| n.start_beats + n.len_beats)
+        .fold(0.0f32, f32::max);
+    let secs = if meta.bpm > 0.0 {
+        (end_beats * 60.0 / meta.bpm).round() as u32
+    } else {
+        0
+    };
     let title = meta
         .title
         .filter(|t| !t.is_empty())
@@ -259,7 +276,11 @@ pub fn open(path: &Path) -> Result<EditDoc, String> {
         return Ok(side.doc);
     }
     let (notes, meta) = read_smf(&bytes)?;
-    let mut doc = EditDoc { notes, bpm: meta.bpm, ..EditDoc::default() };
+    let mut doc = EditDoc {
+        notes,
+        bpm: meta.bpm,
+        ..EditDoc::default()
+    };
     doc.metre = super::take::Metre::ALL
         .into_iter()
         .find(|m| m.numerator() == meta.numerator && m.denominator() == meta.denominator)
@@ -275,7 +296,9 @@ fn draft_path(dir: &Path) -> PathBuf {
 }
 
 pub fn write_draft(dir: &Path, doc: &EditDoc) {
-    let Ok(text) = ron::ser::to_string(doc) else { return };
+    let Ok(text) = ron::ser::to_string(doc) else {
+        return;
+    };
     let _ = std::fs::create_dir_all(dir);
     let _ = write_atomic(&draft_path(dir), text.as_bytes());
 }
@@ -290,7 +313,9 @@ pub fn clear_draft(dir: &Path) {
 }
 
 pub fn is_recording(path: &Path, dir: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mid")) && path.starts_with(dir)
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid"))
+        && path.starts_with(dir)
 }
 
 /// The title a recording shows in the Library: its title meta, only for files in `dir`.
@@ -331,7 +356,9 @@ mod tests {
 
     #[test]
     fn windows_device_names_get_a_suffix() {
-        for n in ["con", "CON", "nul", "prn", "aux", "com1", "com9", "lpt1", "LPT9"] {
+        for n in [
+            "con", "CON", "nul", "prn", "aux", "com1", "com9", "lpt1", "LPT9",
+        ] {
             assert_eq!(slug(n), format!("{}-song", n.to_lowercase()), "{n}");
         }
         for n in ["com0", "com10", "console", "lpt", "conn"] {
@@ -367,9 +394,19 @@ mod tests {
         }
         let second = next_free_name(dir.path(), "song");
         assert_eq!(second.file_name().unwrap(), "song-2.mid");
-        save(dir.path(), &d, "Song", None, SaveTarget::Replace(second.clone())).unwrap();
+        save(
+            dir.path(),
+            &d,
+            "Song",
+            None,
+            SaveTarget::Replace(second.clone()),
+        )
+        .unwrap();
         assert!(second.is_file());
-        assert_eq!(next_free_name(dir.path(), "song").file_name().unwrap(), "song-3.mid");
+        assert_eq!(
+            next_free_name(dir.path(), "song").file_name().unwrap(),
+            "song-3.mid"
+        );
         // Replace overwrites the original.
         save(dir.path(), &d, "Song", None, SaveTarget::Replace(first)).unwrap();
     }
@@ -390,7 +427,8 @@ mod tests {
 
     fn touch(path: &Path, secs_after_epoch: u64) {
         let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs_after_epoch)).unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs_after_epoch))
+            .unwrap();
     }
 
     #[test]
@@ -399,12 +437,25 @@ mod tests {
         let mut d = doc();
         d.metre = Metre::ThreeFour;
         d.bpm = 90.0;
-        let with_side = save(dir.path(), &d, "Ode to Joy", Some("Beethoven"), SaveTarget::New).unwrap();
+        let with_side = save(
+            dir.path(),
+            &d,
+            "Ode to Joy",
+            Some("Beethoven"),
+            SaveTarget::New,
+        )
+        .unwrap();
         // A plain file: no sidecar, no title.
         let plain = dir.path().join("sketch.mid");
         let bytes = render_smf_with(
             &doc().notes,
-            &SmfMeta { bpm: 120.0, numerator: 4, denominator: 4, title: None, artist: None },
+            &SmfMeta {
+                bpm: 120.0,
+                numerator: 4,
+                denominator: 4,
+                title: None,
+                artist: None,
+            },
         );
         std::fs::write(&plain, bytes).unwrap();
         std::fs::write(dir.path().join("broken.mid"), b"not a midi file").unwrap();
@@ -417,11 +468,17 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].path, plain);
         assert_eq!(list[0].title, "sketch");
-        assert_eq!((list[0].artist.clone(), list[0].bpm, list[0].metre), (None, None, None));
+        assert_eq!(
+            (list[0].artist.clone(), list[0].bpm, list[0].metre),
+            (None, None, None)
+        );
         assert_eq!(list[1].path, with_side);
         assert_eq!(list[1].title, "Ode to Joy");
         assert_eq!(list[1].artist.as_deref(), Some("Beethoven"));
-        assert_eq!((list[1].bpm, list[1].metre), (Some(90), Some(Metre::ThreeFour)));
+        assert_eq!(
+            (list[1].bpm, list[1].metre),
+            (Some(90), Some(Metre::ThreeFour))
+        );
         // The last note ends at beat 2.5: 2.5 beats at 90 BPM is 1.67 s.
         assert_eq!(list[1].secs, 2);
         assert!(list_recordings(&dir.path().join("missing")).is_empty());
@@ -431,10 +488,19 @@ mod tests {
     fn a_stale_sidecar_gives_no_tempo() {
         let dir = tempfile::tempdir().unwrap();
         let p = save(dir.path(), &doc(), "Song", None, SaveTarget::New).unwrap();
-        assert_eq!(read_sidecar_summary(&p).map(|s| s.metre), Some(Metre::FourFour));
+        assert_eq!(
+            read_sidecar_summary(&p).map(|s| s.metre),
+            Some(Metre::FourFour)
+        );
         let other = render_smf_with(
             &doc().notes[..1],
-            &SmfMeta { bpm: 90.0, numerator: 3, denominator: 4, title: None, artist: None },
+            &SmfMeta {
+                bpm: 90.0,
+                numerator: 3,
+                denominator: 4,
+                title: None,
+                artist: None,
+            },
         );
         std::fs::write(&p, other).unwrap();
         assert_eq!(read_sidecar_summary(&p), None);
@@ -452,7 +518,13 @@ mod tests {
         let other = doc();
         let bytes = render_smf_with(
             &other.notes[..1],
-            &SmfMeta { bpm: 90.0, numerator: 3, denominator: 4, title: None, artist: None },
+            &SmfMeta {
+                bpm: 90.0,
+                numerator: 3,
+                denominator: 4,
+                title: None,
+                artist: None,
+            },
         );
         std::fs::write(&p, bytes).unwrap();
         let got = open(&p).unwrap();

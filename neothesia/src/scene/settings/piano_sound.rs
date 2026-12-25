@@ -13,13 +13,19 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 use super::controls::{TOGGLE_W, slider_row, stack_rows};
 use super::data::{PianoValues, Values, home_relative};
 use super::view::{Cards, Confirm, Outcome, SettingsUi, id};
-use crate::gfx::{draw_rounded_rectangle, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines};
+use crate::gfx::{
+    draw_rounded_rectangle, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines,
+};
 use crate::output_manager::BankStatus;
-use crate::sound::fallback::{self, Playing, Reason};
 use crate::settings::SettingsInteraction;
-use crate::sound::bank::{BankEntry, BankFormat, BankSource, PresetInfo, imported_dir, list_banks, piano_presets};
+use crate::sound::bank::{
+    BankEntry, BankFormat, BankSource, PresetInfo, imported_dir, list_banks, piano_presets,
+};
 use crate::sound::catalog::PresetCache;
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, with_alpha};
+use crate::sound::fallback::{self, Playing, Reason};
+use crate::ui::kit::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, with_alpha,
+};
 use crate::ui::kit::containers::scroll_area;
 use crate::ui::kit::display::{CHIP_H, ChipTone, chip, chip_width};
 use crate::ui::kit::icon::{Icon, draw_icon};
@@ -27,8 +33,8 @@ use crate::ui::kit::interact::{Visual, interact, paint_focus_ring};
 use crate::ui::kit::overlay::ConfirmSpec;
 use crate::ui::kit::segmented::{segmented_fit_pick, segmented_fit_width};
 use crate::ui::kit::settings::{
-    SettingRow, setting_row, setting_row_height, settings_card, settings_card_content, settings_card_content_w,
-    settings_card_height,
+    SettingRow, setting_row, setting_row_height, settings_card, settings_card_content,
+    settings_card_content_w, settings_card_height,
 };
 use crate::ui::kit::toggle::{paint_radio, toggle};
 use crate::ui::layout::Rect;
@@ -99,7 +105,12 @@ pub fn touch_label(touch: TouchV1) -> &'static str {
 
 /// The rooms and touches in segment order.
 pub const ROOMS: [RoomV1; 3] = [RoomV1::Dry, RoomV1::SmallRoom, RoomV1::Hall];
-pub const TOUCHES: [TouchV1; 4] = [TouchV1::Soft, TouchV1::Normal, TouchV1::Hard, TouchV1::Fixed];
+pub const TOUCHES: [TouchV1; 4] = [
+    TouchV1::Soft,
+    TouchV1::Normal,
+    TouchV1::Hard,
+    TouchV1::Fixed,
+];
 
 fn room_labels() -> Vec<&'static str> {
     ROOMS.iter().map(|r| room_label(*r)).collect()
@@ -126,7 +137,9 @@ fn source_tone(source: BankSource) -> ChipTone {
 }
 
 fn file_name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The line under Preview: why it is off, what is loading or failing, or a note.
@@ -134,7 +147,11 @@ pub fn preview_help(can_preview: bool, status: &BankStatus, notice: Option<&str>
     match status {
         _ if !can_preview => "Preview is off while a song is playing".to_string(),
         BankStatus::Loading(p) => format!("Loading {}…", file_name_of(p)),
-        BankStatus::Fallback { wanted, reason, playing } => fallback::notice_text(
+        BankStatus::Fallback {
+            wanted,
+            reason,
+            playing,
+        } => fallback::notice_text(
             wanted,
             *reason,
             Some(match playing {
@@ -155,7 +172,13 @@ pub fn footer_text(first: usize, shown: usize, total: usize, pianos: bool) -> St
         (false, 1) => "instrument",
         (false, _) => "instruments",
     };
-    format!("{}–{} of {} {}", first + 1, (first + shown).min(total), total, noun)
+    format!(
+        "{}–{} of {} {}",
+        first + 1,
+        (first + shown).min(total),
+        total,
+        noun
+    )
 }
 
 /// The index of the first list row in view at scroll `offset`, rows `pitch` high.
@@ -184,7 +207,10 @@ pub struct BankRow {
 enum InstrumentBody {
     Empty,
     Message(&'static str, ChipTone),
-    Presets { rows: Vec<PresetInfo>, found_piano: bool },
+    Presets {
+        rows: Vec<PresetInfo>,
+        found_piano: bool,
+    },
 }
 
 pub struct PianoSound {
@@ -234,7 +260,13 @@ impl PianoSound {
         self.refresh_from(config, bundled.as_deref(), &imported_dir(), home.as_deref());
     }
 
-    fn refresh_from(&mut self, config: &Config, bundled: Option<&Path>, imported: &Path, home: Option<&Path>) {
+    fn refresh_from(
+        &mut self,
+        config: &Config,
+        bundled: Option<&Path>,
+        imported: &Path,
+        home: Option<&Path>,
+    ) {
         let folders = config.synth_config.soundfont_folders();
         let mut banks = list_banks(bundled, imported, folders);
         // A selected file that vanished stays visible so the user sees why the default plays.
@@ -246,7 +278,11 @@ impl PianoSound {
                 0,
                 BankEntry {
                     path: sel.path.clone(),
-                    name: sel.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    name: sel
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
                     source: BankSource::Folder,
                     format: BankFormat::Sf2,
                 },
@@ -263,7 +299,11 @@ impl PianoSound {
                 BankRow { entry, exists }
             })
             .collect();
-        if self.highlighted.as_ref().is_none_or(|h| !self.banks.iter().any(|b| &b.entry.path == h)) {
+        if self
+            .highlighted
+            .as_ref()
+            .is_none_or(|h| !self.banks.iter().any(|b| &b.entry.path == h))
+        {
             self.highlighted = config
                 .bank_selection()
                 .map(|s| s.path.clone())
@@ -276,7 +316,13 @@ impl PianoSound {
 
     /// What the scene knows each frame and the section does not: the bank loading status, the
     /// preview state, and whether a bank is being imported.
-    pub fn sync(&mut self, status: BankStatus, previewing: bool, can_preview: bool, importing: bool) {
+    pub fn sync(
+        &mut self,
+        status: BankStatus,
+        previewing: bool,
+        can_preview: bool,
+        importing: bool,
+    ) {
         self.status = status;
         self.previewing = previewing;
         self.can_preview = can_preview;
@@ -288,7 +334,8 @@ impl PianoSound {
             return BankRowState::Missing;
         }
         let path = &row.entry.path;
-        if matches!(&self.status, BankStatus::Fallback { wanted, reason: Reason::Unreadable, .. } if wanted == path) {
+        if matches!(&self.status, BankStatus::Fallback { wanted, reason: Reason::Unreadable, .. } if wanted == path)
+        {
             return BankRowState::Unreadable;
         }
         match self.cache.get(path) {
@@ -366,17 +413,29 @@ fn bank_message(state: BankRowState) -> Option<&'static str> {
 
 /// The width of the name and message column of a bank row `w` wide.
 fn bank_text_w(removable: bool, w: f32) -> f32 {
-    (w - if removable { size::HIT_MIN + space::S12 } else { 0.0 } - RADIO_W - RADIO_GAP).max(0.0)
+    (w - if removable {
+        size::HIT_MIN + space::S12
+    } else {
+        0.0
+    } - RADIO_W
+        - RADIO_GAP)
+        .max(0.0)
 }
 
 /// The message lines of a bank row, wrapped to its text column.
 fn bank_message_lines(state: BankRowState, removable: bool, w: f32) -> Vec<String> {
-    bank_message(state).map(|m| wrap_lines(m, TextStyle::Small, bank_text_w(removable, w), None)).unwrap_or_default()
+    bank_message(state)
+        .map(|m| wrap_lines(m, TextStyle::Small, bank_text_w(removable, w), None))
+        .unwrap_or_default()
 }
 
 fn bank_row_h(state: BankRowState, removable: bool, w: f32) -> f32 {
     let lines = bank_message_lines(state, removable, w).len();
-    let msg = if lines > 0 { LINE_GAP + lines as f32 * small_h() } else { 0.0 };
+    let msg = if lines > 0 {
+        LINE_GAP + lines as f32 * small_h()
+    } else {
+        0.0
+    };
     2.0 * BANK_PAD_Y + CHIP_H + msg
 }
 
@@ -385,7 +444,14 @@ fn bank_removable(bank: &BankRow) -> bool {
 }
 
 fn banks_content_h(p: &PianoSound, w: f32) -> f32 {
-    if p.banks.is_empty() { EMPTY_H } else { p.banks.iter().map(|b| bank_row_h(p.row_state(b), bank_removable(b), w)).sum() }
+    if p.banks.is_empty() {
+        EMPTY_H
+    } else {
+        p.banks
+            .iter()
+            .map(|b| bank_row_h(p.row_state(b), bank_removable(b), w))
+            .sum()
+    }
 }
 
 fn folder_row_h() -> f32 {
@@ -393,7 +459,11 @@ fn folder_row_h() -> f32 {
 }
 
 fn folders_content_h(p: &PianoSound) -> f32 {
-    if p.folders.is_empty() { EMPTY_H } else { p.folders.len() as f32 * folder_row_h() }
+    if p.folders.is_empty() {
+        EMPTY_H
+    } else {
+        p.folders.len() as f32 * folder_row_h()
+    }
 }
 
 pub(super) fn preset_row_h() -> f32 {
@@ -422,7 +492,8 @@ fn instrument_content_h(body: &InstrumentBody, w: f32) -> f32 {
         InstrumentBody::Message(text, _) => message_h(text, w),
         InstrumentBody::Presets { rows, found_piano } => {
             let note = if *found_piano { 0.0 } else { note_h() };
-            note + rows.len().min(PRESET_ROWS) as f32 * preset_row_h() + if rows.is_empty() { 0.0 } else { footer_h() }
+            note + rows.len().min(PRESET_ROWS) as f32 * preset_row_h()
+                + if rows.is_empty() { 0.0 } else { footer_h() }
         }
     }
 }
@@ -436,11 +507,21 @@ enum ToneField {
     Volume,
 }
 
-const TONE_FIELDS: [ToneField; 5] = [ToneField::Preview, ToneField::Room, ToneField::Touch, ToneField::Tuning, ToneField::Volume];
+const TONE_FIELDS: [ToneField; 5] = [
+    ToneField::Preview,
+    ToneField::Room,
+    ToneField::Touch,
+    ToneField::Tuning,
+    ToneField::Volume,
+];
 
 fn preview_props(previewing: bool, enabled: bool) -> ButtonProps<'static> {
     ButtonProps {
-        label: if previewing { "Stop preview" } else { "Preview" },
+        label: if previewing {
+            "Stop preview"
+        } else {
+            "Preview"
+        },
         kind: ButtonKind::Secondary,
         size: ButtonSize::Medium,
         icon: Some(if previewing { Icon::Close } else { Icon::Play }),
@@ -451,29 +532,50 @@ fn preview_props(previewing: bool, enabled: bool) -> ButtonProps<'static> {
 
 fn tone_row<'a>(field: ToneField, preview_help: &'a str, previewing: bool) -> SettingRow<'a> {
     let (title, help, control_w) = match field {
-        ToneField::Preview => ("Preview", Some(preview_help), button_width(&preview_props(previewing, true))),
+        ToneField::Preview => (
+            "Preview",
+            Some(preview_help),
+            button_width(&preview_props(previewing, true)),
+        ),
         ToneField::Room => ("Room", None, segmented_fit_width(&room_labels(), false)),
         ToneField::Touch => ("Touch", None, segmented_fit_width(&touch_labels(), false)),
         ToneField::Tuning => ("Tuning", Some("A4 pitch"), SLIDER_SLOT_W),
         ToneField::Volume => ("Volume", Some("Trim for this bank"), SLIDER_SLOT_W),
     };
-    SettingRow { title, help, control_w, first: field == ToneField::Preview, ..Default::default() }
+    SettingRow {
+        title,
+        help,
+        control_w,
+        first: field == ToneField::Preview,
+        ..Default::default()
+    }
 }
 
 /// The Preview button inside its control slot.
 fn preview_button_rect(slot: Rect) -> Rect {
-    Rect::new(slot.x, slot.y + (slot.h - ButtonSize::Medium.height()) / 2.0, slot.w, ButtonSize::Medium.height())
+    Rect::new(
+        slot.x,
+        slot.y + (slot.h - ButtonSize::Medium.height()) / 2.0,
+        slot.w,
+        ButtonSize::Medium.height(),
+    )
 }
 
 /// The Preview button of the Tone card, for a Tone-card row `row`.
 #[cfg(test)]
 pub(super) fn preview_button_rect_in(p: &PianoSound, row: Rect) -> (Rect, ButtonProps<'static>) {
-    let slot = crate::ui::kit::settings::setting_row_control(row, &tone_row(ToneField::Preview, &help_text(p), p.previewing));
+    let slot = crate::ui::kit::settings::setting_row_control(
+        row,
+        &tone_row(ToneField::Preview, &help_text(p), p.previewing),
+    );
     (preview_button_rect(slot), preview_props(p.previewing, true))
 }
 
 fn tone_row_heights(help: &str, previewing: bool, inner: f32) -> Vec<f32> {
-    TONE_FIELDS.iter().map(|f| setting_row_height(&tone_row(*f, help, previewing), inner)).collect()
+    TONE_FIELDS
+        .iter()
+        .map(|f| setting_row_height(&tone_row(*f, help, previewing), inner))
+        .collect()
 }
 
 /// Where the four cards of Piano sound are, for a body `rect`.
@@ -495,13 +597,20 @@ pub(super) fn two_columns(w: f32) -> bool {
 
 pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
     let two_columns = two_columns(rect.w);
-    let col_w = if two_columns { (rect.w - COLUMN_GAP) / 2.0 } else { rect.w };
+    let col_w = if two_columns {
+        (rect.w - COLUMN_GAP) / 2.0
+    } else {
+        rect.w
+    };
     let inner = settings_card_content_w(col_w);
     let help = help_text(p);
 
     let bank_h = settings_card_height(banks_content_h(p, inner));
     let folders_h = settings_card_height(folders_content_h(p));
-    let instrument_h = settings_card_height(instrument_content_h(&p.instrument_body(values.piano.show_all), inner));
+    let instrument_h = settings_card_height(instrument_content_h(
+        &p.instrument_body(values.piano.show_all),
+        inner,
+    ));
     let tone_h = settings_card_height(tone_row_heights(&help, p.previewing, inner).iter().sum());
 
     if two_columns {
@@ -511,45 +620,78 @@ pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
         let folders = left.next(folders_h);
         let instrument = right.next(instrument_h);
         let tone = right.next(tone_h);
-        Layout { bank, folders, instrument, tone }
+        Layout {
+            bank,
+            folders,
+            instrument,
+            tone,
+        }
     } else {
         let mut stack = Cards::new(rect);
         let bank = stack.next(bank_h);
         let instrument = stack.next(instrument_h);
         let tone = stack.next(tone_h);
         let folders = stack.next(folders_h);
-        Layout { bank, folders, instrument, tone }
+        Layout {
+            bank,
+            folders,
+            instrument,
+            tone,
+        }
     }
 }
 
 /// The height of the cards at width `w`.
 pub fn height(p: &PianoSound, values: &Values, w: f32) -> f32 {
     let l = layout(p, values, Rect::new(0.0, 0.0, w, 0.0));
-    [l.bank, l.folders, l.instrument, l.tone].iter().map(|r| r.bottom()).fold(0.0, f32::max)
+    [l.bank, l.folders, l.instrument, l.tone]
+        .iter()
+        .map(|r| r.bottom())
+        .fold(0.0, f32::max)
 }
 
 /// The header of a card, where its action or switch goes.
 pub(super) fn header_rect(card: Rect) -> Rect {
     let content = settings_card_content(card);
-    Rect::new(content.x, content.y - HEADER_GAP - HEADER_H, content.w, HEADER_H)
+    Rect::new(
+        content.x,
+        content.y - HEADER_GAP - HEADER_H,
+        content.w,
+        HEADER_H,
+    )
 }
 
 /// The rows of the Sound bank card, top to bottom, each with its state.
 pub(super) fn bank_rows(p: &PianoSound, card: Rect) -> Vec<(Rect, BankRowState)> {
     let content = settings_card_content(card);
     let states: Vec<_> = p.banks.iter().map(|b| p.row_state(b)).collect();
-    let heights: Vec<_> = states.iter().zip(&p.banks).map(|(s, b)| bank_row_h(*s, bank_removable(b), content.w)).collect();
-    stack_rows(content, &heights).into_iter().zip(states).collect()
+    let heights: Vec<_> = states
+        .iter()
+        .zip(&p.banks)
+        .map(|(s, b)| bank_row_h(*s, bank_removable(b), content.w))
+        .collect();
+    stack_rows(content, &heights)
+        .into_iter()
+        .zip(states)
+        .collect()
 }
 
 /// The rows of the Bank folders card.
 pub(super) fn folder_rows(p: &PianoSound, card: Rect) -> Vec<Rect> {
-    stack_rows(settings_card_content(card), &vec![folder_row_h(); p.folders.len()])
+    stack_rows(
+        settings_card_content(card),
+        &vec![folder_row_h(); p.folders.len()],
+    )
 }
 
 /// The Remove button at the right of a bank or folder row.
 pub(super) fn remove_rect(row: Rect) -> Rect {
-    Rect::new(row.right() - size::HIT_MIN, row.y + (row.h - size::HIT_MIN) / 2.0, size::HIT_MIN, size::HIT_MIN)
+    Rect::new(
+        row.right() - size::HIT_MIN,
+        row.y + (row.h - size::HIT_MIN) / 2.0,
+        size::HIT_MIN,
+        size::HIT_MIN,
+    )
 }
 
 /// Where the instrument list is in its card: the viewport, and above and below it the note and
@@ -561,7 +703,8 @@ pub(super) struct ListGeometry {
 }
 
 pub(super) fn list_geometry(p: &PianoSound, values: &Values, card: Rect) -> Option<ListGeometry> {
-    let InstrumentBody::Presets { rows, found_piano } = p.instrument_body(values.piano.show_all) else {
+    let InstrumentBody::Presets { rows, found_piano } = p.instrument_body(values.piano.show_all)
+    else {
         return None;
     };
     let content = settings_card_content(card);
@@ -569,19 +712,30 @@ pub(super) fn list_geometry(p: &PianoSound, values: &Values, card: Rect) -> Opti
     let top = content.y + note.map_or(0.0, |n| n.h);
     let shown = rows.len().min(PRESET_ROWS);
     let view = Rect::new(content.x, top, content.w, shown as f32 * preset_row_h());
-    Some(ListGeometry { note, view, footer: Rect::new(content.x, view.bottom(), content.w, footer_h()) })
+    Some(ListGeometry {
+        note,
+        view,
+        footer: Rect::new(content.x, view.bottom(), content.w, footer_h()),
+    })
 }
 
 /// The rows of the Tone card, in field order.
 pub(super) fn tone_rows(p: &PianoSound, card: Rect) -> Vec<Rect> {
     let content = settings_card_content(card);
-    stack_rows(content, &tone_row_heights(&help_text(p), p.previewing, content.w))
+    stack_rows(
+        content,
+        &tone_row_heights(&help_text(p), p.previewing, content.w),
+    )
 }
 
 /// The segmented control of the Room (`room`) or Touch row, whose rect is `row`.
 #[cfg(test)]
 pub(super) fn segment_slot(row: Rect, room: bool, previewing: bool) -> Rect {
-    let field = if room { ToneField::Room } else { ToneField::Touch };
+    let field = if room {
+        ToneField::Room
+    } else {
+        ToneField::Touch
+    };
     crate::ui::kit::settings::setting_row_control(row, &tone_row(field, "", previewing))
 }
 
@@ -589,7 +743,14 @@ pub(super) fn segment_slot(row: Rect, room: bool, previewing: bool) -> Rect {
 
 fn paint_hover(rect: Rect, hover: f32) {
     if hover > 0.0 {
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(c(theme().surface_hover), hover));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            radius::CONTROL,
+            with_alpha(c(theme().surface_hover), hover),
+        );
     }
 }
 
@@ -599,19 +760,31 @@ fn hairline(rect: Rect) {
 
 fn empty_row(rect: Rect, text: &str) {
     let style = TextStyle::Small;
-    draw_styled(text, rect.x, rect.y + (rect.h - style.spec().line_height) / 2.0, style, c(theme().text_muted));
+    draw_styled(
+        text,
+        rect.x,
+        rect.y + (rect.h - style.spec().line_height) / 2.0,
+        style,
+        c(theme().text_muted),
+    );
 }
 
 fn tone_color_of(tone: ChipTone) -> crate::gfx::Color {
     let p = theme();
-    c(if tone == ChipTone::Danger { p.danger } else { p.text_muted })
+    c(if tone == ChipTone::Danger {
+        p.danger
+    } else {
+        p.text_muted
+    })
 }
 
 /// The question asked before an imported bank's file is deleted.
 fn remove_spec(entry: &BankEntry) -> ConfirmSpec {
     ConfirmSpec {
         title: format!("Remove {}?", entry.name),
-        body: "The file is deleted from your sound banks folder. Your other banks and settings stay.".into(),
+        body:
+            "The file is deleted from your sound banks folder. Your other banks and settings stay."
+                .into(),
         primary: "Remove".into(),
         secondary: Some("Cancel".into()),
         danger: true,
@@ -628,7 +801,11 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
     settings_card(card, "Sound bank");
     let header = header_rect(card);
     let import = ButtonProps {
-        label: if ui.piano.importing { "Importing…" } else { "Import…" },
+        label: if ui.piano.importing {
+            "Importing…"
+        } else {
+            "Import…"
+        },
         kind: ButtonKind::Secondary,
         size: ButtonSize::Small,
         icon: Some(Icon::Upload),
@@ -636,12 +813,21 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
         ..Default::default()
     };
     let w = button_width(&import);
-    if button(id("bank_import"), Rect::new(header.right() - w, header.y, w, header.h), &import).clicked {
+    if button(
+        id("bank_import"),
+        Rect::new(header.right() - w, header.y, w, header.h),
+        &import,
+    )
+    .clicked
+    {
         out.interactions.push(SettingsInteraction::PianoSoundImport);
     }
 
     if ui.piano.banks.is_empty() {
-        empty_row(Rect::new(header.x, settings_card_content(card).y, header.w, EMPTY_H), "No sound banks found");
+        empty_row(
+            Rect::new(header.x, settings_card_content(card).y, header.w, EMPTY_H),
+            "No sound banks found",
+        );
         return;
     }
     let p = theme();
@@ -655,15 +841,29 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
         if i > 0 {
             hairline(row);
         }
-        let pick_w = row.w - if removable { size::HIT_MIN + space::S12 } else { 0.0 };
+        let pick_w = row.w
+            - if removable {
+                size::HIT_MIN + space::S12
+            } else {
+                0.0
+            };
         let pick = Rect::new(row.x, row.y, pick_w, row.h);
         let res = interact(id("bank").with(i), pick, usable, true);
         let selected = ui.piano.highlighted.as_ref() == Some(&entry.path);
         if usable {
             paint_hover(pick.inset_xy(-space::S8, 0.0), res.visual.hover);
         }
-        let visual = Visual { disabled: !usable, selected, ..res.visual };
-        paint_radio(Rect::new(row.x, row.y, RADIO_W, row.h), visual, selected, "");
+        let visual = Visual {
+            disabled: !usable,
+            selected,
+            ..res.visual
+        };
+        paint_radio(
+            Rect::new(row.x, row.y, RADIO_W, row.h),
+            visual,
+            selected,
+            "",
+        );
         if res.clicked {
             highlight = Some(entry.path.clone());
         }
@@ -678,16 +878,49 @@ fn draw_bank_card(ui: &mut SettingsUi, card: Rect, out: &mut Outcome) {
         let strong = TextStyle::BodyStrong;
         let title_y = row.y + BANK_PAD_Y;
         let title = bank_row_title(entry, state);
-        let name = ellipsize(&title, strong, (text_w - chip_width(tag, false) - TITLE_GAP).max(0.0));
-        draw_styled(&name, text_x, title_y + (CHIP_H - strong.spec().line_height) / 2.0, strong, c(p.text));
-        chip((text_x + text_width(&name, strong) + TITLE_GAP, title_y), tag, tone, false);
-        for (n, line) in bank_message_lines(state, removable, row.w).iter().enumerate() {
-            draw_styled(line, text_x, title_y + CHIP_H + LINE_GAP + n as f32 * small_h(), TextStyle::Small, c(p.danger));
+        let name = ellipsize(
+            &title,
+            strong,
+            (text_w - chip_width(tag, false) - TITLE_GAP).max(0.0),
+        );
+        draw_styled(
+            &name,
+            text_x,
+            title_y + (CHIP_H - strong.spec().line_height) / 2.0,
+            strong,
+            c(p.text),
+        );
+        chip(
+            (text_x + text_width(&name, strong) + TITLE_GAP, title_y),
+            tag,
+            tone,
+            false,
+        );
+        for (n, line) in bank_message_lines(state, removable, row.w)
+            .iter()
+            .enumerate()
+        {
+            draw_styled(
+                line,
+                text_x,
+                title_y + CHIP_H + LINE_GAP + n as f32 * small_h(),
+                TextStyle::Small,
+                c(p.danger),
+            );
         }
 
         if removable {
             let r = remove_rect(row);
-            if icon_button(id("bank_remove").with(i), r, Icon::Trash, "Remove", ButtonKind::Ghost, true).clicked {
+            if icon_button(
+                id("bank_remove").with(i),
+                r,
+                Icon::Trash,
+                "Remove",
+                ButtonKind::Ghost,
+                true,
+            )
+            .clicked
+            {
                 remove = Some(entry.clone());
             }
         }
@@ -711,27 +944,70 @@ fn draw_folders_card(ui: &SettingsUi, card: Rect, out: &mut Outcome) {
         ..Default::default()
     };
     let w = button_width(&add);
-    if button(id("folder_add"), Rect::new(header.right() - w, header.y, w, header.h), &add).clicked {
-        out.interactions.push(SettingsInteraction::AddSoundFontFolder);
+    if button(
+        id("folder_add"),
+        Rect::new(header.right() - w, header.y, w, header.h),
+        &add,
+    )
+    .clicked
+    {
+        out.interactions
+            .push(SettingsInteraction::AddSoundFontFolder);
     }
     if ui.piano.folders.is_empty() {
-        empty_row(Rect::new(header.x, settings_card_content(card).y, header.w, EMPTY_H), "No folders configured");
+        empty_row(
+            Rect::new(header.x, settings_card_content(card).y, header.w, EMPTY_H),
+            "No folders configured",
+        );
         return;
     }
     let p = theme();
-    for (i, (row, path)) in folder_rows(&ui.piano, card).into_iter().zip(&ui.piano.folders).enumerate() {
+    for (i, (row, path)) in folder_rows(&ui.piano, card)
+        .into_iter()
+        .zip(&ui.piano.folders)
+        .enumerate()
+    {
         if i > 0 {
             hairline(row);
         }
         let tile = Rect::new(row.x, row.y + (row.h - TILE) / 2.0, TILE, TILE);
-        draw_rounded_rectangle(tile.x, tile.y, tile.w, tile.h, radius::CONTROL, c(p.surface_raised));
-        draw_icon(Icon::Folder, tile.x + TILE / 2.0, tile.y + TILE / 2.0, 20.0, c(p.text_muted));
+        draw_rounded_rectangle(
+            tile.x,
+            tile.y,
+            tile.w,
+            tile.h,
+            radius::CONTROL,
+            c(p.surface_raised),
+        );
+        draw_icon(
+            Icon::Folder,
+            tile.x + TILE / 2.0,
+            tile.y + TILE / 2.0,
+            20.0,
+            c(p.text_muted),
+        );
         let text_x = tile.right() + RADIO_GAP;
         let text_w = (remove_rect(row).x - space::S12 - text_x).max(0.0);
         let strong = TextStyle::BodyStrong;
-        draw_styled(&ellipsize(path, strong, text_w), text_x, row.y + (row.h - strong.spec().line_height) / 2.0, strong, c(p.text));
-        if icon_button(id("folder_remove").with(i), remove_rect(row), Icon::Trash, "Remove folder", ButtonKind::Ghost, true).clicked {
-            out.interactions.push(SettingsInteraction::RemoveSoundFontFolder(i));
+        draw_styled(
+            &ellipsize(path, strong, text_w),
+            text_x,
+            row.y + (row.h - strong.spec().line_height) / 2.0,
+            strong,
+            c(p.text),
+        );
+        if icon_button(
+            id("folder_remove").with(i),
+            remove_rect(row),
+            Icon::Trash,
+            "Remove folder",
+            ButtonKind::Ghost,
+            true,
+        )
+        .clicked
+        {
+            out.interactions
+                .push(SettingsInteraction::RemoveSoundFontFolder(i));
         }
     }
 }
@@ -743,7 +1019,8 @@ fn draw_instrument_card(ui: &mut SettingsUi, values: &Values, card: Rect, out: &
     let mut show_all = values.piano.show_all;
     let switch = Rect::new(header.right() - TOGGLE_W, header.y, TOGGLE_W, header.h);
     if toggle(id("show_all"), switch, &mut show_all, "", true).clicked {
-        out.interactions.push(SettingsInteraction::PianoSoundShowAll(show_all));
+        out.interactions
+            .push(SettingsInteraction::PianoSoundShowAll(show_all));
     }
     let label = "Show all instruments";
     let style = TextStyle::Small;
@@ -761,7 +1038,15 @@ fn draw_instrument_card(ui: &mut SettingsUi, values: &Values, card: Rect, out: &
         InstrumentBody::Empty => return,
         InstrumentBody::Message(text, tone) => {
             let style = TextStyle::Small;
-            draw_wrapped(text, content.x, content.y + NOTE_PAD_Y, content.w, style, tone_color_of(tone), None);
+            draw_wrapped(
+                text,
+                content.x,
+                content.y + NOTE_PAD_Y,
+                content.w,
+                style,
+                tone_color_of(tone),
+                None,
+            );
             return;
         }
         InstrumentBody::Presets { rows, found_piano } => (rows, found_piano),
@@ -773,11 +1058,22 @@ fn draw_instrument_card(ui: &mut SettingsUi, values: &Values, card: Rect, out: &
         return;
     };
     if let Some(note) = geo.note {
-        draw_styled(NO_PIANO_TEXT, note.x, note.y + NOTE_PAD_Y, TextStyle::Small, c(p.accent_text));
+        draw_styled(
+            NO_PIANO_TEXT,
+            note.x,
+            note.y + NOTE_PAD_Y,
+            TextStyle::Small,
+            c(p.accent_text),
+        );
     }
 
     let pitch = preset_row_h();
-    let selected = values.piano.selection.as_ref().filter(|(path, ..)| *path == bank).map(|(_, b, pr)| (*b, *pr));
+    let selected = values
+        .piano
+        .selection
+        .as_ref()
+        .filter(|(path, ..)| *path == bank)
+        .map(|(_, b, pr)| (*b, *pr));
     let list_id = id("presets").with(&bank);
     let state = scroll_area(list_id, geo.view, rows.len() as f32 * pitch, |c0| {
         let first = ((geo.view.y - c0.y) / pitch).floor().max(0.0) as usize;
@@ -792,17 +1088,44 @@ fn draw_instrument_card(ui: &mut SettingsUi, values: &Values, card: Rect, out: &
             let strong = TextStyle::BodyStrong;
             let is_sel = selected == Some((preset.bank, preset.program));
             let text_w = (row.w - 22.0 - space::S24).max(0.0);
-            draw_styled(&ellipsize(&preset.name, strong, text_w), row.x, row.y + ROW_PAD_Y, strong, c(theme().text));
+            draw_styled(
+                &ellipsize(&preset.name, strong, text_w),
+                row.x,
+                row.y + ROW_PAD_Y,
+                strong,
+                c(theme().text),
+            );
             let sub = format!("Bank {} · program {}", preset.bank, preset.program);
-            draw_styled(&sub, row.x, row.y + ROW_PAD_Y + strong.spec().line_height + LINE_GAP, TextStyle::Small, c(theme().text_muted));
+            draw_styled(
+                &sub,
+                row.x,
+                row.y + ROW_PAD_Y + strong.spec().line_height + LINE_GAP,
+                TextStyle::Small,
+                c(theme().text_muted),
+            );
             if is_sel {
-                draw_icon(Icon::Check, row.right() - 11.0, row.y + row.h / 2.0, 22.0, c(theme().accent));
+                draw_icon(
+                    Icon::Check,
+                    row.right() - 11.0,
+                    row.y + row.h / 2.0,
+                    22.0,
+                    c(theme().accent),
+                );
             }
             if res.visual.focused {
-                paint_focus_ring(row.inset_xy(-space::S8, 2.0), radius::CONTROL, c(theme().surface));
+                paint_focus_ring(
+                    row.inset_xy(-space::S8, 2.0),
+                    radius::CONTROL,
+                    c(theme().surface),
+                );
             }
             if res.clicked {
-                out.interactions.push(SettingsInteraction::PianoSoundSelect { path: bank.clone(), bank: preset.bank, program: preset.program });
+                out.interactions
+                    .push(SettingsInteraction::PianoSoundSelect {
+                        path: bank.clone(),
+                        bank: preset.bank,
+                        program: preset.program,
+                    });
             }
         }
     });
@@ -810,8 +1133,19 @@ fn draw_instrument_card(ui: &mut SettingsUi, values: &Values, card: Rect, out: &
     hairline(geo.footer);
     let first = first_in_view(state.offset, pitch);
     let shown = rows.len().min(PRESET_ROWS);
-    let text = footer_text(first, shown, rows.len(), !values.piano.show_all && found_piano);
-    draw_styled(&text, geo.footer.x, geo.footer.y + FOOTER_PAD_TOP, TextStyle::Caption, c(p.text_muted));
+    let text = footer_text(
+        first,
+        shown,
+        rows.len(),
+        !values.piano.show_all && found_piano,
+    );
+    draw_styled(
+        &text,
+        geo.footer.x,
+        geo.footer.y + FOOTER_PAD_TOP,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
 }
 
 fn draw_tone_card(ui: &SettingsUi, values: &Values, card: Rect, out: &mut Outcome) {
@@ -822,29 +1156,54 @@ fn draw_tone_card(ui: &SettingsUi, values: &Values, card: Rect, out: &mut Outcom
     let tone = values.piano.tone;
 
     let preview_row = rows[0];
-    let slot = setting_row(id("preview_row"), preview_row, &tone_row(ToneField::Preview, &help, state.previewing));
+    let slot = setting_row(
+        id("preview_row"),
+        preview_row,
+        &tone_row(ToneField::Preview, &help, state.previewing),
+    );
     let target = state.preview_target(&values.piano);
     let props = preview_props(state.previewing, state.can_preview && target.is_some());
     let r = preview_button_rect(slot);
     if button(id("preview"), r, &props).clicked
         && let Some((path, preset)) = target
     {
-        out.interactions.push(SettingsInteraction::PianoSoundPreview { path, preset });
+        out.interactions
+            .push(SettingsInteraction::PianoSoundPreview { path, preset });
     }
 
     for (field, row) in [(ToneField::Room, rows[1]), (ToneField::Touch, rows[2])] {
-        let slot = setting_row(id("tone_row").with(field as u8), row, &tone_row(field, "", state.previewing));
+        let slot = setting_row(
+            id("tone_row").with(field as u8),
+            row,
+            &tone_row(field, "", state.previewing),
+        );
         let (labels, current) = match field {
             ToneField::Room => (room_labels(), ROOMS.iter().position(|r| *r == tone.room)),
-            _ => (touch_labels(), TOUCHES.iter().position(|t| *t == tone.touch)),
+            _ => (
+                touch_labels(),
+                TOUCHES.iter().position(|t| *t == tone.touch),
+            ),
         };
-        if let Some(i) = segmented_fit_pick(id("tone_seg").with(field as u8), slot, &labels, current, false, true)
-            && current != Some(i)
+        if let Some(i) = segmented_fit_pick(
+            id("tone_seg").with(field as u8),
+            slot,
+            &labels,
+            current,
+            false,
+            true,
+        ) && current != Some(i)
         {
-            out.interactions.push(SettingsInteraction::PianoSoundTone(match field {
-                ToneField::Room => ToneV1 { room: ROOMS[i], ..tone },
-                _ => ToneV1 { touch: TOUCHES[i], ..tone },
-            }));
+            out.interactions
+                .push(SettingsInteraction::PianoSoundTone(match field {
+                    ToneField::Room => ToneV1 {
+                        room: ROOMS[i],
+                        ..tone
+                    },
+                    _ => ToneV1 {
+                        touch: TOUCHES[i],
+                        ..tone
+                    },
+                }));
         }
     }
 
@@ -858,7 +1217,11 @@ fn draw_tone_card(ui: &SettingsUi, values: &Values, card: Rect, out: &mut Outcom
         hz_text,
     );
     if let Some(v) = tuning.changed {
-        out.interactions.push(SettingsInteraction::PianoSoundTone(ToneV1 { a4_hz: v, ..tone }));
+        out.interactions
+            .push(SettingsInteraction::PianoSoundTone(ToneV1 {
+                a4_hz: v,
+                ..tone
+            }));
     }
     let volume = slider_row(
         id("volume_trim"),
@@ -870,7 +1233,11 @@ fn draw_tone_card(ui: &SettingsUi, values: &Values, card: Rect, out: &mut Outcom
         db_text,
     );
     if let Some(v) = volume.changed {
-        out.interactions.push(SettingsInteraction::PianoSoundTone(ToneV1 { trim_db: v, ..tone }));
+        out.interactions
+            .push(SettingsInteraction::PianoSoundTone(ToneV1 {
+                trim_db: v,
+                ..tone
+            }));
     }
 }
 
@@ -888,13 +1255,22 @@ pub(crate) mod tests {
 
     pub(crate) fn bank(name: &str, source: BankSource, exists: bool) -> BankRow {
         BankRow {
-            entry: BankEntry { path: PathBuf::from(format!("/banks/{name}.sf2")), name: name.to_string(), source, format: BankFormat::Sf2 },
+            entry: BankEntry {
+                path: PathBuf::from(format!("/banks/{name}.sf2")),
+                name: name.to_string(),
+                source,
+                format: BankFormat::Sf2,
+            },
             exists,
         }
     }
 
     fn preset(name: &str, bank: u16, program: u16) -> PresetInfo {
-        PresetInfo { name: name.to_string(), bank, program }
+        PresetInfo {
+            name: name.to_string(),
+            bank,
+            program,
+        }
     }
 
     /// The board's banks: public-domain-free invented names, one of each kind, one gone.
@@ -906,7 +1282,11 @@ pub(crate) mod tests {
             bank("Felt Upright", BankSource::Folder, true),
             bank("Old Studio", BankSource::Folder, false),
         ];
-        let presets = vec![preset("Grand Piano", 0, 0), preset("Bright Piano", 0, 1), preset("Electric Grand", 0, 2)];
+        let presets = vec![
+            preset("Grand Piano", 0, 0),
+            preset("Bright Piano", 0, 1),
+            preset("Electric Grand", 0, 2),
+        ];
         for b in &p.banks[..3] {
             p.cache.insert(&b.entry.path, Ok(presets.clone()));
         }
@@ -919,7 +1299,9 @@ pub(crate) mod tests {
     /// A bank with `n` presets of bank 0, for lists that scroll.
     pub(crate) fn with_presets(n: u16) -> PianoSound {
         let mut p = sample();
-        let many: Vec<_> = (0..n).map(|i| preset(&format!("Instrument {i}"), 0, i)).collect();
+        let many: Vec<_> = (0..n)
+            .map(|i| preset(&format!("Instrument {i}"), 0, i))
+            .collect();
         let path = p.banks[0].entry.path.clone();
         p.cache.insert(&path, Ok(many));
         p
@@ -933,7 +1315,10 @@ pub(crate) mod tests {
     fn row_titles_and_labels() {
         let e = bank("Grand", BankSource::Folder, true).entry;
         assert_eq!(bank_row_title(&e, BankRowState::Normal), "Grand");
-        assert_eq!(bank_row_title(&e, BankRowState::Loading), "Grand · Loading…");
+        assert_eq!(
+            bank_row_title(&e, BankRowState::Loading),
+            "Grand · Loading…"
+        );
         // The chip says Missing or Unreadable, so the title stays the name.
         assert_eq!(bank_row_title(&e, BankRowState::Missing), "Grand");
         assert_eq!(bank_row_title(&e, BankRowState::Unreadable), "Grand");
@@ -951,7 +1336,12 @@ pub(crate) mod tests {
         for room in [RoomV1::Dry, RoomV1::SmallRoom, RoomV1::Hall] {
             assert!(ROOMS.contains(&room));
         }
-        for touch in [TouchV1::Soft, TouchV1::Normal, TouchV1::Hard, TouchV1::Fixed] {
+        for touch in [
+            TouchV1::Soft,
+            TouchV1::Normal,
+            TouchV1::Hard,
+            TouchV1::Fixed,
+        ] {
             assert!(TOUCHES.contains(&touch));
         }
     }
@@ -959,11 +1349,20 @@ pub(crate) mod tests {
     #[test]
     fn the_preview_line_says_why_preview_is_off() {
         let idle = BankStatus::Idle;
-        assert_eq!(preview_help(true, &idle, None), "Hear the sound as it is now.");
+        assert_eq!(
+            preview_help(true, &idle, None),
+            "Hear the sound as it is now."
+        );
         assert_eq!(preview_help(true, &idle, Some("Saved")), "Saved");
-        assert_eq!(preview_help(false, &idle, Some("Saved")), "Preview is off while a song is playing");
+        assert_eq!(
+            preview_help(false, &idle, Some("Saved")),
+            "Preview is off while a song is playing"
+        );
         let loading = BankStatus::Loading(PathBuf::from("/banks/Felt Upright.sf2"));
-        assert_eq!(preview_help(true, &loading, None), "Loading Felt Upright.sf2…");
+        assert_eq!(
+            preview_help(true, &loading, None),
+            "Loading Felt Upright.sf2…"
+        );
         let fallback = BankStatus::Fallback {
             wanted: PathBuf::from("/banks/Broken.sf2"),
             reason: Reason::Unreadable,
@@ -986,7 +1385,10 @@ pub(crate) mod tests {
             preview_help(true, &BankStatus::NoBank, None),
             "No sound bank loaded. Import one or add a folder."
         );
-        assert_eq!(preview_help(false, &BankStatus::NoBank, None), "Preview is off while a song is playing");
+        assert_eq!(
+            preview_help(false, &BankStatus::NoBank, None),
+            "Preview is off while a song is playing"
+        );
     }
 
     #[test]
@@ -1013,7 +1415,8 @@ pub(crate) mod tests {
         let mut p = sample();
         assert_eq!(row(&p, 0), BankRowState::Normal);
         assert_eq!(row(&p, 3), BankRowState::Missing);
-        p.cache.insert(&p.banks[1].entry.path.clone(), Err("bad header".into()));
+        p.cache
+            .insert(&p.banks[1].entry.path.clone(), Err("bad header".into()));
         assert_eq!(row(&p, 1), BankRowState::Unreadable);
         // Nothing read yet.
         let path = p.banks[2].entry.path.clone();
@@ -1043,13 +1446,23 @@ pub(crate) mod tests {
     #[test]
     fn the_instrument_card_explains_a_bank_that_cannot_be_used() {
         let mut p = sample();
-        assert!(matches!(p.instrument_body(false), InstrumentBody::Presets { found_piano: true, .. }));
+        assert!(matches!(
+            p.instrument_body(false),
+            InstrumentBody::Presets {
+                found_piano: true,
+                ..
+            }
+        ));
         p.highlighted = Some(p.banks[3].entry.path.clone());
-        assert!(matches!(p.instrument_body(false), InstrumentBody::Message(m, ChipTone::Danger) if m.starts_with("This file is gone")));
+        assert!(
+            matches!(p.instrument_body(false), InstrumentBody::Message(m, ChipTone::Danger) if m.starts_with("This file is gone"))
+        );
         let path = p.banks[1].entry.path.clone();
         p.cache.insert(&path, Err("bad".into()));
         p.highlighted = Some(path);
-        assert!(matches!(p.instrument_body(false), InstrumentBody::Message(m, _) if m.contains("cannot be read")));
+        assert!(
+            matches!(p.instrument_body(false), InstrumentBody::Message(m, _) if m.contains("cannot be read"))
+        );
         p.highlighted = None;
         assert!(matches!(p.instrument_body(false), InstrumentBody::Empty));
     }
@@ -1058,7 +1471,10 @@ pub(crate) mod tests {
     fn preview_plays_the_chosen_instrument_or_the_first_of_a_browsed_bank() {
         let mut p = sample();
         let concert = p.banks[0].entry.path.clone();
-        let chosen = PianoValues { selection: Some((concert.clone(), 0, 2)), ..Default::default() };
+        let chosen = PianoValues {
+            selection: Some((concert.clone(), 0, 2)),
+            ..Default::default()
+        };
         assert_eq!(p.preview_target(&chosen), Some((concert, (0, 2))));
         // Browsing another bank previews its first listed instrument.
         let felt = p.banks[2].entry.path.clone();
@@ -1083,13 +1499,21 @@ pub(crate) mod tests {
         let mut config = Config::for_tests();
         config.synth_config.add_soundfont_folder(folder.clone());
         let gone = dir.path().join("Old Studio.sf2");
-        config.set_bank_selection(neothesia_core::config::BankSelectionV1 { path: gone.clone(), bank: 0, program: 0 });
+        config.set_bank_selection(neothesia_core::config::BankSelectionV1 {
+            path: gone.clone(),
+            bank: 0,
+            program: 0,
+        });
 
         let mut p = PianoSound::default();
         assert!(p.needs_refresh);
         p.refresh_from(&config, None, &imported, Some(dir.path()));
         assert!(!p.needs_refresh);
-        let names: Vec<_> = p.banks.iter().map(|b| (b.entry.name.as_str(), b.entry.source, b.exists)).collect();
+        let names: Vec<_> = p
+            .banks
+            .iter()
+            .map(|b| (b.entry.name.as_str(), b.entry.source, b.exists))
+            .collect();
         assert_eq!(
             names,
             [
@@ -1129,7 +1553,13 @@ pub(crate) mod tests {
     #[test]
     fn the_list_shows_ten_rows_then_scrolls() {
         // Every instrument listed, not only the pianos.
-        let values = Values { piano: PianoValues { show_all: true, ..Default::default() }, ..Values::default() };
+        let values = Values {
+            piano: PianoValues {
+                show_all: true,
+                ..Default::default()
+            },
+            ..Values::default()
+        };
         let few = sample();
         let many = with_presets(40);
         let card = Rect::new(0.0, 0.0, 568.0, 900.0);

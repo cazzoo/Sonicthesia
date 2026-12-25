@@ -46,14 +46,21 @@ pub fn apply(page: &CoursePage, ui: &mut UiState, out: &Outcome) -> Action {
         return Action::Event(Box::new(NeothesiaEvent::ShowCourses));
     }
     if out.share {
-        return Action::Event(Box::new(NeothesiaEvent::ShareToCommunity(ShareTarget::Course(page.course.id.clone()))));
+        return Action::Event(Box::new(NeothesiaEvent::ShareToCommunity(
+            ShareTarget::Course(page.course.id.clone()),
+        )));
     }
     if out.community {
         return Action::Event(Box::new(NeothesiaEvent::ShowCommunity));
     }
-    let Some(lesson_id) = ui.selected.clone() else { return Action::None };
+    let Some(lesson_id) = ui.selected.clone() else {
+        return Action::None;
+    };
     if out.start {
-        return Action::Event(Box::new(NeothesiaEvent::StartLesson { course_id: page.course.id.clone(), lesson_id }));
+        return Action::Event(Box::new(NeothesiaEvent::StartLesson {
+            course_id: page.course.id.clone(),
+            lesson_id,
+        }));
     }
     if out.skip {
         return Action::Skip(lesson_id);
@@ -64,18 +71,30 @@ pub fn apply(page: &CoursePage, ui: &mut UiState, out: &Outcome) -> Action {
 /// Read the course, the player's progress and the input setup. Touches the file system and the
 /// database, so call it from `new` or `update`, never from `render`.
 fn load(ctx: &Context, course_id: &str) -> Option<CoursePage> {
-    let course = crate::scene::courses::load_all_courses().into_iter().find(|c| c.id == course_id)?;
-    let shareable = crate::community::share::user_courses().iter().any(|(c, _)| c.id == course.id);
+    let course = crate::scene::courses::load_all_courses()
+        .into_iter()
+        .find(|c| c.id == course_id)?;
+    let shareable = crate::community::share::user_courses()
+        .iter()
+        .any(|(c, _)| c.id == course.id);
     let progress = read_progress(ctx, &course.id);
     let mic_only = crate::scene::courses::is_mic_only(&ctx.midi_input.devices());
-    Some(CoursePage::build(course, progress, mic_only, shareable, crate::scene::courses::today()))
+    Some(CoursePage::build(
+        course,
+        progress,
+        mic_only,
+        shareable,
+        crate::scene::courses::today(),
+    ))
 }
 
 fn read_progress(ctx: &Context, course_id: &str) -> Vec<crate::course::LessonProgress> {
-    ctx.song_library_db.lesson_progress(course_id).unwrap_or_else(|e| {
-        log::warn!("Could not read lesson progress for '{course_id}': {e}");
-        Vec::new()
-    })
+    ctx.song_library_db
+        .lesson_progress(course_id)
+        .unwrap_or_else(|e| {
+            log::warn!("Could not read lesson progress for '{course_id}': {e}");
+            Vec::new()
+        })
 }
 
 pub struct CourseScene {
@@ -94,14 +113,25 @@ impl CourseScene {
         ctx.practice_queue.clear();
         let page = load(ctx, &course_id);
         let ui = page.as_ref().map(UiState::new).unwrap_or_default();
-        Self { course_id, page, ui, pending: Outcome::default() }
+        Self {
+            course_id,
+            page,
+            ui,
+            pending: Outcome::default(),
+        }
     }
 
     /// Re-read the progress; the next lesson becomes the selected one.
     fn refresh(&mut self, ctx: &Context) {
         let Some(old) = self.page.take() else { return };
         let progress = read_progress(ctx, &old.course.id);
-        let page = CoursePage::build(old.course, progress, old.mic_only, old.view.shareable, old.today);
+        let page = CoursePage::build(
+            old.course,
+            progress,
+            old.mic_only,
+            old.view.shareable,
+            old.today,
+        );
         self.ui.selected = page.default_selection();
         self.page = Some(page);
     }
@@ -109,7 +139,9 @@ impl CourseScene {
 
 impl PlyScene for CourseScene {
     fn route(&self) -> Option<crate::nav::Route> {
-        Some(crate::nav::Route::Courses { course: Some(self.course_id.clone()) })
+        Some(crate::nav::Route::Courses {
+            course: Some(self.course_id.clone()),
+        })
     }
 
     fn layout(&self) -> SceneLayout {
@@ -117,7 +149,9 @@ impl PlyScene for CourseScene {
     }
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        let Some(page) = &self.page else { return Some(NeothesiaEvent::ShowCourses) };
+        let Some(page) = &self.page else {
+            return Some(NeothesiaEvent::ShowCourses);
+        };
         let out = std::mem::take(&mut self.pending);
         match apply(page, &mut self.ui, &out) {
             Action::None => None,
@@ -152,7 +186,10 @@ mod tests {
             id: id.into(),
             title: format!("Lesson {id}"),
             instruction: String::new(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands: Hands::Right,
             tags: vec![],
             bpm: 72.0,
@@ -166,13 +203,22 @@ mod tests {
             id: "piano".into(),
             title: "Piano from zero".into(),
             description: String::new(),
-            units: vec![Unit { id: "u".into(), title: "First".into(), lessons: vec![lesson("a"), lesson("b"), lesson("c")] }],
+            units: vec![Unit {
+                id: "u".into(),
+                title: "First".into(),
+                lessons: vec![lesson("a"), lesson("b"), lesson("c")],
+            }],
         };
         CoursePage::build(course, progress, false, true, 100)
     }
 
     fn passed(id: &str, stars: u8) -> LessonProgress {
-        LessonProgress { best_stars: stars, best_accuracy: 0.9, attempts: 1, ..LessonProgress::new("piano", id) }
+        LessonProgress {
+            best_stars: stars,
+            best_accuracy: 0.9,
+            attempts: 1,
+            ..LessonProgress::new("piano", id)
+        }
     }
 
     fn act(page: &CoursePage, ui: &mut UiState, out: Outcome) -> Action {
@@ -182,7 +228,10 @@ mod tests {
     fn start_of(action: Action) -> (String, String) {
         match action {
             Action::Event(e) => match *e {
-                NeothesiaEvent::StartLesson { course_id, lesson_id } => (course_id, lesson_id),
+                NeothesiaEvent::StartLesson {
+                    course_id,
+                    lesson_id,
+                } => (course_id, lesson_id),
                 _ => panic!("expected StartLesson"),
             },
             _ => panic!("expected an event"),
@@ -193,10 +242,25 @@ mod tests {
     fn start_fires_start_lesson_with_the_selected_lesson() {
         let p = page(vec![passed("a", 2)]);
         let mut ui = UiState::new(&p);
-        let (course_id, lesson_id) = start_of(act(&p, &mut ui, Outcome { start: true, ..Outcome::default() }));
+        let (course_id, lesson_id) = start_of(act(
+            &p,
+            &mut ui,
+            Outcome {
+                start: true,
+                ..Outcome::default()
+            },
+        ));
         assert_eq!((course_id.as_str(), lesson_id.as_str()), ("piano", "b"));
 
-        let (_, lesson_id) = start_of(act(&p, &mut ui, Outcome { select: Some("a".into()), start: true, ..Outcome::default() }));
+        let (_, lesson_id) = start_of(act(
+            &p,
+            &mut ui,
+            Outcome {
+                select: Some("a".into()),
+                start: true,
+                ..Outcome::default()
+            },
+        ));
         assert_eq!(lesson_id, "a");
     }
 
@@ -204,7 +268,15 @@ mod tests {
     fn a_locked_lesson_cannot_be_selected_or_started() {
         let p = page(vec![]);
         let mut ui = UiState::new(&p);
-        let (_, lesson_id) = start_of(act(&p, &mut ui, Outcome { select: Some("c".into()), start: true, ..Outcome::default() }));
+        let (_, lesson_id) = start_of(act(
+            &p,
+            &mut ui,
+            Outcome {
+                select: Some("c".into()),
+                start: true,
+                ..Outcome::default()
+            },
+        ));
         assert_eq!(lesson_id, "a");
     }
 
@@ -212,7 +284,17 @@ mod tests {
     fn polish_selects_the_weakest_lesson_and_does_not_start_it() {
         let p = page(vec![passed("a", 3), passed("b", 1), passed("c", 3)]);
         let mut ui = UiState::new(&p);
-        assert!(matches!(act(&p, &mut ui, Outcome { polish: true, ..Outcome::default() }), Action::None));
+        assert!(matches!(
+            act(
+                &p,
+                &mut ui,
+                Outcome {
+                    polish: true,
+                    ..Outcome::default()
+                }
+            ),
+            Action::None
+        ));
         assert_eq!(ui.selected.as_deref(), Some("b"));
         assert!(ui.expanded.contains(&0));
     }
@@ -235,12 +317,30 @@ mod tests {
             Action::Event(e) => Some(*e),
             _ => None,
         };
-        assert!(matches!(event(Outcome { back: true, ..Outcome::default() }, &mut ui), Some(NeothesiaEvent::ShowCourses)));
+        assert!(matches!(
+            event(
+                Outcome {
+                    back: true,
+                    ..Outcome::default()
+                },
+                &mut ui
+            ),
+            Some(NeothesiaEvent::ShowCourses)
+        ));
         assert!(matches!(
             event(Outcome { share: true, ..Outcome::default() }, &mut ui),
             Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Course(id))) if id == "piano"
         ));
-        assert!(matches!(event(Outcome { community: true, ..Outcome::default() }, &mut ui), Some(NeothesiaEvent::ShowCommunity)));
+        assert!(matches!(
+            event(
+                Outcome {
+                    community: true,
+                    ..Outcome::default()
+                },
+                &mut ui
+            ),
+            Some(NeothesiaEvent::ShowCommunity)
+        ));
         assert!(event(Outcome::default(), &mut ui).is_none());
     }
 
@@ -250,6 +350,17 @@ mod tests {
         c.course.units.clear();
         let p = CoursePage::build(c.course, vec![], false, false, 100);
         let mut ui = UiState::new(&p);
-        assert!(matches!(act(&p, &mut ui, Outcome { start: true, skip: true, ..Outcome::default() }), Action::None));
+        assert!(matches!(
+            act(
+                &p,
+                &mut ui,
+                Outcome {
+                    start: true,
+                    skip: true,
+                    ..Outcome::default()
+                }
+            ),
+            Action::None
+        ));
     }
 }

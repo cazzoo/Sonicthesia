@@ -3,18 +3,26 @@
 use std::time::Duration;
 
 use crate::gfx::prelude::*;
+use neothesia_core::utils::resources::{installation_data_dir, set_active_profile_dir};
 
 // Use existing modules from crate root
-use crate::context::Context;
-use crate::song::Song;
-use crate::nav::{History, Route, RouteKey};
-use crate::scene::{PlyScene, PlyPlayingScene, PlyFreeplayScene, ScoreScene, PlySongLibraryScene, PlySongSelectedScene};
 use crate::NeothesiaEvent;
+use crate::context::Context;
+use crate::nav::{History, Route, RouteKey};
+use crate::profiles::{Players, ProfileRequest};
+use crate::scene::profile_picker::Picker;
+use crate::scene::{
+    PlyFreeplayScene, PlyPlayingScene, PlyScene, PlySongLibraryScene, PlySongSelectedScene,
+    ScoreScene,
+};
+use crate::song::Song;
 use crate::ui::toast::ToastKind;
 
 struct Sonicthesia {
-    context: Context,
+    // Fields drop in this order: the scene goes first, while the outputs it silences and the
+    // player's folder it writes a draft to are still there.
     current_scene: Box<dyn PlyScene>,
+    context: Context,
     event_queue: Vec<NeothesiaEvent>,
     /// Pages the player left, for Back.
     history: History<Route>,
@@ -32,6 +40,8 @@ struct Sonicthesia {
     scene_changed: bool,
     /// The operating system's light or dark setting, as the last frame saw it.
     system_theme: Option<egui::Theme>,
+    /// The sidebar's player popover and New player form.
+    switcher: crate::ui::shell::switcher::Switcher,
 }
 
 /// Where a navigation event leads: `Some(Some(page))` opens a page, `Some(None)` a screen
@@ -41,7 +51,9 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
     Some(match event {
         E::ShowHome => Some(RouteKey::Home),
         E::ShowSongLibrary(_) => Some(RouteKey::Library),
-        E::ShowSongSelected { song, .. } | E::ShowSongWithLoop { song, .. } => Some(RouteKey::Song(crate::nav::song_key(song))),
+        E::ShowSongSelected { song, .. } | E::ShowSongWithLoop { song, .. } => {
+            Some(RouteKey::Song(crate::nav::song_key(song)))
+        }
         E::ShowCourses => Some(RouteKey::Courses(None)),
         E::ShowCourse(id) => Some(RouteKey::Courses(Some(id.clone()))),
         E::StartPractice => Some(RouteKey::Practice),
@@ -57,8 +69,76 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
         | E::ShowScore { .. } => None,
-        E::Back | E::ResumeFromSettings | E::FinishFirstRun | E::ShowFirstRun | E::MidiInput { .. } => return None,
+        E::Back
+        | E::ResumeFromSettings
+        | E::FinishFirstRun
+        | E::ShowFirstRun
+        | E::MidiInput { .. } => return None,
     })
+}
+
+/// How this app came to be built.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    /// At launch, with one player.
+    Direct,
+    /// At launch, after "Who's playing?".
+    Picker,
+    /// A change of player in the running window.
+    Switch,
+}
+
+/// The screen a new app shows first.
+#[derive(Debug, PartialEq, Eq)]
+enum FirstScreen {
+    Home,
+    FirstRun,
+    /// The page of the song file given on the command line.
+    Song,
+}
+
+/// A song file skips setup on a launch straight into the app (the documented CLI-song first
+/// launch). A player chosen on the picker who still needs setup gets it instead of the song.
+fn first_screen(has_song: bool, needs_first_run: bool, through_picker: bool) -> FirstScreen {
+    match (has_song, needs_first_run) {
+        (true, true) if through_picker => FirstScreen::FirstRun,
+        (true, _) => FirstScreen::Song,
+        (false, true) => FirstScreen::FirstRun,
+        (false, false) => FirstScreen::Home,
+    }
+}
+
+/// Shown once after the player list had to be rebuilt.
+const REGISTRY_REPAIRED: &str =
+    "The player list was damaged and has been rebuilt. Check the player names in Settings.";
+
+const SWITCH_FAILED: &str = "Could not switch player. Check that the profile folder can be opened.";
+
+/// What a failed change of player tells the user: what is wrong with a new name, else a
+/// short message (the full error goes to the log).
+fn switch_error_message(request: &ProfileRequest, error: &str) -> String {
+    match request {
+        ProfileRequest::Create(name) if crate::profiles::validate_name(name.trim()).is_err() => {
+            format!("Could not switch player: {error}")
+        }
+        _ => SWITCH_FAILED.to_string(),
+    }
+}
+
+/// Run `attempt` up to `tries` times, `pause` apart, until it succeeds.
+fn with_retries<T>(
+    tries: u32,
+    pause: Duration,
+    mut attempt: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    for _ in 1..tries {
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(e) => log::warn!("{e}; trying again"),
+        }
+        std::thread::sleep(pause);
+    }
+    attempt()
 }
 
 /// A deep link to a Settings section sets the section Settings shows.
@@ -139,7 +219,11 @@ fn with_content_clip(content: Option<crate::ui::layout::Rect>, dx: f32, draw: im
 
 /// A sidebar click is a reselect only when the current page is that item's own page. Song
 /// details sits under Library in the sidebar but is a different page, so Library navigates.
-fn sidebar_click_is_reselect(item: crate::ui::shell::SidebarItem, active: crate::ui::shell::SidebarItem, current: Option<&Route>) -> bool {
+fn sidebar_click_is_reselect(
+    item: crate::ui::shell::SidebarItem,
+    active: crate::ui::shell::SidebarItem,
+    current: Option<&Route>,
+) -> bool {
     match current {
         Some(route) => route.key() == item.route().key(),
         None => item == active,
@@ -171,13 +255,15 @@ fn virtual_width_for_layout(
 }
 
 impl Sonicthesia {
-    fn new() -> Self {
+    /// The app of the player whose folder is active (see `set_active_profile_dir`).
+    /// A song file given on the command line opens at launch only.
+    fn new(launch: Launch) -> Self {
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let mut context = Context::new();
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
-        let song = if std::env::args().len() > 1 {
+        let song = if launch != Launch::Switch && std::env::args().len() > 1 {
             Song::from_env(&context)
         } else {
             None
@@ -195,24 +281,29 @@ impl Sonicthesia {
             nav_direction: crate::ui::shell::transition::Direction::Forward,
             scene_changed: false,
             system_theme: None,
+            switcher: Default::default(),
         };
-        if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
+        if dev_kit() {
             // Dev only: start on the Kit gallery instead of the Library or a song page.
             app.set_scene(Box::new(crate::scene::kit_gallery::KitGalleryScene::new()));
             return app;
         }
-        match song {
-            Some(song) => {
+        let needs_first_run = app.context.config.needs_first_run(settings_file_existed);
+        match (
+            first_screen(song.is_some(), needs_first_run, launch == Launch::Picker),
+            song,
+        ) {
+            (FirstScreen::Song, Some(song)) => {
                 app.history.leave(Some(Route::Home), None);
                 app.open(Route::Song(Box::new(song)));
             }
-            None if app.context.config.needs_first_run(settings_file_existed) => {
+            (FirstScreen::FirstRun, _) => {
                 // Written now, so a quit half way through shows setup again next time.
                 app.context.config.set_setup_completed(false);
                 app.context.config.save();
                 app.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
-            None => app.open(Route::Home),
+            _ => app.open(Route::Home),
         }
         app
     }
@@ -237,9 +328,7 @@ impl Sonicthesia {
             self.context.reduce_motion_env,
         );
         let frame = crate::ui::theme::frame_prefs(&prefs, system, self.current_scene.layout());
-        crate::ui::theme::set_theme_kind(frame.theme);
-        crate::ui::theme::set_reduce_motion(frame.reduce_motion);
-        neothesia_core::design::studio::set_text_scale(frame.text_scale);
+        crate::ui::theme::apply_frame_prefs(frame);
     }
 
     /// The notes the computer keyboard played this frame.
@@ -270,9 +359,14 @@ impl Sonicthesia {
         self.context.output_manager.update();
         for notice in self.context.output_manager.take_notices() {
             match notice.kind {
-                crate::output_manager::NoticeKind::Warning => self.context.toast.warning(notice.text),
+                crate::output_manager::NoticeKind::Warning => {
+                    self.context.toast.warning(notice.text)
+                }
                 crate::output_manager::NoticeKind::Error => self.context.toast.error(notice.text),
             }
+        }
+        if crate::profiles::take_repair_notice() {
+            self.context.toast.error(REGISTRY_REPAIRED);
         }
         self.context.pump_community();
 
@@ -307,20 +401,33 @@ impl Sonicthesia {
         let mut events = self.context.midi_input.poll();
         // The computer keyboard routes like any other MIDI keyboard, right after the devices.
         let now = std::time::Instant::now();
-        events.extend(keyboard_messages.into_iter().map(|message| devices::DeviceEvent::Midi {
-            device: devices::DeviceId(crate::computer_keyboard::COMPUTER_KEYBOARD_ID.into()),
-            channel: 0,
-            message,
-            at: now,
-        }));
+        events.extend(
+            keyboard_messages
+                .into_iter()
+                .map(|message| devices::DeviceEvent::Midi {
+                    device: devices::DeviceId(
+                        crate::computer_keyboard::COMPUTER_KEYBOARD_ID.into(),
+                    ),
+                    channel: 0,
+                    message,
+                    at: now,
+                }),
+        );
         if !events.is_empty() {
             let mic_latency_ms = self.context.midi_input.mic_latency_ms();
-            let names: std::collections::HashMap<devices::DeviceId, String> =
-                if events.iter().any(|e| matches!(e, devices::DeviceEvent::Disconnected(_))) {
-                    self.context.midi_input.devices().into_iter().map(|(info, ..)| (info.id, info.name)).collect()
-                } else {
-                    Default::default()
-                };
+            let names: std::collections::HashMap<devices::DeviceId, String> = if events
+                .iter()
+                .any(|e| matches!(e, devices::DeviceEvent::Disconnected(_)))
+            {
+                self.context
+                    .midi_input
+                    .devices()
+                    .into_iter()
+                    .map(|(info, ..)| (info.id, info.name))
+                    .collect()
+            } else {
+                Default::default()
+            };
             for event in &events {
                 if matches!(event, devices::DeviceEvent::Disconnected(id) if id.0 == devices::MIC_ID)
                 {
@@ -358,7 +465,9 @@ impl Sonicthesia {
                     );
                 }
                 if let Some((channel, message)) = routed.to_synth {
-                    if !routed.from_mic && matches!(message, midi_file::midly::MidiMessage::NoteOn { .. }) {
+                    if !routed.from_mic
+                        && matches!(message, midi_file::midly::MidiMessage::NoteOn { .. })
+                    {
                         // Any player key ends the preview.
                         self.context.output_manager.cancel_preview();
                     }
@@ -404,7 +513,7 @@ impl Sonicthesia {
             self.handle_event(event);
         }
     }
-    
+
     /// Run the LUMI driver once and send what it produced.
     fn pump_lumi(&mut self) {
         let now = std::time::Instant::now();
@@ -426,6 +535,8 @@ impl Sonicthesia {
     /// Leave API mode before the app exits.
     fn shutdown(&mut self) {
         self.current_scene.on_window_close(&mut self.context);
+        self.context.output_manager.connection().stop_all();
+        self.context.output_manager.keyboard_connection().stop_all();
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
         self.pump_lumi();
@@ -462,9 +573,17 @@ impl Sonicthesia {
             // Reads Home's pending search once.
             Route::Library => Box::new(PlySongLibraryScene::new(ctx)),
             Route::Song(song) => Box::new(PlySongSelectedScene::new(*song, ctx)),
-            Route::Courses { course: Some(id) } => Box::new(crate::scene::course::CourseScene::new(ctx, id)),
-            Route::Courses { course: None } => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_COURSES)),
-            Route::Practice => Box::new(crate::scene::learn::LearnScene::new(ctx, crate::scene::learn::view::TAB_TODAY)),
+            Route::Courses { course: Some(id) } => {
+                Box::new(crate::scene::course::CourseScene::new(ctx, id))
+            }
+            Route::Courses { course: None } => Box::new(crate::scene::learn::LearnScene::new(
+                ctx,
+                crate::scene::learn::view::TAB_COURSES,
+            )),
+            Route::Practice => Box::new(crate::scene::learn::LearnScene::new(
+                ctx,
+                crate::scene::learn::view::TAB_TODAY,
+            )),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
@@ -473,7 +592,10 @@ impl Sonicthesia {
         };
         let mut scene = scene;
         let key = scene.route().map(|r| r.key());
-        let label = self.history.peek_back(key.as_ref()).map_or("Home", Route::back_label);
+        let label = self
+            .history
+            .peek_back(key.as_ref())
+            .map_or("Home", Route::back_label);
         scene.set_back_label(label);
         self.set_scene(scene);
     }
@@ -482,7 +604,10 @@ impl Sonicthesia {
     fn reset_to_home(&mut self) {
         self.history = History::default();
         // A paused song does not outlive setup.
-        clear_resume(&mut self.context.resume_song, &mut self.context.resume_playback_time);
+        clear_resume(
+            &mut self.context.resume_song,
+            &mut self.context.resume_playback_time,
+        );
         self.open(Route::Home);
     }
 
@@ -490,6 +615,7 @@ impl Sonicthesia {
     fn set_scene(&mut self, scene: Box<dyn PlyScene>) {
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
+        self.switcher.close();
         self.transition = crate::ui::shell::transition::should_transition(
             &self.current_scene.layout(),
             &scene.layout(),
@@ -516,7 +642,11 @@ impl Sonicthesia {
             self.context.resume_song = None;
             self.context.resume_playback_time = None;
         }
-        log::debug!("nav: leave {:?} for {:?}", from.as_ref().map(Route::key), to);
+        log::debug!(
+            "nav: leave {:?} for {:?}",
+            from.as_ref().map(Route::key),
+            to
+        );
         self.history.leave(from, to.as_ref());
         true
     }
@@ -525,7 +655,9 @@ impl Sonicthesia {
     /// `record_navigation` has just pushed.
     fn set_lesson_leave(&mut self) {
         let origin = self.history.peek_back(None);
-        self.context.lesson_leave = Some(crate::scene::courses::lesson_data::Leave::from_origin(origin));
+        self.context.lesson_leave = Some(crate::scene::courses::lesson_data::Leave::from_origin(
+            origin,
+        ));
     }
 
     fn handle_event(&mut self, event: NeothesiaEvent) {
@@ -545,7 +677,11 @@ impl Sonicthesia {
             self.context.progress_touch();
         }
         match event {
-            NeothesiaEvent::StartSession { song, config, loop_secs } => {
+            NeothesiaEvent::StartSession {
+                song,
+                config,
+                loop_secs,
+            } => {
                 self.context.run_rewards.clear();
                 log::info!("🎯 EVENT: StartSession '{}'", song.file.name);
                 self.context.resume_playback_time = None;
@@ -559,13 +695,21 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::FreePlay(song) => {
-                log::info!("🎯 EVENT: FreePlay with song: {:?}", song.as_ref().map(|s| &s.file.name));
+                log::info!(
+                    "🎯 EVENT: FreePlay with song: {:?}",
+                    song.as_ref().map(|s| &s.file.name)
+                );
                 self.open(Route::FreePlay(song.map(Box::new)));
             }
-            NeothesiaEvent::Back if back_is_noop(self.current_scene.route().map(|r| r.key()).as_ref()) => {}
+            NeothesiaEvent::Back
+                if back_is_noop(self.current_scene.route().map(|r| r.key()).as_ref()) => {}
             NeothesiaEvent::Back => {
                 // Back from a song or lesson: the song's own gain no longer applies.
-                let gain = gain_on_leave(false, self.context.config.audio_gain(), self.context.config.playback_gain());
+                let gain = gain_on_leave(
+                    false,
+                    self.context.config.audio_gain(),
+                    self.context.config.playback_gain(),
+                );
                 self.context.output_manager.connection().set_gain(gain);
                 let current = self.current_scene.route().map(|r| r.key());
                 let route = back_target(&mut self.history, current.as_ref());
@@ -585,20 +729,33 @@ impl Sonicthesia {
                 self.context.config.save();
                 self.set_scene(Box::new(crate::scene::first_run::FirstRunScene::new()));
             }
-            NeothesiaEvent::ShowSettings | NeothesiaEvent::ShowSettingsSection(_) => self.open(Route::Settings),
+            NeothesiaEvent::ShowSettings | NeothesiaEvent::ShowSettingsSection(_) => {
+                self.open(Route::Settings)
+            }
             NeothesiaEvent::ShowCourses => self.open(Route::Courses { course: None }),
             NeothesiaEvent::ShowCourse(id) => self.open(Route::Courses { course: Some(id) }),
             NeothesiaEvent::StartPractice => self.open(Route::Practice),
-            NeothesiaEvent::StartLesson { course_id, lesson_id } => {
+            NeothesiaEvent::StartLesson {
+                course_id,
+                lesson_id,
+            } => {
                 self.set_lesson_leave();
-                match crate::scene::courses::LessonScene::begin(&mut self.context, &course_id, &lesson_id) {
+                match crate::scene::courses::LessonScene::begin(
+                    &mut self.context,
+                    &course_id,
+                    &lesson_id,
+                ) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
             }
             NeothesiaEvent::StartDrill { song_path, section } => {
                 self.set_lesson_leave();
-                match crate::scene::courses::LessonScene::begin_drill(&mut self.context, &song_path, &section) {
+                match crate::scene::courses::LessonScene::begin_drill(
+                    &mut self.context,
+                    &song_path,
+                    &section,
+                ) {
                     Some(scene) => self.set_scene(Box::new(scene)),
                     None => self.event_queue.push(NeothesiaEvent::Back),
                 }
@@ -616,25 +773,18 @@ impl Sonicthesia {
             NeothesiaEvent::ShowProfile => self.open(Route::Profile),
             NeothesiaEvent::ShowCreate { open: None } => self.open(Route::Create),
             NeothesiaEvent::ShowCreate { open: Some(path) } => {
-                let scene = crate::scene::create::CreateScene::new(
-                    &mut self.context,
-                    Some(path),
-                );
+                let scene = crate::scene::create::CreateScene::new(&mut self.context, Some(path));
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
             NeothesiaEvent::ShowPlayer(nick) => {
-                let scene = crate::scene::community::CommunityScene::for_player(
-                    &mut self.context,
-                    nick,
-                );
+                let scene =
+                    crate::scene::community::CommunityScene::for_player(&mut self.context, nick);
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShareToCommunity(target) => {
-                let scene = crate::scene::community::CommunityScene::new(
-                    &mut self.context,
-                    Some(target),
-                );
+                let scene =
+                    crate::scene::community::CommunityScene::new(&mut self.context, Some(target));
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowMicCalibration => {
@@ -644,13 +794,23 @@ impl Sonicthesia {
             NeothesiaEvent::ResumeFromSettings => {
                 record_resume(&mut self.history, self.current_scene.route());
                 // Return directly to playing scene with resume state
-                if let (Some(song), Some(resume_time)) = 
-                    (self.context.resume_song.take(), self.context.resume_playback_time.take()) {
-                    let gain = gain_on_leave(true, self.context.config.audio_gain(), self.context.config.playback_gain());
+                if let (Some(song), Some(resume_time)) = (
+                    self.context.resume_song.take(),
+                    self.context.resume_playback_time.take(),
+                ) {
+                    let gain = gain_on_leave(
+                        true,
+                        self.context.config.audio_gain(),
+                        self.context.config.playback_gain(),
+                    );
                     self.context.output_manager.connection().set_gain(gain);
-                    log::info!("🎯 EVENT: ResumeFromSettings to play at {:.1}s", resume_time);
+                    log::info!(
+                        "🎯 EVENT: ResumeFromSettings to play at {:.1}s",
+                        resume_time
+                    );
                     let hand_tracks = midi_file::hand_tracks(&song.file);
-                    let mut scene = PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
+                    let mut scene =
+                        PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
                     scene.set_hands(self.context.session.hand_selection, hand_tracks);
                     self.set_scene(Box::new(scene));
                 } else {
@@ -681,13 +841,22 @@ impl Sonicthesia {
                 };
                 // Read the best earlier score before this run is saved.
                 let previous_best = id
-                    .and_then(|id| crate::song_library::SongRepository::get_best_score(repo, id).ok().flatten())
+                    .and_then(|id| {
+                        crate::song_library::SongRepository::get_best_score(repo, id)
+                            .ok()
+                            .flatten()
+                    })
                     .map(|best| best.score);
-                let saves = crate::song_library::results::counts_as_high_score(self.context.session.hand_selection);
+                let saves = crate::song_library::results::counts_as_high_score(
+                    self.context.session.hand_selection,
+                );
                 // A one-hand run still counts as a play; only the high score is skipped.
-                if let Some((id, Err(e))) = id
-                    .map(|id| (id, crate::song_library::results::record_result(repo, id, &score_data, saves)))
-                {
+                if let Some((id, Err(e))) = id.map(|id| {
+                    (
+                        id,
+                        crate::song_library::results::record_result(repo, id, &score_data, saves),
+                    )
+                }) {
                     log::warn!("Failed to save score for song {id}: {e}");
                 }
                 let mut scene = ScoreScene::new(song, score_data);
@@ -705,33 +874,51 @@ impl Sonicthesia {
     }
 
     fn render(&mut self) {
-        clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
-        crate::virtual_resolution::setup_camera(self.frame_virtual_w());
+        let width = self.frame_virtual_w();
+        canvas_frame(width, || self.draw_page(width));
+    }
 
-        crate::ui::kit::begin_frame();
+    /// The sidebar, the page, and what goes over them.
+    fn draw_page(&mut self, width: f32) {
+        use crate::ui::kit::focus;
+        use crate::ui::shell::switcher::{OWNED_KEYS, SwitcherAction};
         // Inside the gfx frame: texture uploads need its egui context.
         self.context.images.poll();
         let layout = self.current_scene.layout();
+        let mut shell = None;
         if let crate::scene::ply_scene::SceneLayout::Shell(active) = layout {
-            let shell = crate::ui::shell::shell_layout(self.frame_virtual_w());
-            crate::ui::shell::set_content_rect(Some(shell.content));
+            let parts = crate::ui::shell::shell_layout(width);
+            shell = Some(parts);
+            crate::ui::shell::set_content_rect(Some(parts.content));
             let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
-            match crate::ui::shell::sidebar(&shell, active, &device) {
+            match crate::ui::shell::sidebar(&parts, active, &device, &self.context.players) {
                 Some(crate::ui::shell::SidebarHit::Item(item)) => {
-                    if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref()) {
+                    if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref())
+                    {
                         self.current_scene.on_reselect();
                     } else {
                         self.event_queue.push(item.event());
                     }
                 }
                 Some(crate::ui::shell::SidebarHit::DeviceCard) => {
-                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices));
+                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
+                        crate::scene::settings::SettingsSection::Devices,
+                    ));
+                }
+                Some(crate::ui::shell::SidebarHit::SwitchPlayer) => {
+                    self.switcher.open(&self.context.players);
                 }
                 None => {}
             }
         } else {
             crate::ui::shell::set_content_rect(None);
+            self.switcher.close();
         }
+        // The switcher is drawn after the page: its keys are kept from the page until then.
+        let held = self
+            .switcher
+            .is_open()
+            .then(|| focus::hold_keys(&OWNED_KEYS));
         // The offset wraps the scene alone, so the sidebar, toasts and overlays never move.
         let slide = self.transition.as_ref().and_then(|t| t.state());
         if slide.is_none() {
@@ -741,7 +928,9 @@ impl Sonicthesia {
             .then(crate::ui::shell::content_rect);
         let scene = &mut self.current_scene;
         let context = &mut self.context;
-        with_content_clip(content, slide.map_or(0.0, |(dx, _)| dx), || scene.render(context));
+        with_content_clip(content, slide.map_or(0.0, |(dx, _)| dx), || {
+            scene.render(context)
+        });
         if let Some((_, alpha)) = slide {
             // The live content rect, so a resize mid-transition is picked up at once.
             let r = crate::ui::shell::content_rect();
@@ -753,25 +942,95 @@ impl Sonicthesia {
         if escape_goes_back(self.current_scene.layout(), scene_changed) {
             self.event_queue.push(NeothesiaEvent::Back);
         }
-        // A scene that returned between set_clip and clear_clip must not clip the toasts.
+        // A scene that returned between set_clip and clear_clip must not clip what follows.
         crate::gfx::clear_clip();
-        // Tooltips go under the toasts.
+        // Tooltips go under the switcher and the toasts.
         crate::ui::kit::draw_deferred_tooltips();
+        if let Some(held) = held {
+            focus::release_keys(&held);
+        }
+        if let Some(parts) = shell {
+            let opener = crate::ui::shell::switch_id();
+            match self.switcher.draw(&parts, &self.context.players, opener) {
+                Some(SwitcherAction::Switch(id)) => {
+                    self.context.profile_request = Some(ProfileRequest::Switch(id));
+                }
+                Some(SwitcherAction::Create(name)) => {
+                    self.context.profile_request = Some(ProfileRequest::Create(name));
+                }
+                Some(SwitcherAction::Manage) => {
+                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
+                        crate::scene::settings::SettingsSection::Profiles,
+                    ));
+                }
+                None => {}
+            }
+        }
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {
             crate::progress::toasts::draw(&toast, now);
         }
-        crate::ui::kit::end_frame();
-
-        set_default_camera();
-        crate::virtual_resolution::clear_letterbox();
     }
+}
+
+/// One frame on a virtual canvas `width` wide: the kit frame around `draw`, then the bars
+/// around the canvas.
+fn canvas_frame(width: f32, draw: impl FnOnce()) {
+    clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
+    crate::virtual_resolution::setup_camera(width);
+    crate::ui::kit::begin_frame();
+    draw();
+    crate::ui::kit::end_frame();
+    set_default_camera();
+    crate::virtual_resolution::clear_letterbox();
+}
+
+/// Point every per-player path at the player chosen last. Call before the first
+/// [`Sonicthesia`] is built.
+fn activate_selected_profile() {
+    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
+    // A passing read error at launch must not stop the app.
+    let profiles = with_retries(3, Duration::from_millis(200), || {
+        crate::profiles::ProfileStore::open(root.clone())
+    })
+    .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
+    set_active_profile_dir(Some(profiles.active().data_dir.clone()));
+}
+
+/// Whether the app starts on "Who's playing?". The dev gallery never does.
+fn starts_on_picker(players: usize, dev_kit: bool) -> bool {
+    players > 1 && !dev_kit
+}
+
+/// The first screen. The active profile folder must be set.
+fn launch_stage() -> Stage {
+    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
+    let players = Players::read(&root);
+    if starts_on_picker(players.list.len(), dev_kit()) {
+        Stage::Picking(Box::new(Picker::new(&players)))
+    } else {
+        Stage::Running(Box::new(Sonicthesia::new(Launch::Direct)))
+    }
+}
+
+/// `SONICTHESIA_DEV_KIT=1`: start on the Kit gallery.
+fn dev_kit() -> bool {
+    std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1")
+}
+
+/// What the window is showing.
+enum Stage {
+    /// Choosing a player at launch: no app yet.
+    Picking(Box<Picker>),
+    Running(Box<Sonicthesia>),
+    /// Between two players: the old app is gone and the new one is not built yet.
+    Swapping,
 }
 
 /// Runs [`Sonicthesia`] inside eframe and keeps the frame statistics.
 struct EguiApp {
-    app: Sonicthesia,
+    app: Stage,
     stats: crate::frame_stats::FrameStats,
     log_every: Option<f64>,
     last_log: f64,
@@ -781,6 +1040,18 @@ struct EguiApp {
 
 impl EguiApp {
     fn frame(&mut self, cpu: Duration) {
+        let app = match &mut self.app {
+            Stage::Running(app) => app,
+            Stage::Picking(picker) => {
+                let width = crate::gfx::virtual_width_for(
+                    crate::gfx::screen_width(),
+                    crate::gfx::screen_height(),
+                );
+                canvas_frame(width, || picker.render(width));
+                return;
+            }
+            Stage::Swapping => return,
+        };
         let delta = self.last_frame.elapsed();
         self.last_frame = std::time::Instant::now();
 
@@ -789,9 +1060,9 @@ impl EguiApp {
         }
 
         let t0 = std::time::Instant::now();
-        self.app.update(delta);
+        app.update(delta);
         let t1 = std::time::Instant::now();
-        self.app.render();
+        app.render();
         self.stats.draw();
         let t2 = std::time::Instant::now();
         self.stats.push(crate::frame_stats::Frame {
@@ -808,17 +1079,71 @@ impl EguiApp {
             eprintln!(
                 "[FRAME] t={:.0}s scene={} {} rss={}MB",
                 self.last_log,
-                self.app.current_scene.debug_name(),
+                app.current_scene.debug_name(),
                 self.stats.label(),
                 crate::frame_stats::rss_mb().map_or("?".into(), |m| format!("{m:.0}"))
             );
         }
     }
 
+    /// Carry out a change of player, between two frames. The whole app is replaced (or
+    /// built, from the picker); the window, fonts, logger and frame statistics stay.
+    fn switch_profile_if_requested(&mut self) {
+        let (request, running) = match &mut self.app {
+            Stage::Running(app) => (
+                app.context.profile_request.take(),
+                Some(app.context.players.active.as_str()),
+            ),
+            Stage::Picking(picker) => (picker.request.take(), None),
+            Stage::Swapping => return,
+        };
+        let Some(request) = request else {
+            return;
+        };
+        let prepared = installation_data_dir()
+            .ok_or_else(|| "could not resolve the Sonicthesia config directory".to_string())
+            .and_then(|root| crate::profiles::prepare(&root, running, &request));
+        let target = match prepared {
+            Ok(Some(target)) => target,
+            Ok(None) => return,
+            Err(e) => {
+                log::warn!("Could not switch player: {e}");
+                let message = switch_error_message(&request, &e);
+                match &mut self.app {
+                    Stage::Running(app) => app.context.toast.error(message),
+                    Stage::Picking(picker) => picker.toast.error(message),
+                    Stage::Swapping => {}
+                }
+                return;
+            }
+        };
+        log::info!("Switching to profile {}", target.id);
+        // A song given on the command line opens once, after the choice at launch.
+        let at_launch = matches!(self.app, Stage::Picking(_));
+        self.shutdown();
+        // Dropped before the next one is built: MIDI ports, audio and the microphone are
+        // exclusive, and the old settings and draft are saved to the old folder.
+        self.app = Stage::Swapping;
+        set_active_profile_dir(Some(target.data_dir));
+        crate::mic_filter::clear_output();
+        crate::ui::kit::reset();
+        crate::ui::shell::set_nav_locked(false);
+        let launch = if at_launch {
+            Launch::Picker
+        } else {
+            Launch::Switch
+        };
+        self.app = Stage::Running(Box::new(Sonicthesia::new(launch)));
+        self.shut_down = false;
+        self.last_frame = std::time::Instant::now();
+    }
+
     /// Leave LUMI API mode once, however the app ends.
     fn shutdown(&mut self) {
-        if !std::mem::replace(&mut self.shut_down, true) {
-            self.app.shutdown();
+        if let Stage::Running(app) = &mut self.app
+            && !std::mem::replace(&mut self.shut_down, true)
+        {
+            app.shutdown();
         }
     }
 }
@@ -829,12 +1154,20 @@ impl eframe::App for EguiApp {
         crate::gfx::begin_frame(&ctx);
         // CPU time of the previous frame, egui's own work included.
         let cpu = Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
-        self.app.apply_ui_prefs(ctx.system_theme());
+        match &mut self.app {
+            Stage::Running(app) => app.apply_ui_prefs(ctx.system_theme()),
+            Stage::Picking(picker) => {
+                crate::ui::theme::apply_frame_prefs(picker.frame_prefs(ctx.system_theme()));
+            }
+            Stage::Swapping => {}
+        }
         self.frame(cpu);
         crate::gfx::end_frame();
 
         if ctx.input(|i| i.viewport().close_requested()) {
             self.shutdown();
+        } else {
+            self.switch_profile_if_requested();
         }
         // The game animates every frame; vsync paces it.
         ctx.request_repaint();
@@ -859,10 +1192,7 @@ fn renderer() -> eframe::Renderer {
 
 pub fn main() {
     // Warnings and errors only by default; RUST_LOG (e.g. RUST_LOG=info) still overrides.
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn"),
-    )
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
     crate::lumi_driver::panic_hook::install();
 
@@ -880,8 +1210,9 @@ pub fn main() {
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
+            activate_selected_profile();
             Ok(Box::new(EguiApp {
-                app: Sonicthesia::new(),
+                app: launch_stage(),
                 stats: crate::frame_stats::FrameStats::default(),
                 log_every: crate::frame_stats::log_interval_from_env(),
                 last_log: get_time(),
@@ -900,6 +1231,78 @@ pub fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_picker_opens_with_two_players_or_more() {
+        assert!(!super::starts_on_picker(0, false));
+        assert!(!super::starts_on_picker(1, false));
+        assert!(super::starts_on_picker(2, false));
+        assert!(!super::starts_on_picker(2, true));
+    }
+
+    #[test]
+    fn a_song_file_skips_setup_only_without_the_picker() {
+        use super::FirstScreen::{FirstRun, Home, Song};
+        for (has_song, needs_setup, through_picker, screen) in [
+            (false, false, false, Home),
+            (false, false, true, Home),
+            (false, true, false, FirstRun),
+            (false, true, true, FirstRun),
+            (true, false, false, Song),
+            (true, false, true, Song),
+            (true, true, false, Song),
+            (true, true, true, FirstRun),
+        ] {
+            assert_eq!(
+                super::first_screen(has_song, needs_setup, through_picker),
+                screen,
+                "song {has_song}, setup {needs_setup}, picker {through_picker}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_keeps_only_the_name_error_in_full() {
+        use super::{ProfileRequest, SWITCH_FAILED, switch_error_message};
+        let io = "cannot open the profile database: disk I/O error";
+        let switch = ProfileRequest::Switch("nova".into());
+        assert_eq!(switch_error_message(&switch, io), SWITCH_FAILED);
+        let create = ProfileRequest::Create("Nova".into());
+        assert_eq!(switch_error_message(&create, io), SWITCH_FAILED);
+        let blank = ProfileRequest::Create("  ".into());
+        let name = "profile name must contain 1 to 40 characters";
+        assert!(switch_error_message(&blank, name).ends_with(name));
+    }
+
+    #[test]
+    fn a_passing_error_is_retried_and_a_lasting_one_returned() {
+        let run = |failures: u32| {
+            let mut calls = 0;
+            let result = super::with_retries(3, std::time::Duration::ZERO, || {
+                calls += 1;
+                if calls > failures {
+                    Ok(())
+                } else {
+                    Err("busy".to_string())
+                }
+            });
+            (result.is_ok(), calls)
+        };
+        assert_eq!(run(0), (true, 1));
+        assert_eq!(run(2), (true, 3));
+        assert_eq!(run(9), (false, 3));
+    }
+
+    #[test]
+    fn the_player_list_messages_fit_their_toast() {
+        use crate::ui::kit::toast::whole_in_a_toast;
+        let name = "Could not switch player: profile name cannot contain control characters";
+        for message in [super::REGISTRY_REPAIRED, super::SWITCH_FAILED, name] {
+            for pct in [100, 130] {
+                assert!(whole_in_a_toast(message, pct), "{pct}%: {message}");
+            }
+        }
+    }
+
+    #[test]
     fn leaving_keeps_the_main_volume_unless_a_song_resumes() {
         assert_eq!(super::gain_on_leave(false, 0.4, 1.0), 0.4);
         assert_eq!(super::gain_on_leave(true, 0.4, 0.8), 0.8);
@@ -910,10 +1313,7 @@ mod tests {
         use crate::gfx::{Transform, virtual_width_for};
         use crate::scene::ply_scene::SceneLayout;
         use crate::ui::shell::SidebarItem;
-        let screen = egui::Rect::from_min_size(
-            egui::pos2(0.0, 0.0),
-            egui::vec2(2400.0, 1080.0),
-        );
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(2400.0, 1080.0));
         let layout = SceneLayout::Shell(SidebarItem::Home);
         // The same helper feeds update (set_virtual_width) and render (set_camera).
         let w_update = super::virtual_width_for_layout(layout, 2400.0, 1080.0);
@@ -921,14 +1321,26 @@ mod tests {
         assert_eq!(w_update, w_render);
         assert_eq!(w_update, virtual_width_for(2400.0, 1080.0));
         assert_ne!(w_update, 1920.0);
-        let (tu, tr) = (Transform::fit(screen, w_update), Transform::fit(screen, w_render));
+        let (tu, tr) = (
+            Transform::fit(screen, w_update),
+            Transform::fit(screen, w_render),
+        );
         let p = egui::pos2(1234.0, 567.0);
         assert_eq!(tu.invert(p), tr.invert(p));
         // Letterbox scenes stay on 1920.
-        assert_eq!(super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0), 1920.0);
+        assert_eq!(
+            super::virtual_width_for_layout(SceneLayout::Letterbox, 2400.0, 1080.0),
+            1920.0
+        );
         // The stage fills the window, within the flexible range.
-        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 2400.0, 1080.0), 2400.0);
-        assert_eq!(super::virtual_width_for_layout(SceneLayout::Stage, 1080.0, 1080.0), 1440.0);
+        assert_eq!(
+            super::virtual_width_for_layout(SceneLayout::Stage, 2400.0, 1080.0),
+            2400.0
+        );
+        assert_eq!(
+            super::virtual_width_for_layout(SceneLayout::Stage, 1080.0, 1080.0),
+            1440.0
+        );
     }
 
     /// Shapes (with their clip rects) from drawing a huge rectangle through `with_content_clip`.
@@ -964,7 +1376,10 @@ mod tests {
         let content = Rect::new(300.0, 0.0, 1620.0, 1080.0);
         // Back slides the page in from the left (dx < 0): without the clip it reaches the sidebar.
         let free = clips_of_a_page_slide(None, -16.0);
-        assert!(!free.is_empty() && free.iter().any(|r| r.min.x < 300.0), "control: {free:?}");
+        assert!(
+            !free.is_empty() && free.iter().any(|r| r.min.x < 300.0),
+            "control: {free:?}"
+        );
         for dx in [-16.0, 16.0, 0.0] {
             let clips = clips_of_a_page_slide(Some(content), dx);
             assert!(!clips.is_empty());
@@ -977,37 +1392,70 @@ mod tests {
     #[test]
     fn sidebar_library_on_song_details_navigates() {
         use crate::ui::shell::SidebarItem as S;
-        let song = Route::Song(Box::new(crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap())));
-        assert!(!super::sidebar_click_is_reselect(S::Library, S::Library, Some(&song)));
-        assert!(super::sidebar_click_is_reselect(S::Library, S::Library, Some(&Route::Library)));
-        assert!(!super::sidebar_click_is_reselect(S::Library, S::Home, Some(&Route::Home)));
-        assert!(super::sidebar_click_is_reselect(S::Home, S::Home, Some(&Route::Home)));
+        let song = Route::Song(Box::new(crate::Song::new(
+            midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap(),
+        )));
+        assert!(!super::sidebar_click_is_reselect(
+            S::Library,
+            S::Library,
+            Some(&song)
+        ));
+        assert!(super::sidebar_click_is_reselect(
+            S::Library,
+            S::Library,
+            Some(&Route::Library)
+        ));
+        assert!(!super::sidebar_click_is_reselect(
+            S::Library,
+            S::Home,
+            Some(&Route::Home)
+        ));
+        assert!(super::sidebar_click_is_reselect(
+            S::Home,
+            S::Home,
+            Some(&Route::Home)
+        ));
     }
 
     #[test]
     fn show_song_with_loop_records_history_and_sets_a_clamped_practice_loop() {
-        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let song = crate::Song::new(
+            midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap(),
+        );
         let key = RouteKey::Song(crate::nav::song_key(&song));
         let bars = crate::coach::bars::BarMap::from_file(&song.file);
         let section = crate::scene::song_details::view::SectionData::new(&song.file, bars);
-        let event = E::ShowSongWithLoop { song, bars: (2, 9999) };
+        let event = E::ShowSongWithLoop {
+            song,
+            bars: (2, 9999),
+        };
         // Navigation: Song details, with the page being left recorded.
         let to = destination(&event).expect("a navigation").expect("a page");
         assert_eq!(to, key);
         let mut h: History<Route> = History::default();
         h.leave(Some(Route::Home), Some(&to));
-        assert!(matches!(h.peek_back(Some(&key)), Some(Route::Home)), "Home was recorded");
+        assert!(
+            matches!(h.peek_back(Some(&key)), Some(Route::Home)),
+            "Home was recorded"
+        );
         // The loop the scene applies (`set_loop_bars` forwards to `PlanState::set_loop`).
-        let mut plan = crate::scene::song_details::data::PlanState::new(crate::common::PlayMode::Play);
+        let mut plan =
+            crate::scene::song_details::data::PlanState::new(crate::common::PlayMode::Play);
         plan.set_loop((2, 9999), section.total());
-        assert_eq!(plan.loop_bars, Some((2.min(section.total()), section.total())), "clamped to the last bar");
+        assert_eq!(
+            plan.loop_bars,
+            Some((2.min(section.total()), section.total())),
+            "clamped to the last bar"
+        );
         assert_eq!(plan.mode, crate::common::PlayMode::Practice);
     }
 
     #[test]
     fn resuming_from_song_details_records_the_song() {
         let mut h: History<Route> = History::default();
-        let song = Route::Song(Box::new(crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap())));
+        let song = Route::Song(Box::new(crate::Song::new(
+            midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap(),
+        )));
         super::record_resume(&mut h, Some(song));
         assert!(matches!(h.back(None), Some(Route::Song(_))));
     }
@@ -1024,25 +1472,37 @@ mod tests {
         assert!(matches!(h.back(None), Some(Route::Home)));
     }
 
-    use super::{back_is_noop, back_target, destination, escape_goes_back, shows_back, should_handle_global_escape};
+    use super::{
+        back_is_noop, back_target, destination, escape_goes_back, should_handle_global_escape,
+        shows_back,
+    };
     use crate::NeothesiaEvent as E;
+    use crate::gfx::KeyCode;
     use crate::nav::{History, Route};
     use crate::scene::ply_scene::SceneLayout;
-    use crate::gfx::KeyCode;
     use crate::ui::kit::{self, FrameInput, WidgetId};
     use crate::ui::shell::SidebarItem;
 
     fn esc() -> FrameInput {
-        FrameInput { keys: vec![KeyCode::Escape], ..FrameInput::default() }
+        FrameInput {
+            keys: vec![KeyCode::Escape],
+            ..FrameInput::default()
+        }
     }
 
     #[test]
     fn back_from_empty_history_goes_home() {
         let mut h: History<Route> = History::default();
         assert!(matches!(back_target(&mut h, None), Route::Home));
-        assert!(matches!(back_target(&mut h, Some(&RouteKey::Library)), Route::Home));
+        assert!(matches!(
+            back_target(&mut h, Some(&RouteKey::Library)),
+            Route::Home
+        ));
         h.leave(Some(Route::Library), None);
-        assert!(matches!(back_target(&mut h, Some(&RouteKey::Settings)), Route::Library));
+        assert!(matches!(
+            back_target(&mut h, Some(&RouteKey::Settings)),
+            Route::Library
+        ));
     }
 
     #[test]
@@ -1054,7 +1514,10 @@ mod tests {
         assert!(!back_is_noop(Some(&RouteKey::Library)));
         assert!(!back_is_noop(None));
         // The history still holds the Library, but Home never consults it.
-        assert!(matches!(back_target(&mut h, Some(&RouteKey::Settings)), Route::Library));
+        assert!(matches!(
+            back_target(&mut h, Some(&RouteKey::Settings)),
+            Route::Library
+        ));
     }
 
     #[test]
@@ -1128,17 +1591,49 @@ mod tests {
 
     #[test]
     fn pages_and_screens() {
-        let song = crate::Song::new(midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap());
+        let song = crate::Song::new(
+            midi_file::MidiFile::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../test.mid")).unwrap(),
+        );
         let key = RouteKey::Song(crate::nav::song_key(&song));
-        assert_eq!(destination(&E::ShowSongWithLoop { song, bars: (3, 5) }), Some(Some(key)), "opens Song details, recorded in history");
-        assert_eq!(destination(&E::ShowCourses), Some(Some(RouteKey::Courses(None))));
-        assert_eq!(destination(&E::ShowCourse("piano".into())), Some(Some(RouteKey::Courses(Some("piano".into())))));
-        assert_eq!(destination(&E::ShowSongLibrary(None)), Some(Some(RouteKey::Library)));
-        assert_eq!(destination(&E::StartPractice), Some(Some(RouteKey::Practice)));
-        assert_eq!(destination(&E::ShowCreate { open: None }), Some(Some(RouteKey::Create)));
-        assert_eq!(destination(&E::ShowMicCalibration), Some(None), "not a page");
-        assert_eq!(destination(&E::LessonRungDone { accuracy: 1.0 }), Some(None));
-        assert_eq!(destination(&E::Back), None, "Back is resolved by the history");
+        assert_eq!(
+            destination(&E::ShowSongWithLoop { song, bars: (3, 5) }),
+            Some(Some(key)),
+            "opens Song details, recorded in history"
+        );
+        assert_eq!(
+            destination(&E::ShowCourses),
+            Some(Some(RouteKey::Courses(None)))
+        );
+        assert_eq!(
+            destination(&E::ShowCourse("piano".into())),
+            Some(Some(RouteKey::Courses(Some("piano".into()))))
+        );
+        assert_eq!(
+            destination(&E::ShowSongLibrary(None)),
+            Some(Some(RouteKey::Library))
+        );
+        assert_eq!(
+            destination(&E::StartPractice),
+            Some(Some(RouteKey::Practice))
+        );
+        assert_eq!(
+            destination(&E::ShowCreate { open: None }),
+            Some(Some(RouteKey::Create))
+        );
+        assert_eq!(
+            destination(&E::ShowMicCalibration),
+            Some(None),
+            "not a page"
+        );
+        assert_eq!(
+            destination(&E::LessonRungDone { accuracy: 1.0 }),
+            Some(None)
+        );
+        assert_eq!(
+            destination(&E::Back),
+            None,
+            "Back is resolved by the history"
+        );
         assert_eq!(destination(&E::ResumeFromSettings), None);
     }
 
@@ -1146,13 +1641,22 @@ mod tests {
     fn a_settings_deep_link_sets_the_section_and_opens_the_settings_page() {
         use crate::scene::settings::SettingsSection;
         let mut section = SettingsSection::General;
-        super::apply_deep_link(&E::ShowSettingsSection(SettingsSection::Devices), &mut section);
+        super::apply_deep_link(
+            &E::ShowSettingsSection(SettingsSection::Devices),
+            &mut section,
+        );
         assert_eq!(section, SettingsSection::Devices);
-        assert_eq!(destination(&E::ShowSettingsSection(SettingsSection::Devices)), Some(Some(RouteKey::Settings)));
+        assert_eq!(
+            destination(&E::ShowSettingsSection(SettingsSection::Devices)),
+            Some(Some(RouteKey::Settings))
+        );
         // Plain Settings opens the remembered section, and other events leave it alone.
         super::apply_deep_link(&E::ShowSettings, &mut section);
         super::apply_deep_link(&E::ShowHome, &mut section);
         assert_eq!(section, SettingsSection::Devices);
-        assert_eq!(destination(&E::ShowSettings), Some(Some(RouteKey::Settings)));
+        assert_eq!(
+            destination(&E::ShowSettings),
+            Some(Some(RouteKey::Settings))
+        );
     }
 }

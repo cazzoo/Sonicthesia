@@ -100,7 +100,10 @@ impl Song {
     pub fn from_env(ctx: &Context) -> Option<Self> {
         let args: Vec<String> = std::env::args().collect();
         let (midi_file, path) = if args.len() > 1 {
-            (midi_file::MidiFile::new(&args[1]).ok(), Some(std::path::PathBuf::from(&args[1])))
+            (
+                midi_file::MidiFile::new(&args[1]).ok(),
+                Some(std::path::PathBuf::from(&args[1])),
+            )
         } else if let Some(last) = ctx.config.last_opened_song() {
             (midi_file::MidiFile::new(last).ok(), Some(last.clone()))
         } else {
