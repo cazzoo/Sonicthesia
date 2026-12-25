@@ -90,10 +90,10 @@ fn profile_settings_path(
     installation_dir: Option<&Path>,
     legacy_path: Option<&Path>,
 ) -> PathBuf {
-    if Some(profile_dir) == installation_dir {
-        if let Some(path) = legacy_path {
-            return path.to_path_buf();
-        }
+    if Some(profile_dir) == installation_dir
+        && let Some(path) = legacy_path
+    {
+        return path.to_path_buf();
     }
     profile_dir.join("settings.ron")
 }
