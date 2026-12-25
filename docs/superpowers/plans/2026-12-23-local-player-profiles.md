@@ -10,7 +10,7 @@ This plan follows the repository's Superpowers workflow: define the storage boun
 - [x] Add registry tests for legacy compatibility, recovery, isolation and protected deletion.
 - [x] Audit shared/profile path consumers and remove profile-unsafe path caches.
 - [x] Add the Local profiles manager UI (create, rename, select, remove with confirmation).
-- [x] Apply a selected profile through a clean application exit and relaunch; in-process Context swapping is intentionally not supported.
+- [x] Apply a selected profile through a clean application exit and relaunch; in-process Context swapping is intentionally not supported. *(Superseded by `2026-12-26-live-profile-switch.md`: players are now switched in the running app.)*
 - [x] Add path-family isolation tests for settings, library, community key/downloads, courses and recordings, plus shared-bank assertions.
 - [x] Run `cargo test --workspace` and Linux/Windows release builds successfully on commit `cdc7314`.
 - [ ] Re-run CI after the Windows legacy-path correction and its regression test.
