@@ -24,8 +24,6 @@ pub enum ProfileRequest {
     /// Switch to the player with this id.
     Switch(String),
     /// Create a player with this name, then switch to them.
-    // Sent by the New player dialog, which arrives with the profile picker.
-    #[cfg_attr(not(test), allow(dead_code))]
     Create(String),
 }
 
@@ -35,8 +33,6 @@ pub struct PlayerCard {
     pub id: String,
     pub name: String,
     /// `None` when the player has no progress that can be read.
-    // Shown by the profile picker's cards.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub level: Option<u32>,
 }
 
@@ -93,16 +89,17 @@ pub struct SwitchTarget {
 
 /// Do everything that can fail in a change of player, while the current one still runs:
 /// create the player if asked, open their data folder and database, and save the choice.
+/// `running` is the player the app runs as, `None` at the launch picker.
 /// `Ok(None)` when `running` already is that player. On an error nothing has changed: the
 /// choice is as it was, and a player created here is removed again.
 pub fn prepare(
     root: &Path,
-    running: &str,
+    running: Option<&str>,
     request: &ProfileRequest,
 ) -> Result<Option<SwitchTarget>, String> {
     let mut store = ProfileStore::open(root)?;
     let (id, created) = match request {
-        ProfileRequest::Switch(id) if id == running => return Ok(None),
+        ProfileRequest::Switch(id) if Some(id.as_str()) == running => return Ok(None),
         ProfileRequest::Switch(id) => (id.clone(), false),
         ProfileRequest::Create(name) => (store.create(name)?.id.clone(), true),
     };
@@ -350,7 +347,7 @@ fn parse_registry(contents: &str, root: &std::path::Path) -> Result<Vec<Profile>
     Ok(profiles)
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.chars().count() > 40 {
         return Err("profile name must contain 1 to 40 characters".into());
     }
@@ -548,7 +545,7 @@ mod tests {
         let mut store = ProfileStore::open(dir.path()).unwrap();
         let alice = store.create("Alice").unwrap().clone();
 
-        let target = prepare(dir.path(), "default", &switch(&alice.id)).unwrap();
+        let target = prepare(dir.path(), Some("default"), &switch(&alice.id)).unwrap();
 
         assert_eq!(
             target,
@@ -566,11 +563,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         ProfileStore::open(dir.path()).unwrap();
 
-        assert_eq!(prepare(dir.path(), "default", &switch("default")), Ok(None));
-        assert!(prepare(dir.path(), "default", &switch("nobody")).is_err());
+        assert_eq!(
+            prepare(dir.path(), Some("default"), &switch("default")),
+            Ok(None)
+        );
+        assert!(prepare(dir.path(), Some("default"), &switch("nobody")).is_err());
 
         assert!(!dir.path().join(ACTIVE_FILE).exists());
         assert!(!dir.path().join(DATABASE_FILE).exists());
+    }
+
+    #[test]
+    fn with_nobody_running_the_selected_player_is_prepared_too() {
+        let dir = tempfile::tempdir().unwrap();
+        ProfileStore::open(dir.path()).unwrap();
+
+        let target = prepare(dir.path(), None, &switch("default")).unwrap();
+
+        assert_eq!(target.map(|t| t.id), Some("default".to_string()));
+        assert!(dir.path().join(DATABASE_FILE).is_file());
     }
 
     #[test]
@@ -580,7 +591,7 @@ mod tests {
         let alice = store.create("Alice").unwrap().clone();
         std::fs::create_dir(alice.data_dir.join(DATABASE_FILE)).unwrap();
 
-        assert!(prepare(dir.path(), "default", &switch(&alice.id)).is_err());
+        assert!(prepare(dir.path(), Some("default"), &switch(&alice.id)).is_err());
 
         assert_eq!(selected(dir.path()), "default");
         // It existed before the request, so it stays.
@@ -593,7 +604,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let request = ProfileRequest::Create("Nova".to_string());
 
-        let target = prepare(dir.path(), "default", &request).unwrap().unwrap();
+        let target = prepare(dir.path(), Some("default"), &request)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(target.id, "nova");
         assert!(target.data_dir.join(DATABASE_FILE).is_file());
@@ -609,11 +622,11 @@ mod tests {
         std::fs::create_dir(dir.path().join(ACTIVE_FILE)).unwrap();
         let request = ProfileRequest::Create("Nova".to_string());
 
-        assert!(prepare(dir.path(), "default", &request).is_err());
+        assert!(prepare(dir.path(), Some("default"), &request).is_err());
 
         assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 1);
         assert!(!dir.path().join("profiles/nova").exists());
         let bad = ProfileRequest::Create("  ".to_string());
-        assert!(prepare(dir.path(), "default", &bad).is_err());
+        assert!(prepare(dir.path(), Some("default"), &bad).is_err());
     }
 }

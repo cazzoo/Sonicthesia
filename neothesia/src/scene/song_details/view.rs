@@ -2886,7 +2886,7 @@ pub(crate) mod snapshot {
                     images.poll();
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
-                    sidebar(&layout, SidebarItem::Library, &device);
+                    sidebar(&layout, SidebarItem::Library, &device, &Default::default());
                     let summary = plan.summary();
                     draw(
                         &mut ui,

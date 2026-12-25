@@ -1141,7 +1141,12 @@ mod tests {
         kit::reset();
         for input in inputs {
             frame(input.clone(), || {
-                clicks.push(sidebar(&layout, SidebarItem::Home, &device));
+                clicks.push(sidebar(
+                    &layout,
+                    SidebarItem::Home,
+                    &device,
+                    &Default::default(),
+                ));
                 actions.push(draw(data, &mut ui, layout.content, layout.rail));
             });
         }
@@ -1594,7 +1599,7 @@ pub(crate) mod snapshot {
                     kit::begin_frame_with(FrameInput::default());
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, bg);
-                    sidebar(&layout, SidebarItem::Home, &device);
+                    sidebar(&layout, SidebarItem::Home, &device, &Default::default());
                     draw(data, &mut ui, layout.content, layout.rail);
                     kit::end_frame();
                     gfx::end_frame();

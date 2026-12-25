@@ -492,7 +492,7 @@ pub fn icon_pill(
     (rect, res)
 }
 
-pub(super) const BADGE_H: f32 = 28.0;
+pub(crate) const BADGE_H: f32 = 28.0;
 
 /// The count as shown: "99+" above 99.
 pub fn badge_text(n: u32) -> String {
@@ -550,6 +550,61 @@ pub fn badge_label(x: f32, y: f32, text: &str) -> Rect {
         c(p.accent_text),
     );
     rect
+}
+
+// ---------------------------------------------------------------- dashed outline
+
+const DASH: f32 = 8.0;
+const DASH_GAP: f32 = 6.0;
+const CORNER_STEPS: usize = 8;
+
+/// The points of a rounded rectangle's outline, closed (the first point again at the end).
+fn rounded_outline(r: Rect, radius: f32) -> Vec<(f32, f32)> {
+    let k = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    let corners = [
+        (r.right() - k, r.y + k, -0.5),
+        (r.right() - k, r.bottom() - k, 0.0),
+        (r.x + k, r.bottom() - k, 0.5),
+        (r.x + k, r.y + k, 1.0),
+    ];
+    let mut points: Vec<(f32, f32)> = corners
+        .iter()
+        .flat_map(|&(cx, cy, from)| {
+            (0..=CORNER_STEPS).map(move |i| {
+                let a = PI * (from + 0.5 * i as f32 / CORNER_STEPS as f32);
+                (cx + k * a.cos(), cy + k * a.sin())
+            })
+        })
+        .collect();
+    points.push(points[0]);
+    points
+}
+
+/// A dashed rounded outline just inside `rect`: the edge of an "add one" tile.
+pub fn paint_dashed_rect(rect: Rect, radius: f32, thickness: f32, color: Color) {
+    let points = rounded_outline(rect.inset(thickness / 2.0), radius);
+    // How far into the current dash-and-gap the walk is.
+    let mut phase = 0.0_f32;
+    for pair in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        let len = (x1 - x0).hypot(y1 - y0);
+        let mut at = 0.0;
+        while len - at > f32::EPSILON {
+            let on = phase < DASH;
+            let left = if on { DASH } else { DASH + DASH_GAP } - phase;
+            let step = left.min(len - at);
+            if on {
+                let p = |d: f32| (x0 + (x1 - x0) * d / len, y0 + (y1 - y0) * d / len);
+                let ((ax, ay), (bx, by)) = (p(at), p(at + step));
+                draw_line(ax, ay, bx, by, thickness, color);
+            }
+            at += step;
+            phase += step;
+            if phase >= DASH + DASH_GAP - 0.001 {
+                phase = 0.0;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- avatar and stars
@@ -1604,6 +1659,19 @@ mod tests {
         assert_eq!(tone_color(ChipTone::Success), c(theme().success));
         assert_eq!(tone_color(ChipTone::Accent), c(theme().accent_text));
         assert_eq!(tone_color(ChipTone::Neutral), c(theme().text_muted));
+    }
+
+    #[test]
+    fn a_dashed_outline_is_closed_and_stays_inside_its_rect() {
+        let r = Rect::new(10.0, 20.0, 300.0, 200.0);
+        let points = super::rounded_outline(r, 24.0);
+        assert_eq!(points.first(), points.last());
+        for (x, y) in points {
+            assert!(x >= r.x - 0.01 && x <= r.right() + 0.01);
+            assert!(y >= r.y - 0.01 && y <= r.bottom() + 0.01);
+        }
+        // Drawing it ends (the walk advances along every side and corner).
+        super::paint_dashed_rect(r, 24.0, 2.0, crate::gfx::WHITE);
     }
 
     #[test]

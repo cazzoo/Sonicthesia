@@ -1781,6 +1781,7 @@ mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Create,
                         &device,
+                        &Default::default(),
                     );
                     scene.render_edit(shell.content);
                     crate::ui::kit::end_frame();

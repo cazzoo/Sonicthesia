@@ -2832,6 +2832,7 @@ pub(crate) mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Create,
                         &device,
+                        &Default::default(),
                     );
                     draw(&mut ui, &mut settings, p, shell.content);
                     if let Some(form) = form.as_deref_mut() {

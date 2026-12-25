@@ -11,7 +11,7 @@ use super::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp, paint_button,
     paint_icon_button, with_alpha,
 };
-use super::display::{BADGE_H, badge_count, badge_width};
+use super::display::{BADGE_H, badge_count, badge_width, nickname_avatar};
 use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
@@ -598,6 +598,63 @@ pub fn nav_item_enabled(
     res
 }
 
+const AVATAR_D: f32 = 30.0;
+const AVATAR_PAD: f32 = 16.0;
+const AVATAR_GAP: f32 = 12.0;
+
+/// Where a nav item with an avatar puts it (its centre) and the name (x and ellipsized
+/// text); no name in the rail.
+pub fn nav_avatar_layout(rect: Rect, name: &str) -> ((f32, f32), Option<(f32, String)>) {
+    let cy = rect.y + rect.h / 2.0;
+    if rect.w < RAIL_MAX_W {
+        return ((rect.x + rect.w / 2.0, cy), None);
+    }
+    let x = rect.x + AVATAR_PAD + AVATAR_D + AVATAR_GAP;
+    let room = (rect.right() - NAV_PAD - x).max(0.0);
+    let text = ellipsize(name, TextStyle::BodyStrong, room).into_owned();
+    ((rect.x + AVATAR_PAD + AVATAR_D / 2.0, cy), Some((x, text)))
+}
+
+/// [`nav_item_enabled`] for a player: their avatar and name in place of an icon and label.
+pub fn nav_item_avatar(
+    id: WidgetId,
+    rect: Rect,
+    name: &str,
+    active: bool,
+    enabled: bool,
+) -> Response {
+    let mut res = interact(id, rect, enabled, true);
+    res.visual.selected = active;
+    let p = theme();
+    let h = if active { 1.0 } else { res.visual.hover };
+    let bg = if active {
+        c(p.accent_soft)
+    } else {
+        with_alpha(c(p.surface_raised), h)
+    };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, bg);
+    let ((cx, cy), label) = nav_avatar_layout(rect, name);
+    gfx::with_opacity(if enabled { 1.0 } else { 0.4 }, || {
+        nickname_avatar(cx, cy, AVATAR_D, name, None);
+        if let Some((x, text)) = &label {
+            let fg = if active {
+                c(p.text)
+            } else {
+                lerp(c(p.text_muted), c(p.text), h)
+            };
+            let lh = TextStyle::BodyStrong.spec().line_height;
+            draw_styled(text, *x, cy - lh / 2.0, TextStyle::BodyStrong, fg);
+        }
+    });
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.sidebar));
+    }
+    if label.is_none() {
+        tooltip_deferred(id.with("tip"), rect, name);
+    }
+    res
+}
+
 /// The sidebar surface: the `sidebar` colour with a 1 px `border` on its right edge.
 pub fn paint_sidebar_panel(rect: Rect) {
     let p = theme();
@@ -749,6 +806,29 @@ pub fn page_header(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nav_item_with_an_avatar_cuts_the_name_and_clicks() {
+        use super::super::testing::*;
+        let rect = Rect::new(20.0, 100.0, 212.0, 52.0);
+        let long = "Alex Noa Sam Charlie Robin Camille Alex ";
+        let (_, label) = super::nav_avatar_layout(rect, long);
+        let (x, text) = label.unwrap();
+        assert!(text.ends_with('\u{2026}'));
+        assert!(x + crate::gfx::text_width(&text, TextStyle::BodyStrong) <= rect.right());
+        let rail = Rect::new(16.0, 100.0, 72.0, 56.0);
+        assert!(super::nav_avatar_layout(rail, long).1.is_none());
+
+        super::super::reset();
+        let id = WidgetId::new("player");
+        let mut clicked = false;
+        for input in [press(40.0, 120.0), release(40.0, 120.0)] {
+            frame(input, || {
+                clicked = super::nav_item_avatar(id, rect, long, false, true).clicked;
+            });
+        }
+        assert!(clicked);
+    }
+
     use std::cell::Cell;
 
     use super::super::interact::{interact, pop_pointer_clip, push_pointer_clip};

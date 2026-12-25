@@ -4,10 +4,12 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::{DeviceStatus, ShellLayout, SidebarHit, SidebarItem};
 use crate::gfx::{
-    draw_circle, draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines,
+    draw_circle, draw_line, draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines,
 };
+use crate::profiles::Players;
+use crate::ui::kit::button::{ButtonKind, ButtonProps, paint_button};
 use crate::ui::kit::button::{lerp, with_alpha};
-use crate::ui::kit::containers::{nav_item_enabled, paint_sidebar_panel};
+use crate::ui::kit::containers::{nav_item_avatar, nav_item_enabled, paint_sidebar_panel};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::overlay::tooltip_deferred;
 use crate::ui::kit::{WidgetId, interact, paint_focus_ring};
@@ -31,6 +33,8 @@ const DOT: f32 = 10.0;
 const DOT_GLOW: f32 = 5.0;
 const DOT_GLOW_ALPHA: f32 = 0.16;
 const CHEVRON: f32 = 18.0;
+const SWITCH: f32 = 44.0;
+const SWITCH_GAP: f32 = 4.0;
 
 const TOP_ITEMS: [SidebarItem; 5] = [
     SidebarItem::Home,
@@ -102,6 +106,70 @@ pub(crate) fn item_rect(layout: &ShellLayout, item: SidebarItem) -> Rect {
     }
 }
 
+/// The player's item and the switch button, with two players or more: side by side, or the
+/// button under the avatar in the rail.
+pub(crate) fn player_rects(layout: &ShellLayout) -> (Rect, Rect) {
+    let base = bottom_item_rect(layout, 1);
+    if layout.rail {
+        let button = Rect::new(
+            base.x + (base.w - SWITCH) / 2.0,
+            base.bottom() - SWITCH,
+            SWITCH,
+            SWITCH,
+        );
+        let item = Rect::new(base.x, button.y - SWITCH_GAP - base.h, base.w, base.h);
+        (item, button)
+    } else {
+        let item = Rect::new(base.x, base.y, base.w - SWITCH - SWITCH_GAP, base.h);
+        let button = Rect::new(
+            base.right() - SWITCH,
+            base.y + (base.h - SWITCH) / 2.0,
+            SWITCH,
+            SWITCH,
+        );
+        (item, button)
+    }
+}
+
+/// The switch button (tests).
+#[cfg(test)]
+pub(crate) fn switch_rect(layout: &ShellLayout) -> Rect {
+    player_rects(layout).1
+}
+
+pub fn switch_id() -> WidgetId {
+    WidgetId::new("shell").with("switch")
+}
+
+/// Two chevrons, up and down.
+fn switch_button(rect: Rect, enabled: bool) -> bool {
+    let p = theme();
+    let res = interact(switch_id(), rect, enabled, true);
+    let mut visual = res.visual;
+    visual.focused = false;
+    paint_button(
+        rect,
+        &ButtonProps {
+            label: "",
+            kind: ButtonKind::Ghost,
+            ..ButtonProps::default()
+        },
+        visual,
+    );
+    let col = with_alpha(c(p.text), if enabled { 1.0 } else { 0.4 });
+    let (cx, cy) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    for dir in [-1.0, 1.0] {
+        let (near, far) = (cy + dir * 4.0, cy + dir * 8.0);
+        draw_line(cx - 4.0, near, cx, far, 2.0, col);
+        draw_line(cx, far, cx + 4.0, near, 2.0, col);
+    }
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.sidebar));
+    }
+    tooltip_deferred(switch_id().with("tip"), rect, "Switch player");
+    res.clicked
+}
+
 /// Where the card's text starts, from the card's left edge: dot, glow and gap.
 const CARD_TEXT_LEFT: f32 = CARD_PAD + space::S4 + DOT_GLOW + DOT + DOT_GLOW + space::S4 + 14.0;
 /// The room right of the text: padding, chevron and gap.
@@ -141,8 +209,13 @@ fn card_text_h(name: &[String], detail: &[String]) -> f32 {
 }
 
 /// The keyboard card, above Profile. It grows upward when its text needs more than `CARD_H`.
+#[cfg(test)]
 pub(super) fn device_rect(layout: &ShellLayout, device: &DeviceStatus) -> Rect {
-    let profile = bottom_item_rect(layout, 1);
+    device_rect_above(layout, device, bottom_item_rect(layout, 1).y)
+}
+
+/// The keyboard card ending above `below`, the top of the profile block.
+pub(super) fn device_rect_above(layout: &ShellLayout, device: &DeviceStatus, below: f32) -> Rect {
     let (w, h) = if layout.rail {
         (RAIL_ITEM_W, RAIL_ITEM_H)
     } else {
@@ -152,12 +225,7 @@ pub(super) fn device_rect(layout: &ShellLayout, device: &DeviceStatus) -> Rect {
             CARD_H.max(card_text_h(&name, &detail) + 2.0 * CARD_PAD),
         )
     };
-    Rect::new(
-        item_x(layout),
-        profile.y - NAV_GAP - CARD_GAP_BELOW - h,
-        w,
-        h,
-    )
+    Rect::new(item_x(layout), below - NAV_GAP - CARD_GAP_BELOW - h, w, h)
 }
 
 /// The wordmark must end `PAD_X` before the sidebar's edge. When it would not, the space
@@ -234,10 +302,9 @@ fn paint_dot(cx: f32, cy: f32, connected: bool) {
     draw_circle(cx, cy, DOT / 2.0, col);
 }
 
-fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bool {
+fn device_card(layout: &ShellLayout, rect: Rect, device: &DeviceStatus, enabled: bool) -> bool {
     let p = theme();
     let id = WidgetId::new("shell").with("device");
-    let rect = device_rect(layout, device);
     let res = interact(id, rect, enabled, true);
     let bg = lerp(c(p.surface), c(p.surface_hover), res.visual.hover);
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, bg);
@@ -292,10 +359,13 @@ fn device_card(layout: &ShellLayout, device: &DeviceStatus, enabled: bool) -> bo
 /// Draw the sidebar. Returns the item that was clicked this frame (the active one included, so
 /// the caller can scroll to top); a click on the keyboard card is reported apart, since it opens
 /// Settings on Devices. While the nav is locked the items draw disabled and nothing is returned.
+///
+/// With two `players` or more the Profile item shows who plays, with a switch button.
 pub fn sidebar(
     layout: &ShellLayout,
     active: SidebarItem,
     device: &DeviceStatus,
+    players: &Players,
 ) -> Option<SidebarHit> {
     paint_sidebar_panel(layout.sidebar);
     paint_logo(layout);
@@ -318,10 +388,33 @@ pub fn sidebar(
     for it in TOP_ITEMS {
         clicked = item(it).or(clicked);
     }
-    if device_card(layout, device, enabled) {
+    let playing = (players.list.len() > 1)
+        .then(|| players.list.iter().find(|p| p.id == players.active))
+        .flatten();
+    let block_top = playing.map_or_else(
+        || bottom_item_rect(layout, 1).y,
+        |_| player_rects(layout).0.y,
+    );
+    let card = device_rect_above(layout, device, block_top);
+    if device_card(layout, card, device, enabled) {
         clicked = Some(SidebarHit::DeviceCard);
     }
-    clicked = item(SidebarItem::Profile).or(clicked);
+    match playing {
+        None => clicked = item(SidebarItem::Profile).or(clicked),
+        Some(player) => {
+            let (rect, button) = player_rects(layout);
+            let id = WidgetId::new("shell")
+                .with("nav")
+                .with(SidebarItem::Profile.label());
+            let on = active == SidebarItem::Profile;
+            if nav_item_avatar(id, rect, &player.name, on, enabled).clicked {
+                clicked = Some(SidebarHit::Item(SidebarItem::Profile));
+            }
+            if switch_button(button, enabled) {
+                clicked = Some(SidebarHit::SwitchPlayer);
+            }
+        }
+    }
     clicked = item(SidebarItem::Settings).or(clicked);
     clicked
 }

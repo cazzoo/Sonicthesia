@@ -3442,7 +3442,7 @@ pub(crate) mod tests {
                     crate::ui::kit::begin_frame_with(FrameInput::default());
                     let bg: gfx::Color = theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
-                    sidebar(&shell, SidebarItem::Settings, &device);
+                    sidebar(&shell, SidebarItem::Settings, &device, &Default::default());
                     draw(&mut ui, &shot.props, shell.content);
                     crate::ui::kit::end_frame();
                     gfx::end_frame();

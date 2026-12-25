@@ -132,6 +132,22 @@ pub fn ui_prefs(
     }
 }
 
+/// The start-up overrides: `SONICTHESIA_THEME` and `SONICTHESIA_REDUCE_MOTION=1`.
+pub fn env_overrides() -> (Option<ThemeKind>, bool) {
+    let theme = std::env::var("SONICTHESIA_THEME")
+        .ok()
+        .and_then(|v| ThemeKind::from_id(&v));
+    let reduce_motion = std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1");
+    (theme, reduce_motion)
+}
+
+/// Draw from here on with this frame's theme, motion and text size.
+pub fn apply_frame_prefs(frame: FramePrefs) {
+    set_theme_kind(frame.theme);
+    set_reduce_motion(frame.reduce_motion);
+    neothesia_core::design::studio::set_text_scale(frame.text_scale);
+}
+
 /// The play view and Free Play draw Light as Dark: the song lights up a dark stage.
 pub fn stage_theme(k: ThemeKind) -> ThemeKind {
     match k {

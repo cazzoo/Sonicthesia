@@ -2210,6 +2210,7 @@ pub(crate) mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Learn,
                         &device,
+                        &Default::default(),
                     );
                     draw(view, tab, shell.content);
                     crate::ui::kit::end_frame();

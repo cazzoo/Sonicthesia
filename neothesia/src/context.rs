@@ -174,10 +174,7 @@ mod tests {
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
-        let theme_env = std::env::var("SONICTHESIA_THEME")
-            .ok()
-            .and_then(|v| neothesia_core::design::studio::ThemeKind::from_id(&v));
-        let reduce_motion_env = std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1");
+        let (theme_env, reduce_motion_env) = crate::ui::theme::env_overrides();
         // The first frame refreshes these from the settings; set now for anything drawn before it.
         let prefs = crate::ui::theme::ui_prefs(&config, theme_env, reduce_motion_env);
         crate::ui::theme::set_theme_kind(prefs.theme);

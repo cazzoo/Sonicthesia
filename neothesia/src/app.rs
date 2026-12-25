@@ -9,6 +9,8 @@ use neothesia_core::utils::resources::{installation_data_dir, set_active_profile
 use crate::NeothesiaEvent;
 use crate::context::Context;
 use crate::nav::{History, Route, RouteKey};
+use crate::profiles::{Players, ProfileRequest};
+use crate::scene::profile_picker::Picker;
 use crate::scene::{
     PlyFreeplayScene, PlyPlayingScene, PlyScene, PlySongLibraryScene, PlySongSelectedScene,
     ScoreScene,
@@ -38,6 +40,8 @@ struct Sonicthesia {
     scene_changed: bool,
     /// The operating system's light or dark setting, as the last frame saw it.
     system_theme: Option<egui::Theme>,
+    /// The sidebar's player popover and New player form.
+    switcher: crate::ui::shell::switcher::Switcher,
 }
 
 /// Where a navigation event leads: `Some(Some(page))` opens a page, `Some(None)` a screen
@@ -213,8 +217,9 @@ impl Sonicthesia {
             nav_direction: crate::ui::shell::transition::Direction::Forward,
             scene_changed: false,
             system_theme: None,
+            switcher: Default::default(),
         };
-        if std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1") {
+        if dev_kit() {
             // Dev only: start on the Kit gallery instead of the Library or a song page.
             app.set_scene(Box::new(crate::scene::kit_gallery::KitGalleryScene::new()));
             return app;
@@ -255,9 +260,7 @@ impl Sonicthesia {
             self.context.reduce_motion_env,
         );
         let frame = crate::ui::theme::frame_prefs(&prefs, system, self.current_scene.layout());
-        crate::ui::theme::set_theme_kind(frame.theme);
-        crate::ui::theme::set_reduce_motion(frame.reduce_motion);
-        neothesia_core::design::studio::set_text_scale(frame.text_scale);
+        crate::ui::theme::apply_frame_prefs(frame);
     }
 
     /// The notes the computer keyboard played this frame.
@@ -541,6 +544,7 @@ impl Sonicthesia {
     fn set_scene(&mut self, scene: Box<dyn PlyScene>) {
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
+        self.switcher.close();
         self.transition = crate::ui::shell::transition::should_transition(
             &self.current_scene.layout(),
             &scene.layout(),
@@ -799,18 +803,24 @@ impl Sonicthesia {
     }
 
     fn render(&mut self) {
-        clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
-        crate::virtual_resolution::setup_camera(self.frame_virtual_w());
+        let width = self.frame_virtual_w();
+        canvas_frame(width, || self.draw_page(width));
+    }
 
-        crate::ui::kit::begin_frame();
+    /// The sidebar, the page, and what goes over them.
+    fn draw_page(&mut self, width: f32) {
+        use crate::ui::kit::focus;
+        use crate::ui::shell::switcher::{OWNED_KEYS, SwitcherAction};
         // Inside the gfx frame: texture uploads need its egui context.
         self.context.images.poll();
         let layout = self.current_scene.layout();
+        let mut shell = None;
         if let crate::scene::ply_scene::SceneLayout::Shell(active) = layout {
-            let shell = crate::ui::shell::shell_layout(self.frame_virtual_w());
-            crate::ui::shell::set_content_rect(Some(shell.content));
+            let parts = crate::ui::shell::shell_layout(width);
+            shell = Some(parts);
+            crate::ui::shell::set_content_rect(Some(parts.content));
             let device = crate::ui::shell::device_status(&self.context.midi_input.devices());
-            match crate::ui::shell::sidebar(&shell, active, &device) {
+            match crate::ui::shell::sidebar(&parts, active, &device, &self.context.players) {
                 Some(crate::ui::shell::SidebarHit::Item(item)) => {
                     if sidebar_click_is_reselect(item, active, self.current_scene.route().as_ref())
                     {
@@ -824,11 +834,20 @@ impl Sonicthesia {
                         crate::scene::settings::SettingsSection::Devices,
                     ));
                 }
+                Some(crate::ui::shell::SidebarHit::SwitchPlayer) => {
+                    self.switcher.open(&self.context.players);
+                }
                 None => {}
             }
         } else {
             crate::ui::shell::set_content_rect(None);
+            self.switcher.close();
         }
+        // The switcher is drawn after the page: its keys are kept from the page until then.
+        let held = self
+            .switcher
+            .is_open()
+            .then(|| focus::hold_keys(&OWNED_KEYS));
         // The offset wraps the scene alone, so the sidebar, toasts and overlays never move.
         let slide = self.transition.as_ref().and_then(|t| t.state());
         if slide.is_none() {
@@ -852,20 +871,48 @@ impl Sonicthesia {
         if escape_goes_back(self.current_scene.layout(), scene_changed) {
             self.event_queue.push(NeothesiaEvent::Back);
         }
-        // A scene that returned between set_clip and clear_clip must not clip the toasts.
+        // A scene that returned between set_clip and clear_clip must not clip what follows.
         crate::gfx::clear_clip();
-        // Tooltips go under the toasts.
+        // Tooltips go under the switcher and the toasts.
         crate::ui::kit::draw_deferred_tooltips();
+        if let Some(held) = held {
+            focus::release_keys(&held);
+        }
+        if let Some(parts) = shell {
+            let opener = crate::ui::shell::switch_id();
+            match self.switcher.draw(&parts, &self.context.players, opener) {
+                Some(SwitcherAction::Switch(id)) => {
+                    self.context.profile_request = Some(ProfileRequest::Switch(id));
+                }
+                Some(SwitcherAction::Create(name)) => {
+                    self.context.profile_request = Some(ProfileRequest::Create(name));
+                }
+                Some(SwitcherAction::Manage) => {
+                    self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
+                        crate::scene::settings::SettingsSection::Profiles,
+                    ));
+                }
+                None => {}
+            }
+        }
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {
             crate::progress::toasts::draw(&toast, now);
         }
-        crate::ui::kit::end_frame();
-
-        set_default_camera();
-        crate::virtual_resolution::clear_letterbox();
     }
+}
+
+/// One frame on a virtual canvas `width` wide: the kit frame around `draw`, then the bars
+/// around the canvas.
+fn canvas_frame(width: f32, draw: impl FnOnce()) {
+    clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
+    crate::virtual_resolution::setup_camera(width);
+    crate::ui::kit::begin_frame();
+    draw();
+    crate::ui::kit::end_frame();
+    set_default_camera();
+    crate::virtual_resolution::clear_letterbox();
 }
 
 /// Point every per-player path at the player chosen last. Call before the first
@@ -877,8 +924,31 @@ fn activate_selected_profile() {
     set_active_profile_dir(Some(profiles.active().data_dir.clone()));
 }
 
+/// Whether the app starts on "Who's playing?". The dev gallery never does.
+fn starts_on_picker(players: usize, dev_kit: bool) -> bool {
+    players > 1 && !dev_kit
+}
+
+/// The first screen. The active profile folder must be set.
+fn launch_stage() -> Stage {
+    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
+    let players = Players::read(&root);
+    if starts_on_picker(players.list.len(), dev_kit()) {
+        Stage::Picking(Box::new(Picker::new(&players)))
+    } else {
+        Stage::Running(Box::new(Sonicthesia::new(true)))
+    }
+}
+
+/// `SONICTHESIA_DEV_KIT=1`: start on the Kit gallery.
+fn dev_kit() -> bool {
+    std::env::var("SONICTHESIA_DEV_KIT").as_deref() == Ok("1")
+}
+
 /// What the window is showing.
 enum Stage {
+    /// Choosing a player at launch: no app yet.
+    Picking(Box<Picker>),
     Running(Box<Sonicthesia>),
     /// Between two players: the old app is gone and the new one is not built yet.
     Swapping,
@@ -896,8 +966,17 @@ struct EguiApp {
 
 impl EguiApp {
     fn frame(&mut self, cpu: Duration) {
-        let Stage::Running(app) = &mut self.app else {
-            return;
+        let app = match &mut self.app {
+            Stage::Running(app) => app,
+            Stage::Picking(picker) => {
+                let width = crate::gfx::virtual_width_for(
+                    crate::gfx::screen_width(),
+                    crate::gfx::screen_height(),
+                );
+                canvas_frame(width, || picker.render(width));
+                return;
+            }
+            Stage::Swapping => return,
         };
         let delta = self.last_frame.elapsed();
         self.last_frame = std::time::Instant::now();
@@ -933,32 +1012,40 @@ impl EguiApp {
         }
     }
 
-    /// Carry out a change of player, between two frames. The whole app is replaced; the
-    /// window, fonts, logger and frame statistics stay.
+    /// Carry out a change of player, between two frames. The whole app is replaced (or
+    /// built, from the picker); the window, fonts, logger and frame statistics stay.
     fn switch_profile_if_requested(&mut self) {
-        let Stage::Running(app) = &mut self.app else {
-            return;
+        let (request, running) = match &mut self.app {
+            Stage::Running(app) => (
+                app.context.profile_request.take(),
+                Some(app.context.players.active.as_str()),
+            ),
+            Stage::Picking(picker) => (picker.request.take(), None),
+            Stage::Swapping => return,
         };
-        let Some(request) = app.context.profile_request.take() else {
+        let Some(request) = request else {
             return;
         };
         let prepared = installation_data_dir()
             .ok_or_else(|| "could not resolve the Sonicthesia config directory".to_string())
-            .and_then(|root| {
-                crate::profiles::prepare(&root, &app.context.players.active, &request)
-            });
+            .and_then(|root| crate::profiles::prepare(&root, running, &request));
         let target = match prepared {
             Ok(Some(target)) => target,
             Ok(None) => return,
             Err(e) => {
                 log::warn!("Could not switch player: {e}");
-                app.context
-                    .toast
-                    .error(format!("Could not switch player: {e}"));
+                let message = format!("Could not switch player: {e}");
+                match &mut self.app {
+                    Stage::Running(app) => app.context.toast.error(message),
+                    Stage::Picking(picker) => picker.toast.error(message),
+                    Stage::Swapping => {}
+                }
                 return;
             }
         };
         log::info!("Switching to profile {}", target.id);
+        // A song given on the command line opens once, after the choice at launch.
+        let at_launch = matches!(self.app, Stage::Picking(_));
         self.shutdown();
         // Dropped before the next one is built: MIDI ports, audio and the microphone are
         // exclusive, and the old settings and draft are saved to the old folder.
@@ -967,7 +1054,7 @@ impl EguiApp {
         crate::mic_filter::clear_output();
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
-        self.app = Stage::Running(Box::new(Sonicthesia::new(false)));
+        self.app = Stage::Running(Box::new(Sonicthesia::new(at_launch)));
         self.shut_down = false;
         self.last_frame = std::time::Instant::now();
     }
@@ -988,8 +1075,12 @@ impl eframe::App for EguiApp {
         crate::gfx::begin_frame(&ctx);
         // CPU time of the previous frame, egui's own work included.
         let cpu = Duration::from_secs_f32(frame.info().cpu_usage.unwrap_or(0.0));
-        if let Stage::Running(app) = &mut self.app {
-            app.apply_ui_prefs(ctx.system_theme());
+        match &mut self.app {
+            Stage::Running(app) => app.apply_ui_prefs(ctx.system_theme()),
+            Stage::Picking(picker) => {
+                crate::ui::theme::apply_frame_prefs(picker.frame_prefs(ctx.system_theme()));
+            }
+            Stage::Swapping => {}
         }
         self.frame(cpu);
         crate::gfx::end_frame();
@@ -1042,7 +1133,7 @@ pub fn main() {
             cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
             activate_selected_profile();
             Ok(Box::new(EguiApp {
-                app: Stage::Running(Box::new(Sonicthesia::new(true))),
+                app: launch_stage(),
                 stats: crate::frame_stats::FrameStats::default(),
                 log_every: crate::frame_stats::log_interval_from_env(),
                 last_log: get_time(),
@@ -1060,6 +1151,14 @@ pub fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_picker_opens_with_two_players_or_more() {
+        assert!(!super::starts_on_picker(0, false));
+        assert!(!super::starts_on_picker(1, false));
+        assert!(super::starts_on_picker(2, false));
+        assert!(!super::starts_on_picker(2, true));
+    }
+
     #[test]
     fn leaving_keeps_the_main_volume_unless_a_song_resumes() {
         assert_eq!(super::gain_on_leave(false, 0.4, 1.0), 0.4);

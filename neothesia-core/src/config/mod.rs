@@ -23,7 +23,8 @@ fn ron_options() -> ron::Options {
 }
 
 impl Model {
-    fn load() -> Self {
+    /// Read the active settings; `backup` as in [`Self::load_from`].
+    fn load(backup: bool) -> Self {
         let Some(path) = crate::utils::resources::settings_ron() else {
             log::error!("settings: no settings path available, using defaults");
             return Self::default();
@@ -35,7 +36,7 @@ impl Model {
             // Read-only legacy file: never back it up (its directory is the app bundle).
             return Self::load_from(&legacy, false);
         }
-        Self::load_from(&path, true)
+        Self::load_from(&path, backup)
     }
 
     /// Reads settings from `path`. A missing file gives defaults. An unreadable or
@@ -207,9 +208,15 @@ impl Default for Config {
 
 impl Config {
     pub fn new() -> Self {
-        let mut config = Model::load().build();
+        let mut config = Model::load(true).build();
         config.save_path = crate::utils::resources::settings_ron();
         config
+    }
+
+    /// The saved settings, for reading only: `save` does nothing and an unreadable file is
+    /// not backed up, so nothing is written.
+    pub fn read_only() -> Self {
+        Model::load(false).build()
     }
 
     /// The default settings. Never reads or writes `settings.ron` (`save` does nothing),

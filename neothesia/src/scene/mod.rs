@@ -15,6 +15,7 @@ pub mod playing;
 pub mod ply_fonts;
 pub mod ply_scene;
 pub mod profile;
+pub mod profile_picker;
 pub mod score;
 pub mod settings;
 pub mod song_details;

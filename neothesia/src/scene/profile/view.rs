@@ -1708,6 +1708,7 @@ pub(crate) mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Profile,
                         &device,
+                        &Default::default(),
                     );
                     let mut st = state;
                     draw(view, shell.content, &mut st);

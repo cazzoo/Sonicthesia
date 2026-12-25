@@ -4281,6 +4281,7 @@ pub(crate) mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Community,
                         &device,
+                        &Default::default(),
                     );
                     draw(&mut ui, l, pl, pr, tab, p, shell.content);
                     dialog();

@@ -1,6 +1,7 @@
 //! The app shell: the sidebar and the content rect that shell scenes draw into.
 
 mod sidebar;
+pub mod switcher;
 pub mod transition;
 
 use std::cell::Cell;
@@ -12,13 +13,17 @@ use crate::ui::layout::Rect;
 
 #[cfg(test)]
 pub(crate) use sidebar::item_rect;
-pub use sidebar::sidebar;
+#[cfg(test)]
+pub(crate) use sidebar::switch_rect;
+pub use sidebar::{sidebar, switch_id};
 
 /// What a sidebar click hit: a nav item, or the keyboard card (which opens Settings on Devices).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarHit {
     Item(SidebarItem),
     DeviceCard,
+    /// The switch button beside the player's name (two players or more).
+    SwitchPlayer,
 }
 
 /// A sidebar destination.
@@ -168,6 +173,7 @@ pub fn device_status(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> DeviceSt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::Players;
     use crate::ui::kit::FrameInput;
     use crate::ui::kit::testing::*;
     use devices::{Capabilities, DeviceId};
@@ -261,13 +267,13 @@ mod tests {
         let r = sidebar::item_rect(&layout, SidebarItem::Library);
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         frame(FrameInput::default(), || {
-            sidebar(&layout, SidebarItem::Home, &device);
+            sidebar(&layout, SidebarItem::Home, &device, &Default::default());
         });
         frame(press(x, y), || {
-            sidebar(&layout, SidebarItem::Home, &device);
+            sidebar(&layout, SidebarItem::Home, &device, &Default::default());
         });
         frame(release(x, y), || {
-            click = sidebar(&layout, SidebarItem::Home, &device)
+            click = sidebar(&layout, SidebarItem::Home, &device, &Default::default())
         });
         assert_eq!(click, Some(SidebarHit::Item(SidebarItem::Library)));
     }
@@ -283,13 +289,13 @@ mod tests {
             set_nav_locked(locked);
             let mut click = None;
             frame(FrameInput::default(), || {
-                sidebar(&layout, SidebarItem::Home, &device);
+                sidebar(&layout, SidebarItem::Home, &device, &Default::default());
             });
             frame(press(x, y), || {
-                sidebar(&layout, SidebarItem::Home, &device);
+                sidebar(&layout, SidebarItem::Home, &device, &Default::default());
             });
             frame(release(x, y), || {
-                click = sidebar(&layout, SidebarItem::Home, &device)
+                click = sidebar(&layout, SidebarItem::Home, &device, &Default::default())
             });
             click
         };
@@ -309,13 +315,13 @@ mod tests {
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let mut click = None;
         frame(FrameInput::default(), || {
-            sidebar(&layout, SidebarItem::Home, &device);
+            sidebar(&layout, SidebarItem::Home, &device, &Default::default());
         });
         frame(press(x, y), || {
-            sidebar(&layout, SidebarItem::Home, &device);
+            sidebar(&layout, SidebarItem::Home, &device, &Default::default());
         });
         frame(release(x, y), || {
-            click = sidebar(&layout, SidebarItem::Home, &device)
+            click = sidebar(&layout, SidebarItem::Home, &device, &Default::default())
         });
         assert_eq!(click, Some(SidebarHit::DeviceCard));
     }
@@ -342,7 +348,7 @@ mod tests {
         device: &DeviceStatus,
     ) -> Vec<crate::gfx::record::Drawn> {
         drawn_at_scale(pct, || {
-            sidebar(layout, SidebarItem::Home, device);
+            sidebar(layout, SidebarItem::Home, device, &Default::default());
         })
     }
 
@@ -463,13 +469,13 @@ mod tests {
             let (x, y) = (r.x + r.w / 2.0, r.y + 4.0);
             let mut click = None;
             frame(FrameInput::default(), || {
-                sidebar(&layout, SidebarItem::Home, &device);
+                sidebar(&layout, SidebarItem::Home, &device, &Default::default());
             });
             frame(press(x, y), || {
-                sidebar(&layout, SidebarItem::Home, &device);
+                sidebar(&layout, SidebarItem::Home, &device, &Default::default());
             });
             frame(release(x, y), || {
-                click = sidebar(&layout, SidebarItem::Home, &device)
+                click = sidebar(&layout, SidebarItem::Home, &device, &Default::default())
             });
             assert_eq!(click, Some(SidebarHit::DeviceCard));
         });
@@ -500,5 +506,113 @@ mod tests {
             texts.iter().find(|t| t.text == "Sonicthesia").unwrap().x,
             20.0 + 16.0 + 32.0 + 14.0
         );
+    }
+
+    fn players(n: usize) -> Players {
+        Players {
+            list: ["Default", "Alex", "Noa"][..n]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| crate::profiles::PlayerCard {
+                    id: format!("p{i}"),
+                    name: name.to_string(),
+                    level: None,
+                })
+                .collect(),
+            active: format!("p{}", n.saturating_sub(1).min(1)),
+        }
+    }
+
+    fn click_at(layout: &ShellLayout, p: &Players, r: Rect) -> Option<SidebarHit> {
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let device = DeviceStatus::none();
+        crate::ui::kit::reset();
+        let mut click = None;
+        for input in [FrameInput::default(), press(x, y), release(x, y)] {
+            frame(input, || {
+                click = sidebar(layout, SidebarItem::Home, &device, p)
+            });
+        }
+        click
+    }
+
+    #[test]
+    fn one_player_leaves_the_sidebar_as_it_was() {
+        for width in [1440.0, 1920.0] {
+            let layout = shell_layout(width);
+            let drawn = |p: &Players| {
+                drawn_at_scale(100, || {
+                    sidebar(&layout, SidebarItem::Home, &DeviceStatus::none(), p);
+                })
+                .into_iter()
+                .map(|t| (t.text, t.x, t.y))
+                .collect::<Vec<_>>()
+            };
+            assert_eq!(drawn(&players(1)), drawn(&Players::default()));
+            assert_eq!(
+                drawn(&players(1)).iter().any(|t| t.0 == "Profile"),
+                width > 1600.0
+            );
+            let profile = sidebar::item_rect(&layout, SidebarItem::Profile);
+            assert_eq!(
+                click_at(&layout, &players(1), profile),
+                Some(SidebarHit::Item(SidebarItem::Profile))
+            );
+        }
+    }
+
+    #[test]
+    fn with_two_players_the_name_opens_profile_and_the_button_switches() {
+        for width in [1440.0, 1920.0] {
+            let layout = shell_layout(width);
+            let p = players(3);
+            let (item, button) = sidebar::player_rects(&layout);
+            assert!(button.w >= 44.0 && button.h >= 44.0);
+            assert!(
+                item.right() <= layout.sidebar.right() && button.right() <= layout.sidebar.right()
+            );
+            if layout.rail {
+                assert!(button.y >= item.bottom(), "under the avatar");
+            } else {
+                assert!(button.x >= item.right(), "beside the name");
+            }
+            let card = sidebar::device_rect_above(&layout, &DeviceStatus::none(), item.y);
+            assert!(card.bottom() < item.y);
+            assert_eq!(
+                click_at(&layout, &p, item),
+                Some(SidebarHit::Item(SidebarItem::Profile))
+            );
+            assert_eq!(
+                click_at(&layout, &p, button),
+                Some(SidebarHit::SwitchPlayer)
+            );
+            set_nav_locked(true);
+            assert_eq!(click_at(&layout, &p, button), None);
+            assert_eq!(click_at(&layout, &p, item), None);
+            set_nav_locked(false);
+        }
+    }
+
+    #[test]
+    fn a_long_player_name_is_cut_short_of_the_switch_button() {
+        let long = "Alex Noa Sam Charlie Robin Camille Alex ";
+        let layout = shell_layout(1920.0);
+        let mut p = players(2);
+        p.list[1].name = long.into();
+        for pct in [100, 115, 130] {
+            let texts = drawn_at_scale(pct, || {
+                sidebar(&layout, SidebarItem::Home, &DeviceStatus::none(), &p);
+            });
+            let (item, button) = sidebar::player_rects(&layout);
+            assert_no_problems(
+                "player row",
+                texts_crossing(&texts, &[("name", item), ("switch", button)]),
+            );
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| t.y >= item.y && t.text.starts_with("Alex Noa"))
+            );
+        }
     }
 }

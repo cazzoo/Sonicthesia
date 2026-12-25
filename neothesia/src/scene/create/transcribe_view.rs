@@ -1998,6 +1998,7 @@ mod tests {
                         &shell,
                         crate::ui::shell::SidebarItem::Create,
                         &device,
+                        &Default::default(),
                     );
                     draw(p, shell.content);
                     crate::ui::kit::end_frame();
