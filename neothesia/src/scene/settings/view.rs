@@ -4,13 +4,13 @@
 
 use std::path::PathBuf;
 
-use neothesia_core::design::studio::{TextStyle, space};
+use neothesia_core::design::studio::{TextStyle, size, space};
 
 use super::data::{SettingsSection, Values, section_description};
 use super::{about, appearance, audio, community, devices, folders, general, midi, piano_sound};
-use crate::gfx::{KeyCode, draw_styled, draw_wrapped, wrap_lines};
+use crate::gfx::{KeyCode, draw_styled, draw_wrapped, ellipsize, wrap_lines};
 use crate::settings::SettingsInteraction;
-use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button};
+use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
 use crate::ui::kit::containers::{nav_item, nav_item_min_width, page_header, scroll_area_on};
 use crate::ui::kit::display::paint_card;
 use crate::ui::kit::icon::Icon;
@@ -321,8 +321,78 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
         SettingsSection::PianoSound => piano_sound::height(&ui.piano, values, w),
         SettingsSection::SongFolders => folders::height(values, w),
         SettingsSection::Community => community::height(values, w),
-        SettingsSection::Profiles => values.profiles.len() as f32 * 84.0 + 136.0,
+        SettingsSection::Profiles => values.profiles.len() as f32 * PROFILE_ROW_STEP + 136.0,
     }
+}
+
+const PROFILE_ROW_STEP: f32 = 84.0;
+const PROFILE_ROW_H: f32 = 72.0;
+
+fn profile_button(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
+    ButtonProps {
+        label,
+        kind,
+        size: ButtonSize::Small,
+        ..ButtonProps::default()
+    }
+}
+
+/// Where the parts of one player's row sit.
+struct ProfileRow {
+    card: Rect,
+    switch: Rect,
+    rename: Rect,
+    delete: Option<Rect>,
+    /// The width left of the buttons for the name.
+    name_w: f32,
+}
+
+fn profile_row(rect: Rect, index: usize, deletable: bool) -> ProfileRow {
+    let card = Rect::new(
+        rect.x,
+        rect.y + index as f32 * PROFILE_ROW_STEP,
+        rect.w,
+        PROFILE_ROW_H,
+    );
+    let mut right = card.right() - space::S16;
+    let mut place = |label, kind| {
+        let w = button_width(&profile_button(label, kind));
+        right -= w;
+        let r = Rect::new(
+            right,
+            card.y + (card.h - size::HIT_MIN) / 2.0,
+            w,
+            size::HIT_MIN,
+        );
+        right -= space::S8;
+        r
+    };
+    let switch = place("Switch", ButtonKind::Primary);
+    let rename = place("Rename", ButtonKind::Secondary);
+    let delete = deletable.then(|| place("Delete", ButtonKind::DangerOutline));
+    let leftmost = delete.unwrap_or(rename).x;
+    ProfileRow {
+        card,
+        switch,
+        rename,
+        delete,
+        name_w: (leftmost - space::S12 - card.x - 20.0).max(0.0),
+    }
+}
+
+/// The name field and its button under the `players` rows.
+fn profile_create_rects(rect: Rect, players: usize) -> (Rect, Rect) {
+    let y = rect.y + players as f32 * PROFILE_ROW_STEP + space::S8;
+    let w = button_width(&profile_button("Create profile", ButtonKind::Primary));
+    let field_w = (rect.w - w - space::S12).clamp(0.0, 420.0);
+    let field = Rect::new(rect.x, y, field_w, 48.0);
+    let button = Rect::new(
+        field.right() + space::S12,
+        y + (field.h - size::HIT_MIN) / 2.0,
+        w,
+        size::HIT_MIN,
+    );
+    (field, button)
 }
 
 /// Draw the local profile manager. Profile directories are retained when an entry is removed.
@@ -331,19 +401,19 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
     use crate::ui::theme::{c, theme};
     use neothesia_core::design::studio::TextStyle;
 
-    let row_h = 72.0;
     for (index, profile) in values.profiles.iter().enumerate() {
-        let row = Rect::new(rect.x, rect.y + index as f32 * 84.0, rect.w, row_h);
+        let playing = profile.id == values.active_profile_id;
+        let places = profile_row(rect, index, profile.id != "default" && !playing);
+        let row = places.card;
         paint_card(row, true);
         let name_y = row.y + 13.0;
         draw_styled(
-            &profile.name,
+            &ellipsize(&profile.name, TextStyle::BodyStrong, places.name_w),
             row.x + 20.0,
             name_y,
             TextStyle::BodyStrong,
             c(theme().text),
         );
-        let playing = profile.id == values.active_profile_id;
         let detail = if playing {
             "Playing now"
         } else if profile.id == "default" {
@@ -359,37 +429,22 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
             c(theme().text_muted),
         );
 
-        let mut x = row.right() - 16.0;
-        let button_y = row.y + 18.0;
-        let switch_w = 112.0;
-        x -= switch_w;
         // The player already playing has nothing to switch to; the space keeps rows aligned.
         if !playing
             && button(
                 id("profile-switch").with(&profile.id),
-                Rect::new(x, button_y, switch_w, 36.0),
-                &ButtonProps {
-                    label: "Switch",
-                    kind: ButtonKind::Primary,
-                    size: ButtonSize::Small,
-                    ..ButtonProps::default()
-                },
+                places.switch,
+                &profile_button("Switch", ButtonKind::Primary),
             )
             .clicked
         {
             out.interactions
                 .push(SettingsInteraction::SwitchLocalProfile(profile.id.clone()));
         }
-        x -= 8.0 + 92.0;
         if button(
             id("profile-rename").with(&profile.id),
-            Rect::new(x, button_y, 92.0, 36.0),
-            &ButtonProps {
-                label: "Rename",
-                kind: ButtonKind::Secondary,
-                size: ButtonSize::Small,
-                ..ButtonProps::default()
-            },
+            places.rename,
+            &profile_button("Rename", ButtonKind::Secondary),
         )
         .clicked
         {
@@ -398,46 +453,29 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
                 TextInput::new(40, "New profile name").with_text(&profile.name),
             ));
         }
-        if profile.id != "default" && !playing {
-            x -= 8.0 + 84.0;
-            if button(
+        if let Some(delete) = places.delete
+            && button(
                 id("profile-delete").with(&profile.id),
-                Rect::new(x, button_y, 84.0, 36.0),
-                &ButtonProps {
-                    label: "Delete",
-                    kind: ButtonKind::DangerOutline,
-                    size: ButtonSize::Small,
-                    ..ButtonProps::default()
-                },
+                delete,
+                &profile_button("Delete", ButtonKind::DangerOutline),
             )
             .clicked
-            {
-                ui.ask_delete_profile(&profile.id, &profile.name);
-            }
+        {
+            ui.ask_delete_profile(&profile.id, &profile.name);
         }
     }
 
-    let create_y = rect.y + values.profiles.len() as f32 * 84.0 + 8.0;
+    let (field_rect, create_rect) = profile_create_rects(rect, values.profiles.len());
     let create = ui
         .profile_create
         .get_or_insert_with(|| TextInput::new(40, "Player name"));
-    let field_w = (rect.w - 180.0).clamp(180.0, 420.0);
-    text_field(
-        id("profile-create-name"),
-        Rect::new(rect.x, create_y, field_w, 48.0),
-        create,
-        None,
-        true,
-    );
+    text_field(id("profile-create-name"), field_rect, create, None, true);
     if button(
         id("profile-create"),
-        Rect::new(rect.x + field_w + 12.0, create_y + 6.0, 148.0, 36.0),
+        create_rect,
         &ButtonProps {
-            label: "Create profile",
-            kind: ButtonKind::Primary,
-            size: ButtonSize::Small,
             enabled: !create.text.trim().is_empty(),
-            ..ButtonProps::default()
+            ..profile_button("Create profile", ButtonKind::Primary)
         },
     )
     .clicked
@@ -451,7 +489,7 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
     draw_wrapped(
         "Each profile has its own settings, library, progress and recordings. MIDI instrument banks and SF2/SF3 sound banks remain shared.",
         rect.x,
-        create_y + 62.0,
+        field_rect.y + 62.0,
         rect.w,
         TextStyle::Caption,
         c(theme().text_muted),
@@ -480,16 +518,15 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
                     None,
                     true,
                 );
+                let save = ButtonProps {
+                    enabled: !field.text.trim().is_empty(),
+                    ..profile_button("Save name", ButtonKind::Primary)
+                };
+                let w = button_width(&save);
                 if button(
                     id("profile-rename-save"),
-                    Rect::new(body.right() - 132.0, body.y + 60.0, 132.0, 36.0),
-                    &ButtonProps {
-                        label: "Save name",
-                        kind: ButtonKind::Primary,
-                        size: ButtonSize::Small,
-                        enabled: !field.text.trim().is_empty(),
-                        ..ButtonProps::default()
-                    },
+                    Rect::new(body.right() - w, body.y + 60.0, w, size::HIT_MIN),
+                    &save,
                 )
                 .clicked
                 {
@@ -644,7 +681,7 @@ pub(crate) mod tests {
     use neothesia_core::config::{
         ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, LumiSettingsV1, MicSettingsV1,
     };
-    use neothesia_core::design::studio::{ThemeKind, size};
+    use neothesia_core::design::studio::ThemeKind;
 
     use super::super::data::{AccountView, BuiltIn, CommunityView, FolderRowView, ScanView};
     use super::*;
@@ -1126,20 +1163,44 @@ pub(crate) mod tests {
         let window = 1920.0;
         let p = with_values(SettingsSection::Profiles, window, values);
         let body = section_body(SettingsSection::Profiles, window);
-        // The Switch button of each 84 px row, at its right edge.
-        let switch = |row: f32| {
-            Rect::new(
-                body.right() - 16.0 - 112.0,
-                body.y + row * 84.0 + 18.0,
-                112.0,
-                36.0,
-            )
-        };
+        let switch = |row| profile_row(body, row, false).switch;
         assert!(matches!(
-            only(click(&p, switch(1.0), window)),
+            only(click(&p, switch(1), window)),
             SettingsInteraction::SwitchLocalProfile(id) if id == "nova"
         ));
-        assert!(click(&p, switch(0.0), window).interactions.is_empty());
+        assert!(click(&p, switch(0), window).interactions.is_empty());
+    }
+
+    #[test]
+    fn profile_buttons_keep_their_labels_inside_their_rows() {
+        use crate::ui::kit::button::drawn_label;
+        use neothesia_core::design::studio::with_text_scale;
+        for window in [1920.0, 1440.0] {
+            for pct in [100, 130] {
+                with_text_scale(pct, || {
+                    let body = section_body(SettingsSection::Profiles, window);
+                    let row = profile_row(body, 1, true);
+                    let (field, create) = profile_create_rects(body, 2);
+                    let delete = row.delete.expect("a deletable row");
+                    for (label, kind, r, inside) in [
+                        ("Switch", ButtonKind::Primary, row.switch, row.card),
+                        ("Rename", ButtonKind::Secondary, row.rename, row.card),
+                        ("Delete", ButtonKind::DangerOutline, delete, row.card),
+                        ("Create profile", ButtonKind::Primary, create, body),
+                    ] {
+                        let ctx = format!("{window} px, {pct}%, {label}");
+                        let props = profile_button(label, kind);
+                        assert_eq!(drawn_label(&props, r.w), label, "{ctx}");
+                        assert!(r.h >= size::HIT_MIN, "{ctx}");
+                        assert!(r.x >= inside.x && r.right() <= inside.right(), "{ctx}");
+                    }
+                    assert!(delete.right() < row.rename.x);
+                    assert!(row.rename.right() < row.switch.x);
+                    assert!(row.name_w > 100.0, "room for the name: {}", row.name_w);
+                    assert!(field.w > 200.0 && field.right() < create.x);
+                });
+            }
+        }
     }
 
     #[test]
