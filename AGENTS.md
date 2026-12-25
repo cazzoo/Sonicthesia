@@ -71,7 +71,7 @@ Never skip the user's approval of the mockups, or their approval before merging 
 - Snapshots come from ignored tests named `write_*_pngs`. Run one with its output directory variable set, for example:
   `SCORE_PNG_DIR=$PWD/design/studio-stage/2 cargo test -p neothesia write_score_pngs -- --ignored`.
   The directory must be absolute, because tests run inside `neothesia/` and a relative path would write there.
-  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`; batch 5 adds `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (`TEXT_SCALE_ALL` and `TEXT_SCALE_PCT` are extra knobs, see `scene/text_scale.rs`); batch 6 adds `PLAY_PNG_DIR` and `FREEPLAY_PNG_DIR`. The Home and first-run writers (batch 0c) take no variable and write to `design/studio-stage/0c`. Look at every PNG you commit and compare it with the mockup.
+  The variables are `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR` and `PROFILE_PNG_DIR`; batch 3 adds `LEARN_PNG_DIR`; batch 4 adds `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`; batch 5 adds `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (`TEXT_SCALE_ALL` and `TEXT_SCALE_PCT` are extra knobs, see `scene/text_scale.rs`); batch 6 adds `PLAY_PNG_DIR` and `FREEPLAY_PNG_DIR`; the profile picker and player switcher add `PROFILES_PNG_DIR` (`design/studio-stage/profiles`). The Home and first-run writers (batch 0c) take no variable and write to `design/studio-stage/0c`. Look at every PNG you commit and compare it with the mockup.
 
 ## Current state (2026-12-22)
 
@@ -89,6 +89,8 @@ The UI redesign ("Studio Stage") is split into batches:
 | 5 | Settings and mic calibration | Merged (master `f0b3bcf`) |
 | 6 | Play view and Free Play on the kit | Merged (master `fe530bf`) |
 | 7 | Cleanup: every screen readable at 130 % text, review defects, test isolation | Built on branch, awaiting review and merge |
+
+Local player profiles (on branch `feat/local-player-profiles`): each player has their own settings, library, progress and recordings; instrument and sound banks are shared. With two players or more the app starts on "Who's playing?" (`scene/profile_picker/`), and the sidebar shows who plays, with a switch popover and a "New player" form (`ui/shell/switcher.rs`, `ui/new_player.rs`). Switching happens in the running window: the whole app is dropped and rebuilt (plan `docs/superpowers/plans/2026-12-26-live-profile-switch.md`, mockups in `design/studio-stage/profiles/`). With one player, launch and sidebar are unchanged.
 
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
 

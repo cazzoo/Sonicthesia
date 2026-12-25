@@ -201,6 +201,9 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 
 | Component | Call | Use for |
 |---|---|---|
+| Dashed outline | `paint_dashed_rect(rect, radius, thickness, color)` | The edge of an "add one" tile (New player) |
+| Player nav item | `nav_item_avatar(id, rect, name, active, enabled)` (`containers.rs`) | The sidebar's item for the player who plays: avatar and ellipsized name, avatar only in the rail |
+| Held keys | `focus::hold_keys(&keys)` / `release_keys(&held)` | An overlay drawn after the page: the page's `consume` calls must not see its keys |
 | Card | `paint_card(rect, elevated_light)` / `card_section(rect, "OVERLINE") -> content Rect` | Grouping content |
 | List row | `list_row(id, rect, &ListRowProps{leading, title, subtitle, trailing, selected, enabled})` | Songs, settings, devices. Leading: `None`, `Icon`, `Initial` |
 | Chip | `chip((x, y), label, ChipTone, dot) -> Rect` | Tags and status. Tones Neutral, Accent, Success, Warning, Danger, Info |
