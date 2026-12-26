@@ -49,6 +49,14 @@ impl PlanState {
         }
     }
 
+    /// Start with the hand last chosen, on a song that has both.
+    pub fn keeping_hands(mut self, hands: HandSelection, has_both_hands: bool) -> Self {
+        if has_both_hands {
+            self.hands = hands;
+        }
+        self
+    }
+
     /// Choose a mode. Play runs at full speed; leaving it brings back the speed the new mode
     /// starts at. A chosen loop stays for when the player switches back.
     pub fn set_mode(&mut self, mode: PlayMode) {
@@ -1138,6 +1146,17 @@ pub(crate) mod tests {
         plan.loop_bars = Some((4, 9));
         plan.extend_selection(5, 10);
         assert_eq!(plan.loop_bars, Some((4, 10)));
+    }
+
+    #[test]
+    fn the_hand_last_chosen_is_kept_on_a_song_with_both() {
+        let plan = |both| {
+            PlanState::new(PlayMode::Practice)
+                .keeping_hands(HandSelection::Left, both)
+                .hands
+        };
+        assert_eq!(plan(true), HandSelection::Left);
+        assert_eq!(plan(false), HandSelection::Both);
     }
 
     #[test]

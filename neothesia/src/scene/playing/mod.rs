@@ -97,6 +97,13 @@ pub struct PlyPlayingScene {
     hand_selection: crate::common::HandSelection,
     /// The song has both hands, so the subtitle can name the hand in play.
     has_both_hands: bool,
+    /// When the first note of the song is due.
+    first_note: f32,
+    /// The song got as far as its first note in this run.
+    reached_first_note: bool,
+    /// The hands changed after the first note was due: the run is not ranked, not a best
+    /// score and not kept for the coach.
+    hands_switched: bool,
     /// The HUD's title: the song's name without the composer.
     title: String,
     /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
@@ -162,6 +169,13 @@ impl PlyPlayingScene {
             }
         }
         let song_length = last_note_end + lead_in;
+        let first_note = song
+            .file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter())
+            .map(|n| n.start.as_secs_f32())
+            .fold(f32::INFINITY, f32::min);
 
         let playback = crate::common::PlaybackSettings::from(session);
         let mut song = song;
@@ -210,6 +224,9 @@ impl PlyPlayingScene {
             mode: session.mode,
             hand_selection: crate::common::HandSelection::Both,
             has_both_hands: false,
+            first_note,
+            reached_first_note: false,
+            hands_switched: false,
             title: String::new(),
             subtitle: String::new(),
         };
@@ -277,6 +294,72 @@ impl PlyPlayingScene {
             .filter(|n| self.is_scored(n))
             .count() as u32;
         self.live_score = LiveScoreTracker::new().with_total_notes(scored);
+    }
+
+    /// The Hands control was used mid-song: the position and the pause stay, the score starts
+    /// again for the new hand. `false` when nothing changes (a lesson, a song without both
+    /// hands, the hand already chosen).
+    fn switch_hands(&mut self, selection: crate::common::HandSelection) -> bool {
+        if self.lesson.is_some() || !self.has_both_hands || selection == self.hand_selection {
+            return false;
+        }
+        if self.reached_first_note || self.playback_time >= self.first_note {
+            self.hands_switched = true;
+            self.run_disturbed = true;
+        }
+        self.set_hands(selection);
+        self.presses.clear();
+        self.consumed_notes.clear();
+        self.waiting_for_notes.clear();
+        self.wait_satisfied.clear();
+        self.lumi_flashes.clear();
+        self.feedback = Feedback::default();
+        self.show_scored_tracks();
+        self.apply_waterfall_focus();
+        true
+    }
+
+    /// A track the player hid on the song's page is drawn again once it holds their notes.
+    fn show_scored_tracks(&mut self) {
+        let scored: Vec<usize> = self
+            .song
+            .file
+            .tracks
+            .iter()
+            .filter(|t| {
+                t.notes
+                    .iter()
+                    .any(|n| self.song.hands.hand_of(n).is_some() && self.is_scored(n))
+            })
+            .map(|t| t.track_id)
+            .collect();
+        let mut tracks = self.song.config.tracks.to_vec();
+        for track in &mut tracks {
+            track.visible |= scored.contains(&track.track_id);
+        }
+        self.song.config.tracks = tracks.into();
+    }
+
+    /// Dim the notes the player does not play, and leave out the hidden tracks.
+    fn apply_waterfall_focus(&mut self) {
+        let focus = self.focus().cloned();
+        // Tracks the player turned off on the song's page are not drawn.
+        let hidden: Vec<usize> = self
+            .song
+            .config
+            .tracks
+            .iter()
+            .filter(|t| !t.visible)
+            .map(|t| t.track_id)
+            .collect();
+        let Some(waterfall) = &mut self.waterfall else {
+            return;
+        };
+        waterfall.set_dimmed_notes(focus.map(|focus| {
+            Box::new(move |n: &midi_file::MidiNote| !focus.is_scored(n))
+                as crate::render::ply::waterfall::DimNote
+        }));
+        waterfall.set_hidden_tracks(hidden);
     }
 
     /// The hand focus in force: the lesson rung's, else the one chosen for the song.
@@ -372,6 +455,12 @@ impl PlyPlayingScene {
         });
     }
 
+    /// Back from Settings: a run whose hands changed stays so.
+    pub fn restore_hands_switched(&mut self, switched: bool) {
+        self.hands_switched = switched;
+        self.run_disturbed |= switched;
+    }
+
     pub fn new_resumed(
         song: Song,
         resume_time: f32,
@@ -422,20 +511,8 @@ impl PlyPlayingScene {
             config,
             &layout,
         );
-        if let Some(focus) = self.focus().cloned() {
-            waterfall.set_dimmed_notes(Some(Box::new(move |n| !focus.is_scored(n))));
-        }
-        // Tracks the player turned off on the song's page are not drawn.
-        let hidden: Vec<usize> = self
-            .song
-            .config
-            .tracks
-            .iter()
-            .filter(|t| !t.visible)
-            .map(|t| t.track_id)
-            .collect();
-        waterfall.set_hidden_tracks(hidden);
         self.waterfall = Some(waterfall);
+        self.apply_waterfall_focus();
     }
 
     /// What the HUD needs to know this frame.
@@ -465,6 +542,7 @@ impl PlyPlayingScene {
                 .has_both_hands
                 .then(|| hands_label(self.hand_selection))
                 .filter(|_| self.lesson.is_none()),
+            hands: self.hands_control(),
             score: self.live_score.score(),
             streak: self.live_score.streak().current(),
             streak_scale: self.feedback.streak_scale(),
@@ -475,6 +553,23 @@ impl PlyPlayingScene {
             fall_speed: self.fall_speed,
             keyboard_top: self.keyboard_top(),
             map: Some(self.map_source()),
+        }
+    }
+
+    /// What the Hands control shows: the chosen hands, a lesson rung's in a lesson.
+    fn hands_control(&self) -> Option<crate::common::HandSelection> {
+        use crate::common::HandSelection;
+        use crate::course::Hands;
+        match &self.lesson {
+            Some(l) => {
+                let rung = match l.focus.active {
+                    Hands::Left => HandSelection::Left,
+                    Hands::Right => HandSelection::Right,
+                    Hands::Both => HandSelection::Both,
+                };
+                l.focus.hands.has_both_hands().then_some(rung)
+            }
+            None => self.has_both_hands.then_some(self.hand_selection),
         }
     }
 
@@ -535,6 +630,11 @@ impl PlyPlayingScene {
             &mut self.piano_keyboard,
             ctx,
         );
+        self.reset_run();
+    }
+
+    /// The state of a run from its start.
+    fn reset_run(&mut self) {
         self.playback_time = -self.lead_in;
         self.paused = false;
         self.modal = Modal::None;
@@ -547,6 +647,8 @@ impl PlyPlayingScene {
             l.hits.clear();
         }
         self.run_disturbed = false;
+        self.hands_switched = false;
+        self.reached_first_note = false;
         self.run_reported = false;
         self.activity = Default::default();
         self.feedback = Feedback::default();
@@ -639,6 +741,7 @@ impl PlyPlayingScene {
             }
             HudAction::Seek(t) if !locked => {
                 self.run_disturbed = true;
+                self.reached_first_note |= self.playback_time >= self.first_note;
                 self.playback_time = t.clamp(0.0, self.song_length);
                 if let Some(waterfall) = &mut self.waterfall {
                     waterfall.update(self.playback_time);
@@ -648,6 +751,17 @@ impl PlyPlayingScene {
                     &mut self.piano_keyboard,
                     ctx,
                 );
+            }
+            HudAction::SetHands(selection) => {
+                if self.switch_hands(selection) {
+                    // The song page, a restart and a return from Settings keep the choice.
+                    ctx.session.hand_selection = selection;
+                    Self::release_notes(
+                        &mut self.active_waterfall_notes,
+                        &mut self.piano_keyboard,
+                        ctx,
+                    );
+                }
             }
             HudAction::SetModal(next) => match (self.modal, next) {
                 (Modal::None, Modal::None) => {}
@@ -667,6 +781,7 @@ impl PlyPlayingScene {
                 // Switching player or closing from Settings drops the in-memory position.
                 self.save_resume_on_leave(ctx);
                 ctx.resume_playback_time = Some(self.playback_time);
+                ctx.resume_hands_switched = self.hands_switched;
                 // Persist scene-local speed so new_resumed restores it (wait mode
                 // travels in the song config clone below).
                 ctx.session.speed = self.speed_multiplier;
@@ -858,6 +973,7 @@ impl PlyPlayingScene {
             }
         }
 
+        self.reached_first_note |= self.playback_time >= self.first_note;
         let active_notes = self.game_notes();
         if let Some(waterfall) = &self.waterfall {
             // Waterfall audio and learn mode
@@ -1429,6 +1545,152 @@ mod accompaniment_tests {
         scene.build_waterfall(&config);
         scene.playback_time = 0.05;
         assert_eq!(scene.game_notes(), [(67, 80)], "only the other track");
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::test_support::{one_track_song, two_hand_song};
+    use super::*;
+    use crate::common::{HandSelection, SessionConfig};
+
+    /// A scene with its waterfall and both hands, at `time` seconds.
+    fn scene_at(time: f32) -> PlyPlayingScene {
+        let config = Config::for_tests();
+        let mut scene =
+            PlyPlayingScene::with_config(two_hand_song(), &SessionConfig::default(), &config);
+        scene.set_hands(HandSelection::Both);
+        scene.build_waterfall(&config);
+        scene.playback_time = time;
+        scene.game_notes();
+        scene
+    }
+
+    /// The pitches the song waits for, and those the game plays.
+    fn waits_and_plays(scene: &mut PlyPlayingScene) -> (Vec<u8>, Vec<u8>) {
+        let mut plays: Vec<u8> = scene.game_notes().iter().map(|n| n.0).collect();
+        let mut waits: Vec<u8> = scene
+            .waterfall
+            .as_ref()
+            .unwrap()
+            .get_due_notes_where(|n| scene.is_scored(n))
+            .iter()
+            .map(|d| d.0)
+            .collect();
+        waits.sort_unstable();
+        plays.sort_unstable();
+        (waits, plays)
+    }
+
+    #[test]
+    fn switching_mid_song_hands_the_other_hand_to_the_game_and_back() {
+        let mut scene = scene_at(0.05);
+        scene.paused = true;
+        scene.waiting_for_notes.insert(40, 0);
+        assert_eq!(waits_and_plays(&mut scene), (vec![40, 72], vec![40, 72]));
+
+        assert!(scene.switch_hands(HandSelection::Right));
+        assert!(scene.paused && scene.playback_time == 0.05, "kept");
+        assert!(scene.waiting_for_notes.is_empty());
+        assert_eq!(waits_and_plays(&mut scene), (vec![72], vec![40]));
+        assert_eq!(scene.live_score.total_song_notes(), 3);
+        assert_eq!(scene.live_score.score(), 0);
+        assert_eq!(scene.hud_view().hands, Some(HandSelection::Right));
+        assert_eq!(scene.hud_view().subtitle, "Practice \u{b7} Right hand");
+        assert!(!scene.map_source().plays(midi_file::Hand::Left));
+
+        assert!(scene.switch_hands(HandSelection::Both));
+        assert_eq!(waits_and_plays(&mut scene), (vec![40, 72], vec![40, 72]));
+        assert_eq!(scene.live_score.total_song_notes(), 5);
+        assert!(!scene.switch_hands(HandSelection::Both), "already chosen");
+    }
+
+    #[test]
+    fn a_switch_before_the_first_note_leaves_the_run_clean() {
+        let mut scene = scene_at(-1.0);
+        assert!(scene.switch_hands(HandSelection::Left));
+        assert!(!scene.hands_switched && !scene.run_disturbed);
+        assert_eq!(scene.switched_verdict(), None);
+        assert!(!scene.create_score_data().hands_switched);
+    }
+
+    #[test]
+    fn a_run_with_a_switch_is_not_ranked_kept_or_a_best() {
+        use crate::community::ranked::NotRanked;
+        use crate::song_library::database::SqliteSongRepository;
+        let dir = tempfile::tempdir().unwrap();
+        let db = SqliteSongRepository::new(dir.path().join("lib.db")).unwrap();
+        let run = crate::coach::recorder::build_run("song", 1.0, false, &[], &[]);
+        let session = SessionConfig::default();
+
+        let mut scene = scene_at(0.05);
+        assert!(scene.switch_hands(HandSelection::Right));
+        // Going back to both hands does not clean the run, nor does a later seek.
+        assert!(scene.switch_hands(HandSelection::Both));
+        assert!(scene.hands_switched && scene.run_disturbed);
+        assert_eq!(scene.switched_verdict(), Some(NotRanked::HandsChanged));
+        assert!(scene.create_score_data().hands_switched);
+        scene.keep_run(&db, &run, &session);
+        assert!(db.recent_runs("song", 10).unwrap().is_empty());
+
+        // The first note was due once, even if the song was sent back before it.
+        let mut again = scene_at(0.05);
+        again.reached_first_note = true;
+        again.playback_time = -3.0;
+        assert!(again.switch_hands(HandSelection::Right));
+        assert!(again.hands_switched);
+
+        // Restart gives a clean run.
+        again.reset_run();
+        assert!(!again.hands_switched && !again.run_disturbed && !again.reached_first_note);
+        assert_eq!(again.switched_verdict(), None);
+        assert_eq!(again.hud_view().hands, Some(HandSelection::Right));
+
+        // A clean run is kept.
+        scene_at(0.05).keep_run(&db, &run, &session);
+        assert_eq!(db.recent_runs("song", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_track_hidden_on_the_song_page_shows_once_it_is_played() {
+        let mut scene = scene_at(0.05);
+        let mut tracks = scene.song.config.tracks.to_vec();
+        tracks[1].visible = false;
+        scene.song.config.tracks = tracks.into();
+        scene.switch_hands(HandSelection::Right);
+        assert!(!scene.song.config.tracks[1].visible);
+        scene.switch_hands(HandSelection::Left);
+        assert!(scene.song.config.tracks[1].visible);
+    }
+
+    #[test]
+    fn no_control_for_one_hand_and_none_to_use_in_a_lesson() {
+        let config = Config::for_tests();
+        let mut scene = PlyPlayingScene::with_config(
+            one_track_song(&[72, 74]),
+            &SessionConfig::default(),
+            &config,
+        );
+        scene.set_hands(HandSelection::Both);
+        assert_eq!(scene.hud_view().hands, None);
+        assert!(!scene.switch_hands(HandSelection::Right));
+
+        let play = crate::scene::courses::LessonPlay {
+            active: crate::course::Hands::Right,
+            rh_track: 0,
+            lh_track: 1,
+            learn_mode: true,
+            speed: 0.7,
+            label: String::new(),
+            song_key: "lesson:test/one".to_string(),
+            time_offset: 0.0,
+        };
+        let mut scene = PlyPlayingScene::new_lesson_with_config(two_hand_song(), play, &config);
+        let hud = scene.hud_view();
+        assert!(hud.locked);
+        assert_eq!(hud.hands, Some(HandSelection::Right), "shown, locked");
+        assert!(!scene.switch_hands(HandSelection::Left));
+        assert!(!scene.hands_switched);
     }
 }
 

@@ -159,11 +159,13 @@ impl PlySongSelectedScene {
             crate::community::local::is_community_file(&file),
             own,
         );
+        let song_has_both_hands = song.hands.has_both_hands();
         Self {
             song,
             data,
             section,
-            plan: PlanState::new(ctx.session.mode),
+            plan: PlanState::new(ctx.session.mode)
+                .keeping_hands(ctx.session.hand_selection, song_has_both_hands),
             pending: None,
             side,
             leaderboard_opened: false,
@@ -222,6 +224,7 @@ impl PlySongSelectedScene {
         song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
         ctx.resume_song = Some(song);
         ctx.resume_playback_time = Some(info.position_secs);
+        ctx.resume_hands_switched = false;
         Some(NeothesiaEvent::ResumeFromSettings)
     }
 }

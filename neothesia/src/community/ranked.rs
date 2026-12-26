@@ -10,6 +10,7 @@ pub enum NotRanked {
     SlowedDown,
     WaitMode,
     OneHand,
+    HandsChanged,
     LearnMode,
     NoHits,
 }
@@ -20,6 +21,7 @@ impl NotRanked {
             NotRanked::SlowedDown => "slowed down",
             NotRanked::WaitMode => "Wait mode",
             NotRanked::OneHand => "one hand only",
+            NotRanked::HandsChanged => "hands changed during the song",
             NotRanked::LearnMode => "Learn mode",
             NotRanked::Disturbed => "speed changed or resumed",
             NotRanked::Lesson => "lessons are not ranked",
@@ -282,6 +284,7 @@ mod tests {
             (SlowedDown, "slowed down"),
             (WaitMode, "Wait mode"),
             (OneHand, "one hand only"),
+            (HandsChanged, "hands changed during the song"),
             (LearnMode, "Learn mode"),
             (Disturbed, "speed changed or resumed"),
             (Lesson, "lessons are not ranked"),

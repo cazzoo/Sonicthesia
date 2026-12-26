@@ -62,6 +62,8 @@ pub fn score_view(data: &ScoreData, vs_best: &VsBest) -> ScoreView {
     let one_hand = matches!(data.ranked, Some(Err(NotRanked::OneHand)));
     let badge = if one_hand {
         Badge::OneHand
+    } else if data.hands_switched {
+        Badge::None
     } else {
         match vs_best {
             VsBest::FirstRun if data.score > 0 => Badge::FirstRun,
@@ -556,6 +558,15 @@ pub(crate) mod tests {
         data.ranked = Some(Err(NotRanked::OneHand));
         assert_eq!(score_view(&data, &VsBest::Delta(500)).badge, Badge::OneHand);
         assert_eq!(score_view(&data, &VsBest::FirstRun).badge, Badge::OneHand);
+    }
+
+    #[test]
+    fn a_run_with_a_hand_switch_claims_no_best() {
+        let mut data = full_run();
+        data.hands_switched = true;
+        data.ranked = Some(Err(NotRanked::HandsChanged));
+        assert_eq!(score_view(&data, &VsBest::Delta(500)).badge, Badge::None);
+        assert_eq!(score_view(&data, &VsBest::FirstRun).badge, Badge::None);
     }
 
     #[test]

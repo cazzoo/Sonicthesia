@@ -1,14 +1,17 @@
 //! The top HUD: score card, title, control pill and close button.
 
+use crate::common::HandSelection;
 use crate::gfx::{
-    Color, draw_rectangle, draw_styled, draw_styled_ellipsized, text_width, with_opacity,
+    Color, draw_circle, draw_rectangle, draw_rounded_rectangle, draw_styled,
+    draw_styled_ellipsized, text_width, with_opacity,
 };
 use crate::ui::kit::Visual;
 use crate::ui::kit::button::{ButtonKind, paint_icon_button, paint_play_button};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::overlay::paint_tooltip_below;
 use crate::ui::kit::stage::{paint_floating_panel, paint_lock_badge, paint_toggle_chip};
-use crate::ui::theme::{c, theme};
+use crate::ui::theme::{c, hand_color, theme};
+use midi_file::Hand;
 use neothesia_core::design::studio::{TextStyle, radius};
 
 use super::layout::{HudLayout, Rect};
@@ -30,9 +33,18 @@ pub enum Control {
     Volume,
     Settings,
     Close,
+    /// A part of the Hands control.
+    Hands(HandSelection),
 }
 
-const CONTROLS: [Control; 8] = [
+/// The parts of the Hands control, in the order they sit.
+const HAND_PARTS: [(HandSelection, &str, Option<Hand>); 3] = [
+    (HandSelection::Left, "L", Some(Hand::Left)),
+    (HandSelection::Both, "L+R", None),
+    (HandSelection::Right, "R", Some(Hand::Right)),
+];
+
+const CONTROLS: [Control; 11] = [
     Control::SpeedMinus,
     Control::SpeedPlus,
     Control::Play,
@@ -41,6 +53,9 @@ const CONTROLS: [Control; 8] = [
     Control::Volume,
     Control::Settings,
     Control::Close,
+    Control::Hands(HandSelection::Left),
+    Control::Hands(HandSelection::Both),
+    Control::Hands(HandSelection::Right),
 ];
 
 pub fn control_rect(l: &HudLayout, c: Control) -> Rect {
@@ -53,12 +68,17 @@ pub fn control_rect(l: &HudLayout, c: Control) -> Rect {
         Control::Volume => l.volume,
         Control::Settings => l.settings,
         Control::Close => l.close,
+        Control::Hands(HandSelection::Left) => l.hands[0],
+        Control::Hands(HandSelection::Both) => l.hands[1],
+        Control::Hands(HandSelection::Right) => l.hands[2],
     }
 }
 
-pub fn control_at(l: &HudLayout, x: f32, y: f32) -> Option<Control> {
+/// The control at (`x`, `y`). `hands` says whether the Hands control is shown.
+pub fn control_at(l: &HudLayout, hands: bool, x: f32, y: f32) -> Option<Control> {
     CONTROLS
         .into_iter()
+        .filter(|c| hands || !matches!(c, Control::Hands(_)))
         .find(|c| control_rect(l, *c).contains(x, y))
 }
 
@@ -66,7 +86,11 @@ pub fn control_at(l: &HudLayout, x: f32, y: f32) -> Option<Control> {
 fn is_locked_in_lessons(c: Control) -> bool {
     matches!(
         c,
-        Control::SpeedMinus | Control::SpeedPlus | Control::Wait | Control::Loop
+        Control::SpeedMinus
+            | Control::SpeedPlus
+            | Control::Wait
+            | Control::Loop
+            | Control::Hands(_)
     )
 }
 
@@ -84,12 +108,19 @@ pub fn action_for_control(c: Control, locked: bool) -> Option<HudAction> {
         Control::Settings => HudAction::SetModal(Modal::Settings),
         // The close button opens the pause card; leaving is the card's Leave button.
         Control::Close => HudAction::SetModal(Modal::Pause),
+        Control::Hands(selection) => HudAction::SetHands(selection),
     })
 }
 
 /// What a press at (`x`, `y`) asks for.
-pub fn action_for_click(l: &HudLayout, locked: bool, x: f32, y: f32) -> Option<HudAction> {
-    action_for_control(control_at(l, x, y)?, locked)
+pub fn action_for_click(
+    l: &HudLayout,
+    locked: bool,
+    hands: bool,
+    x: f32,
+    y: f32,
+) -> Option<HudAction> {
+    action_for_control(control_at(l, hands, x, y)?, locked)
 }
 
 /// The speaker the volume button shows: crossed out while muted or silent.
@@ -115,6 +146,9 @@ fn tooltip_for(c: Control, view: &HudView) -> (&'static str, Option<&'static str
         Control::Volume => ("Volume", Some("M mutes")),
         Control::Settings => ("Settings", None),
         Control::Close => ("Pause menu", Some("Esc")),
+        Control::Hands(HandSelection::Left) => ("Left hand", None),
+        Control::Hands(HandSelection::Both) => ("Both hands", None),
+        Control::Hands(HandSelection::Right) => ("Right hand", None),
     }
 }
 
@@ -125,6 +159,9 @@ pub fn render_top(l: &HudLayout, view: &HudView, p: &Pointer, fade: f32, tip: Op
     with_opacity(fade, || {
         draw_title(l.title_area, view);
         draw_pill(l, view, p);
+        if let Some(selected) = view.hands {
+            draw_hand_switch(l, view.locked, selected, p);
+        }
         let close = l.close.kit();
         paint_floating_panel(close, radius::CONTROL);
         paint_icon_button(
@@ -139,6 +176,56 @@ pub fn render_top(l: &HudLayout, view: &HudView, p: &Pointer, fade: f32, tip: Op
             paint_tooltip_below(control_rect(l, c).kit(), text, key);
         }
     });
+}
+
+/// The dot before L and R, and its gap to the letter.
+const HAND_DOT: f32 = 8.0;
+const HAND_DOT_GAP: f32 = 5.0;
+
+/// The Hands control: `L`, `L+R`, `R`, the chosen part filled. A lesson greys it.
+fn draw_hand_switch(l: &HudLayout, locked: bool, selected: HandSelection, p: &Pointer) {
+    let pal = theme();
+    let [first, _, last] = l.hands;
+    let all = Rect::new(first.x, first.y, last.right() - first.x, first.h);
+    with_opacity(if locked { LOCKED_ALPHA } else { 1.0 }, || {
+        paint_floating_panel(all.kit(), radius::CONTROL);
+        for ((selection, label, hand), r) in HAND_PARTS.into_iter().zip(l.hands) {
+            let on = selection == selected;
+            let hovered = interact(r, p, !locked).hovered;
+            if on || hovered {
+                let fill = if on {
+                    pal.accent_soft
+                } else {
+                    pal.surface_hover
+                };
+                draw_rounded_rectangle(
+                    r.x + 2.0,
+                    r.y + 2.0,
+                    r.w - 4.0,
+                    r.h - 4.0,
+                    radius::CHIP,
+                    c(fill),
+                );
+            }
+            let style = TextStyle::BodyStrong;
+            let dot = hand.map_or(0.0, |_| HAND_DOT + HAND_DOT_GAP);
+            let (cx, cy) = r.center();
+            let x = cx - (dot + text_width(label, style)) / 2.0;
+            if let Some(hand) = hand {
+                draw_circle(x + HAND_DOT / 2.0, cy, HAND_DOT / 2.0, c(hand_color(hand)));
+            }
+            draw_styled(
+                label,
+                x + dot,
+                cy - style.spec().line_height / 2.0,
+                style,
+                c(if on { pal.accent_text } else { pal.text }),
+            );
+        }
+    });
+    if locked {
+        paint_lock_badge(all.right() - 4.0, all.y + 4.0);
+    }
 }
 
 const CARD_PAD: f32 = 22.0;
@@ -333,7 +420,7 @@ mod tests {
 
     fn click(l: &HudLayout, locked: bool, r: super::super::layout::Rect) -> Option<HudAction> {
         let (x, y) = r.center();
-        action_for_click(l, locked, x, y)
+        action_for_click(l, locked, true, x, y)
     }
 
     #[test]
@@ -363,7 +450,7 @@ mod tests {
             click(&l, false, l.close),
             Some(HudAction::SetModal(Modal::Pause))
         );
-        assert_eq!(action_for_click(&l, false, 5.0, 900.0), None);
+        assert_eq!(action_for_click(&l, false, true, 5.0, 900.0), None);
     }
 
     fn drawn_top(fade: f32, view: &HudView) -> Vec<crate::gfx::record::Drawn> {
@@ -425,7 +512,10 @@ mod tests {
                 let mut panels = Vec::new();
                 let drawn = drawn_at_scale(pct, || {
                     let l = hud_layout(1920.0, 1080.0, 844.0, pct as f32 / 100.0);
+                    let [first, _, last] = l.hands;
+                    let hands = Rect::new(first.x, first.y, last.right() - first.x, first.h);
                     panels = vec![
+                        ("hands", hands.kit()),
                         ("score card", l.score_card.kit()),
                         ("pill", l.pill.kit()),
                         ("title", l.title_area.kit()),
@@ -449,8 +539,50 @@ mod tests {
             accuracy: 100.0,
             speed: 1.25,
             locked,
+            hands: Some(HandSelection::Both),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_hands_control_picks_a_hand_when_it_is_shown() {
+        let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+        for (i, selection) in [
+            HandSelection::Left,
+            HandSelection::Both,
+            HandSelection::Right,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (x, y) = l.hands[i].center();
+            assert_eq!(
+                action_for_click(&l, false, true, x, y),
+                Some(HudAction::SetHands(selection))
+            );
+            // Hidden, it takes no press; a lesson locks it.
+            assert_eq!(action_for_click(&l, false, false, x, y), None);
+            assert_eq!(action_for_click(&l, true, true, x, y), None);
+        }
+    }
+
+    #[test]
+    fn the_hands_control_is_drawn_only_for_two_hands_and_fades() {
+        let view = HudView {
+            hands: Some(HandSelection::Right),
+            ..Default::default()
+        };
+        let labels = |view: &HudView| {
+            drawn_top(0.3, view)
+                .into_iter()
+                .filter(|d| ["L", "L+R", "R"].contains(&d.text.as_str()))
+                .map(|d| (d.text, d.alpha))
+                .collect::<Vec<_>>()
+        };
+        let drawn = labels(&view);
+        assert_eq!(drawn.len(), 3);
+        assert!(drawn.iter().all(|d| (d.1 - 0.3).abs() < 1e-4));
+        assert!(labels(&HudView::default()).is_empty());
     }
 
     #[test]

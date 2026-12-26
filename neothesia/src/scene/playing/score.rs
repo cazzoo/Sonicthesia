@@ -84,10 +84,7 @@ impl PlyPlayingScene {
             &expected,
             &presses,
         );
-        let meta = self.lesson.is_none().then(|| self.run_meta(&ctx.session));
-        if let Err(e) = ctx.song_library_db.save_run_with_meta(&run, meta.as_ref()) {
-            log::warn!("Could not save run: {e}");
-        }
+        self.keep_run(&ctx.song_library_db, &run, &ctx.session);
         self.run_reported = true;
         let ev = crate::progress::events::run_event_from_record(
             &run,
@@ -98,6 +95,28 @@ impl PlyPlayingScene {
             ctx.progress_event(ev);
         }
         Some(run)
+    }
+
+    /// Keep the run for the coach, unless the hands changed during it.
+    pub(super) fn keep_run(
+        &self,
+        db: &crate::song_library::database::SqliteSongRepository,
+        run: &crate::coach::recorder::RunRecord,
+        session: &crate::common::SessionConfig,
+    ) {
+        if self.hands_switched {
+            return;
+        }
+        let meta = self.lesson.is_none().then(|| self.run_meta(session));
+        if let Err(e) = db.save_run_with_meta(run, meta.as_ref()) {
+            log::warn!("Could not save run: {e}");
+        }
+    }
+
+    /// The reason a run is not ranked that only the scene knows.
+    pub(super) fn switched_verdict(&self) -> Option<crate::community::ranked::NotRanked> {
+        self.hands_switched
+            .then_some(crate::community::ranked::NotRanked::HandsChanged)
     }
 
     /// Mode, hands and speed stored with the run. A hand counts only when the song has both
@@ -166,6 +185,7 @@ impl PlyPlayingScene {
             okay_count: result.okay_count,
             summary: Default::default(),
             ranked: None,
+            hands_switched: self.hands_switched,
         }
     }
 
@@ -179,6 +199,9 @@ impl PlyPlayingScene {
     ) -> Option<Result<(), crate::community::ranked::NotRanked>> {
         use crate::community::{ranked::*, scores};
         let (run, path) = (run?, self.song.path.clone()?);
+        if let Some(reason) = self.switched_verdict() {
+            return Some(Err(reason));
+        }
         let notes_total = run.notes.len() as u32;
         let notes_hit = run.notes.iter().filter(|n| !n.outcome.is_error()).count() as u32;
         let input = RankInput {

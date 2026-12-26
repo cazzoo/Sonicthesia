@@ -63,6 +63,8 @@ pub struct Context {
     pub lumi_excuse: bool,
 
     pub resume_playback_time: Option<f32>,
+    /// The paused run's hands changed, so it stays unranked after a visit to Settings.
+    pub resume_hands_switched: bool,
 
     /// Song to resume when returning from settings
     pub resume_song: Option<crate::Song>,
@@ -233,6 +235,7 @@ impl Context {
             lumi_view: None,
             lumi_excuse: false,
             resume_playback_time: None,
+            resume_hands_switched: false,
             resume_song: None,
             pending_library_query: None,
             pending_library_source: None,

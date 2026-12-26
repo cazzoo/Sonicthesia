@@ -15,6 +15,7 @@ pub mod timeline;
 
 use std::time::Duration;
 
+use crate::common::HandSelection;
 use crate::gfx::{KeyCode, is_key_pressed};
 
 use layout::hud_layout;
@@ -50,6 +51,8 @@ pub struct HudView<'a> {
     /// "Right hand", "Left hand" or "Both hands"; `None` for a song without two hand tracks
     /// and in a lesson.
     pub hands_label: Option<&'a str>,
+    /// The part chosen on the Hands control; `None` hides it (no notes for both hands).
+    pub hands: Option<HandSelection>,
     pub score: u64,
     pub streak: u32,
     /// Scale of the streak number (pulses when it grows; 0 means unset).
@@ -84,6 +87,7 @@ pub enum HudAction {
     Seek(f32),
     SetModal(Modal),
     AllSettings,
+    SetHands(HandSelection),
 }
 
 /// The action a keyboard shortcut means in the current state.
@@ -165,7 +169,8 @@ impl Hud {
         );
 
         // Tooltip hover.
-        self.hover = match (control_at(&layout, p.x, p.y), self.hover) {
+        let hands = view.hands.is_some();
+        self.hover = match (control_at(&layout, hands, p.x, p.y), self.hover) {
             (Some(c), Some((h, t))) if c == h => Some((c, t + dt)),
             (Some(c), _) => Some((c, 0.0)),
             (None, _) => None,
@@ -190,7 +195,7 @@ impl Hud {
         // The pause card (drawn later) owns the clicks while it is up. With a popover open only
         // popover buttons respond, so a click cannot change the song behind it.
         if p.just_pressed && view.modal != Modal::Pause {
-            if let Some(action) = action_for_click(&layout, view.locked, p.x, p.y) {
+            if let Some(action) = action_for_click(&layout, view.locked, hands, p.x, p.y) {
                 let action = match action {
                     HudAction::SetModal(m) if view.modal == m => HudAction::SetModal(Modal::None),
                     other => other,
