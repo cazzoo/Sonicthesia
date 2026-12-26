@@ -13,6 +13,8 @@ pub const CQW: f32 = 19.2;
 pub const BODY_W: f32 = 146.0;
 /// Heights of the characters, low notes tall.
 const HEIGHTS: [f32; 8] = [17.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0];
+/// The tallest character at scale 1, crest included (its crest rises 3.5 cqw above the head).
+pub const TALLEST_WITH_CREST: f32 = HEIGHTS[0] * CQW + 3.5 * CQW;
 
 /// Door and picture colours of the mockup; they are art, the same in every theme.
 pub const NIGHT_BLUE: Color = Color::from_hex(0x25365C);

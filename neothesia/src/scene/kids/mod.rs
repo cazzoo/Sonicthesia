@@ -25,7 +25,7 @@ use crate::{NeothesiaEvent, context::Context};
 use logic::{BASE_NOTE, BLACKS, CHARACTERS, Game, Hold, Key, SEMITONES, Screen};
 use view::{Layout, PanelAction, Scenery};
 
-pub use art::{CREAM, NIGHT_BLUE};
+pub use art::{CREAM, NIGHT_BLUE, TALLEST_WITH_CREST};
 
 /// The character that stands for a child in a list of players, picked by their name: its
 /// feet at `feet_y`, on `bg`.

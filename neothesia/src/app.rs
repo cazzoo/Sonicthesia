@@ -104,8 +104,9 @@ enum FirstScreen {
     Kids,
 }
 
-/// A child always starts in kids mode. Otherwise a song file skips setup on a launch straight into the app (the documented CLI-song first
-/// launch). A player chosen on the picker who still needs setup gets it instead of the song.
+/// A child always starts in kids mode. Otherwise a song file skips setup on a launch straight
+/// into the app (the documented CLI-song first launch). A player chosen on the picker who still
+/// needs setup gets it instead of the song.
 fn first_screen(
     is_kids: bool,
     has_song: bool,

@@ -35,8 +35,8 @@ const CARD_PAD_BOTTOM: f32 = 20.0;
 const CARD_GAP: f32 = 10.0;
 const AVATAR: f32 = 96.0;
 const PLUS: f32 = 36.0;
-/// A child's character on their card, against the drawings' own size.
-const CHARACTER_SCALE: f32 = 0.5;
+/// Gap between the top of a child's card and the top of their character.
+const CHARACTER_TOP_GAP: f32 = 24.0;
 
 const NOTES_W: f32 = 128.0;
 const NOTE_W: f32 = 28.0;
@@ -320,8 +320,11 @@ fn player_card(rect: Rect, card: &Card, index: usize, selected: bool, hover: f32
     let name_y = detail_y - CARD_GAP - name_h;
     let avatar_y = name_y - CARD_GAP - AVATAR;
     if card.kids {
-        // Feet where the avatar would end; the character is taller than it.
-        kids::portrait(&card.name, cx, avatar_y + AVATAR, CHARACTER_SCALE, fill);
+        // Feet where the avatar would end; the character is taller than it, so it is scaled
+        // to fill the card above the avatar's spot.
+        let feet = avatar_y + AVATAR;
+        let scale = ((feet - rect.y - CHARACTER_TOP_GAP) / kids::TALLEST_WITH_CREST).min(0.85);
+        kids::portrait(&card.name, cx, feet, scale, fill);
     } else {
         let area = Rect::new(
             cx - NOTES_W / 2.0,
