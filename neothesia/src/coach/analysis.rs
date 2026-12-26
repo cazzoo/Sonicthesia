@@ -327,19 +327,14 @@ pub fn section_points(runs: &[RunRecord], bars: &BarMap, section: (u32, u32)) ->
         .collect()
 }
 
-/// "Bars 12–16 are tricky — mostly left-hand leaps."
-pub fn coach_text(section: &WeakSection) -> String {
-    let place = if section.first_bar == section.last_bar {
-        format!("Bar {} is", section.first_bar)
-    } else {
-        format!("Bars {}\u{2013}{} are", section.first_bar, section.last_bar)
-    };
+/// "left-hand leaps": what mostly goes wrong on a passage, `None` when nothing stands out.
+pub fn main_trouble(section: &WeakSection) -> Option<String> {
     let hand = match section.mostly_hand {
         Some(Hand::Left) => Some("left-hand"),
         Some(Hand::Right) => Some("right-hand"),
         None => None,
     };
-    let what = match section.main_tags.as_slice() {
+    match section.main_tags.as_slice() {
         [] => hand.map(|h| format!("{h} notes")),
         [a] => Some(format!(
             "{}{}",
@@ -352,8 +347,17 @@ pub fn coach_text(section: &WeakSection) -> String {
             tag_phrase(a),
             tag_phrase(b)
         )),
+    }
+}
+
+/// "Bars 12–16 are tricky — mostly left-hand leaps."
+pub fn coach_text(section: &WeakSection) -> String {
+    let place = if section.first_bar == section.last_bar {
+        format!("Bar {} is", section.first_bar)
+    } else {
+        format!("Bars {}\u{2013}{} are", section.first_bar, section.last_bar)
     };
-    match what {
+    match main_trouble(section) {
         Some(w) => format!("{place} tricky \u{2014} mostly {w}."),
         None => format!("{place} tricky."),
     }
