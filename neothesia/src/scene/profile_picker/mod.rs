@@ -53,8 +53,8 @@ impl Picker {
     pub fn render(&mut self, width: f32) {
         match view::draw(&mut self.state, &mut self.ui, width) {
             Some(PickerChoice::Play(id)) => self.request = Some(ProfileRequest::Switch(id)),
-            Some(PickerChoice::Create(name)) => {
-                self.request = Some(ProfileRequest::Create { name, kids: false })
+            Some(PickerChoice::Create { name, kids }) => {
+                self.request = Some(ProfileRequest::Create { name, kids })
             }
             None => {}
         }

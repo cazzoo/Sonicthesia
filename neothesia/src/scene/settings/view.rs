@@ -17,6 +17,7 @@ use crate::ui::kit::icon::Icon;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{ConfirmSpec, OverlayResult, Overlays};
 use crate::ui::kit::text_input::{TextInput, text_field};
+use crate::ui::kit::toggle::toggle;
 use crate::ui::kit::{WidgetId, focus};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -327,6 +328,9 @@ fn body_height(section: SettingsSection, ui: &SettingsUi, values: &Values, w: f3
 
 const PROFILE_ROW_STEP: f32 = 84.0;
 const PROFILE_ROW_H: f32 = 72.0;
+const KIDS_LABEL: &str = "Kids mode";
+/// The kit toggle's track and the gap before its label.
+const TOGGLE_LEAD: f32 = 52.0 + space::S12;
 
 fn profile_button(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
     ButtonProps {
@@ -343,6 +347,8 @@ struct ProfileRow {
     switch: Rect,
     rename: Rect,
     delete: Option<Rect>,
+    /// The "Kids mode" toggle; only where Delete is (not Default, not the player playing).
+    kids: Option<Rect>,
     /// The width left of the buttons for the name.
     name_w: f32,
 }
@@ -370,12 +376,17 @@ fn profile_row(rect: Rect, index: usize, deletable: bool) -> ProfileRow {
     let switch = place("Switch", ButtonKind::Primary);
     let rename = place("Rename", ButtonKind::Secondary);
     let delete = deletable.then(|| place("Delete", ButtonKind::DangerOutline));
-    let leftmost = delete.unwrap_or(rename).x;
+    let kids = delete.map(|delete| {
+        let w = TOGGLE_LEAD + crate::gfx::text_width(KIDS_LABEL, TextStyle::Small);
+        Rect::new(delete.x - space::S16 - w, delete.y, w, delete.h)
+    });
+    let leftmost = kids.or(delete).unwrap_or(rename).x;
     ProfileRow {
         card,
         switch,
         rename,
         delete,
+        kids,
         name_w: (leftmost - space::S12 - card.x - 20.0).max(0.0),
     }
 }
@@ -406,7 +417,9 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
         let places = profile_row(rect, index, profile.id != "default" && !playing);
         let row = places.card;
         paint_card(row, true);
-        let name_y = row.y + 13.0;
+        // The two lines are centred, whatever the text size.
+        let name_h = TextStyle::BodyStrong.spec().line_height;
+        let name_y = row.y + (row.h - name_h - TextStyle::Caption.spec().line_height) / 2.0;
         draw_styled(
             &ellipsize(&profile.name, TextStyle::BodyStrong, places.name_w),
             row.x + 20.0,
@@ -424,7 +437,7 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
         draw_styled(
             detail,
             row.x + 20.0,
-            name_y + 25.0,
+            name_y + name_h,
             TextStyle::Caption,
             c(theme().text_muted),
         );
@@ -462,6 +475,24 @@ fn draw_profiles(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Out
             .clicked
         {
             ui.ask_delete_profile(&profile.id, &profile.name);
+        }
+        if let Some(rect) = places.kids {
+            let mut on = profile.kids;
+            if toggle(
+                id("profile-kids").with(&profile.id),
+                rect,
+                &mut on,
+                KIDS_LABEL,
+                true,
+            )
+            .clicked
+            {
+                out.interactions
+                    .push(SettingsInteraction::SetLocalProfileKids(
+                        profile.id.clone(),
+                        on,
+                    ));
+            }
         }
     }
 
@@ -1170,6 +1201,13 @@ pub(crate) mod tests {
             SettingsInteraction::SwitchLocalProfile(id) if id == "nova"
         ));
         assert!(click(&p, switch(0), window).interactions.is_empty());
+        // The toggle: not for Default, which is also the player playing here.
+        assert!(profile_row(body, 0, false).kids.is_none());
+        let kids = profile_row(body, 1, true).kids.unwrap();
+        assert!(matches!(
+            only(click(&p, kids, window)),
+            SettingsInteraction::SetLocalProfileKids(id, true) if id == "nova"
+        ));
     }
 
     #[test]
@@ -1195,6 +1233,13 @@ pub(crate) mod tests {
                         assert!(r.h >= size::HIT_MIN, "{ctx}");
                         assert!(r.x >= inside.x && r.right() <= inside.right(), "{ctx}");
                     }
+                    let kids = row.kids.expect("a kids toggle");
+                    assert!(kids.x > row.card.x && kids.right() < delete.x);
+                    let label = crate::gfx::text_width(
+                        KIDS_LABEL,
+                        neothesia_core::design::studio::TextStyle::Small,
+                    );
+                    assert!(kids.w >= TOGGLE_LEAD + label, "{window} px, {pct}%");
                     assert!(delete.right() < row.rename.x);
                     assert!(row.rename.right() < row.switch.x);
                     assert!(row.name_w > 100.0, "room for the name: {}", row.name_w);
@@ -3097,6 +3142,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// Local profiles with a child and a grown-up beside the player who plays.
+    fn profile_values() -> Values {
+        let card = |id: &str, name: &str, kids| crate::profiles::PlayerCard {
+            id: id.into(),
+            name: name.into(),
+            level: None,
+            kids,
+        };
+        Values {
+            profiles: vec![
+                card("default", "Default", false),
+                card("noa", "Noa", true),
+                card("alex", "Alex", false),
+            ],
+            ..sample_values()
+        }
+    }
+
     /// Devices at `window` wide, scrolled so the computer keyboard and the microphone fill the page.
     fn devices_computer_shot(
         name: &'static str,
@@ -3175,6 +3238,12 @@ pub(crate) mod tests {
                     dark.clone(),
                 )
             },
+            shot(
+                "settings-profiles-dark.png",
+                SettingsSection::Profiles,
+                ThemeKind::Dark,
+                profile_values(),
+            ),
             shot(
                 "settings-devices-dark.png",
                 SettingsSection::Devices,

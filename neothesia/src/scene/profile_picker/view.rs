@@ -7,6 +7,7 @@ use crate::gfx::{
     KeyCode, draw_circle, draw_rounded_rectangle, draw_styled, draw_styled_ellipsized, ellipsize,
     text_width,
 };
+use crate::scene::kids;
 use crate::ui::kit::button::{lerp, with_alpha};
 use crate::ui::kit::containers::{scroll_area_on, scroll_start_at, scroll_to};
 use crate::ui::kit::display::{
@@ -34,6 +35,8 @@ const CARD_PAD_BOTTOM: f32 = 20.0;
 const CARD_GAP: f32 = 10.0;
 const AVATAR: f32 = 96.0;
 const PLUS: f32 = 36.0;
+/// A child's character on their card, against the drawings' own size.
+const CHARACTER_SCALE: f32 = 0.5;
 
 const NOTES_W: f32 = 128.0;
 const NOTE_W: f32 = 28.0;
@@ -149,9 +152,9 @@ pub fn draw(state: &mut PickerState, ui: &mut PickerUi, width: f32) -> Option<Pi
 
     if let Some(dialog) = ui.dialog.as_mut() {
         return match dialog.draw() {
-            Some(NewPlayerAction::Create(name)) => {
+            Some(NewPlayerAction::Create { name, kids }) => {
                 ui.dialog = None;
-                Some(PickerChoice::Create(name))
+                Some(PickerChoice::Create { name, kids })
             }
             Some(NewPlayerAction::Cancel) => {
                 ui.dialog = None;
@@ -175,7 +178,7 @@ pub fn draw(state: &mut PickerState, ui: &mut PickerUi, width: f32) -> Option<Pi
 #[derive(Debug, PartialEq, Eq)]
 pub enum PickerChoice {
     Play(String),
-    Create(String),
+    Create { name: String, kids: bool },
 }
 
 /// Keep focus and selection together, and move both with the arrows.
@@ -294,14 +297,19 @@ fn notes(area: Rect, pattern: usize, palette: usize, alpha: f32) {
 
 fn player_card(rect: Rect, card: &Card, index: usize, selected: bool, hover: f32) {
     let p = theme();
-    draw_rounded_rectangle(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        CARD_RADIUS,
-        card_fill(selected, hover),
-    );
+    // A child's card is the night blue of their world, in every theme.
+    let fill = if card.kids {
+        let lift = if selected { 0.08 } else { 0.05 * hover };
+        lerp(kids::NIGHT_BLUE, kids::CREAM, lift)
+    } else {
+        card_fill(selected, hover)
+    };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, CARD_RADIUS, fill);
+    let (name_color, detail_color) = if card.kids {
+        (kids::CREAM, kids::CREAM)
+    } else {
+        (c(p.text), c(p.text_muted))
+    };
     let cx = rect.x + rect.w / 2.0;
     let text_w = rect.w - 2.0 * CARD_PAD_X;
     let name_h = TextStyle::H2.spec().line_height;
@@ -311,27 +319,32 @@ fn player_card(rect: Rect, card: &Card, index: usize, selected: bool, hover: f32
     let detail_y = chip_y - CARD_GAP - detail_h;
     let name_y = detail_y - CARD_GAP - name_h;
     let avatar_y = name_y - CARD_GAP - AVATAR;
-    let area = Rect::new(
-        cx - NOTES_W / 2.0,
-        rect.y,
-        NOTES_W,
-        (avatar_y - CARD_GAP - rect.y).max(0.0),
-    );
-    notes(
-        area,
-        index,
-        nickname_palette_index(&card.name),
-        if selected { 1.0 } else { NOTE_DIM },
-    );
-    nickname_avatar(cx, avatar_y + AVATAR / 2.0, AVATAR, &card.name, None);
-    centered(&card.name, cx, name_y, text_w, TextStyle::H2, c(p.text));
+    if card.kids {
+        // Feet where the avatar would end; the character is taller than it.
+        kids::portrait(&card.name, cx, avatar_y + AVATAR, CHARACTER_SCALE, fill);
+    } else {
+        let area = Rect::new(
+            cx - NOTES_W / 2.0,
+            rect.y,
+            NOTES_W,
+            (avatar_y - CARD_GAP - rect.y).max(0.0),
+        );
+        notes(
+            area,
+            index,
+            nickname_palette_index(&card.name),
+            if selected { 1.0 } else { NOTE_DIM },
+        );
+        nickname_avatar(cx, avatar_y + AVATAR / 2.0, AVATAR, &card.name, None);
+    }
+    centered(&card.name, cx, name_y, text_w, TextStyle::H2, name_color);
     centered(
         &card.detail,
         cx,
         detail_y,
         text_w,
         TextStyle::Small,
-        c(p.text_muted),
+        detail_color,
     );
     if card.last_used {
         let label = "Last used";
@@ -503,7 +516,10 @@ mod tests {
             });
             assert_eq!(
                 s.key(KeyCode::Enter),
-                Some(PickerChoice::Create("Nova".into()))
+                Some(PickerChoice::Create {
+                    name: "Nova".into(),
+                    kids: false
+                })
             );
             assert!(s.ui.dialog.is_none());
         });
@@ -555,6 +571,8 @@ mod tests {
             for pct in [100, 130] {
                 let names = vec![LONG; n];
                 let mut s = Screen::new(&names, 0);
+                s.state.cards[1].kids = true;
+                s.state.cards[1].detail.clear();
                 s.width = width;
                 let texts = drawn_at_scale(pct, || {
                     draw(&mut s.state, &mut s.ui, width);
@@ -579,13 +597,22 @@ mod tests {
         }
     }
 
-    fn render_png(names: &[&str], kind: ThemeKind, width: f32, dialog: bool) -> image::RgbaImage {
+    fn render_png(
+        names: &[&str],
+        kind: ThemeKind,
+        width: f32,
+        dialog: bool,
+        child: Option<usize>,
+    ) -> image::RgbaImage {
         use crate::gfx;
         kit::reset();
         // The mockups' levels; "Alex" is the last used one.
         let mut list = players(names, 1.min(names.len() - 1));
         for (card, level) in list.list.iter_mut().zip([3, 7, 12, 1, 5, 2, 9]) {
             card.level = Some(level);
+        }
+        if let Some(i) = child {
+            list.list[i].kids = true;
         }
         let mut state = PickerState::new(&list);
         let mut ui = PickerUi::default();
@@ -632,36 +659,49 @@ mod tests {
             let id = kind.id();
             save(
                 &format!("picker-3-{id}.png"),
-                render_png(&NAMES[..3], kind, 1920.0, false),
+                render_png(&NAMES[..3], kind, 1920.0, false, None),
             );
             save(
                 &format!("picker-7-{id}.png"),
-                render_png(&NAMES, kind, 1920.0, false),
+                render_png(&NAMES, kind, 1920.0, false, None),
             );
         }
         let dark = ThemeKind::Dark;
         save(
             "picker-3-1440-dark.png",
-            render_png(&NAMES[..3], dark, 1440.0, false),
+            render_png(&NAMES[..3], dark, 1440.0, false, None),
         );
         save(
             "picker-7-1440-dark.png",
-            render_png(&NAMES, dark, 1440.0, false),
+            render_png(&NAMES, dark, 1440.0, false, None),
         );
         with_text_scale(130, || {
             save(
                 "picker-3-130-dark.png",
-                render_png(&NAMES[..3], dark, 1920.0, false),
+                render_png(&NAMES[..3], dark, 1920.0, false, None),
             );
             save(
                 "picker-7-130-1440-dark.png",
-                render_png(&NAMES, dark, 1440.0, false),
+                render_png(&NAMES, dark, 1440.0, false, None),
             );
         });
         save(
             "picker-new-player-dark.png",
-            render_png(&NAMES[..3], dark, 1920.0, true),
+            render_png(&NAMES[..3], dark, 1920.0, true, None),
         );
+        // The third player is a child; then the same with them selected.
+        for kind in [ThemeKind::Dark, ThemeKind::Light] {
+            save(
+                &format!("picker-child-{}.png", kind.id()),
+                render_png(&NAMES[..3], kind, 1920.0, false, Some(2)),
+            );
+        }
+        with_text_scale(130, || {
+            save(
+                "picker-7-child-130-1440-dark.png",
+                render_png(&NAMES, dark, 1440.0, false, Some(1)),
+            );
+        });
         crate::ui::shell::switcher::tests::write_switcher_pngs(&out);
     }
 }

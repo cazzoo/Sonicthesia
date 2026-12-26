@@ -14,8 +14,10 @@ const TALL_UP_TO: usize = 3;
 pub struct Card {
     pub id: String,
     pub name: String,
-    /// "Level N", or "New" without a level.
+    /// "Level N", or "New" without a level. Empty for a child.
     pub detail: String,
+    /// A child, who has a character in place of initials.
+    pub kids: bool,
     pub last_used: bool,
 }
 
@@ -59,7 +61,12 @@ impl PickerState {
             .map(|p| Card {
                 id: p.id.clone(),
                 name: p.name.clone(),
-                detail: p.level.map_or("New".into(), |l| format!("Level {l}")),
+                detail: match p.level {
+                    _ if p.kids => String::new(),
+                    Some(level) => format!("Level {level}"),
+                    None => "New".into(),
+                },
+                kids: p.kids,
                 last_used: p.id == players.active,
             })
             .collect();

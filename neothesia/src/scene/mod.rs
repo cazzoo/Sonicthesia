@@ -5,8 +5,6 @@ pub mod create;
 pub mod first_run;
 pub mod free_play;
 pub mod home;
-// Nothing opens kids mode until the app starts a child on it.
-#[allow(dead_code)]
 pub mod kids;
 pub mod kit_gallery;
 pub mod leaderboard_panel;

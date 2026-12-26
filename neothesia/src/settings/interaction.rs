@@ -63,6 +63,8 @@ pub enum SettingsInteraction {
     SwitchLocalProfile(String),
     RenameLocalProfile(String, String),
     DeleteLocalProfile(String),
+    /// Turn kids mode on or off for this player.
+    SetLocalProfileKids(String, bool),
     /// The Community "Share my scores" switch.
     ShareScores(bool),
     /// Show the recovery code, or hide it.

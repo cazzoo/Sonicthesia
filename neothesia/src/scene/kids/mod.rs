@@ -17,12 +17,25 @@ use crate::gfx::{
     window_focus_lost,
 };
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
+use crate::ui::kit::display::nickname_palette_index;
 use crate::ui::kit::{WidgetId, tween};
 use crate::ui::theme::reduce_motion;
 use crate::virtual_resolution::{vmouse, vw};
 use crate::{NeothesiaEvent, context::Context};
 use logic::{BASE_NOTE, BLACKS, CHARACTERS, Game, Hold, Key, SEMITONES, Screen};
 use view::{Layout, PanelAction, Scenery};
+
+pub use art::{CREAM, NIGHT_BLUE};
+
+/// The character that stands for a child in a list of players, picked by their name: its
+/// feet at `feet_y`, on `bg`.
+pub fn portrait(name: &str, x: f32, feet_y: f32, scale: f32, bg: crate::gfx::Color) {
+    let i = nickname_palette_index(name) % CHARACTERS;
+    art::character(&art::Character {
+        scale,
+        ..art::Character::standing(i, x, feet_y, bg)
+    });
+}
 
 const MOUSE_VELOCITY: u8 = 90;
 /// How long each note of a dance sounds.

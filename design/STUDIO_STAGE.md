@@ -517,3 +517,29 @@ Free Play
 Snapshots
 
 - `PLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_play_pngs -- --ignored` and `FREEPLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_free_play_pngs -- --ignored`. Free Play files are named `free-play-<theme>[-<w>].png`. Look at every PNG before committing it.
+
+## Kids mode
+
+A world without text for a child, from age 3. Mockup: `design/studio-stage/kids/Main.dc.html`. The code is `neothesia/src/scene/kids/`: `logic.rs` (rules, no drawing), `art.rs` (the note characters and pictures), `view.rs` (layout and drawing), `mod.rs` (the scene) and `snapshots.rs`.
+
+Who is a child
+
+- A `kids-mode` file in the player's data folder; its text is the play time in minutes (`0` for no limit, `10` or `20`). Default can never be a child.
+- Set it with "For a child, from age 3" in the New player form, or with the "Kids mode" toggle in Settings, Local profiles (not for Default or the player playing).
+- A child's first start writes their own settings: volume 0.7, the computer keyboard on, and first-run setup still to run if kids mode is later turned off. MIDI keyboards and the built-in synth need no setup.
+
+In and out
+
+- A child opens straight into kids mode: no setup and no song from the command line. No progression event and no library toast.
+- Leaving (hold the padlock or Escape for 3 s, then "Leave kids mode") shuts the app down and shows "Who's playing?".
+- In lists of players a child has no level. Their picker card is night blue, with a note character picked from their name.
+
+The game
+
+- Stage layout, always dark. Three doors: free play, wake the notes, first song. Keys match by pitch class, a wrong key only makes its character sway, and nothing is scored.
+- With play time over, the characters fall asleep and the sound is muted until a grown-up chooses "Back to the game".
+- Reduce motion keeps the characters still.
+
+Snapshots
+
+- `KIDS_PNG_DIR=$PWD/design/studio-stage/kids cargo test -p neothesia write_kids_pngs -- --ignored`. The picker's child card and the switcher are written by `write_profile_picker_pngs`, the Local profiles page by `write_settings_pngs`.
