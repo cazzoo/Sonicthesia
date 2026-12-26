@@ -203,6 +203,8 @@ pub struct BarRow {
     /// 1-based inclusive.
     pub bars: (u32, u32),
     pub stripe: Stripe,
+    /// The passage a drill would work on.
+    pub section: crate::coach::analysis::WeakSection,
 }
 
 /// The first technique tip with its first suggested lesson.
@@ -217,7 +219,12 @@ pub struct Tip {
 pub struct HardestView {
     pub rows: Vec<BarRow>,
     pub tip: Option<Tip>,
+    /// The song's timed runs behind the rows (at most 5).
+    pub timed_runs: usize,
 }
+
+/// Timed runs a song needs before weak passages can show.
+pub const RUNS_FOR_BARS: usize = 3;
 
 /// Rows shown in the Hardest bars card.
 pub const MAX_BAR_ROWS: usize = 3;
@@ -254,6 +261,7 @@ pub fn hardest_view(
             label: bars_label(s.first_bar, s.last_bar),
             why: why_text(s),
             bars: (s.first_bar.min(s.last_bar), s.first_bar.max(s.last_bar)),
+            section: s.clone(),
             stripe: match i {
                 0 => Stripe::Danger,
                 1 => Stripe::Accent,
@@ -276,7 +284,11 @@ pub fn hardest_view(
             lesson,
         }
     });
-    HardestView { rows, tip }
+    HardestView {
+        rows,
+        tip,
+        timed_runs: advice.timed_runs,
+    }
 }
 
 /// One line of the XP card.
@@ -649,9 +661,12 @@ pub(crate) mod tests {
                 .map(|i| section(i, i + 1, 0.3, vec!["leap"]))
                 .collect(),
             techniques: vec![],
+            timed_runs: 4,
         };
         let v = hardest_view(&advice, &[]);
         assert_eq!(v.rows.len(), 3);
+        assert_eq!(v.timed_runs, 4);
+        assert_eq!(v.rows[1].section, advice.sections[1]);
         assert_eq!(
             v.rows.iter().map(|r| r.stripe).collect::<Vec<_>>(),
             [Stripe::Danger, Stripe::Accent, Stripe::Muted]
@@ -678,6 +693,7 @@ pub(crate) mod tests {
                 },
                 lessons: vec![("no-such-course".into(), "l1".into())],
             }],
+            timed_runs: 3,
         };
         let v = hardest_view(&advice, &[]);
         let tip = v.tip.unwrap();

@@ -2,7 +2,8 @@
 //! of the player, and the progress trend of a song's last weak section.
 
 use crate::coach::analysis::{
-    NoteTags, WeakSection, WeakTag, section_trend, suggest_lessons, weak_sections_with, weak_tags,
+    NoteTags, SECTION_RUNS, WeakSection, WeakTag, section_trend, suggest_lessons, timed_song_runs,
+    weak_sections_with, weak_tags,
 };
 use crate::coach::bars::{BarMap, lesson_bar_map};
 use crate::coach::recorder::{LESSON_PREFIX, RunRecord};
@@ -32,6 +33,8 @@ pub struct TechniqueAdvice {
 pub struct Advice {
     pub sections: Vec<WeakSection>,
     pub techniques: Vec<TechniqueAdvice>,
+    /// The song's timed runs the sections were read from, at most `SECTION_RUNS`.
+    pub timed_runs: usize,
 }
 
 impl Advice {
@@ -167,13 +170,13 @@ pub fn song_advice(
     courses: &[Course],
 ) -> Advice {
     let tagger = Tagger::new(Some((song_key, bars)), courses);
-    let mut sections = match db.recent_runs(song_key, SECTION_RUNS_LOADED) {
-        Ok(runs) => sections_of(&runs, bars, &tagger),
-        Err(e) => {
+    let runs = db
+        .recent_runs(song_key, SECTION_RUNS_LOADED)
+        .unwrap_or_else(|e| {
             log::warn!("Could not read runs: {e}");
             Vec::new()
-        }
-    };
+        });
+    let mut sections = sections_of(&runs, bars, &tagger);
     sections.truncate(PANEL_SECTIONS);
     let progress: Vec<LessonProgress> = courses
         .iter()
@@ -190,6 +193,7 @@ pub fn song_advice(
     Advice {
         sections,
         techniques,
+        timed_runs: timed_song_runs(&runs).min(SECTION_RUNS),
     }
 }
 
@@ -203,6 +207,7 @@ mod tests {
         let a = Advice {
             sections: Vec::new(),
             techniques: Vec::new(),
+            timed_runs: 4,
         };
         assert!(a.is_empty());
     }

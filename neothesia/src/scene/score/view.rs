@@ -4,8 +4,8 @@
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::data::{
-    BinTone, HardestView, NO_XP_TEXT, RankIcon, ScoreView, SideCards, Stripe, TIMELINE_WEAK,
-    XpView, avg_offset_text, bin_tone, hist_values,
+    BinTone, HardestView, NO_XP_TEXT, RUNS_FOR_BARS, RankIcon, ScoreView, SideCards, Stripe,
+    TIMELINE_WEAK, XpView, avg_offset_text, bin_tone, hist_values,
 };
 use crate::gfx::{
     KeyCode, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow,
@@ -54,8 +54,10 @@ pub struct Outcome {
     pub library: bool,
     /// Escape: the history's Back.
     pub back: bool,
-    /// "Practice these bars": the 1-based inclusive bars of the row.
+    /// "Loop": the 1-based inclusive bars of the row.
     pub practice: Option<(u32, u32)>,
+    /// "Step by step": the row's index.
+    pub drill: Option<usize>,
     /// The tip's lesson: (course id, lesson id).
     pub lesson: Option<(String, String)>,
 }
@@ -544,6 +546,9 @@ fn timing_card(view: &ScoreView, card: Rect) {
 const ROW_H: f32 = 72.0;
 const ROW_GAP: f32 = 12.0;
 const STRIPE_W: f32 = 6.0;
+/// The narrowest text a row keeps beside its buttons; below it they go under the text.
+const ROW_TEXT_MIN: f32 = 170.0;
+const DRILL_HINT: &str = "Step by step starts slow and waits for you, then speeds up to 100%.";
 
 /// A card's title with `right` beside it, or under it when it does not fit. Returns the height used.
 fn card_title(inner: Rect, title: &str, right: &str, right_color: crate::gfx::Color) -> f32 {
@@ -551,6 +556,9 @@ fn card_title(inner: Rect, title: &str, right: &str, right_color: crate::gfx::Co
     let h = TextStyle::H2.spec().line_height;
     let small_h = TextStyle::Small.spec().line_height;
     let tw = draw_styled(title, inner.x, inner.y, TextStyle::H2, c(p.text));
+    if right.is_empty() {
+        return h + SECTION_GAP;
+    }
     let max_w = (inner.w - tw - space::S12).max(0.0);
     if text_width(right, TextStyle::Small) <= max_w {
         let rw = text_width(right, TextStyle::Small);
@@ -599,14 +607,17 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     let p = theme();
     card_chrome(card);
     let inner = card.inset(space::CARD_PAD);
-    let mut y = inner.y
-        + card_title(
-            inner,
-            "Hardest bars",
-            "from your last 8 runs",
-            c(p.text_muted),
-        );
+    let subtitle = if view.rows.is_empty() {
+        String::new()
+    } else {
+        format!("from your last {} runs", view.timed_runs)
+    };
+    let mut y = inner.y + card_title(inner, "Hardest bars", &subtitle, c(p.text_muted));
     if view.rows.is_empty() {
+        if view.timed_runs < RUNS_FOR_BARS {
+            too_few_runs(inner, y);
+            return;
+        }
         let (cx, cy) = (inner.x + 24.0, y + 24.0);
         draw_rounded_rectangle(
             inner.x,
@@ -627,14 +638,16 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
         );
         return;
     }
-    let stacked = inner.w < 460.0;
-    let btn = ButtonProps {
-        label: "Practice these bars",
+    let small_button = |label| ButtonProps {
+        label,
         kind: ButtonKind::Secondary,
         size: ButtonSize::Small,
         ..ButtonProps::default()
     };
-    let bw = button_width(&btn);
+    let step = small_button("Step by step");
+    let again = small_button("Loop");
+    let widths = [button_width(&step), button_width(&again)];
+    let bw = widths[0] + space::S8 + widths[1];
     let (label_h, small_h) = (
         TextStyle::BodyStrong.spec().line_height,
         TextStyle::Small.spec().line_height,
@@ -658,10 +671,12 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
     // the card; otherwise it keeps its first parts on one line, and then the last rows that do not
     // fit are left out.
     let tx_off = 14.0 + STRIPE_W + 14.0;
+    let beside_w = inner.w - bw - 12.0 - tx_off - 12.0;
+    let stacked = beside_w < ROW_TEXT_MIN;
     let text_w = if stacked {
         inner.w - tx_off - 12.0
     } else {
-        (inner.w - bw - 12.0 - tx_off - 12.0).max(0.0)
+        beside_w
     };
     let rows_h = |lines: usize| {
         let body_h = ROW_H.max(10.0 + label_h + lines as f32 * small_h + 10.0);
@@ -730,25 +745,34 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
                 c(p.text_muted),
             );
         }
-        let b = if stacked {
-            Rect::new(
-                tx,
-                r.y + body_h - 6.0,
-                bw.min(r.right() - tx - 12.0),
-                size::CONTROL_COMPACT,
-            )
+        let by = if stacked {
+            r.y + body_h - 6.0
         } else {
-            Rect::new(
-                r.right() - 12.0 - bw,
-                r.y + (r.h - size::CONTROL_COMPACT) / 2.0,
-                bw,
-                size::CONTROL_COMPACT,
-            )
+            r.y + (r.h - size::CONTROL_COMPACT) / 2.0
         };
-        if button(id("practice").with(i), b, &btn).clicked {
+        let [step_r, loop_r] = row_buttons(r, by, stacked.then_some(tx), widths);
+        if button(id("drill").with(i), step_r, &step).clicked {
+            out.drill = Some(i);
+        }
+        if button(id("practice").with(i), loop_r, &again).clicked {
             out.practice = Some(row.bars);
         }
         y += row_h + ROW_GAP;
+    }
+    // The hint only takes room the rows and the tip leave free.
+    let free_bottom = inner.bottom() - view.tip.as_ref().map_or(0.0, |_| tip_h + ROW_GAP);
+    if let Some(hint) = wrap_whole(DRILL_HINT, TextStyle::Small, inner.w, 2)
+        && y + hint.len() as f32 * small_h <= free_bottom
+    {
+        for (k, line) in hint.iter().enumerate() {
+            draw_styled(
+                line,
+                inner.x,
+                y + k as f32 * small_h,
+                TextStyle::Small,
+                c(p.text_muted),
+            );
+        }
     }
     if let (Some(tip), Some(tip_lines)) = (&view.tip, &tip_lines) {
         // The tip sits at the bottom of the card, above the padding.
@@ -811,6 +835,44 @@ fn hardest_card(view: &HardestView, card: Rect, out: &mut Outcome) {
                 out.lesson = Some((course.clone(), lesson.clone()));
             }
         }
+    }
+}
+
+/// The "Step by step" and "Loop" boxes of the row `row` at height `y`: at its right end, or
+/// from `left` when they sit under the text. Both stay inside the row.
+fn row_buttons(row: Rect, y: f32, left: Option<f32>, widths: [f32; 2]) -> [Rect; 2] {
+    let room = (row.w - 2.0 * 12.0 - space::S8).max(0.0);
+    let fit = (room / (widths[0] + widths[1]).max(1.0)).min(1.0);
+    let [first, second] = widths.map(|w| w * fit);
+    let total = first + space::S8 + second;
+    let end = row.right() - 12.0 - total;
+    let x = left.map_or(end, |l| l.min(end));
+    [
+        Rect::new(x, y, first, size::CONTROL_COMPACT),
+        Rect::new(x + first + space::S8, y, second, size::CONTROL_COMPACT),
+    ]
+}
+
+/// The empty card before there are enough runs to find tricky bars.
+fn too_few_runs(inner: Rect, mut y: f32) {
+    let p = theme();
+    for (text, style, color) in [
+        (
+            "Tricky bars show up after 3 runs",
+            TextStyle::BodyStrong,
+            p.text,
+        ),
+        (
+            "Finish the song in Practice or Play.",
+            TextStyle::Small,
+            p.text_muted,
+        ),
+    ] {
+        for line in wrap_lines(text, style, inner.w, Some(2)) {
+            draw_styled(&line, inner.x, y, style, c(color));
+            y += style.spec().line_height;
+        }
+        y += space::S4;
     }
 }
 
@@ -1120,6 +1182,7 @@ pub(crate) mod tests {
                 weak(31, 34, 0.22, "fast_run"),
             ],
             techniques: vec![],
+            timed_runs: 5,
         };
         let mut hardest = hardest_view(&advice, &[]);
         hardest.tip = Some(Tip {
@@ -1154,24 +1217,106 @@ pub(crate) mod tests {
         out
     }
 
+    /// The centres of the buttons labelled `label`, top row first.
+    fn button_centres(texts: &[crate::gfx::record::Drawn], label: &str) -> Vec<(f32, f32)> {
+        texts
+            .iter()
+            .filter(|t| t.text == label)
+            .map(|t| (t.x + t.w / 2.0, t.y + t.h / 2.0))
+            .collect()
+    }
+
     #[test]
-    fn practice_these_bars_reports_the_row_s_bars() {
+    fn each_button_of_each_row_reports_its_own_row_and_only_itself() {
         let cards = full_cards();
-        let l = layout(content(1920.0), &acc());
-        let inner = l.cards[1].inset(space::CARD_PAD);
-        let y0 = inner.y + TextStyle::H2.spec().line_height + SECTION_GAP;
-        for (i, want) in [(12, 16), (24, 24), (31, 34)].into_iter().enumerate() {
-            crate::ui::kit::reset();
-            let (x, y) = (
-                inner.right() - 12.0 - 40.0,
-                y0 + i as f32 * (ROW_H + ROW_GAP) + ROW_H / 2.0,
-            );
-            run_cards(press(x, y), &cards, 1920.0);
-            let out = run_cards(release(x, y), &cards, 1920.0);
-            assert_eq!(out.practice, Some(want), "row {i}");
-            assert_eq!(out.lesson, None);
+        for w in [1920.0, 1440.0] {
+            let (texts, _) = drawn_full(100, w);
+            let steps = button_centres(&texts, "Step by step");
+            let loops = button_centres(&texts, "Loop");
+            assert_eq!((steps.len(), loops.len()), (3, 3), "{w}");
+            for (i, bars) in [(12, 16), (24, 24), (31, 34)].into_iter().enumerate() {
+                for (at, want) in [(steps[i], (Some(i), None)), (loops[i], (None, Some(bars)))] {
+                    crate::ui::kit::reset();
+                    run_cards(press(at.0, at.1), &cards, w);
+                    let out = run_cards(release(at.0, at.1), &cards, w);
+                    assert_eq!((out.drill, out.practice), want, "row {i} at {w}");
+                    assert_eq!(out.lesson, None);
+                }
+            }
         }
         crate::ui::kit::reset();
+    }
+
+    #[test]
+    fn the_row_buttons_stay_inside_the_card_and_apart() {
+        for pct in [100, 130] {
+            for w in [1440.0, 1920.0] {
+                let (texts, bars) = drawn_full(pct, w);
+                neothesia_core::design::studio::with_text_scale(pct, || {
+                    let card = layout(content(w), &acc()).cards[1].inset(space::CARD_PAD);
+                    for label in ["Step by step", "Loop"] {
+                        let found: Vec<_> = texts.iter().filter(|t| t.text == label).collect();
+                        assert_eq!(found.len(), bars, "{label} {w} at {pct}%");
+                        for t in found {
+                            assert!(
+                                t.x >= card.x && t.x + t.w <= card.right(),
+                                "{label} {w} at {pct}%"
+                            );
+                            assert!(t.y + t.h <= card.bottom(), "{label} {w} at {pct}%");
+                        }
+                    }
+                    let row = Rect::new(card.x, 0.0, card.w, 100.0);
+                    let props = |label| ButtonProps {
+                        label,
+                        kind: ButtonKind::Secondary,
+                        size: ButtonSize::Small,
+                        ..ButtonProps::default()
+                    };
+                    let widths = ["Step by step", "Loop"].map(|label| button_width(&props(label)));
+                    for left in [None, Some(card.x + 34.0)] {
+                        let [a, b] = row_buttons(row, 0.0, left, widths);
+                        assert!(a.x >= row.x && b.right() <= row.right(), "{w} at {pct}%");
+                        assert!((b.x - a.right() - space::S8).abs() < 0.01);
+                        assert_eq!((a.w, b.w), (widths[0], widths[1]), "{w} at {pct}%");
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn the_subtitle_counts_the_runs_and_the_empty_card_says_why() {
+        let texts = |hardest: HardestView| {
+            let cards = SideCards {
+                hardest,
+                ..SideCards::default()
+            };
+            crate::ui::kit::testing::drawn_at_scale(100, || {
+                draw(&view(), &cards, "F\u{fc}r Elise", None, content(1920.0));
+            })
+            .iter()
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+        };
+        let mut full = full_cards().hardest;
+        full.timed_runs = 4;
+        assert!(texts(full).contains("from your last 4 runs"));
+        for runs in [0, 2] {
+            let t = texts(HardestView {
+                timed_runs: runs,
+                ..HardestView::default()
+            });
+            assert!(t.contains("Tricky bars show up after 3 runs"), "{t}");
+            assert!(t.contains("Finish the song in Practice or Play."), "{t}");
+            assert!(!t.contains("from your last") && !t.contains("No tricky bars"));
+        }
+        let t = texts(HardestView {
+            timed_runs: 3,
+            ..HardestView::default()
+        });
+        assert!(t.contains("No tricky bars this time"), "{t}");
+        assert!(!t.contains("from your last") && !t.contains("after 3 runs"));
     }
 
     #[test]
@@ -1203,10 +1348,7 @@ pub(crate) mod tests {
                 content(w),
             );
         });
-        let bars = texts
-            .iter()
-            .filter(|t| t.text == "Practice these bars")
-            .count();
+        let bars = texts.iter().filter(|t| t.text == "Loop").count();
         (texts, bars)
     }
 

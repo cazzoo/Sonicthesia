@@ -18,7 +18,9 @@ use crate::scoring::run_summary::{VsBest, song_title};
 use crate::scoring_data::ScoreData;
 use crate::song::Song;
 use crate::ui::shell::content_rect;
-use data::{ScoreView, SideCards, hardest_view, rank_row, score_view, streak_row, xp_view};
+use data::{
+    HardestView, ScoreView, SideCards, hardest_view, rank_row, score_view, streak_row, xp_view,
+};
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,29 @@ enum Pending {
     BackToSong,
     Library,
     Back,
+}
+
+/// The event for what the player chose on the Hardest bars card.
+fn card_event(song: &Song, hardest: &HardestView, out: &view::Outcome) -> Option<NeothesiaEvent> {
+    if let Some(row) = out.drill.and_then(|i| hardest.rows.get(i)) {
+        // Rows only exist for a song with a file.
+        return Some(NeothesiaEvent::StartDrill {
+            song_path: song.path.clone()?,
+            section: row.section.clone(),
+        });
+    }
+    if let Some(bars) = out.practice {
+        return Some(NeothesiaEvent::ShowSongWithLoop {
+            song: song.clone(),
+            bars,
+        });
+    }
+    out.lesson
+        .clone()
+        .map(|(course_id, lesson_id)| NeothesiaEvent::StartLesson {
+            course_id,
+            lesson_id,
+        })
 }
 
 pub struct ScoreScene {
@@ -241,17 +266,8 @@ impl PlyScene for ScoreScene {
             self.composer.as_deref(),
             content,
         );
-        if let Some((course_id, lesson_id)) = out.lesson.clone() {
-            self.card_event = Some(NeothesiaEvent::StartLesson {
-                course_id,
-                lesson_id,
-            });
-        }
-        if let Some(bars) = out.practice {
-            self.card_event = Some(NeothesiaEvent::ShowSongWithLoop {
-                song: self.song.clone(),
-                bars,
-            });
+        if let Some(event) = card_event(&self.song, &self.cards.hardest, &out) {
+            self.card_event = Some(event);
         }
         // Escape goes back, Enter opens the Library, R retries (the keys are read in `draw`).
         self.pending = if out.retry {
@@ -265,5 +281,43 @@ impl PlyScene for ScoreScene {
         } else {
             self.pending
         };
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn the_cards_choices_send_their_own_events() {
+        let data = crate::course::smf::render_smf(&[], 120.0, 4);
+        let mut song = Song::new(midi_file::MidiFile::from_bytes("t", &data).unwrap());
+        song.path = Some("/songs/t.mid".into());
+        let section = crate::coach::analysis::WeakSection {
+            first_bar: 3,
+            last_bar: 4,
+            error_rate: 0.5,
+            main_tags: Vec::new(),
+            mostly_hand: None,
+        };
+        let advice = crate::coach::advice::Advice {
+            sections: vec![section.clone()],
+            ..Default::default()
+        };
+        let hardest = hardest_view(&advice, &[]);
+        let send = |out: view::Outcome| card_event(&song, &hardest, &out);
+        assert!(matches!(
+            send(view::Outcome { drill: Some(0), ..Default::default() }),
+            Some(NeothesiaEvent::StartDrill { song_path, section: s })
+                if song_path == std::path::Path::new("/songs/t.mid") && s == section
+        ));
+        assert!(matches!(
+            send(view::Outcome {
+                practice: Some((3, 4)),
+                ..Default::default()
+            }),
+            Some(NeothesiaEvent::ShowSongWithLoop { bars: (3, 4), .. })
+        ));
+        assert!(send(view::Outcome::default()).is_none());
     }
 }
