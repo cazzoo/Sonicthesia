@@ -669,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drill_always_goes_back_to_its_song() {
+    fn a_run_goes_back_to_the_page_it_was_started_from() {
         assert_eq!(Leave::resolve(true, Some(Leave::Home)), Leave::Home);
         assert_eq!(Leave::resolve(true, Some(Leave::Song)), Leave::Song);
         assert_eq!(Leave::resolve(true, None), Leave::Song);

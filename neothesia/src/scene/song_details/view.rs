@@ -2053,6 +2053,42 @@ pub(super) mod tests {
         assert_no_problems("Song details", problems);
     }
 
+    /// The narrow layout with two track rows still has room for the bar of each run.
+    #[test]
+    fn the_progress_chart_is_drawn_on_a_narrow_window() {
+        for passages in [1, 3] {
+            let shell = shell_layout(1440.0);
+            let mut side = side_of(true, BoardMode::Ranked);
+            side.progress = tricky(passages);
+            let d = data(true, true);
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let mut images = ImageCache::new(4);
+            let texts = drawn_at_scale(100, || {
+                let summary = plan.summary();
+                draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &super::snapshot::mockup_section(),
+                    &summary,
+                    "Library",
+                    &[Overflow::Share],
+                    &mut images,
+                    shell.content,
+                    shell.rail,
+                    &mut side,
+                );
+            });
+            // The speed under the first bar is only ever drawn by the chart.
+            assert!(
+                texts.iter().any(|t| t.text == "\u{d7}0.6"),
+                "no chart with {passages} passages"
+            );
+            assert_no_problems("Progress tab", texts_overlapping(&texts));
+        }
+    }
+
     /// Every General MIDI instrument name is whole in a track row, beside either chip or under
     /// the text, and the row is tall enough for the lines it wraps to.
     #[test]

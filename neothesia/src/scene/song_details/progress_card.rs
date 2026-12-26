@@ -5,7 +5,7 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::progress::{
     ProgressView, RUNS_NEEDED, Trend, passage_label, percent, speed_text, trend, trend_text,
-    why_text,
+    trend_text_short, why_text,
 };
 use crate::coach::analysis::RunPoint;
 use crate::gfx::{
@@ -68,13 +68,14 @@ pub fn paint(view: &ProgressView, passage: &mut usize, body: Rect) -> Option<usi
                 y += CHIP_H + space::S12;
             }
             let chosen = &passages[*passage];
-            let mut lead = trend_text(&chosen.points);
+            let mut leads = [trend_text(&chosen.points), trend_text_short(&chosen.points)];
             if passages.len() == 1 {
-                lead = format!("{} \u{b7} {lead}", passage_label(&chosen.section));
+                let label = passage_label(&chosen.section);
+                leads = leads.map(|lead| format!("{label} \u{b7} {lead}"));
             }
             let better = trend(&chosen.points) == Trend::Better;
             let row = trend_row(
-                &lead,
+                &leads,
                 &why_text(&chosen.section),
                 Rect::new(body.x, y, body.w, (body.bottom() - y).max(0.0)),
                 better,
@@ -164,7 +165,8 @@ struct TrendRow {
 }
 
 /// The trend and its reason on the left, room for the button on the right (or under them).
-fn trend_row(lead: &str, why: &str, area: Rect, better: bool) -> TrendRow {
+/// `leads` is the trend in full and in short: the short one shows when the full one would wrap.
+fn trend_row([full, short]: &[String; 2], why: &str, area: Rect, better: bool) -> TrendRow {
     let p = theme();
     let props = ButtonProps {
         label: DRILL_LABEL,
@@ -185,13 +187,12 @@ fn trend_row(lead: &str, why: &str, area: Rect, better: bool) -> TrendRow {
             *y += line_h(style);
         }
     };
+    let mut lead = wrap_lines(full, TextStyle::BodyStrong, text_w, None);
+    if lead.len() > 1 {
+        lead = wrap_lines(short, TextStyle::BodyStrong, text_w, None);
+    }
     let mut y = area.y;
-    draw(
-        wrap_lines(lead, TextStyle::BodyStrong, text_w, None),
-        &mut y,
-        TextStyle::BodyStrong,
-        color,
-    );
+    draw(lead, &mut y, TextStyle::BodyStrong, color);
     // A long reason takes the whole width, under the button.
     let beside_why = wrap_lines(why, TextStyle::Small, text_w, None);
     let below = !stacked && beside_why.len() > 2;

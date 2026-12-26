@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
             sections: vec![
                 weak(12, 16, 0.38, "leap"),
                 weak(24, 24, 0.31, "chord"),
-                weak(31, 34, 0.22, "fast_run"),
+                weak(31, 34, 0.27, "fast_run"),
             ],
             techniques: vec![],
             timed_runs: 5,

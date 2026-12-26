@@ -111,6 +111,23 @@ pub fn trend_text(points: &[RunPoint]) -> String {
     }
 }
 
+/// [`trend_text`] without the trailing "missed", for where the full one needs two lines; the
+/// chart's caption already says what the numbers count.
+pub fn trend_text_short(points: &[RunPoint]) -> String {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return String::new();
+    };
+    let (a, b) = (percent(first), percent(last));
+    if points.len() == 1 {
+        return format!("{b}%");
+    }
+    match trend(points) {
+        Trend::Better => format!("Improving: {a}% \u{2192} {b}%"),
+        Trend::Worse => format!("{b}%, up from {a}%"),
+        Trend::Steady => format!("Steady: around {b}%"),
+    }
+}
+
 /// "Mostly left-hand leaps"; empty when nothing stands out.
 pub fn why_text(section: &WeakSection) -> String {
     main_trouble(section).map_or_else(String::new, |w| format!("Mostly {w}"))
@@ -231,6 +248,11 @@ mod tests {
         assert_eq!(trend(&points(&[35, 30])), Trend::Better);
         assert_eq!(trend(&points(&[30, 35])), Trend::Worse);
         assert_eq!(trend_text(&points(&[30])), "30% missed");
+        assert_eq!(trend_text_short(&better), "Improving: 55% \u{2192} 28%");
+        assert_eq!(trend_text_short(&worse), "28%, up from 20%");
+        assert_eq!(trend_text_short(&steady), "Steady: around 30%");
+        assert_eq!(trend_text_short(&points(&[30])), "30%");
+        assert_eq!(trend_text_short(&[]), "");
     }
 
     #[test]
