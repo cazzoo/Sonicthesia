@@ -299,6 +299,31 @@ impl PlyPlayingScene {
             .unwrap_or_default()
     }
 
+    /// The focus that limits what the game sounds: a lesson rung's own, else the chosen hand.
+    /// With Both the game sounds every note, the player's included.
+    fn game_focus(&self) -> Option<&crate::scene::courses::HandFocus> {
+        match &self.lesson {
+            Some(lesson) => Some(&lesson.focus),
+            None => self
+                .hands
+                .as_ref()
+                .filter(|f| f.active != crate::course::Hands::Both),
+        }
+    }
+
+    /// Move the waterfall to the current time, then return the notes the game sounds there, so a
+    /// loop or a restart never sounds the notes of the place just left.
+    fn game_notes(&mut self) -> Vec<(u8, u8)> {
+        if let Some(waterfall) = &mut self.waterfall {
+            waterfall.update(self.playback_time);
+        }
+        match (self.game_focus(), &self.waterfall) {
+            (Some(focus), _) => self.auto_hand_active_notes(focus),
+            (None, Some(waterfall)) => waterfall.get_active_notes(),
+            (None, None) => Vec::new(),
+        }
+    }
+
     /// Song time on the LUMI driver's clock: real seconds at the current speed.
     fn lumi_clock(&self) -> f32 {
         self.playback_time / crate::lumi_driver::clamp_speed(self.speed_multiplier)
@@ -818,17 +843,10 @@ impl PlyPlayingScene {
             }
         }
 
-        let lesson_auto_notes = self.focus().map(|f| self.auto_hand_active_notes(f));
-        if let Some(waterfall) = &mut self.waterfall {
-            waterfall.update(self.playback_time);
-
+        let active_notes = self.game_notes();
+        if let Some(waterfall) = &self.waterfall {
             // Waterfall audio and learn mode
             if !self.paused && !self.hud.is_scrubbing() {
-                // With a focus the game plays only what the player does not.
-                let active_notes = match lesson_auto_notes {
-                    Some(auto) => auto,
-                    None => waterfall.get_active_notes(),
-                };
                 let mut current_notes = std::collections::HashSet::new();
 
                 // Trigger NoteOn for new active notes
@@ -1312,25 +1330,20 @@ mod accompaniment_tests {
         let mut scene = PlyPlayingScene::with_config(song, &SessionConfig::default(), &config);
         scene.set_hands(selection);
         scene.build_waterfall(&config);
+        scene.playback_time = time;
         scene.waterfall.as_mut().unwrap().update(time);
         scene
     }
 
     /// The pitches the song waits for, and those the game plays.
-    fn waits_and_plays(scene: &PlyPlayingScene) -> (Vec<u8>, Vec<u8>) {
+    fn waits_and_plays(scene: &mut PlyPlayingScene) -> (Vec<u8>, Vec<u8>) {
+        let mut plays: Vec<u8> = scene.game_notes().iter().map(|n| n.0).collect();
         let waterfall = scene.waterfall.as_ref().unwrap();
         let mut waits: Vec<u8> = waterfall
             .get_due_notes_where(|n| scene.is_scored(n))
             .iter()
             .map(|d| d.0)
             .collect();
-        let mut plays: Vec<u8> = match scene.focus() {
-            Some(focus) => scene.auto_hand_active_notes(focus),
-            None => waterfall.get_active_notes(),
-        }
-        .iter()
-        .map(|n| n.0)
-        .collect();
         waits.sort_unstable();
         plays.sort_unstable();
         (waits, plays)
@@ -1341,22 +1354,66 @@ mod accompaniment_tests {
         // Right and left alternate: 76, 40, 79, 43.
         let song = one_track_song(&[76, 40, 79, 43]);
         assert!(song.hands.has_both_hands());
-        let scene = scene_at(song.clone(), HandSelection::Right, 0.05);
+        let mut scene = scene_at(song.clone(), HandSelection::Right, 0.05);
         assert_eq!(scene.live_score.total_song_notes(), 2);
-        assert_eq!(waits_and_plays(&scene), (vec![76], vec![]));
+        assert_eq!(waits_and_plays(&mut scene), (vec![76], vec![]));
         let second = song.file.tracks[0].notes[1].start.as_secs_f32() + 0.01;
-        let scene = scene_at(song, HandSelection::Right, second);
-        assert_eq!(waits_and_plays(&scene), (vec![], vec![40]));
+        let mut scene = scene_at(song, HandSelection::Right, second);
+        assert_eq!(waits_and_plays(&mut scene), (vec![], vec![40]));
     }
 
     #[test]
     fn both_hands_leave_the_violins_to_the_game() {
-        let scene = scene_at(violin_song(), HandSelection::Both, 0.05);
+        let mut scene = scene_at(violin_song(), HandSelection::Both, 0.05);
         assert_eq!(scene.live_score.total_song_notes(), 2);
-        assert_eq!(waits_and_plays(&scene), (vec![40, 72], vec![67]));
+        assert_eq!(
+            waits_and_plays(&mut scene),
+            (vec![40, 72], vec![40, 67, 72])
+        );
         assert_eq!(scene.hud_view().hands_label, Some("Both hands"));
-        let scene = scene_at(violin_song(), HandSelection::Left, 0.05);
-        assert_eq!(waits_and_plays(&scene), (vec![40], vec![67, 72]));
+        let mut scene = scene_at(violin_song(), HandSelection::Left, 0.05);
+        assert_eq!(waits_and_plays(&mut scene), (vec![40], vec![67, 72]));
+    }
+
+    #[test]
+    fn with_both_hands_the_game_sounds_every_note() {
+        // With accompaniment and without: the player's notes are sounded too.
+        let mut scene = scene_at(violin_song(), HandSelection::Both, 0.05);
+        assert_eq!(waits_and_plays(&mut scene).1, vec![40, 67, 72]);
+        let mut scene = scene_at(one_track_song(&[76, 40]), HandSelection::Both, 0.05);
+        assert_eq!(waits_and_plays(&mut scene), (vec![76], vec![76]));
+    }
+
+    #[test]
+    fn a_jump_back_does_not_sound_the_place_just_left() {
+        let song = one_track_song(&[76, 40, 79, 43]);
+        let last = song.file.tracks[0].notes[3].start.as_secs_f32() + 0.01;
+        let mut scene = scene_at(song, HandSelection::Both, last);
+        assert_eq!(scene.game_notes(), [(43, 80)]);
+        // A loop wrap or a restart moves the time before the waterfall has followed.
+        scene.playback_time = 0.05;
+        assert_eq!(scene.game_notes(), [(76, 80)]);
+        scene.playback_time = -3.0;
+        assert!(scene.game_notes().is_empty());
+    }
+
+    #[test]
+    fn a_lesson_rung_keeps_its_own_rule_for_sound() {
+        let play = crate::scene::courses::LessonPlay {
+            active: crate::course::Hands::Both,
+            rh_track: 0,
+            lh_track: 1,
+            learn_mode: true,
+            speed: 1.0,
+            label: String::new(),
+            song_key: "lesson:test/both".to_string(),
+            time_offset: 0.0,
+        };
+        let config = Config::for_tests();
+        let mut scene = PlyPlayingScene::new_lesson_with_config(violin_song(), play, &config);
+        scene.build_waterfall(&config);
+        scene.playback_time = 0.05;
+        assert_eq!(scene.game_notes(), [(67, 80)], "only the other track");
     }
 }
 

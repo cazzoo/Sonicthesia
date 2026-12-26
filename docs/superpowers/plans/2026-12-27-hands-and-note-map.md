@@ -67,3 +67,42 @@ Tests: named hands win over note counts, in English and French; piano pair plus 
 
 ### Task 4. Checks
 `cargo fmt --all`, clippy as CI runs it, and the test suite. Note the change in `docs/superpowers/notes/2026-12-21-0b-carry-forward.md` only if an open item there is closed by it.
+
+## Rulings after the review of Part A
+
+1. **Sound with "Both" stays as before this work:** the game sounds every note, the player's hands included, on every song. Only scoring, wait mode, dimming and lights follow the hands. (With one hand chosen, the game plays the other hand and the accompaniment, as today.) Lesson rungs keep their own rule.
+2. The game's notes are read after `waterfall.update`, so a loop or a restart does not sound old notes for a frame.
+3. Drums are MIDI channel 10 (index 9) only, everywhere. Channel index 15 is an ordinary part.
+4. `split_hands`: for an onset group of more than 16 notes, try only the split points next to its 8 largest pitch gaps, plus 0, the group's length and the split at 60. Measure 20,000 notes at one instant.
+5. `is_piano`: a track with no program change of its own takes the first program set anywhere in the file on its first note's channel.
+6. Old best scores on songs with accompaniment are kept. They counted more notes, so some can no longer be beaten. Say so in the pull request.
+
+## Part B: hand choice and note map
+
+Approved mockup: style A (each note a small dash), compact. The values below are complete.
+Hand colours are the editor's (`hand_color`): right = `NOTE_PALETTE[0]` amber, left = `NOTE_PALETTE[1]` blue. Move `hand_color` to a shared place and use it everywhere.
+
+### Task 5. Note map in the play timeline (`play_hud/timeline.rs`, new `play_hud/note_map.rs`)
+It replaces the thin track inside the same 40 px wide `timeline_track`. No panel behind it. The bottom is the start, as today.
+- Two lanes of 16 px with a 4 px gap: left hand at `track.x`, right hand at `track.x + 20`. Low pitch on the left of each lane, high on the right, scaled to that hand's own range (at least 12 semitones). A song with notes for one hand only shows that one lane.
+- Pure builder, tested without a window: `build(notes with hands, song_len, height) -> NoteMap`. Each lane is a grid of 16 columns by rows of 2 px. A note fills 3 columns from `round(p * 13)` and the rows it spans (at least one; a note of two rows or more leaves its last row empty so repeated notes stay apart). Merge each row's filled cells into runs, then equal runs of neighbouring rows into rectangles: no overlaps, so opacity never adds up, and the number of rectangles has a fixed upper bound. More notes give a fuller lane.
+- Built once and cached; rebuilt only when the song's hands or the track height change.
+- Opacity: notes still to come 0.95, notes already played 0.35. The hand not being played: 0.2 and 0.1. Accompaniment and drums are not drawn. A rectangle that crosses the playhead is drawn in two parts.
+- Playhead: a 2 px line in the `text` colour, 4 px wider than the lanes on each side, instead of the amber thumb. Above it, a band of `text` at 14 % shows the stretch of the song that is on screen (from the fall speed).
+- Loop: a bracket in the `text` colour at 70 % on the right of the lanes, with its two handles. Dragging, reach, snapping, seeking, hover time, "Locked in lessons" and both time labels work as today. The bar ticks go.
+
+### Task 6. Hand choice in play (`play_hud`, `playing/mod.rs`)
+- A small three-part control under the score card, at x 40, 12 px below it: `L`, `L+R`, `R`, 156 x 48 (times the text scale), hit areas at least 44 px, a dot in the hand's colour before L and R, the selected part on `accent_soft`. Tooltips "Left hand", "Both hands", "Right hand". It fades with the timeline. Hidden when the song has no notes for both hands; shown greyed with the lesson lock in a lesson. The timeline top moves down only as far as needed for the control and the time label at text scale 1.3. Add it to the layout overlap tests at every width and text scale.
+- `HudAction::SetHands(HandSelection)`. It keeps the position and the pause state, releases the notes the game is sounding, clears the waiting notes, updates dimming, lights, subtitle and the session (so the song page, a restart and a return from settings keep the choice).
+- Score: the live score starts again from zero for the new hand. A run in which the hands changed after the first note was due is never ranked, never a best score, and never enters the coach's kept runs. Reuse the existing rule for runs broken by a seek if it fits. Restart gives a clean run.
+- Tests: switching to the right hand mid-song stops waiting for left notes, dims them and makes the game play them; switching back; a run with a switch is not ranked nor saved as best; restart clears that; no control for a one-hand song; locked in a lesson.
+
+### Task 7. Hand per track on the song page (`song_details`)
+- The Tracks card's "You play" / "Plays for you" chip becomes a menu button, about 186 px wide, 44 px high: a dot (right amber, left blue, both `success`, plays for you `text_muted`), the role and a chevron. Menu: `Right hand`, `Left hand`, `Both hands`, `Plays for you`. `Both hands` splits the track automatically. Drum rows keep a plain "Plays for you" label. Use the kit's select or menu; it opens upwards when there is no room below. The eye stays for tracks that play for you.
+- Under each row's instrument, a 6 px strip shows where the track has notes over the song, in the role's colour, and the subtitle gains `· starts at m:ss`. Rows are at most 72 px high. Check the card and the Progress card below it still fit at every width.
+- The card's title row says, right aligned in Caption: `Hands found automatically`, or `Changed by you` with a `Reset` link once roles differ from the detected ones.
+- Changing a role updates the song's `HandMap` at once, with the Hands control, and is saved for that song in the song library database (per player profile, next to the other per-song data, with a migration in the style already used). It is applied wherever the song is loaded: song page, home, resume, coach drills, play. If no track is left in a hand, that hand is simply not offered.
+- Tests: the saved roles come back after reloading the song; reset; a file whose number of tracks no longer matches the saved roles falls back to detection; clicking through the menu; layout at the rail width.
+
+### Task 8. Docs and pictures
+Update `design/STUDIO_STAGE.md` (play view, song page). Refresh only the snapshot PNGs that changed, plus one of the play view with a right-hand-only choice and one of the song page with an orchestral file. Public-domain titles only. Then fmt, clippy and the full test suite.
