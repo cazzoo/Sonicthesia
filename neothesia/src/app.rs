@@ -1042,7 +1042,7 @@ impl Sonicthesia {
 /// One frame on a virtual canvas `width` wide: the kit frame around `draw`, then the bars
 /// around the canvas.
 fn canvas_frame(width: f32, draw: impl FnOnce()) {
-    clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
+    crate::virtual_resolution::clear_page();
     crate::virtual_resolution::setup_camera(width);
     crate::ui::kit::begin_frame();
     draw();
