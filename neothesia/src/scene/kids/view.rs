@@ -176,6 +176,11 @@ pub fn draw(view: &Scenery, l: &Layout) {
             keyboard(view, l);
             lock_button(l, view.hold);
         }
+        // Task 5 draws the path.
+        Screen::Path => {
+            home_button(l);
+            lock_button(l, view.hold);
+        }
         screen => {
             match screen {
                 Screen::Free => sky(view, l),

@@ -3,6 +3,7 @@
 //! The original single-player data stays at the legacy config root and becomes the
 //! built-in "Default" profile. Additional profiles use isolated subdirectories.
 
+use crate::scene::kids::learn::{Mark, Marks};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,6 +14,8 @@ const ACTIVE_FILE: &str = "active-profile";
 const DATABASE_FILE: &str = "song_library.db";
 /// In a child's data folder; its text is the play time in minutes, 0 for no limit.
 pub const KIDS_FILE: &str = "kids-mode";
+/// In a child's data folder; one digit for each stone of the learning path.
+const KIDS_MARKS_FILE: &str = "kids-learning";
 
 /// Set when a damaged registry was rebuilt, until the app has said so.
 static REPAIRED: AtomicBool = AtomicBool::new(false);
@@ -115,6 +118,45 @@ pub fn kids_minutes(data_dir: &Path) -> Option<u32> {
 pub fn save_kids_minutes(data_dir: &Path, minutes: u32) -> Result<(), String> {
     std::fs::write(data_dir.join(KIDS_FILE), minutes.to_string())
         .map_err(|e| format!("cannot save the kids mode setting: {e}"))
+}
+
+/// A child's marks on the learning path. Missing or unreadable text means none yet.
+pub fn kids_marks(data_dir: &Path) -> Marks {
+    let text = match std::fs::read_to_string(data_dir.join(KIDS_MARKS_FILE)) {
+        Ok(text) => text,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Could not read the learning file: {e}");
+            }
+            return Marks::default();
+        }
+    };
+    let marks: Option<Vec<Mark>> = text
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '0' => Some(Mark::NotYet),
+            '1' => Some(Mark::Helped),
+            '2' => Some(Mark::Alone),
+            _ => None,
+        })
+        .collect();
+    marks
+        .and_then(|marks| marks.try_into().ok())
+        .unwrap_or_default()
+}
+
+pub fn save_kids_marks(data_dir: &Path, marks: &Marks) -> Result<(), String> {
+    let text: String = marks
+        .iter()
+        .map(|mark| match mark {
+            Mark::NotYet => '0',
+            Mark::Helped => '1',
+            Mark::Alone => '2',
+        })
+        .collect();
+    std::fs::write(data_dir.join(KIDS_MARKS_FILE), text)
+        .map_err(|e| format!("cannot save the learning marks: {e}"))
 }
 
 /// Where the app has to move to.
@@ -828,6 +870,31 @@ mod tests {
         std::fs::remove_file(dir.path().join(KIDS_FILE)).unwrap();
         std::fs::create_dir(dir.path().join(KIDS_FILE)).unwrap();
         assert_eq!(kids_minutes(dir.path()), Some(0));
+    }
+
+    #[test]
+    fn kids_marks_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(kids_marks(dir.path()), [Mark::NotYet; 6]);
+        let mut marks = [Mark::NotYet; 6];
+        marks[..3].copy_from_slice(&[Mark::Alone, Mark::Helped, Mark::Alone]);
+        save_kids_marks(dir.path(), &marks).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(KIDS_MARKS_FILE)).unwrap();
+        assert_eq!(text, "212000");
+        assert_eq!(kids_marks(dir.path()), marks);
+        assert!(save_kids_marks(&dir.path().join("gone"), &marks).is_err());
+    }
+
+    #[test]
+    fn unknown_or_unreadable_marks_mean_none_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["", "22", "2222222", "22223x", "333333"] {
+            std::fs::write(dir.path().join(KIDS_MARKS_FILE), text).unwrap();
+            assert_eq!(kids_marks(dir.path()), [Mark::NotYet; 6], "{text:?}");
+        }
+        std::fs::remove_file(dir.path().join(KIDS_MARKS_FILE)).unwrap();
+        std::fs::create_dir(dir.path().join(KIDS_MARKS_FILE)).unwrap();
+        assert_eq!(kids_marks(dir.path()), [Mark::NotYet; 6]);
     }
 
     #[test]

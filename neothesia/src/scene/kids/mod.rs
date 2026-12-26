@@ -3,6 +3,7 @@
 //! progression event.
 
 mod art;
+pub mod learn;
 pub mod logic;
 #[cfg(test)]
 mod snapshots;
@@ -76,8 +77,11 @@ fn target_at(l: &Layout, screen: Screen, x: f32, y: f32) -> Option<Target> {
             .iter()
             .position(|r| r.contains(x, y))
             .map(Target::Door),
-        Screen::Free | Screen::Wake | Screen::Song(_) => l.key_at(x, y).map(Target::Key),
-        Screen::Asleep => None,
+        Screen::Free | Screen::Wake | Screen::Song(_) | Screen::Lesson(_) => {
+            l.key_at(x, y).map(Target::Key)
+        }
+        // The stones are not drawn yet.
+        Screen::Path | Screen::Asleep => None,
     }
 }
 
@@ -130,7 +134,13 @@ impl Core {
         match target {
             // Held, not clicked: see `frame`.
             Target::Lock => {}
-            Target::Home => self.go(Screen::Home, now),
+            Target::Home => {
+                let back = match self.game.screen() {
+                    Screen::Lesson(_) => Screen::Path,
+                    _ => Screen::Home,
+                };
+                self.go(back, now);
+            }
             Target::Door(i) => {
                 let screen = match self.game.screen() {
                     Screen::Home => [Screen::Free, Screen::Wake, Screen::Shelf][i],
@@ -248,8 +258,12 @@ impl KidsScene {
         ctx.output_manager
             .connection()
             .set_gain(ctx.config.audio_gain());
+        let mut core = Core::new(get_time(), minutes);
+        if let Some(dir) = neothesia_core::utils::resources::user_config_dir() {
+            core.game.set_marks(crate::profiles::kids_marks(&dir));
+        }
         Self {
-            core: Core::new(get_time(), minutes),
+            core,
             minutes,
             lock_grab: false,
             gain_unsaved: false,
@@ -257,8 +271,22 @@ impl KidsScene {
         }
     }
 
-    /// Send what the game asked of the sound.
+    /// Save the marks of a stone that just ended. A failure never stops the game.
+    fn save_marks(&mut self) {
+        let Some(marks) = self.core.game.take_marks_changed() else {
+            return;
+        };
+        let saved = neothesia_core::utils::resources::user_config_dir()
+            .ok_or_else(|| "no data folder for this player".to_string())
+            .and_then(|dir| crate::profiles::save_kids_marks(&dir, &marks));
+        if let Err(e) = saved {
+            log::warn!("{e}");
+        }
+    }
+
+    /// Send what the game asked of the sound, and save what it asked to keep.
     fn flush(&mut self, ctx: &mut Context) {
+        self.save_marks();
         for out in std::mem::take(&mut self.core.out) {
             let message = match out {
                 Out::On(note) => MidiMessage::NoteOn {

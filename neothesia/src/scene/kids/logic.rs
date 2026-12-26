@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use super::learn::{Lesson, Mark, Marks, Pressed, STONES};
+
 /// C4 to C5, the white keys.
 pub const CHARACTERS: usize = 8;
 pub const SEMITONES: [u8; CHARACTERS] = [0, 2, 4, 5, 7, 9, 11, 12];
@@ -48,6 +50,9 @@ pub enum Screen {
     Wake,
     Shelf,
     Song(Tune),
+    /// The stones of the learning path.
+    Path,
+    Lesson(usize),
     Asleep,
 }
 
@@ -74,6 +79,11 @@ pub struct Game {
     period_start: f64,
     /// Play time in seconds.
     limit: Option<f64>,
+    lesson: Option<Lesson>,
+    marks: Marks,
+    marks_changed: bool,
+    /// The stone the character stands beside on the path.
+    walker: usize,
 }
 
 impl Game {
@@ -90,6 +100,10 @@ impl Game {
             danced: 0,
             period_start: now,
             limit: seconds(limit_minutes),
+            lesson: None,
+            marks: Marks::default(),
+            marks_changed: false,
+            walker: 0,
         }
     }
 
@@ -115,8 +129,44 @@ impl Game {
         self.dance.is_some()
     }
 
-    /// Change screen, forgetting all progress.
-    pub fn go(&mut self, screen: Screen, _now: f64) {
+    pub fn lesson(&self) -> Option<&Lesson> {
+        self.lesson.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn marks(&self) -> Marks {
+        self.marks
+    }
+
+    /// The marks saved for this child.
+    pub fn set_marks(&mut self, marks: Marks) {
+        self.marks = marks;
+        let first_new = marks.iter().position(|&m| m == Mark::NotYet);
+        self.walker = first_new.unwrap_or(STONES - 1);
+    }
+
+    /// The marks, once after they change, to be saved.
+    pub fn take_marks_changed(&mut self) -> Option<Marks> {
+        std::mem::take(&mut self.marks_changed).then_some(self.marks)
+    }
+
+    #[cfg(test)]
+    pub fn walker(&self) -> usize {
+        self.walker
+    }
+
+    pub fn is_open(&self, stone: usize) -> bool {
+        stone < STONES && (stone == 0 || self.marks[stone - 1] > Mark::NotYet)
+    }
+
+    /// Change screen, forgetting all progress. A closed stone cannot be gone to.
+    pub fn go(&mut self, screen: Screen, now: f64) {
+        let lesson = match screen {
+            Screen::Lesson(stone) if !self.is_open(stone) => return,
+            Screen::Lesson(stone) => Some(Lesson::new(stone, now)),
+            _ => None,
+        };
+        self.lesson = lesson;
         self.screen = screen;
         self.awake = [false; CHARACTERS];
         self.pos = 0;
@@ -135,18 +185,37 @@ impl Game {
         match self.screen {
             Screen::Wake => WAKE_ORDER.into_iter().find(|&i| !self.awake[i]),
             Screen::Song(tune) => tune.notes().get(self.pos).copied(),
+            Screen::Lesson(_) => self.lesson.as_ref().and_then(Lesson::lit_target),
             _ => None,
         }
     }
 
-    /// The key a MIDI note stands for, in any octave. A C is whichever C is asked for.
+    /// Hear the lesson again.
+    pub fn replay(&mut self, now: f64) {
+        if !self.dancing()
+            && let Some(lesson) = &mut self.lesson
+        {
+            lesson.replay(now);
+            self.hit = None;
+            self.sway = None;
+        }
+    }
+
+    /// The key a MIDI note stands for, in any octave. A C is whichever C is asked for,
+    /// except on the ear stone, where the octave tells low from high.
     pub fn key_for(&self, note: u8) -> Key {
         let pc = note % 12;
         if let Some(black) = BLACKS.iter().position(|&(_, semitone)| semitone == pc) {
             return Key::Black(black);
         }
         if pc == 0 {
-            return Key::White(match self.target() {
+            // A lesson's next note counts whether it is lit or not.
+            let asked = match &self.lesson {
+                Some(lesson) if lesson.is_ear() => None,
+                Some(lesson) => lesson.target(),
+                None => self.target(),
+            };
+            return Key::White(match asked {
                 Some(c @ (0 | 7)) => c,
                 _ if note >= BASE_NOTE + 12 => 7,
                 _ => 0,
@@ -157,7 +226,16 @@ impl Game {
     }
 
     pub fn press(&mut self, key: Key, now: f64) {
-        if self.dancing() || matches!(self.screen, Screen::Home | Screen::Shelf | Screen::Asleep) {
+        if self.dancing()
+            || matches!(
+                self.screen,
+                Screen::Home | Screen::Shelf | Screen::Path | Screen::Asleep
+            )
+        {
+            return;
+        }
+        if let Screen::Lesson(stone) = self.screen {
+            self.press_lesson(stone, key, now);
             return;
         }
         let white = match key {
@@ -192,7 +270,34 @@ impl Game {
         }
     }
 
-    /// Move time on. Returns the characters whose note the dance must sound now.
+    fn press_lesson(&mut self, stone: usize, key: Key, now: f64) {
+        let Some(lesson) = &mut self.lesson else {
+            return;
+        };
+        let Key::White(white) = key else {
+            if lesson.listening_to_child() {
+                self.hit = Some((key, now));
+            }
+            return;
+        };
+        match lesson.press(white, now) {
+            Pressed::Ignored => {}
+            Pressed::Wrong => self.sway = Some((white, now)),
+            Pressed::Right => self.hit = Some((key, now)),
+            Pressed::Done => {
+                let mark = self.marks[stone].max(lesson.mark());
+                self.marks_changed |= mark != self.marks[stone];
+                self.marks[stone] = mark;
+                self.walker = (stone + 1).min(STONES - 1);
+                self.hit = Some((key, now));
+                self.dance = Some(now);
+                self.danced = 0;
+            }
+        }
+    }
+
+    /// Move time on. Returns the characters whose note must sound now: the dance's or the
+    /// lesson's.
     pub fn tick(&mut self, now: f64) -> Vec<usize> {
         let mut notes = Vec::new();
         if let Some(start) = self.dance {
@@ -206,8 +311,17 @@ impl Game {
             if t >= DANCE_LEN {
                 match self.screen {
                     Screen::Song(_) => self.go(Screen::Shelf, now),
+                    Screen::Lesson(_) => self.go(Screen::Path, now),
                     screen => self.go(screen, now),
                 }
+            }
+        }
+        if let Some(lesson) = &mut self.lesson {
+            for sung in lesson.tick(now) {
+                notes.push(sung.character);
+                // A hidden note must not be told by anything that is seen.
+                self.sway = None;
+                self.hit = sung.shown.then_some((Key::White(sung.character), now));
             }
         }
         if let Some(limit) = self.limit
@@ -216,7 +330,8 @@ impl Game {
             let over = now - self.period_start - limit;
             let busy = self.dancing()
                 || (self.screen == Screen::Wake && self.awake.contains(&true))
-                || (matches!(self.screen, Screen::Song(_)) && self.pos > 0);
+                || (matches!(self.screen, Screen::Song(_)) && self.pos > 0)
+                || self.lesson.as_ref().is_some_and(Lesson::has_progress);
             if over >= 0.0 && (!busy || over >= GRACE_SECS) {
                 self.go(Screen::Asleep, now);
                 notes.clear();
@@ -291,6 +406,7 @@ impl Hold {
 
 #[cfg(test)]
 mod tests {
+    use super::super::learn::Phase;
     use super::*;
 
     const TUNES: [Tune; 3] = [Tune::Moon, Tune::Lamb, Tune::Star];
@@ -472,5 +588,357 @@ mod tests {
         assert!(!hold.update(false, 21.0));
         assert!(!hold.update(true, 22.0));
         assert!(hold.update(true, 25.0));
+    }
+
+    /// Every stone open.
+    fn lesson(stone: usize) -> Game {
+        let mut game = Game::new(0.0, 0);
+        game.set_marks([Mark::Alone; STONES]);
+        game.go(Screen::Lesson(stone), 0.0);
+        game
+    }
+
+    fn phase(g: &Game) -> Phase {
+        g.lesson().expect("a lesson").phase()
+    }
+
+    fn played(g: &Game) -> usize {
+        g.lesson().expect("a lesson").pos()
+    }
+
+    fn asked(g: &Game) -> Option<usize> {
+        g.lesson().and_then(Lesson::target)
+    }
+
+    /// Tick in small steps until the keys count.
+    fn wait_turn(g: &mut Game, now: &mut f64) -> Vec<usize> {
+        let mut sung = Vec::new();
+        while asked(g).is_none() {
+            *now += 0.1;
+            assert!(*now < 1000.0);
+            sung.extend(g.tick(*now));
+        }
+        sung
+    }
+
+    /// Play the right keys until the stone ends, waiting for each turn.
+    fn finish(g: &mut Game, now: &mut f64) {
+        while !g.dancing() {
+            wait_turn(g, now);
+            let note = asked(g).expect("a note");
+            g.press(Key::White(note), *now);
+        }
+    }
+
+    /// Play the Light part and stop at the start of Solo.
+    fn to_solo(g: &mut Game, now: &mut f64) {
+        wait_turn(g, now);
+        while phase(g) == Phase::Light {
+            match asked(g) {
+                Some(note) => g.press(Key::White(note), *now),
+                None => {
+                    *now += 0.1;
+                    g.tick(*now);
+                }
+            }
+        }
+        assert_eq!(phase(g), Phase::Solo);
+    }
+
+    #[test]
+    fn every_stone_alone_earns_a_star_and_opens_the_next() {
+        let mut g = Game::new(0.0, 0);
+        g.go(Screen::Path, 0.0);
+        let mut now = 0.0;
+        let mut marks = [Mark::NotYet; STONES];
+        for stone in 0..STONES {
+            assert_eq!(g.walker(), stone);
+            g.go(Screen::Lesson(stone), now);
+            finish(&mut g, &mut now);
+            marks[stone] = Mark::Alone;
+            assert_eq!(g.take_marks_changed(), Some(marks), "{stone}");
+            assert_eq!(g.take_marks_changed(), None);
+            assert_eq!(g.walker(), (stone + 1).min(STONES - 1));
+            now += DANCE_LEN + 0.1;
+            g.tick(now);
+            assert_eq!(g.screen(), Screen::Path);
+            assert!(g.lesson().is_none());
+        }
+    }
+
+    #[test]
+    fn every_stone_with_help_earns_a_plain_mark_and_still_opens_the_next() {
+        let mut g = Game::new(0.0, 0);
+        let mut now = 0.0;
+        let mut marks = [Mark::NotYet; STONES];
+        for stone in 0..STONES {
+            assert!(!g.is_open(stone + 1));
+            g.go(Screen::Lesson(stone), now);
+            if stone == 0 {
+                wait_turn(&mut g, &mut now);
+            } else {
+                to_solo(&mut g, &mut now);
+            }
+            g.press(Key::White(5), now);
+            finish(&mut g, &mut now);
+            marks[stone] = Mark::Helped;
+            assert_eq!(g.take_marks_changed(), Some(marks), "{stone}");
+        }
+        assert!((0..STONES).all(|stone| g.is_open(stone)));
+    }
+
+    #[test]
+    fn closed_stones_do_nothing() {
+        let mut g = Game::new(0.0, 0);
+        g.go(Screen::Path, 0.0);
+        for stone in [1, 5, STONES] {
+            g.go(Screen::Lesson(stone), 0.0);
+            assert_eq!(g.screen(), Screen::Path, "{stone}");
+            assert!(g.lesson().is_none());
+        }
+        g.press(Key::White(0), 0.0);
+        assert!(!g.lit(Key::White(0), 0.0));
+    }
+
+    #[test]
+    fn the_walker_stands_at_the_first_stone_without_a_mark() {
+        let mut g = Game::new(0.0, 0);
+        let mut marks = [Mark::NotYet; STONES];
+        marks[..2].fill(Mark::Helped);
+        g.set_marks(marks);
+        assert_eq!(g.walker(), 2);
+        g.set_marks([Mark::Alone; STONES]);
+        assert_eq!(g.walker(), STONES - 1);
+    }
+
+    #[test]
+    fn marks_never_go_down() {
+        let mut g = lesson(1);
+        let mut now = 0.0;
+        to_solo(&mut g, &mut now);
+        g.press(Key::White(5), now);
+        finish(&mut g, &mut now);
+        assert_eq!(g.marks()[1], Mark::Alone);
+        assert_eq!(g.take_marks_changed(), None);
+    }
+
+    #[test]
+    fn the_light_comes_back_after_a_wait_or_a_wrong_key_and_goes_after_the_right_one() {
+        let mut g = lesson(2);
+        let mut now = 0.0;
+        to_solo(&mut g, &mut now);
+        assert_eq!(g.target(), None);
+        g.tick(now + 3.9);
+        assert_eq!(g.target(), None);
+        g.tick(now + 4.0);
+        assert_eq!(g.target(), Some(0));
+        g.press(Key::White(0), now + 5.0);
+        assert_eq!(g.target(), None);
+
+        g.press(Key::White(6), now + 5.5);
+        assert!(g.swaying(6, now + 5.6));
+        assert_eq!((g.target(), played(&g)), (Some(1), 1));
+        g.press(Key::White(1), now + 6.0);
+        assert_eq!(g.target(), None);
+        g.tick(now + 9.9);
+        assert_eq!(g.target(), None);
+        g.tick(now + 10.0);
+        assert_eq!(g.target(), Some(2));
+    }
+
+    #[test]
+    fn with_the_light_on_nothing_counts_as_help() {
+        let mut g = lesson(2);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        assert_eq!((phase(&g), g.target()), (Phase::Light, Some(0)));
+        g.press(Key::White(5), now);
+        now += 30.0;
+        g.tick(now);
+        assert_eq!(phase(&g), Phase::Light);
+        to_solo(&mut g, &mut now);
+        assert_eq!(g.target(), None);
+        assert_eq!(g.lesson().map(Lesson::mark), Some(Mark::Alone));
+    }
+
+    #[test]
+    fn the_pause_after_the_light_ignores_keys() {
+        let mut g = lesson(1);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        for _ in 0..3 {
+            g.press(Key::White(0), now);
+        }
+        g.press(Key::White(5), now + 0.5);
+        assert!(!g.swaying(5, now + 0.5));
+        g.tick(now + 0.89);
+        assert_eq!(phase(&g), Phase::Light);
+        g.tick(now + 0.91);
+        assert_eq!((phase(&g), played(&g)), (Phase::Solo, 0));
+    }
+
+    #[test]
+    fn a_lesson_sings_in_time_and_ignores_keys_meanwhile() {
+        let mut g = lesson(2);
+        assert!(g.tick(0.79).is_empty());
+        assert_eq!(g.tick(0.81), [0]);
+        assert!(g.jumping(0, 0.82) && g.lit(Key::White(0), 0.82));
+        g.press(Key::White(0), 0.9);
+        g.press(Key::White(5), 0.9);
+        g.press(Key::Black(0), 0.9);
+        assert!(!g.swaying(5, 0.9) && !g.lit(Key::Black(0), 0.9));
+        assert_eq!(g.tick(1.33), [1]);
+        assert_eq!(g.tick(1.85), [2]);
+        g.tick(2.73);
+        assert_eq!(phase(&g), Phase::Listen);
+        g.tick(2.75);
+        assert_eq!((phase(&g), played(&g)), (Phase::Light, 0));
+    }
+
+    #[test]
+    fn lesson_notes_sound_once_each_even_after_a_long_frame() {
+        let mut g = lesson(5);
+        assert_eq!(g.tick(60.0), Tune::Moon.notes());
+        assert!(g.tick(61.0).is_empty());
+        assert_eq!(phase(&g), Phase::Light);
+    }
+
+    #[test]
+    fn the_hidden_note_never_shows() {
+        let mut g = lesson(0);
+        let mut now = 0.0;
+        for note in [0, 7, 7, 0] {
+            // A key still lit or a character still swaying does not overlap the note.
+            assert_eq!(wait_turn(&mut g, &mut now), [note]);
+            for i in 0..CHARACTERS {
+                assert!(!g.jumping(i, now) && !g.swaying(i, now));
+                assert!(!g.lit(Key::White(i), now));
+            }
+            assert_eq!(g.target(), None);
+            g.press(Key::White(3), now);
+            assert_eq!(g.target(), None);
+            assert_eq!(g.tick(now + 0.91), [note]);
+            assert!(!g.swaying(3, now + 0.91));
+            now += 1.0;
+            g.tick(now + 30.0);
+            assert_eq!(g.target(), None);
+            g.press(Key::White(note), now);
+        }
+        assert!(g.dancing());
+    }
+
+    #[test]
+    fn the_ear_stone_waits_before_each_note() {
+        let mut g = lesson(0);
+        g.press(Key::White(3), 0.5);
+        assert!(!g.swaying(3, 0.5));
+        assert!(g.tick(0.79).is_empty());
+        assert_eq!(g.tick(0.8), [0]);
+        g.press(Key::White(0), 2.0);
+        g.press(Key::White(7), 2.1);
+        assert_eq!(played(&g), 1);
+        assert!(g.tick(2.99).is_empty());
+        assert_eq!(g.tick(3.0), [7]);
+        // A right answer before the note is sung again still counts.
+        g.press(Key::White(0), 4.0);
+        g.press(Key::White(7), 4.5);
+        assert_eq!(played(&g), 2);
+        assert!(g.tick(4.9).is_empty());
+        assert_eq!(g.tick(5.5), [7]);
+    }
+
+    #[test]
+    fn a_c_tells_low_from_high_on_the_ear_stone_only() {
+        let mut g = lesson(0);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        for note in [36, 48, 60] {
+            assert_eq!(g.key_for(note), Key::White(0), "{note}");
+        }
+        for note in [72, 84] {
+            assert_eq!(g.key_for(note), Key::White(7), "{note}");
+        }
+        let mut g = lesson(1);
+        let mut now = 0.0;
+        to_solo(&mut g, &mut now);
+        assert_eq!(g.target(), None);
+        for note in [36, 60, 72, 96] {
+            assert_eq!(g.key_for(note), Key::White(0), "{note}");
+        }
+    }
+
+    #[test]
+    fn replay_goes_back_to_listening_and_keeps_the_help_had() {
+        // While listening.
+        let mut g = lesson(2);
+        assert_eq!(g.tick(0.81), [0]);
+        g.replay(1.0);
+        assert!(!g.lit(Key::White(0), 1.0));
+        assert!(g.tick(1.7).is_empty());
+        assert_eq!(g.tick(1.81), [0]);
+        // With the light.
+        let mut now = 1.81;
+        wait_turn(&mut g, &mut now);
+        g.press(Key::White(0), now);
+        g.replay(now);
+        assert_eq!((phase(&g), played(&g)), (Phase::Listen, 0));
+        assert_eq!(g.lesson().map(Lesson::mark), Some(Mark::Alone));
+        // Without it, after help.
+        to_solo(&mut g, &mut now);
+        g.press(Key::White(5), now);
+        g.replay(now);
+        assert_eq!(phase(&g), Phase::Listen);
+        to_solo(&mut g, &mut now);
+        assert_eq!(g.target(), None);
+        assert_eq!(g.lesson().map(Lesson::mark), Some(Mark::Helped));
+        // On the ear stone, the same note again.
+        let mut g = lesson(0);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        g.press(Key::White(0), now);
+        wait_turn(&mut g, &mut now);
+        g.replay(now);
+        assert_eq!(g.tick(now), [7]);
+        assert_eq!(played(&g), 1);
+        assert_eq!(g.lesson().map(Lesson::mark), Some(Mark::Alone));
+    }
+
+    #[test]
+    fn leaving_mid_lesson_keeps_the_marks_and_forgets_the_lesson() {
+        let mut g = Game::new(0.0, 0);
+        let mut marks = [Mark::NotYet; STONES];
+        marks[0] = Mark::Alone;
+        g.set_marks(marks);
+        g.go(Screen::Lesson(1), 0.0);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        g.press(Key::White(0), now);
+        g.go(Screen::Path, now);
+        assert!(g.lesson().is_none());
+        assert_eq!((g.marks(), g.walker()), (marks, 1));
+        assert_eq!(g.take_marks_changed(), None);
+        g.go(Screen::Lesson(1), now);
+        assert_eq!((phase(&g), played(&g)), (Phase::Listen, 0));
+    }
+
+    #[test]
+    fn sleep_waits_for_a_lesson_with_progress_but_not_beyond_the_grace() {
+        let mut g = Game::new(0.0, 10);
+        g.go(Screen::Lesson(0), 599.0);
+        g.tick(599.9);
+        g.tick(600.0);
+        assert_eq!(g.screen(), Screen::Asleep, "nothing played yet");
+        assert!(g.lesson().is_none());
+
+        let mut g = Game::new(0.0, 10);
+        g.go(Screen::Lesson(0), 590.0);
+        let mut now = 590.0;
+        wait_turn(&mut g, &mut now);
+        g.press(Key::White(0), now);
+        g.tick(600.0 + GRACE_SECS - 1.0);
+        assert_eq!(g.screen(), Screen::Lesson(0));
+        assert!(g.tick(600.0 + GRACE_SECS).is_empty());
+        assert_eq!(g.screen(), Screen::Asleep);
+        assert!(g.lesson().is_none());
     }
 }
