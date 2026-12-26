@@ -72,6 +72,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::Back
         | E::ResumeFromSettings
         | E::FinishFirstRun
+        | E::LeaveKids
         | E::ShowFirstRun
         | E::MidiInput { .. } => return None,
     })
@@ -721,6 +722,8 @@ impl Sonicthesia {
                 }
             }
             NeothesiaEvent::ShowHome => self.open(Route::Home),
+            // Until "Who's playing?" can be shown from a running app.
+            NeothesiaEvent::LeaveKids => self.open(Route::Home),
             NeothesiaEvent::FinishFirstRun => {
                 self.context.config.set_setup_completed(true);
                 self.context.config.save();
