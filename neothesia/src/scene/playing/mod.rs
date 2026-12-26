@@ -13,6 +13,7 @@ use crate::gfx::prelude::*;
 use crate::render::ply::PianoKeyboardRenderer;
 use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::logic::{self, Modal};
+use crate::scene::play_hud::note_map::MapSource;
 use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
@@ -473,6 +474,20 @@ impl PlyPlayingScene {
             modal: self.modal,
             fall_speed: self.fall_speed,
             keyboard_top: self.keyboard_top(),
+            map: Some(self.map_source()),
+        }
+    }
+
+    /// The notes the timeline's map shows, with the hands in play.
+    fn map_source(&self) -> MapSource<'_> {
+        let focus = self.focus();
+        MapSource {
+            tracks: &self.song.file.tracks,
+            hands: self
+                .lesson
+                .as_ref()
+                .map_or(&self.song.hands, |l| &l.focus.hands),
+            active: focus.map_or(crate::course::Hands::Both, |f| f.active),
         }
     }
 

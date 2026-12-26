@@ -6,7 +6,6 @@ use course_model::smf::Hand;
 use neothesia_core::design::studio::{TextStyle, size, space};
 
 use super::data;
-use super::piano_roll::hand_color;
 use crate::create::doc::{EditDoc, Grid, MAX_BPM, MIN_BPM};
 use crate::create::take::Metre;
 use crate::gfx::{draw_circle, draw_line, draw_styled, draw_styled_ellipsized, text_width};
@@ -22,7 +21,7 @@ use crate::ui::kit::overlay::{
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_pick, segmented_fit_width, stepper};
 use crate::ui::kit::toggle::toggle;
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme};
+use crate::ui::theme::{c, hand_color, theme};
 
 pub const UNTITLED: &str = "Untitled take";
 const HAND_LABELS: [&str; 2] = ["Left hand", "Right hand"];

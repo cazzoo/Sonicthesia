@@ -91,6 +91,15 @@ pub fn c(token: Rgba) -> Color {
     Color::from(token)
 }
 
+/// The note palette entry of a hand: amber for the right hand, blue for the left.
+pub fn hand_color(hand: impl Into<course_model::smf::Hand>) -> Rgba {
+    use neothesia_core::design::studio::NOTE_PALETTE;
+    match hand.into() {
+        course_model::smf::Hand::Right => NOTE_PALETTE[0],
+        course_model::smf::Hand::Left => NOTE_PALETTE[1],
+    }
+}
+
 /// Pick the theme: a valid `env_value` wins over `config_value`; anything unknown is Dark.
 pub fn resolve_theme(config_value: &str, env_value: Option<&str>) -> ThemeKind {
     env_value
