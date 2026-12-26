@@ -1,0 +1,348 @@
+#![enable(implicit_some)]
+// Songs with both hands: the second course, after Piano from zero. All tunes are public domain or traditional.
+Course(
+    id: "songs_with_both_hands",
+    title: "Songs with both hands",
+    description: "Give the left hand a real part: waltzes, broken chords, minor keys and off-beats, up to Canon in D and Fur Elise.",
+    units: [
+        Unit(
+            id: "bh_u1",
+            title: "A busier left hand",
+            lessons: [
+                Lesson(
+                    id: "bh_u1_l1", title: "Open fifths",
+                    instruction: "Left hand, fingers 5 and 1. Press two notes together and hold them.",
+                    hands: Left, bpm: 76.0, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3+G3/2 C3+G3/2 F2+C3/2 F2+C3/2 G2+D3/2 G2+D3/2 C3+G3/1 C3+G3/2 F2+C3/2 C3+G3/2 G2+D3/2 C3+G3/1"),
+                ),
+                Lesson(
+                    id: "bh_u1_l2", title: "Rocking bass",
+                    instruction: "Left hand, rock between finger 5 and finger 1. Keep your wrist loose.",
+                    hands: Left, bpm: 80.0, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3/4 G3/4 C3/4 G3/4 F2/4 C3/4 F2/4 C3/4 G2/4 D3/4 G2/4 D3/4 C3/4 G3/4 C3/4 G3/4 F2/4 C3/4 F2/4 C3/4 G2/4 D3/4 G2/4 D3/4 C3/4 G2/4 C3/2"),
+                ),
+                Lesson(
+                    id: "bh_u1_l3", title: "When the Saints",
+                    instruction: "Right thumb on middle C. The left hand holds two notes under the tune.",
+                    hands: Both, bpm: 96.0, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Melody(
+                        right: "r/4 C4/4 E4/4 F4/4 G4/1 r/4 C4/4 E4/4 F4/4 G4/1 r/4 C4/4 E4/4 F4/4 G4/2 E4/2 C4/2 E4/2 D4/1 r/4 E4/4 E4/4 D4/4 C4/2. C4/4 E4/2 G4/4 G4/4 F4/1 r/2 E4/4 F4/4 G4/2 E4/2 C4/2 D4/2 C4/1",
+                        left: "r/1 C3+G3/1 C3+G3/1 C3+G3/1 C3+G3/1 C3+G3/1 C3+G3/1 G2+D3/1 G2+D3/1 C3+G3/1 C3+G3/1 F2+C3/1 F2+C3/1 C3+G3/1 C3+G3/2 G2+D3/2 C3+G3/1",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u1_l4", title: "Walk the bass",
+                    instruction: "Left hand, one note on every beat, like a double bass player.",
+                    hands: Left, bpm: 88.0, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3/4 D3/4 E3/4 G3/4 F3/4 E3/4 D3/4 C3/4 G2/4 A2/4 B2/4 D3/4 C3/4 G2/4 C3/2 C3/4 D3/4 E3/4 G3/4 F3/4 E3/4 D3/4 C3/4 G2/4 A2/4 B2/4 D3/4 C3/4 G2/4 C3/2"),
+                ),
+                Lesson(
+                    id: "bh_u1_l5", title: "Jingle Bells",
+                    instruction: "The left hand rocks like sleigh bells while the right hand sings.",
+                    hands: Both, bpm: 104.0, tags: ["hands_together", "right_hand", "left_hand", "repeated_notes"],
+                    source: Melody(
+                        right: "E4/4 E4/4 E4/2 E4/4 E4/4 E4/2 E4/4 G4/4 C4/4. D4/8 E4/1 F4/4 F4/4 F4/4. F4/8 F4/4 E4/4 E4/4 E4/8 E4/8 E4/4 D4/4 D4/4 E4/4 D4/2 G4/2 E4/4 E4/4 E4/2 E4/4 E4/4 E4/2 E4/4 G4/4 C4/4. D4/8 E4/1 F4/4 F4/4 F4/4. F4/8 F4/4 E4/4 E4/4 E4/8 E4/8 G4/4 G4/4 F4/4 D4/4 C4/1",
+                        left: "C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 F2/4 C3/4 F2/4 C3/4 C3/4 G3/4 C3/4 G3/4 G2/4 D3/4 G2/4 D3/4 G2/4 D3/4 G2/4 D3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 C3/4 G3/4 F2/4 C3/4 F2/4 C3/4 C3/4 G3/4 C3/4 G3/4 G2/4 D3/4 G2/4 D3/4 C3/4 G2/4 C3/2",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u2",
+            title: "Waltz time",
+            lessons: [
+                Lesson(
+                    id: "bh_u2_l1", title: "Long, short, long",
+                    instruction: "Count 1 2 and 3. The dotted note lasts a beat and a half.",
+                    hands: Right, bpm: 80.0, beats_per_bar: 3, tags: ["right_hand", "repeated_notes"],
+                    source: Rhythm(pitch: "G4", pattern: "4. 8 4 4. 8 4 2 4 2.", repeats: 2),
+                ),
+                Lesson(
+                    id: "bh_u2_l2", title: "One, two, three",
+                    instruction: "Left hand, one low note, then two light chords. This is the waltz bass.",
+                    hands: Left, bpm: 88.0, beats_per_bar: 3, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3/4 E3+G3/4 E3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/4 F3+A3/4 F3+A3/4 C3/4 F3+A3/4 F3+A3/4 B2/4 F3+G3/4 F3+G3/4 B2/4 F3+G3/4 F3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/2."),
+                ),
+                Lesson(
+                    id: "bh_u2_l3", title: "Silent Night",
+                    instruction: "Three slow beats in every bar. Let the left hand notes ring.",
+                    hands: Both, bpm: 88.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Melody(
+                        right: "G4/4. A4/8 G4/4 E4/2. G4/4. A4/8 G4/4 E4/2. D5/2 D5/4 B4/2. C5/2 C5/4 G4/2. A4/2 A4/4 C5/4. B4/8 A4/4 G4/4. A4/8 G4/4 E4/2. A4/2 A4/4 C5/4. B4/8 A4/4 G4/4. A4/8 G4/4 E4/2. D5/2 D5/4 F5/4. D5/8 B4/4 C5/2. E5/2. C5/4 G4/4 E4/4 G4/4. F4/8 D4/4 C4/2.",
+                        left: "C3+G3/2. C3+G3/2. C3+G3/2. C3+G3/2. G2+D3/2. G2+D3/2. C3+G3/2. C3+G3/2. F2+C3/2. F2+C3/2. C3+G3/2. C3+G3/2. F2+C3/2. F2+C3/2. C3+G3/2. C3+G3/2. G2+D3/2. G2+D3/2. C3+G3/2. C3+G3/2. C3+G3/2. G2+D3/2. C3+G3/2.",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u2_l4", title: "Reach for the low notes",
+                    instruction: "Left hand, jump down to the low note, then back up to the chord.",
+                    hands: Left, bpm: 88.0, beats_per_bar: 3, tags: ["left_hand", "leap"],
+                    source: Melody(right: "", left: "C3/4 E3+G3/4 E3+G3/4 G2/4 E3+G3/4 E3+G3/4 F2/4 C3+F3/4 C3+F3/4 C3/4 F3+A3/4 F3+A3/4 G2/4 D3+F3/4 D3+F3/4 B2/4 F3+G3/4 F3+G3/4 C3/4 E3+G3/4 E3+G3/4 G2/4 E3+G3/4 E3+G3/4 C3/2."),
+                ),
+                Lesson(
+                    id: "bh_u2_l5", title: "Brahms' Lullaby",
+                    instruction: "The tune starts just before the bar. Play the waltz bass very softly.",
+                    hands: Both, bpm: 84.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Melody(
+                        right: "r/2 E4/8 E4/8 G4/4. E4/8 E4/4 G4/2 E4/8 G4/8 C5/4 B4/4. A4/8 A4/4 G4/4 D4/8 E4/8 F4/4. D4/8 D4/8 E4/8 F4/2 D4/8 F4/8 B4/8 A4/8 G4/4 B4/4 C5/2 C4/8 C4/8 C5/2 A4/8 F4/8 G4/2 E4/8 C4/8 F4/4 G4/4 A4/4 G4/2 C4/8 C4/8 C5/2 A4/8 F4/8 G4/2 E4/8 C4/8 F4/4 E4/4 D4/4 C4/2.",
+                        left: "r/2. C3/4 E3+G3/4 E3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/4 E3+G3/4 E3+G3/4 B2/4 F3+G3/4 F3+G3/4 B2/4 F3+G3/4 F3+G3/4 B2/4 F3+G3/4 F3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/4 F3+A3/4 F3+A3/4 C3/4 E3+G3/4 E3+G3/4 B2/4 F3+G3/4 F3+G3/4 C3/4 E3+G3/4 E3+G3/4 C3/4 F3+A3/4 F3+A3/4 C3/4 E3+G3/4 E3+G3/4 B2/4 F3+G3/4 F3+G3/4 C3/2.",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u3",
+            title: "New keys: F and D",
+            lessons: [
+                Lesson(
+                    id: "bh_u3_l1", title: "F major scale",
+                    instruction: "Right hand, start on F with your thumb. Tuck the thumb under after finger 4, on B flat.",
+                    hands: Right, bpm: 84.0, tags: ["right_hand", "black_keys"],
+                    source: Scale(tonic: "F4", octaves: 1, hands: Right, value: 4),
+                ),
+                Lesson(
+                    id: "bh_u3_l2", title: "Left hand in F",
+                    instruction: "Left hand, little finger on F. Finger 2 plays the black key, B flat.",
+                    hands: Left, bpm: 84.0, tags: ["left_hand", "black_keys"],
+                    source: FiveFinger(tonic: "F3", pattern: [1, 2, 3, 4, 5, 4, 3, 2, 1], hands: Left, value: 4, repeats: 2),
+                ),
+                Lesson(
+                    id: "bh_u3_l3", title: "Auld Lang Syne",
+                    instruction: "In F major. The first note comes just before the bar.",
+                    hands: Both, bpm: 96.0, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "r/2. C4/4 F4/4. F4/8 F4/4 A4/4 G4/4. F4/8 G4/4 A4/4 F4/4. F4/8 A4/4 C5/4 D5/2. D5/4 C5/4. A4/8 A4/4 F4/4 G4/4. F4/8 G4/4 A4/4 F4/4. D4/8 D4/4 C4/4 F4/2. D5/4 C5/4. A4/8 A4/4 F4/4 G4/4. F4/8 G4/4 D5/4 C5/4. A4/8 A4/4 C5/4 D5/2. D5/4 C5/4. A4/8 A4/4 F4/4 G4/4. F4/8 G4/4 A4/4 F4/4. D4/8 D4/4 C4/4 F4/1",
+                        left: "r/1 F2+C3/1 C3+G3/1 F2+C3/1 Bb2+F3/1 F2+C3/1 C3+G3/1 Bb2+F3/2 C3+G3/2 F2+C3/1 F2+C3/1 C3+G3/1 F2+C3/1 Bb2+F3/1 F2+C3/1 C3+G3/1 Bb2+F3/2 C3+G3/2 F2+C3/1",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u3_l4", title: "D major scale",
+                    instruction: "Right hand, start on D. Two black keys: F sharp and C sharp.",
+                    hands: Right, bpm: 88.0, tags: ["right_hand", "black_keys"],
+                    source: Scale(tonic: "D4", octaves: 1, hands: Right, value: 4),
+                ),
+                Lesson(
+                    id: "bh_u3_l5", title: "Ode to Joy in D",
+                    instruction: "Beethoven's own key. Start with finger 3 on F sharp, and enjoy the middle part.",
+                    hands: Both, bpm: 104.0, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "F#4/4 F#4/4 G4/4 A4/4 A4/4 G4/4 F#4/4 E4/4 D4/4 D4/4 E4/4 F#4/4 F#4/4. E4/8 E4/2 F#4/4 F#4/4 G4/4 A4/4 A4/4 G4/4 F#4/4 E4/4 D4/4 D4/4 E4/4 F#4/4 E4/4. D4/8 D4/2 E4/4 E4/4 F#4/4 D4/4 E4/4 F#4/8 G4/8 F#4/4 D4/4 E4/4 F#4/8 G4/8 F#4/4 E4/4 D4/4 E4/4 A3/2 F#4/4 F#4/4 G4/4 A4/4 A4/4 G4/4 F#4/4 E4/4 D4/4 D4/4 E4/4 F#4/4 E4/4. D4/8 D4/2",
+                        left: "D3/2 A2/2 D3/2 A2/2 D3/2 A2/2 A2/1 D3/2 A2/2 D3/2 A2/2 D3/2 A2/2 A2/2 D3/2 A2/1 A2/2 D3/2 A2/1 D3/2 A2/2 D3/2 A2/2 D3/2 A2/2 D3/2 A2/2 A2/2 D3/2",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u4",
+            title: "Chord shapes",
+            lessons: [
+                Lesson(
+                    id: "bh_u4_l1", title: "Turn the chord around",
+                    instruction: "The same three notes, C E G, in three different orders. Move the whole hand.",
+                    hands: Right, bpm: 76.0, tags: ["chord", "right_hand"],
+                    source: Melody(right: "C4+E4+G4/2 E4+G4+C5/2 G4+C5+E5/2 E4+G4+C5/2 C4+E4+G4/1 C4+E4+G4/2 E4+G4+C5/2 G4+C5+E5/2 E4+G4+C5/2 C4+E4+G4/1"),
+                ),
+                Lesson(
+                    id: "bh_u4_l2", title: "Small moves",
+                    instruction: "C, F and G again, but the hand hardly moves. The shared note keeps its finger.",
+                    hands: Right, bpm: 80.0, tags: ["chord", "right_hand"],
+                    source: Melody(right: "C4+E4+G4/1 C4+F4+A4/1 C4+E4+G4/1 B3+D4+G4/1 C4+E4+G4/2 C4+F4+A4/2 C4+E4+G4/2 B3+D4+G4/2 C4+E4+G4/1"),
+                ),
+                Lesson(
+                    id: "bh_u4_l3", title: "Broken chords",
+                    instruction: "Left hand, play each chord one note at a time: low, high, middle, high.",
+                    hands: Left, bpm: 88.0, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3/8 G3/8 E3/8 G3/8 C3/8 G3/8 E3/8 G3/8 C3/8 A3/8 F3/8 A3/8 C3/8 A3/8 F3/8 A3/8 B2/8 G3/8 D3/8 G3/8 B2/8 G3/8 D3/8 G3/8 C3/8 G3/8 E3/8 G3/8 C3/8 G3/8 E3/8 G3/8 C3/8 A3/8 F3/8 A3/8 C3/8 A3/8 F3/8 A3/8 B2/8 G3/8 D3/8 G3/8 B2/8 G3/8 D3/8 G3/8 C3/8 G3/8 E3/8 G3/8 C3/2"),
+                ),
+                Lesson(
+                    id: "bh_u4_l4", title: "Amazing Grace",
+                    instruction: "In G major. The left hand moves by small steps under a slow tune.",
+                    hands: Both, bpm: 84.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "r/2 D4/4 G4/2 B4/8 G4/8 B4/2 A4/4 G4/2 E4/4 D4/2 D4/4 G4/2 B4/8 G4/8 B4/2 A4/4 D5/2. r/2 B4/4 D5/4. B4/8 D5/8 B4/8 G4/2 D4/4 E4/4. G4/8 G4/8 E4/8 D4/2 D4/4 G4/2 B4/8 G4/8 B4/2 A4/4 G4/2.",
+                        left: "r/2. G3+B3/2. G3+B3/2. G3+C4/2. G3+B3/2. G3+B3/2. G3+B3/2 F#3+A3/4 F#3+A3/2. F#3+A3/2. G3+B3/2. G3+B3/2. G3+C4/2. G3+B3/2. G3+B3/2. G3+B3/2 F#3+C4/4 G3+B3/2.",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u4_l5", title: "Sonata in C (opening)",
+                    instruction: "Mozart's most famous broken chords. Left hand soft, right hand singing.",
+                    hands: Both, bpm: 104.0, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Melody(
+                        right: "C5/2 E5/4 G5/4 B4/4. C5/16 D5/16 C5/4 r/4 A5/2 G5/4 C6/4 G5/4 F5/4 E5/4 r/4 C5/2 E5/4 G5/4 B4/4. C5/16 D5/16 C5/4 r/4 A5/2 G5/4 C6/4 G5/4 F5/4 E5/2",
+                        left: "C4/8 G4/8 E4/8 G4/8 C4/8 G4/8 E4/8 G4/8 D4/8 G4/8 F4/8 G4/8 C4/8 G4/8 E4/8 G4/8 C4/8 A4/8 F4/8 A4/8 C4/8 G4/8 E4/8 G4/8 B3/8 G4/8 D4/8 G4/8 C4/8 G4/8 E4/8 G4/8 C4/8 G4/8 E4/8 G4/8 C4/8 G4/8 E4/8 G4/8 D4/8 G4/8 F4/8 G4/8 C4/8 G4/8 E4/8 G4/8 C4/8 A4/8 F4/8 A4/8 C4/8 G4/8 E4/8 G4/8 B3/8 G4/8 D4/8 G4/8 C4/2",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u5",
+            title: "Minor keys",
+            lessons: [
+                Lesson(
+                    id: "bh_u5_l1", title: "A darker colour",
+                    instruction: "Right hand, thumb on A. Only white keys, but the mood changes: this is A minor.",
+                    hands: Right, bpm: 80.0, tags: ["right_hand"],
+                    source: Melody(right: "A4/4 B4/4 C5/4 D5/4 E5/4 D5/4 C5/4 B4/4 A4/4 C5/4 E5/4 C5/4 A4/1 E5/4 D5/4 C5/4 B4/4 A4/4 C5/4 B4/4 D5/4 C5/4 E5/4 D5/4 B4/4 A4/1"),
+                ),
+                Lesson(
+                    id: "bh_u5_l2", title: "A minor scale",
+                    instruction: "Right hand, A to A. The seventh note is raised to G sharp.",
+                    hands: Right, bpm: 84.0, tags: ["right_hand", "black_keys"],
+                    source: Melody(right: "A4/4 B4/4 C5/4 D5/4 E5/4 F5/4 G#5/4 A5/4 G#5/4 F5/4 E5/4 D5/4 C5/4 B4/4 A4/2"),
+                ),
+                Lesson(
+                    id: "bh_u5_l3", title: "Minor chords",
+                    instruction: "Left hand, A minor, D minor and E major. Finger 1 or 5 stays close to home.",
+                    hands: Left, bpm: 80.0, tags: ["chord", "left_hand", "black_keys"],
+                    source: Melody(right: "", left: "A3+C4+E4/1 A3+D4+F4/1 A3+C4+E4/1 G#3+B3+E4/1 A3+C4+E4/2 A3+D4+F4/2 A3+C4+E4/2 G#3+B3+E4/2 A3+C4+E4/1"),
+                ),
+                Lesson(
+                    id: "bh_u5_l4", title: "Mountain King",
+                    instruction: "Grieg's trolls tiptoe in. Start quietly and stay very even.",
+                    hands: Both, bpm: 104.0, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "A4/8 B4/8 C5/8 D5/8 E5/8 C5/8 E5/4 D#5/8 B4/8 D#5/4 D5/8 Bb4/8 D5/4 A4/8 B4/8 C5/8 D5/8 E5/8 C5/8 E5/8 A5/8 G5/8 E5/8 C5/8 E5/8 G5/2 A4/8 B4/8 C5/8 D5/8 E5/8 C5/8 E5/4 D#5/8 B4/8 D#5/4 D5/8 Bb4/8 D5/4 A4/8 B4/8 C5/8 D5/8 E5/8 C5/8 E5/8 A5/8 G5/8 E5/8 C5/8 E5/8 G5/2 A4/1",
+                        left: "A2/4 E3/4 A2/4 E3/4 B2/4 F#3/4 Bb2/4 F3/4 A2/4 E3/4 A2/4 E3/4 C3/4 G3/4 C3/4 G3/4 A2/4 E3/4 A2/4 E3/4 B2/4 F#3/4 Bb2/4 F3/4 A2/4 E3/4 A2/4 E3/4 C3/4 G3/4 C3/4 G3/4 A2/1",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u5_l5", title: "Greensleeves",
+                    instruction: "An old English tune in A minor. Let every bar lean on its first beat.",
+                    hands: Both, bpm: 112.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "r/2 A4/4 C5/2 D5/4 E5/4. F5/8 E5/4 D5/2 B4/4 G4/4. A4/8 B4/4 C5/2 A4/4 A4/4. G#4/8 A4/4 B4/2 G#4/4 E4/2 A4/4 C5/2 D5/4 E5/4. F5/8 E5/4 D5/2 B4/4 G4/4. A4/8 B4/4 C5/4. B4/8 A4/4 G#4/4. F#4/8 G#4/4 A4/2. G5/2. G5/4. F#5/8 E5/4 D5/2 B4/4 G4/4. A4/8 B4/4 C5/2 A4/4 A4/4. G#4/8 A4/4 B4/2 G#4/4 E4/2. G5/2. G5/4. F#5/8 E5/4 D5/2 B4/4 G4/4. A4/8 B4/4 C5/4. B4/8 A4/4 G#4/4. F#4/8 G#4/4 A4/2.",
+                        left: "r/2. A2+E3/2. A2+E3/2. G2+D3/2. G2+D3/2. A2+E3/2. A2+E3/2. E2+B2/2. E2+B2/2. A2+E3/2. A2+E3/2. G2+D3/2. G2+D3/2. A2+E3/2. E2+B2/2. A2+E3/2. C3+G3/2. C3+G3/2. G2+D3/2. G2+D3/2. A2+E3/2. A2+E3/2. E2+B2/2. E2+B2/2. C3+G3/2. C3+G3/2. G2+D3/2. G2+D3/2. A2+E3/2. E2+B2/2. A2+E3/2.",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u6",
+            title: "Quick fingers",
+            lessons: [
+                Lesson(
+                    id: "bh_u6_l1", title: "Finger gym, right hand",
+                    instruction: "Hanon's first exercise. Every finger works; make all the notes equal.",
+                    hands: Right, bpm: 96.0, tags: ["right_hand"],
+                    source: Melody(right: "C4/8 E4/8 F4/8 G4/8 A4/8 G4/8 F4/8 E4/8 D4/8 F4/8 G4/8 A4/8 B4/8 A4/8 G4/8 F4/8 E4/8 G4/8 A4/8 B4/8 C5/8 B4/8 A4/8 G4/8 F4/8 A4/8 B4/8 C5/8 D5/8 C5/8 B4/8 A4/8 G4/8 B4/8 C5/8 D5/8 E5/8 D5/8 C5/8 B4/8 C5/1"),
+                ),
+                Lesson(
+                    id: "bh_u6_l2", title: "Finger gym, left hand",
+                    instruction: "The same exercise for the left hand. Start with the little finger.",
+                    hands: Left, bpm: 92.0, tags: ["left_hand"],
+                    source: Melody(right: "", left: "C3/8 E3/8 F3/8 G3/8 A3/8 G3/8 F3/8 E3/8 D3/8 F3/8 G3/8 A3/8 B3/8 A3/8 G3/8 F3/8 E3/8 G3/8 A3/8 B3/8 C4/8 B3/8 A3/8 G3/8 F3/8 A3/8 B3/8 C4/8 D4/8 C4/8 B3/8 A3/8 G3/8 B3/8 C4/8 D4/8 E4/8 D4/8 C4/8 B3/8 C4/1"),
+                ),
+                Lesson(
+                    id: "bh_u6_l3", title: "Two octaves, two hands",
+                    instruction: "Both hands play the C scale over two octaves. Listen for notes that split.",
+                    hands: Both, bpm: 88.0, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Scale(tonic: "C4", octaves: 2, hands: Both, value: 8),
+                ),
+                Lesson(
+                    id: "bh_u6_l4", title: "Four notes to a beat",
+                    instruction: "Say 1-e-and-a. Run along the keys, then land on the long note.",
+                    hands: Right, bpm: 92.0, tags: ["right_hand", "fast_run"],
+                    source: Melody(right: "C4/16 D4/16 E4/16 F4/16 G4/4 G4/16 F4/16 E4/16 D4/16 C4/4 D4/16 E4/16 F4/16 G4/16 A4/4 A4/16 G4/16 F4/16 E4/16 D4/4 E4/16 F4/16 G4/16 A4/16 B4/4 B4/16 A4/16 G4/16 F4/16 E4/4 D4/16 E4/16 F4/16 G4/16 A4/4 A4/16 G4/16 F4/16 E4/16 D4/4 C4/16 D4/16 E4/16 F4/16 G4/4 G4/16 F4/16 E4/16 D4/16 C4/4 C4/1"),
+                ),
+                Lesson(
+                    id: "bh_u6_l5", title: "Can-can",
+                    instruction: "Offenbach's dance. Light fingers, and never rush the quick notes.",
+                    hands: Both, bpm: 92.0, tags: ["hands_together", "right_hand", "left_hand", "fast_run"],
+                    source: Melody(
+                        right: "C4/4 D4/16 F4/16 E4/16 D4/16 G4/8 G4/8 G4/16 A4/16 E4/16 F4/16 D4/8 D4/8 D4/16 F4/16 E4/16 D4/16 C4/16 C5/16 B4/16 A4/16 G4/16 F4/16 E4/16 D4/16 C4/4 D4/16 F4/16 E4/16 D4/16 G4/8 G4/8 G4/16 A4/16 E4/16 F4/16 D4/8 D4/8 D4/16 F4/16 E4/16 D4/16 C4/16 G4/16 D4/16 E4/16 C4/4 C4/4 D4/16 F4/16 E4/16 D4/16 G4/8 G4/8 G4/16 A4/16 E4/16 F4/16 D4/8 D4/8 D4/16 F4/16 E4/16 D4/16 C4/16 C5/16 B4/16 A4/16 G4/16 F4/16 E4/16 D4/16 C4/4 D4/16 F4/16 E4/16 D4/16 G4/8 G4/8 G4/16 A4/16 E4/16 F4/16 D4/8 D4/8 D4/16 F4/16 E4/16 D4/16 C4/16 G4/16 D4/16 E4/16 C4/4",
+                        left: "C3/4 G2/4 C3/4 C3/4 G2/4 G2/4 C3/4 G2/4 C3/4 G2/4 C3/4 C3/4 G2/4 G2/4 G2/4 C3/4 C3/4 G2/4 C3/4 C3/4 G2/4 G2/4 C3/4 G2/4 C3/4 G2/4 C3/4 C3/4 G2/4 G2/4 G2/4 C3/4",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u7",
+            title: "Leaps and off-beats",
+            lessons: [
+                Lesson(
+                    id: "bh_u7_l1", title: "Stride jumps",
+                    instruction: "Left hand, jump from a deep bass note to a chord. Look where you will land.",
+                    hands: Left, bpm: 72.0, tags: ["left_hand", "leap", "big_leap"],
+                    source: Melody(right: "", left: "C2/4 E3+G3/4 G2/4 E3+G3/4 F2/4 F3+A3/4 C3/4 F3+A3/4 G2/4 D3+F3/4 B2/4 D3+F3/4 C2/4 E3+G3/4 C3/2 C2/4 E3+G3/4 G2/4 E3+G3/4 F2/4 F3+A3/4 C3/4 F3+A3/4 G2/4 D3+F3/4 B2/4 D3+F3/4 C2/4 E3+G3/4 C2/2"),
+                ),
+                Lesson(
+                    id: "bh_u7_l2", title: "Octave jumps",
+                    instruction: "Right hand, thumb and little finger. Keep the hand open at the same width.",
+                    hands: Right, bpm: 80.0, tags: ["right_hand", "leap"],
+                    source: Melody(right: "C4/4 C5/4 D4/4 D5/4 E4/4 E5/4 F4/4 F5/4 G4/4 G5/4 F4/4 F5/4 E4/4 E5/4 D4/4 D5/4 C4/4 C5/4 C4/2"),
+                ),
+                Lesson(
+                    id: "bh_u7_l3", title: "Between the beats",
+                    instruction: "Tap your foot on the beat. Some notes come just before or after it.",
+                    hands: Right, bpm: 66.0, tags: ["right_hand", "syncopation"],
+                    source: Melody(right: "C4/4 C4/4 E4/16 G4/8 E4/16 G4/4 C4/4 C4/4 E4/16 G4/8 E4/16 G4/4 D4/4 D4/4 F4/16 A4/8 F4/16 A4/4 D4/4 D4/4 F4/16 A4/8 F4/16 A4/4 C4/16 E4/8 C4/16 E4/4 D4/16 F4/8 D4/16 F4/4 E4/16 G4/8 E4/16 G4/4 C4/2"),
+                ),
+                Lesson(
+                    id: "bh_u7_l4", title: "Twelve-bar boogie",
+                    instruction: "Left hand, the engine of the blues. Roll up and down without stopping.",
+                    hands: Left, bpm: 104.0, tags: ["left_hand", "black_keys"],
+                    source: Melody(right: "", left: "C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 F2/8 A2/8 C3/8 D3/8 Eb3/8 D3/8 C3/8 A2/8 F2/8 A2/8 C3/8 D3/8 Eb3/8 D3/8 C3/8 A2/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 G2/8 B2/8 D3/8 E3/8 F3/8 E3/8 D3/8 B2/8 F2/8 A2/8 C3/8 D3/8 Eb3/8 D3/8 C3/8 A2/8 C3/8 E3/8 G3/8 A3/8 Bb3/8 A3/8 G3/8 E3/8 C3/1"),
+                ),
+                Lesson(
+                    id: "bh_u7_l5", title: "The Entertainer",
+                    instruction: "Joplin's ragtime. The left hand is the clock; the right hand dances around it.",
+                    hands: Both, bpm: 70.0, beats_per_bar: 2, tags: ["hands_together", "right_hand", "left_hand", "black_keys", "syncopation"],
+                    source: Melody(
+                        right: "r/4. D4/16 D#4/16 E4/16 C5/8 E4/16 C5/8 E4/16 C5/4. C5/16 D5/16 D#5/16 E5/16 C5/16 D5/16 E5/8 B4/16 D5/8 C5/4 r/8 D4/16 D#4/16 E4/16 C5/8 E4/16 C5/8 E4/16 C5/4. r/16 A4/16 G4/16 F#4/16 A4/16 C5/16 E5/8 D5/16 C5/16 A4/16 D5/4 r/8 D4/16 D#4/16 E4/16 C5/8 E4/16 C5/8 E4/16 C5/4. C5/16 D5/16 D#5/16 E5/16 C5/16 D5/16 E5/8 B4/16 D5/8 C5/4 r/8 C5/16 D5/16 E5/16 C5/16 D5/16 E5/8 C5/16 D5/16 C5/16 E5/16 C5/16 D5/16 E5/8 C5/16 D5/16 C5/16 E5/16 C5/16 D5/16 E5/8 B4/16 D5/8 C5/2",
+                        left: "r/2 C3/4 E3+G3/4 C3/4 E3+G3/4 C3/4 G2/4 C3/2 C3/4 E3+G3/4 C3/4 E3+G3/4 D3/4 F#3+C4/4 G2/2 C3/4 E3+G3/4 C3/4 E3+G3/4 C3/4 G2/4 C3/2 C3/4 Bb2/4 A2/4 Ab2/4 G2/4 G2/4 C3/2",
+                    ),
+                ),
+            ],
+        ),
+        Unit(
+            id: "bh_u8",
+            title: "Your recital",
+            lessons: [
+                Lesson(
+                    id: "bh_u8_l1", title: "Frere Jacques as a round",
+                    instruction: "The left hand enters two bars late with the same tune. Follow your own path in each hand.",
+                    hands: Both, bpm: 88.0, tags: ["hands_together", "right_hand", "left_hand"],
+                    source: Melody(
+                        right: "C5/4 D5/4 E5/4 C5/4 C5/4 D5/4 E5/4 C5/4 E5/4 F5/4 G5/2 E5/4 F5/4 G5/2 G5/8 A5/8 G5/8 F5/8 E5/4 C5/4 G5/8 A5/8 G5/8 F5/8 E5/4 C5/4 C5/4 G4/4 C5/2 C5/4 G4/4 C5/2 r/1 r/1",
+                        left: "r/1 r/1 C3/4 D3/4 E3/4 C3/4 C3/4 D3/4 E3/4 C3/4 E3/4 F3/4 G3/2 E3/4 F3/4 G3/2 G3/8 A3/8 G3/8 F3/8 E3/4 C3/4 G3/8 A3/8 G3/8 F3/8 E3/4 C3/4 C3/4 G2/4 C3/2 C3/4 G2/4 C3/2",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u8_l2", title: "Canon in D",
+                    instruction: "Pachelbel's eight bass notes come back three times. The third time, the tune moves twice as fast.",
+                    hands: Both, bpm: 84.0, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "F#5/2 E5/2 D5/2 C#5/2 B4/2 A4/2 B4/2 C#5/2 D5/2 C#5/2 B4/2 A4/2 G4/2 F#4/2 G4/2 E4/2 D4/4 F#4/4 A4/4 G4/4 F#4/4 D4/4 F#4/4 E4/4 D4/4 B3/4 D4/4 A4/4 G4/4 B4/4 A4/4 G4/4 F#4/1",
+                        left: "D3/2 A2/2 B2/2 F#2/2 G2/2 D2/2 G2/2 A2/2 D3/2 A2/2 B2/2 F#2/2 G2/2 D2/2 G2/2 A2/2 D3/2 A2/2 B2/2 F#2/2 G2/2 D2/2 G2/2 A2/2 D3/1",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u8_l3", title: "Carol of the Bells",
+                    instruction: "Four notes ring like bells, again and again. The left hand walks down below them.",
+                    hands: Both, bpm: 126.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 D5/4 C5/8 D5/8 Bb4/4 D5/4 C5/8 D5/8 Bb4/4 D5/4 C5/8 D5/8 Bb4/4 D5/4 C5/8 D5/8 Bb4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 Bb4/4 A4/8 Bb4/8 G4/4 G4/2.",
+                        left: "r/2. r/2. r/2. r/2. G3/2. F3/2. Eb3/2. D3/2. G3+Bb3/2. F3+Bb3/2. Eb3+Bb3/2. D3+Bb3/2. G3/2. F3/2. Eb3/2. D3/2. G2+D3/2.",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u8_l4", title: "Prelude in C (opening)",
+                    instruction: "Bach passes one chord from hand to hand. Two notes left, three notes right, twice.",
+                    hands: Both, bpm: 96.0, tags: ["right_hand", "left_hand", "black_keys"],
+                    source: Melody(
+                        right: "r/4 G4/8 C5/8 E5/8 G4/8 C5/8 E5/8 r/4 A4/8 D5/8 F5/8 A4/8 D5/8 F5/8 r/4 G4/8 D5/8 F5/8 G4/8 D5/8 F5/8 r/4 G4/8 C5/8 E5/8 G4/8 C5/8 E5/8 r/4 A4/8 E5/8 A5/8 A4/8 E5/8 A5/8 r/4 F#4/8 A4/8 D5/8 F#4/8 A4/8 D5/8 r/4 G4/8 D5/8 G5/8 G4/8 D5/8 G5/8 r/4 E4/8 G4/8 C5/8 E4/8 G4/8 C5/8 r/4 E4/8 G4/8 C5/8 E4/8 G4/8 C5/8 r/4 D4/8 F#4/8 C5/8 D4/8 F#4/8 C5/8 r/4 D4/8 G4/8 B4/8 D4/8 G4/8 B4/8 r/4 E4/8 G4/8 C5/8 E4/8 G4/8 C5/8 r/4 C5/2.",
+                        left: "C4/8 E4/4. r/2 C4/8 D4/4. r/2 B3/8 D4/4. r/2 C4/8 E4/4. r/2 C4/8 E4/4. r/2 C4/8 D4/4. r/2 B3/8 D4/4. r/2 B3/8 C4/4. r/2 A3/8 C4/4. r/2 D3/8 A3/4. r/2 G3/8 B3/4. r/2 C3/8 G3/4. r/2 C3/1",
+                    ),
+                ),
+                Lesson(
+                    id: "bh_u8_l5", title: "Fur Elise (opening)",
+                    instruction: "Beethoven's famous theme. The hands share one long line, so pass it smoothly.",
+                    hands: Both, bpm: 104.0, beats_per_bar: 3, tags: ["hands_together", "right_hand", "left_hand", "black_keys", "leap"],
+                    source: Melody(
+                        right: "r/2 E5/8 D#5/8 E5/8 D#5/8 E5/8 B4/8 D5/8 C5/8 A4/4 r/8 C4/8 E4/8 A4/8 B4/4 r/8 E4/8 G#4/8 B4/8 C5/4 r/8 E4/8 E5/8 D#5/8 E5/8 D#5/8 E5/8 B4/8 D5/8 C5/8 A4/4 r/8 C4/8 E4/8 A4/8 B4/4 r/8 E4/8 C5/8 B4/8 A4/2 E5/8 D#5/8 E5/8 D#5/8 E5/8 B4/8 D5/8 C5/8 A4/4 r/8 C4/8 E4/8 A4/8 B4/4 r/8 E4/8 G#4/8 B4/8 C5/4 r/8 E4/8 E5/8 D#5/8 E5/8 D#5/8 E5/8 B4/8 D5/8 C5/8 A4/4 r/8 C4/8 E4/8 A4/8 B4/4 r/8 E4/8 C5/8 B4/8 A4/2.",
+                        left: "r/2. r/2. A2/8 E3/8 A3/8 r/4. E2/8 E3/8 G#3/8 r/4. A2/8 E3/8 A3/8 r/4. r/2. A2/8 E3/8 A3/8 r/4. E2/8 E3/8 G#3/8 r/4. A2/8 E3/8 A3/8 r/4. r/2. A2/8 E3/8 A3/8 r/4. E2/8 E3/8 G#3/8 r/4. A2/8 E3/8 A3/8 r/4. r/2. A2/8 E3/8 A3/8 r/4. E2/8 E3/8 G#3/8 r/4. A2/8 E3/8 A3/2",
+                    ),
+                ),
+            ],
+        ),
+    ],
+)
