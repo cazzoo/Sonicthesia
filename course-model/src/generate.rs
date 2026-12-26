@@ -191,8 +191,8 @@ pub fn rhythm(
 }
 
 /// Notes of bars `start_bar..=end_bar` of a MIDI file, shifted so the first bar starts at 0
-/// and expressed in beats at `bpm` (the tempo of the first bar), hands split by `hand_for`.
-/// Drum notes are left out: the player never plays them.
+/// and expressed in beats at `bpm` (the tempo of the first bar), hands as `HandMap` finds them.
+/// Drums and the accompaniment are left out: the player never plays them.
 fn song_file_notes(
     path: &std::path::Path,
     start_bar: u32,
@@ -202,17 +202,18 @@ fn song_file_notes(
     let file = midi_file::MidiFile::new(path)?;
     let bars = crate::bars::BarMap::from_file(&file);
     let (t0, t1) = bars.bar_range_secs(start_bar, end_bar);
-    let map = crate::smf::two_part_map(&file.tracks);
+    let hands = midi_file::HandMap::detect(&file);
     let mut out: Vec<LessonNote> = file
         .tracks
         .iter()
         .flat_map(|t| t.notes.iter())
         .filter(|n| {
             let s = n.start.as_secs_f32();
-            n.channel != crate::smf::DRUM_CHANNEL && s >= t0 - 1e-4 && s < t1 - 1e-4
+            s >= t0 - 1e-4 && s < t1 - 1e-4
         })
-        .map(|n| LessonNote {
-            hand: crate::smf::hand_for(n, map),
+        .filter_map(|n| Some((n, Hand::from(hands.hand_of(n)?))))
+        .map(|(n, hand)| LessonNote {
+            hand,
             pitch: n.note,
             start_beats: ((n.start.as_secs_f32() - t0).max(0.0)) * bpm / 60.0,
             len_beats: (n.duration.as_secs_f32() * bpm / 60.0).max(0.05),
@@ -372,6 +373,24 @@ mod tests {
         );
         let only_drums = write_tracks(dir.path(), &[&[(9, 36)]]);
         assert!(song_file_notes(&only_drums, 1, 1, 120.0).is_err());
+    }
+
+    #[test]
+    fn a_drill_leaves_the_accompaniment_out() {
+        let dir = tempfile::tempdir().unwrap();
+        // Five tracks without programs: the two widest are the hands, the game plays the rest.
+        let path = write_tracks(
+            dir.path(),
+            &[
+                &[(0, 72), (0, 74)],
+                &[(1, 40), (1, 41)],
+                &[(2, 64)],
+                &[(3, 65)],
+                &[(4, 67)],
+            ],
+        );
+        let notes = song_file_notes(&path, 1, 1, 120.0).unwrap();
+        assert_eq!(pitches(&notes), [40, 72, 41, 74]);
     }
 
     fn pitches(n: &[LessonNote]) -> Vec<u8> {

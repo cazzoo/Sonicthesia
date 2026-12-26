@@ -1818,7 +1818,11 @@ pub(super) mod tests {
         SideData {
             tracks: TracksData {
                 rows: vec![row(0, "Melody"), row(1, "Accompaniment")],
-                hand_tracks: hands.then_some((0, 1)),
+                hands: if hands {
+                    crate::scene::song_details::data::tests::two_hand_map()
+                } else {
+                    Default::default()
+                },
             },
             board_mode: mode,
             runs: vec![

@@ -686,9 +686,8 @@ impl Sonicthesia {
                 log::info!("🎯 EVENT: StartSession '{}'", song.file.name);
                 self.context.resume_playback_time = None;
                 self.context.session = config;
-                let hand_tracks = midi_file::hand_tracks(&song.file);
                 let mut scene = PlyPlayingScene::new(song, &self.context.session);
-                scene.set_hands(self.context.session.hand_selection, hand_tracks);
+                scene.set_hands(self.context.session.hand_selection);
                 if let Some((start, end)) = loop_secs {
                     scene.set_loop(start, end);
                 }
@@ -808,10 +807,9 @@ impl Sonicthesia {
                         "🎯 EVENT: ResumeFromSettings to play at {:.1}s",
                         resume_time
                     );
-                    let hand_tracks = midi_file::hand_tracks(&song.file);
                     let mut scene =
                         PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
-                    scene.set_hands(self.context.session.hand_selection, hand_tracks);
+                    scene.set_hands(self.context.session.hand_selection);
                     self.set_scene(Box::new(scene));
                 } else {
                     // Settings was not opened from a paused song: plain Back.

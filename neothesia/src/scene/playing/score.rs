@@ -57,10 +57,10 @@ impl PlyPlayingScene {
             (None, Some(path)) => path.to_string_lossy().into_owned(),
             (None, None) => return None,
         };
-        let map = match &self.lesson {
-            Some(l) => Some((l.play.rh_track, l.play.lh_track)),
-            None => crate::coach::two_part_map(&self.song.file.tracks),
-        };
+        let hands = self
+            .lesson
+            .as_ref()
+            .map_or(&self.song.hands, |l| &l.focus.hands);
         // A drill's time 0 is the start of its passage in the song.
         let offset = self.lesson.as_ref().map_or(0.0, |l| l.play.time_offset);
         let expected = crate::coach::recorder::expected_notes(
@@ -68,7 +68,7 @@ impl PlyPlayingScene {
             &self.song.config,
             &ctx.config.piano_range(),
             |n| self.is_scored(n),
-            map,
+            hands,
             offset,
         );
         let presses: Vec<(u8, f32)> = self
@@ -100,8 +100,8 @@ impl PlyPlayingScene {
         Some(run)
     }
 
-    /// Mode, hands and speed stored with the run. A hand counts only when the song has two
-    /// hand tracks, as for scoring.
+    /// Mode, hands and speed stored with the run. A hand counts only when the song has both
+    /// hands, as for scoring.
     fn run_meta(
         &self,
         session: &crate::common::SessionConfig,
@@ -109,7 +109,7 @@ impl PlyPlayingScene {
         use crate::common::PlayMode;
         let focus = crate::scene::courses::HandFocus::for_selection(
             session.hand_selection,
-            midi_file::hand_tracks(&self.song.file),
+            &self.song.hands,
         );
         let hands = match focus.map(|f| f.active) {
             Some(crate::course::Hands::Left) => "left",

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode, SessionConfig};
 use crate::progress::store::ResumeRecord;
+use crate::scene::courses::HandFocus;
 use crate::scene::leaderboard_panel::PanelRow;
 use crate::scene::library::data::{card_data, difficulty_tone, format_length, relative_date};
 use crate::song::{Song, SongConfig};
@@ -17,7 +18,8 @@ use crate::song_library::models::HighScoreEntry;
 use crate::song_library::models::difficulty_label;
 use crate::ui::kit::display::ChipTone;
 use crate::ui::layout::Rect;
-use midi_file::MidiFile;
+use midi_file::{Hand, HandMap, MidiFile, TrackRole};
+use std::sync::Arc;
 
 /// The slowest and fastest speed the slider offers, in percent.
 pub const SPEED_MIN: f32 = 50.0;
@@ -252,16 +254,16 @@ pub struct TrackRow {
     pub drums: bool,
 }
 
-/// The song's note tracks for the Tracks card, and which two carry the hands.
+/// The song's note tracks for the Tracks card, and who plays them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TracksData {
     pub rows: Vec<TrackRow>,
-    /// (right, left) track ids, `None` with fewer than two note tracks.
-    pub hand_tracks: Option<(usize, usize)>,
+    pub hands: Arc<HandMap>,
 }
 
 impl TracksData {
-    pub fn new(file: &MidiFile, config: &SongConfig) -> Self {
+    pub fn new(song: &Song) -> Self {
+        let (file, config) = (&song.file, &song.config);
         let rows = file
             .tracks
             .iter()
@@ -281,13 +283,13 @@ impl TracksData {
             .collect();
         Self {
             rows,
-            hand_tracks: midi_file::hand_tracks(file),
+            hands: song.hands.clone(),
         }
     }
 
-    /// Hands only make sense with two hand tracks; with fewer the control is hidden.
+    /// Hands only make sense with both hands in the song; else the control is hidden.
     pub fn show_hands(&self) -> bool {
-        self.hand_tracks.is_some()
+        self.hands.has_both_hands()
     }
 
     /// "You play" (true) or "Plays for you" (false) for a track, given the chosen hands.
@@ -295,8 +297,22 @@ impl TracksData {
         if self.rows.iter().any(|r| r.track_id == track_id && r.drums) {
             return false;
         }
-        crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks)
-            .is_none_or(|f| f.plays(track_id))
+        let focus = HandFocus::for_selection(hands, &self.hands);
+        plays_track(focus.as_ref(), track_id)
+    }
+}
+
+/// Does the player play some of this (non-drum) track under `focus`?
+fn plays_track(focus: Option<&HandFocus>, track_id: usize) -> bool {
+    let Some(focus) = focus else {
+        return true;
+    };
+    match focus.hands.role(track_id) {
+        TrackRole::Right => focus.plays(Hand::Right),
+        TrackRole::Left => focus.plays(Hand::Left),
+        // Both hands' notes are in there, so some are the player's whatever the choice.
+        TrackRole::Both => true,
+        TrackRole::Auto => false,
     }
 }
 
@@ -304,10 +320,9 @@ impl TracksData {
     /// Only "Plays for you" tracks can be hidden: show every "You play" track again. Call it
     /// whenever the hands change, and before the toggles are copied to the song.
     pub fn show_tracks_you_play(&mut self, hands: HandSelection) {
-        let focus = crate::scene::courses::HandFocus::for_selection(hands, self.hand_tracks);
+        let focus = HandFocus::for_selection(hands, &self.hands);
         for row in &mut self.rows {
-            let you_play = !row.drums && focus.is_none_or(|f| f.plays(row.track_id));
-            if you_play {
+            if !row.drums && plays_track(focus.as_ref(), row.track_id) {
                 row.visible = true;
             }
         }
@@ -664,6 +679,11 @@ pub(crate) mod tests {
         song
     }
 
+    /// The hands of a song with a right and a left track.
+    pub fn two_hand_map() -> Arc<HandMap> {
+        rows_of(&[(None, &[72]), (None, &[40])]).hands
+    }
+
     pub fn entry() -> SongEntry {
         SongEntry {
             id: 7,
@@ -849,7 +869,7 @@ pub(crate) mod tests {
             bytes.extend(t);
         }
         let song = Song::new(MidiFile::from_bytes("t", &bytes).unwrap());
-        TracksData::new(&song.file, &song.config)
+        TracksData::new(&song)
     }
 
     #[test]
@@ -866,7 +886,7 @@ pub(crate) mod tests {
     #[test]
     fn the_visibility_toggles_reach_the_song_config() {
         let mut song = song();
-        let mut t = TracksData::new(&song.file, &song.config);
+        let mut t = TracksData::new(&song);
         assert!(song.config.tracks[0].visible);
         t.rows[0].visible = false;
         sync_visibility(&mut song.config, &t);
@@ -886,27 +906,54 @@ pub(crate) mod tests {
     #[test]
     fn the_chip_follows_the_hands() {
         let t = rows_of(&[(None, &[72, 74]), (None, &[40, 43]), (None, &[60])]);
-        // Right is track 0's file index 0 (higher mean pitch).
-        let (rh, lh) = t.hand_tracks.unwrap();
-        assert_eq!((rh, lh), (0, 1));
+        // Track 0 is the right hand (higher mean pitch); the third piano voice joins it.
+        let (rh, lh) = (0, 1);
+        assert_eq!(t.hands.role(rh), TrackRole::Right);
+        assert_eq!(t.hands.role(lh), TrackRole::Left);
         assert!(t.you_play(rh, HandSelection::Both) && t.you_play(lh, HandSelection::Both));
         assert!(t.you_play(rh, HandSelection::Right));
         assert!(!t.you_play(lh, HandSelection::Right));
         assert!(t.you_play(lh, HandSelection::Left));
         assert!(!t.you_play(rh, HandSelection::Left));
-        assert!(
-            !t.you_play(2, HandSelection::Right),
-            "a third track plays for you"
-        );
-        // Without hand tracks a chosen hand changes nothing.
+        assert!(t.you_play(2, HandSelection::Right));
+        assert!(!t.you_play(2, HandSelection::Left));
+        // Without both hands a chosen hand changes nothing.
         let one = rows_of(&[(None, &[60])]);
         assert!(one.you_play(0, HandSelection::Left));
     }
 
     #[test]
+    fn an_accompaniment_plays_for_you_and_may_be_hidden() {
+        // The piano pair, then violins on their own channel.
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 3, 0x01, 0xE0]);
+        for (channel, program, pitch) in [(0u8, 0u8, 72u8), (1, 0, 40), (2, 40, 67)] {
+            let mut t = vec![0, 0xC0 | channel, program];
+            t.extend([0, 0x90 | channel, pitch, 80, 0x60, 0x80 | channel, pitch, 0]);
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        let song = Song::new(MidiFile::from_bytes("t", &bytes).unwrap());
+        let mut t = TracksData::new(&song);
+        assert!(t.show_hands());
+        for hands in [
+            HandSelection::Both,
+            HandSelection::Right,
+            HandSelection::Left,
+        ] {
+            assert!(!t.you_play(2, hands), "the violins play for you");
+        }
+        t.rows[2].visible = false;
+        t.show_tracks_you_play(HandSelection::Both);
+        assert!(!t.rows[2].visible);
+    }
+
+    #[test]
     fn only_tracks_that_play_for_you_stay_hidden() {
         let mut t = rows_of(&[(None, &[72, 74]), (None, &[40, 43])]);
-        let (rh, lh) = t.hand_tracks.unwrap();
+        let (rh, lh) = (0, 1);
         let set = |t: &mut TracksData, id: usize, v: bool| {
             t.rows
                 .iter_mut()

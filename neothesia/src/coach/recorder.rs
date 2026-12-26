@@ -43,12 +43,14 @@ pub fn run_timed(wait_mode: bool, disturbed: bool) -> bool {
 /// Notes the player is meant to play in a normal run: interactive channels (never the
 /// drum channel 9) inside the keyboard `range`, accepted by `scored`; same-pitch notes
 /// starting within 10 ms (doubled parts) count once. Times get `offset` added; sorted by time.
+/// `hands` names each note's hand; a note it gives none (no hand in the song at all) is
+/// split at middle C.
 pub fn expected_notes(
     tracks: &[MidiTrack],
     config: &crate::song::SongConfig,
     range: &std::ops::RangeInclusive<u8>,
     scored: impl Fn(&MidiNote) -> bool,
-    map: Option<(usize, usize)>,
+    hands: &midi_file::HandMap,
     offset: f32,
 ) -> Vec<(f32, u8, Hand)> {
     let interactive = |n: &MidiNote| {
@@ -64,7 +66,19 @@ pub fn expected_notes(
         .iter()
         .flat_map(|t| t.notes.iter())
         .filter(|n| interactive(n) && range.contains(&n.note) && scored(n))
-        .map(|n| (n.start.as_secs_f32(), n.note, hand_for(n, map)))
+        .map(|n| {
+            let hand = hands.hand_of(n).map_or_else(
+                || {
+                    if n.note >= 60 {
+                        Hand::Right
+                    } else {
+                        Hand::Left
+                    }
+                },
+                Hand::from,
+            );
+            (n.start.as_secs_f32(), n.note, hand)
+        })
         .collect();
     all.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.total_cmp(&b.0)));
     let mut out: Vec<(f32, u8, Hand)> = Vec::with_capacity(all.len());
@@ -245,8 +259,6 @@ pub fn timing_histogram(notes: &[NoteRecord]) -> [u32; 21] {
     }
     bins
 }
-
-pub use course_model::smf::{hand_for, two_part_map};
 
 fn hand_to_i(h: Hand) -> i64 {
     match h {
@@ -530,13 +542,27 @@ mod tests {
             track(2, vec![mnote(65, 2, 1, 3000)]),
         ];
         let cfg = song_config(&tracks);
-        let got = expected_notes(&tracks, &cfg, &(48..=84), |_| true, None, 0.0);
+        let got = expected_notes(
+            &tracks,
+            &cfg,
+            &(48..=84),
+            |_| true,
+            &Default::default(),
+            0.0,
+        );
         let pitches: Vec<u8> = got.iter().map(|n| n.1).collect();
         assert_eq!(pitches, vec![60, 62, 64]);
         // Same pitch further apart than 10 ms stays two notes; offset shifts times.
         let tracks = vec![track(0, vec![mnote(60, 0, 0, 0), mnote(60, 0, 0, 100)])];
         let cfg = song_config(&tracks);
-        let got = expected_notes(&tracks, &cfg, &(48..=84), |_| true, None, 1.0);
+        let got = expected_notes(
+            &tracks,
+            &cfg,
+            &(48..=84),
+            |_| true,
+            &Default::default(),
+            1.0,
+        );
         assert_eq!(got.len(), 2);
         assert!((got[0].0 - 1.0).abs() < 1e-6);
     }
@@ -548,7 +574,14 @@ mod tests {
             track(1, vec![mnote(48, 1, 0, 0)]),
         ];
         let cfg = song_config(&tracks);
-        let got = expected_notes(&tracks, &cfg, &(21..=108), |n| n.track_id == 1, None, 0.0);
+        let got = expected_notes(
+            &tracks,
+            &cfg,
+            &(21..=108),
+            |n| n.track_id == 1,
+            &Default::default(),
+            0.0,
+        );
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].1, 48);
     }
@@ -705,11 +738,33 @@ mod tests {
     }
 
     #[test]
-    fn hand_split_by_track_or_middle_c() {
-        assert_eq!(hand_for(&note(40, 1), Some((1, 2))), Hand::Right);
-        assert_eq!(hand_for(&note(80, 2), Some((1, 2))), Hand::Left);
-        assert_eq!(hand_for(&note(60, 0), None), Hand::Right);
-        assert_eq!(hand_for(&note(59, 0), None), Hand::Left);
+    fn hand_comes_from_the_hand_map_else_middle_c() {
+        let tracks = vec![
+            track(0, vec![mnote(80, 0, 0, 0)]),
+            track(1, vec![mnote(40, 1, 0, 500)]),
+        ];
+        let cfg = song_config(&tracks);
+        let hands_of = |map: &midi_file::HandMap| -> Vec<(u8, Hand)> {
+            expected_notes(&tracks, &cfg, &(21..=108), |_| true, map, 0.0)
+                .iter()
+                .map(|n| (n.1, n.2))
+                .collect()
+        };
+        assert_eq!(
+            hands_of(&Default::default()),
+            [(80, Hand::Right), (40, Hand::Left)]
+        );
+        // A map decides against the pitches.
+        let file = midi_file::MidiFile {
+            tracks: tracks.clone().into(),
+            ..midi_file::MidiFile::from_bytes("t", &crate::course::smf::render_smf(&[], 120.0, 4))
+                .unwrap()
+        };
+        let map = midi_file::HandMap::with_roles(
+            &file,
+            &[midi_file::TrackRole::Left, midi_file::TrackRole::Right],
+        );
+        assert_eq!(hands_of(&map), [(80, Hand::Left), (40, Hand::Right)]);
     }
 
     #[test]

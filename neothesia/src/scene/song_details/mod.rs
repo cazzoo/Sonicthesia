@@ -143,7 +143,7 @@ impl PlySongSelectedScene {
             Vec::new()
         };
         let side = SideData {
-            tracks: TracksData::new(&song.file, &song.config),
+            tracks: TracksData::new(&song),
             board_mode: board_mode(
                 crate::community::server_url::server_url().is_some(),
                 ctx.community.account.is_some(),

@@ -235,10 +235,7 @@ fn scene_for(state: State) -> PlyPlayingScene {
             &SessionConfig::default(),
             &config,
         );
-        scene.set_hands(
-            HandSelection::Right,
-            midi_file::hand_tracks(&scene.song.file),
-        );
+        scene.set_hands(HandSelection::Right);
         scene
     };
     scene.build_waterfall(&config);

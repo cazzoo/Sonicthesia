@@ -165,29 +165,6 @@ pub fn track_instrument(track: &MidiTrack) -> &'static str {
     gm_program_name(program)
 }
 
-/// The tracks that carry the two hands, as (right, left) indices into `file.tracks`: the two
-/// note tracks (drum-only tracks do not count) with the most notes, the one with the higher
-/// mean pitch being the right hand. `None` with fewer than two note tracks.
-pub fn hand_tracks(file: &MidiFile) -> Option<(usize, usize)> {
-    let mut found: Vec<(usize, usize, f32)> = file
-        .tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| !t.notes.is_empty() && !(t.has_drums && !t.has_other_than_drums))
-        .map(|(i, t)| {
-            let sum: u32 = t.notes.iter().map(|n| n.note as u32).sum();
-            (i, t.notes.len(), sum as f32 / t.notes.len() as f32)
-        })
-        .collect();
-    if found.len() < 2 {
-        return None;
-    }
-    // Most notes first; the earlier track wins a tie.
-    found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let (a, b) = (found[0], found[1]);
-    Some(if b.2 > a.2 { (b.0, a.0) } else { (a.0, b.0) })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,25 +225,6 @@ mod tests {
     fn instrument_of_a_track() {
         let f = fixture(&[(None, &[60])]);
         assert_eq!(track_instrument(&f.tracks[0]), "Acoustic Grand Piano");
-    }
-
-    #[test]
-    fn hand_tracks_with_one_two_and_three_tracks() {
-        // One note track (and an empty conductor track): no hands.
-        let one = fixture(&[(None, &[]), (None, &[60, 62])]);
-        assert_eq!(hand_tracks(&one), None);
-        // Two: the higher mean pitch is the right hand, whatever the order.
-        let two = fixture(&[(None, &[40, 43, 45]), (None, &[72, 74, 76])]);
-        assert_eq!(hand_tracks(&two), Some((1, 0)));
-        let two_rev = fixture(&[(None, &[72, 74, 76]), (None, &[40, 43, 45])]);
-        assert_eq!(hand_tracks(&two_rev), Some((0, 1)));
-        // Three: the two busiest tracks win.
-        let three = fixture(&[
-            (None, &[90]),
-            (None, &[40, 43, 45, 47]),
-            (None, &[72, 74, 76]),
-        ]);
-        assert_eq!(hand_tracks(&three), Some((2, 1)));
     }
 
     #[test]
