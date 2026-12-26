@@ -1157,6 +1157,7 @@ pub(crate) mod tests {
                 id: name.to_lowercase(),
                 name: name.into(),
                 level: None,
+                kids: false,
             })
             .to_vec();
         values.active_profile_id = "default".into();

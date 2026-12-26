@@ -469,6 +469,7 @@ pub(crate) mod tests {
                     id: format!("p{i}"),
                     name: n.to_string(),
                     level: Some([3, 7, 12][i % 3]),
+                    kids: false,
                 })
                 .collect(),
             active: format!("p{active}"),

@@ -168,6 +168,7 @@ pub(crate) mod tests {
                     id: format!("p{i}"),
                     name: n.to_string(),
                     level: (i != 1).then_some(i as u32 + 1),
+                    kids: false,
                 })
                 .collect(),
             active: format!("p{active}"),

@@ -118,7 +118,9 @@ const SWITCH_FAILED: &str = "Could not switch player. Check that the profile fol
 /// short message (the full error goes to the log).
 fn switch_error_message(request: &ProfileRequest, error: &str) -> String {
     match request {
-        ProfileRequest::Create(name) if crate::profiles::validate_name(name.trim()).is_err() => {
+        ProfileRequest::Create { name, .. }
+            if crate::profiles::validate_name(name.trim()).is_err() =>
+        {
             format!("Could not switch player: {error}")
         }
         _ => SWITCH_FAILED.to_string(),
@@ -956,7 +958,8 @@ impl Sonicthesia {
                     self.context.profile_request = Some(ProfileRequest::Switch(id));
                 }
                 Some(SwitcherAction::Create(name)) => {
-                    self.context.profile_request = Some(ProfileRequest::Create(name));
+                    self.context.profile_request =
+                        Some(ProfileRequest::Create { name, kids: false });
                 }
                 Some(SwitcherAction::Manage) => {
                     self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
@@ -1265,9 +1268,15 @@ mod tests {
         let io = "cannot open the profile database: disk I/O error";
         let switch = ProfileRequest::Switch("nova".into());
         assert_eq!(switch_error_message(&switch, io), SWITCH_FAILED);
-        let create = ProfileRequest::Create("Nova".into());
+        let create = ProfileRequest::Create {
+            name: "Nova".into(),
+            kids: false,
+        };
         assert_eq!(switch_error_message(&create, io), SWITCH_FAILED);
-        let blank = ProfileRequest::Create("  ".into());
+        let blank = ProfileRequest::Create {
+            name: "  ".into(),
+            kids: false,
+        };
         let name = "profile name must contain 1 to 40 characters";
         assert!(switch_error_message(&blank, name).ends_with(name));
     }

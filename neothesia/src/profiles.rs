@@ -11,6 +11,8 @@ use crate::song_library::SongLibraryDatabase;
 const REGISTRY_FILE: &str = "profiles.tsv";
 const ACTIVE_FILE: &str = "active-profile";
 const DATABASE_FILE: &str = "song_library.db";
+/// In a child's data folder; its text is the play time in minutes, 0 for no limit.
+pub const KIDS_FILE: &str = "kids-mode";
 
 /// Set when a damaged registry was rebuilt, until the app has said so.
 static REPAIRED: AtomicBool = AtomicBool::new(false);
@@ -32,8 +34,8 @@ pub struct Profile {
 pub enum ProfileRequest {
     /// Switch to the player with this id.
     Switch(String),
-    /// Create a player with this name, then switch to them.
-    Create(String),
+    /// Create a player, a child when `kids` is set, then switch to them.
+    Create { name: String, kids: bool },
 }
 
 /// One player, as lists of players show them.
@@ -43,6 +45,8 @@ pub struct PlayerCard {
     pub name: String,
     /// `None` when the player has no progress that can be read.
     pub level: Option<u32>,
+    /// A child, who plays in kids mode. Never set for Default.
+    pub kids: bool,
 }
 
 /// The players on this computer and the one playing.
@@ -71,6 +75,7 @@ impl Players {
                     id: p.id.clone(),
                     name: p.name.clone(),
                     level: level_of(&p.data_dir.join(DATABASE_FILE)),
+                    kids: p.id != "default" && kids_minutes(&p.data_dir).is_some(),
                 })
                 .collect(),
             active: store.active().id.clone(),
@@ -87,6 +92,29 @@ fn level_of(database: &Path) -> Option<u32> {
         .ok()?;
     let xp = crate::progress::store::total_xp(&conn).ok()?;
     Some(crate::progress::xp::level_for(xp).0)
+}
+
+/// A child's play time in minutes, 0 for no limit, `None` for a player who is not a child.
+/// A file that cannot be read or understood gives no limit.
+pub fn kids_minutes(data_dir: &Path) -> Option<u32> {
+    match std::fs::read_to_string(data_dir.join(KIDS_FILE)) {
+        Ok(text) => Some(match text.trim() {
+            "10" => 10,
+            "20" => 20,
+            _ => 0,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            log::warn!("Could not read the kids mode file: {e}");
+            Some(0)
+        }
+    }
+}
+
+/// Mark the player of this folder as a child with this play time.
+pub fn save_kids_minutes(data_dir: &Path, minutes: u32) -> Result<(), String> {
+    std::fs::write(data_dir.join(KIDS_FILE), minutes.to_string())
+        .map_err(|e| format!("cannot save the kids mode setting: {e}"))
 }
 
 /// Where the app has to move to.
@@ -110,7 +138,7 @@ pub fn prepare(
     let (id, created) = match request {
         ProfileRequest::Switch(id) if Some(id.as_str()) == running => return Ok(None),
         ProfileRequest::Switch(id) => (id.clone(), false),
-        ProfileRequest::Create(name) => (store.create(name)?.id.clone(), true),
+        ProfileRequest::Create { name, .. } => (store.create(name)?.id.clone(), true),
     };
     let data_dir = store
         .profiles()
@@ -118,7 +146,14 @@ pub fn prepare(
         .find(|p| p.id == id)
         .map(|p| p.data_dir.clone())
         .ok_or_else(|| format!("unknown profile: {id}"))?;
-    if let Err(error) = open_data(&data_dir).and_then(|()| store.select(&id)) {
+    let kids = matches!(request, ProfileRequest::Create { kids: true, .. });
+    let prepared = open_data(&data_dir)
+        .and_then(|()| match kids {
+            true => store.set_kids(&id, true),
+            false => Ok(()),
+        })
+        .and_then(|()| store.select(&id));
+    if let Err(error) = prepared {
         if created {
             match store.delete(&id) {
                 // `create` only ever takes a folder that did not exist.
@@ -258,6 +293,32 @@ impl ProfileStore {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// Turn kids mode on or off for a player. Default is always a grown-up.
+    pub fn set_kids(&mut self, id: &str, on: bool) -> Result<(), String> {
+        if id == "default" {
+            return Err("the default profile cannot be a child".into());
+        }
+        let profile = self
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| format!("unknown profile: {id}"))?;
+        if on {
+            // A child already keeps their play time.
+            match kids_minutes(&profile.data_dir) {
+                Some(_) => Ok(()),
+                None => save_kids_minutes(&profile.data_dir, 0),
+            }
+        } else {
+            match std::fs::remove_file(profile.data_dir.join(KIDS_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    Err(format!("cannot turn kids mode off: {e}"))
+                }
+                _ => Ok(()),
+            }
+        }
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
@@ -622,6 +683,20 @@ mod tests {
         ProfileRequest::Switch(id.to_string())
     }
 
+    fn new_player(name: &str) -> ProfileRequest {
+        ProfileRequest::Create {
+            name: name.to_string(),
+            kids: false,
+        }
+    }
+
+    fn new_child(name: &str) -> ProfileRequest {
+        ProfileRequest::Create {
+            name: name.to_string(),
+            kids: true,
+        }
+    }
+
     fn selected(root: &Path) -> String {
         ProfileStore::open(root).unwrap().active().id.clone()
     }
@@ -689,7 +764,7 @@ mod tests {
     #[test]
     fn preparing_a_new_player_creates_and_selects_them() {
         let dir = tempfile::tempdir().unwrap();
-        let request = ProfileRequest::Create("Nova".to_string());
+        let request = new_player("Nova");
 
         let target = prepare(dir.path(), Some("default"), &request)
             .unwrap()
@@ -707,13 +782,87 @@ mod tests {
         ProfileStore::open(dir.path()).unwrap();
         // The choice cannot be saved, after the player and their database were made.
         std::fs::create_dir(dir.path().join(ACTIVE_FILE)).unwrap();
-        let request = ProfileRequest::Create("Nova".to_string());
+        let request = new_player("Nova");
 
         assert!(prepare(dir.path(), Some("default"), &request).is_err());
 
         assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 1);
         assert!(!dir.path().join("profiles/nova").exists());
-        let bad = ProfileRequest::Create("  ".to_string());
+        let bad = new_player("  ");
         assert!(prepare(dir.path(), Some("default"), &bad).is_err());
+    }
+
+    #[test]
+    fn kids_mode_round_trips_and_keeps_the_play_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let nova = store.create("Nova").unwrap().clone();
+        assert_eq!(kids_minutes(&nova.data_dir), None);
+        store.set_kids(&nova.id, false).unwrap();
+
+        store.set_kids(&nova.id, true).unwrap();
+        assert_eq!(kids_minutes(&nova.data_dir), Some(0));
+        assert!(Players::read(dir.path()).list[1].kids);
+
+        for minutes in [10, 20, 0] {
+            save_kids_minutes(&nova.data_dir, minutes).unwrap();
+            assert_eq!(kids_minutes(&nova.data_dir), Some(minutes));
+        }
+        save_kids_minutes(&nova.data_dir, 20).unwrap();
+        store.set_kids(&nova.id, true).unwrap();
+        assert_eq!(kids_minutes(&nova.data_dir), Some(20));
+
+        store.set_kids(&nova.id, false).unwrap();
+        assert_eq!(kids_minutes(&nova.data_dir), None);
+        assert!(!Players::read(dir.path()).list[1].kids);
+        assert!(store.set_kids("nobody", true).is_err());
+    }
+
+    #[test]
+    fn unknown_or_unreadable_kids_text_means_no_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        for text in ["", "15", "soon", "-1"] {
+            std::fs::write(dir.path().join(KIDS_FILE), text).unwrap();
+            assert_eq!(kids_minutes(dir.path()), Some(0), "{text:?}");
+        }
+        std::fs::remove_file(dir.path().join(KIDS_FILE)).unwrap();
+        std::fs::create_dir(dir.path().join(KIDS_FILE)).unwrap();
+        assert_eq!(kids_minutes(dir.path()), Some(0));
+    }
+
+    #[test]
+    fn default_is_never_a_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        assert!(store.set_kids("default", true).is_err());
+        assert!(store.set_kids("default", false).is_err());
+        assert!(!dir.path().join(KIDS_FILE).exists());
+
+        std::fs::write(dir.path().join(KIDS_FILE), "10").unwrap();
+        assert!(!Players::read(dir.path()).list[0].kids);
+    }
+
+    #[test]
+    fn preparing_a_new_child_marks_them() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let target = prepare(dir.path(), Some("default"), &new_child("Nova"))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(kids_minutes(&target.data_dir), Some(0));
+        assert_eq!(selected(dir.path()), "nova");
+    }
+
+    #[test]
+    fn a_failed_new_child_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        ProfileStore::open(dir.path()).unwrap();
+        std::fs::create_dir(dir.path().join(ACTIVE_FILE)).unwrap();
+
+        assert!(prepare(dir.path(), Some("default"), &new_child("Nova")).is_err());
+
+        assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 1);
+        assert!(!dir.path().join("profiles/nova").exists());
     }
 }
