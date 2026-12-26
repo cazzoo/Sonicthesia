@@ -6,7 +6,7 @@ use crate::coach::analysis::{
     weak_sections_with, weak_tags,
 };
 use crate::coach::bars::{BarMap, lesson_bar_map};
-use crate::coach::recorder::{LESSON_PREFIX, RunRecord};
+use crate::coach::recorder::{KEEP_RUNS, LESSON_PREFIX, RunRecord};
 use crate::coach::tags::tag_notes;
 use crate::course::smf::Hand;
 use crate::course::{Course, LessonProgress};
@@ -158,8 +158,9 @@ pub fn song_sections(db: &SongLibraryDatabase, song_key: &str, bars: &BarMap) ->
     }
 }
 
-/// Runs of the song loaded for its weak sections: the newest few are enough.
-const SECTION_RUNS_LOADED: usize = 8;
+/// Runs of the song loaded for its weak sections: all that are kept, so that many Learn runs
+/// cannot hide the older timed ones.
+const SECTION_RUNS_LOADED: usize = KEEP_RUNS;
 
 /// Everything the coach panel shows after a song. Run once when the score screen opens:
 /// runs are read once and each distinct note list is tagged once.
@@ -200,6 +201,25 @@ pub fn song_advice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learn_runs_do_not_hide_older_timed_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = SongLibraryDatabase::new(dir.path().join("library.db")).unwrap();
+        for i in 0..KEEP_RUNS {
+            db.save_run(&RunRecord {
+                song_key: "s".into(),
+                started_at: i as i64,
+                speed: 1.0,
+                // The three oldest are the only timed ones.
+                timed: i < 3,
+                notes: Vec::new(),
+            })
+            .unwrap();
+        }
+        let bars = BarMap::new(480, &[], &[]);
+        assert_eq!(song_advice(&db, "s", &bars, &[]).timed_runs, 3);
+    }
 
     #[test]
     fn empty_advice_has_no_panel() {
