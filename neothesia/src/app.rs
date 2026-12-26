@@ -705,7 +705,7 @@ impl Sonicthesia {
     }
 
     fn render(&mut self) {
-        clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
+        crate::virtual_resolution::clear_page();
         crate::virtual_resolution::setup_camera(self.frame_virtual_w());
 
         crate::ui::kit::begin_frame();
