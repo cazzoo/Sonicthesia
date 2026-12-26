@@ -238,6 +238,19 @@ mod tests {
     }
 
     #[test]
+    fn only_channel_10_is_drums() {
+        let drums = |channel: u8| {
+            let f = format_0(&[
+                (0, 0x90 | channel, 60, Some(80)),
+                (10, 0x80 | channel, 60, Some(0)),
+            ]);
+            (f.tracks[0].has_drums, f.tracks[0].has_other_than_drums)
+        };
+        assert_eq!(drums(9), (true, false));
+        assert_eq!(drums(15), (false, true));
+    }
+
+    #[test]
     fn a_one_channel_format_0_file_is_unchanged() {
         let f = format_0(&[(0, 0x90, 60, Some(80)), (10, 0x80, 60, Some(0))]);
         assert_eq!(f.tracks.len(), 1);

@@ -152,14 +152,29 @@ fn named_hand(name: &str) -> Option<Hand> {
     }
 }
 
-/// A General MIDI piano (programs 0 to 7); no program change counts as piano.
-fn is_piano(track: &MidiTrack) -> bool {
+/// The first program set anywhere in the file on each channel.
+fn file_programs(file: &MidiFile) -> [Option<u8>; 16] {
+    let mut first: [Option<(Duration, u8)>; 16] = [None; 16];
+    for event in file.tracks.iter().flat_map(|t| t.programs.iter()) {
+        let slot = &mut first[usize::from(event.channel & 0x0F)];
+        if slot.is_none_or(|(at, _)| event.timestamp < at) {
+            *slot = Some((event.timestamp, event.program));
+        }
+    }
+    first.map(|p| p.map(|(_, program)| program))
+}
+
+/// A General MIDI piano (programs 0 to 7). A track without a program change of its own takes
+/// the file's first one on its first note's channel; no program change at all counts as piano.
+fn is_piano(track: &MidiTrack, file_programs: &[Option<u8>; 16]) -> bool {
     playable(track).next().is_some_and(|first| {
         track
             .programs
             .iter()
             .find(|p| p.channel == first.channel)
-            .is_none_or(|p| p.program < 8)
+            .map(|p| p.program)
+            .or(file_programs[usize::from(first.channel & 0x0F)])
+            .is_none_or(|program| program < 8)
     })
 }
 
@@ -204,10 +219,11 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
     }
 
     // 2. Pool: the pianos, else everything.
+    let programs = file_programs(file);
     let pianos: Vec<usize> = candidates
         .iter()
         .copied()
-        .filter(|&i| is_piano(&file.tracks[i]))
+        .filter(|&i| is_piano(&file.tracks[i], &programs))
         .collect();
     let all_pianos = !pianos.is_empty();
     let pool = if all_pianos { pianos } else { candidates };
@@ -265,6 +281,10 @@ const HELD_CAP: usize = 10;
 /// States kept after each group.
 const BEAM: usize = 16;
 const MIDDLE_C: f32 = 60.0;
+/// Groups larger than this are only split next to their largest pitch gaps.
+const WIDE_GROUP: usize = 16;
+/// How many of those gaps are tried.
+const WIDE_GAPS: usize = 8;
 /// Cost per semitone a hand moves, counted up to `MOVE_CAP`.
 const MOVE_COST: f32 = 0.30;
 const MOVE_CAP: f32 = 24.0;
@@ -337,6 +357,25 @@ fn step(state: &State, notes: &[&MidiNote], k: usize) -> (f32, [f32; 2]) {
     (cost, pos)
 }
 
+/// The numbers of lowest notes to try giving the left hand, for a group sorted by pitch.
+/// Small groups try all; large ones only next to the largest pitch gaps, at none, at all and
+/// at middle C.
+fn split_points(notes: &[&MidiNote]) -> Vec<usize> {
+    let len = notes.len();
+    if len <= WIDE_GROUP {
+        return (0..=len).collect();
+    }
+    let mut gaps: Vec<usize> = (1..len).collect();
+    gaps.sort_by_key(|&k| std::cmp::Reverse(notes[k].note - notes[k - 1].note));
+    gaps.truncate(WIDE_GAPS);
+    gaps.push(0);
+    gaps.push(len);
+    gaps.push(notes.partition_point(|n| f32::from(n.note) < MIDDLE_C));
+    gaps.sort_unstable();
+    gaps.dedup();
+    gaps
+}
+
 /// The hand of each of `notes` (one track), by a beam search over the onsets.
 fn split_hands(notes: &[&MidiNote]) -> Vec<Hand> {
     let mut order: Vec<usize> = (0..notes.len()).collect();
@@ -364,11 +403,12 @@ fn split_hands(notes: &[&MidiNote]) -> Vec<Hand> {
         group_notes.extend(group.iter().map(|&i| notes[i]));
 
         let mut found: Vec<(f32, [f32; 2], usize, usize)> = Vec::new();
+        let points = split_points(&group_notes);
         for (parent, state) in beam.iter_mut().enumerate() {
             for held in &mut state.held {
                 held.retain(|n| n.1 > start);
             }
-            for k in 0..=group_notes.len() {
+            for &k in &points {
                 let (cost, pos) = step(state, &group_notes, k);
                 found.push((cost, pos, parent, k));
             }
@@ -670,6 +710,69 @@ mod tests {
         assert_eq!(map.hand_of(&f.tracks[1].notes[0]), None);
         assert!(!map.has_both_hands());
         assert_eq!(map.role(7), Auto);
+    }
+
+    #[test]
+    fn a_track_without_a_program_takes_its_channels_from_the_file() {
+        // Channel 1 is set to violin in another track: the second track is not a piano.
+        let map = roles(&[
+            T {
+                program: Some(40),
+                channel: 1,
+                ..track(Vec::new())
+            },
+            T {
+                channel: 1,
+                ..track(line(0.0, &[70; 40]))
+            },
+            track(line(0.0, &[76; 20])),
+            track(line(0.0, &[45; 20])),
+        ]);
+        assert_eq!(map, [Auto, Auto, Right, Left]);
+    }
+
+    #[test]
+    fn a_tracks_own_program_wins_over_the_files() {
+        let map = roles(&[
+            T {
+                program: Some(40),
+                ..track(line(0.0, &[90]))
+            },
+            T {
+                program: Some(0),
+                ..track(line(2.0, &[72, 40]))
+            },
+        ]);
+        assert_eq!(map, [Auto, Both]);
+    }
+
+    #[test]
+    fn a_wide_chord_is_split_at_its_gap() {
+        // 24 notes at once: a cluster low down and one high up, with a wide gap between.
+        let notes: Vec<(f32, u8, f32)> = (0..12)
+            .flat_map(|i| [(0.0, 36 + i, 0.5), (0.0, 72 + i, 0.5)])
+            .collect();
+        for (pitch, hand) in split(notes) {
+            let expected = if pitch < 60 { Hand::Left } else { Hand::Right };
+            assert_eq!(hand, expected, "pitch {pitch}");
+        }
+    }
+
+    #[test]
+    fn twenty_thousand_notes_at_one_instant_split_quickly() {
+        let f = file(&[track(
+            (0..20_000)
+                .map(|i| (0.0, 24 + (i % 80) as u8, 1.0))
+                .collect(),
+        )]);
+        assert_eq!(f.tracks[0].notes.len(), 20_000);
+        let started = std::time::Instant::now();
+        let map = HandMap::detect(&f);
+        let took = started.elapsed();
+        eprintln!("20,000 notes at one instant: {took:?}");
+        assert!(map.has_both_hands());
+        let limit = if cfg!(debug_assertions) { 1000 } else { 100 };
+        assert!(took < Duration::from_millis(limit), "{took:?}");
     }
 
     #[test]

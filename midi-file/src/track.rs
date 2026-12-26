@@ -227,7 +227,7 @@ impl EventsBuilder {
     }
 
     fn check_for_drums(&mut self, channel: u4) {
-        if channel == 9 || channel == 15 {
+        if channel == 9 {
             self.has_drums = true;
         } else {
             self.has_other_than_drums = true;
