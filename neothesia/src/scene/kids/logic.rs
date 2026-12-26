@@ -82,6 +82,8 @@ pub struct Game {
     lesson: Option<Lesson>,
     marks: Marks,
     marks_changed: bool,
+    /// The lesson is held: its clock does not count.
+    paused: bool,
     /// The stone the character stands beside on the path.
     walker: usize,
 }
@@ -103,6 +105,7 @@ impl Game {
             lesson: None,
             marks: Marks::default(),
             marks_changed: false,
+            paused: false,
             walker: 0,
         }
     }
@@ -133,7 +136,6 @@ impl Game {
         self.lesson.as_ref()
     }
 
-    #[cfg(test)]
     pub fn marks(&self) -> Marks {
         self.marks
     }
@@ -150,7 +152,6 @@ impl Game {
         std::mem::take(&mut self.marks_changed).then_some(self.marks)
     }
 
-    #[cfg(test)]
     pub fn walker(&self) -> usize {
         self.walker
     }
@@ -198,6 +199,19 @@ impl Game {
             lesson.replay(now);
             self.hit = None;
             self.sway = None;
+        }
+    }
+
+    /// Hold the lesson: nothing is sung and no wait is counted.
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self, now: f64) {
+        if std::mem::take(&mut self.paused)
+            && let Some(lesson) = &mut self.lesson
+        {
+            lesson.resume(now);
         }
     }
 
@@ -316,7 +330,9 @@ impl Game {
                 }
             }
         }
-        if let Some(lesson) = &mut self.lesson {
+        if !self.paused
+            && let Some(lesson) = &mut self.lesson
+        {
             for sung in lesson.tick(now) {
                 notes.push(sung.character);
                 // A hidden note must not be told by anything that is seen.
@@ -588,6 +604,42 @@ mod tests {
         assert!(!hold.update(false, 21.0));
         assert!(!hold.update(true, 22.0));
         assert!(hold.update(true, 25.0));
+    }
+
+    #[test]
+    fn a_held_lesson_sings_nothing_and_counts_no_wait() {
+        // Listening starts again from its first note.
+        let mut g = lesson(2);
+        assert_eq!(g.tick(0.81), [0]);
+        g.pause();
+        assert!(g.tick(30.0).is_empty());
+        g.resume(30.0);
+        assert!(g.tick(30.7).is_empty());
+        assert_eq!(g.tick(30.81), [0]);
+        assert_eq!(g.tick(31.33), [1]);
+
+        // With the light off, the four seconds start again.
+        let mut now = 31.33;
+        to_solo(&mut g, &mut now);
+        g.pause();
+        g.tick(now + 60.0);
+        g.resume(now + 60.0);
+        g.tick(now + 63.9);
+        assert_eq!(g.target(), None);
+        g.tick(now + 64.0);
+        assert_eq!(g.target(), Some(0));
+
+        // The ear stone sings the note that was due.
+        let mut g = lesson(0);
+        g.pause();
+        assert!(g.tick(5.0).is_empty());
+        g.resume(5.0);
+        assert!(g.tick(5.7).is_empty());
+        assert_eq!(g.tick(5.81), [0]);
+        // With none due, nothing is sung.
+        g.pause();
+        g.resume(9.0);
+        assert!(g.tick(60.0).is_empty());
     }
 
     /// Every stone open.

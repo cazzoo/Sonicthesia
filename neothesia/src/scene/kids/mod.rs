@@ -1,6 +1,6 @@
-//! Kids mode: a text-free world for a child, from age 3. Three doors (free play, wake the
-//! notes, first song) where every note is a character. No score, no error and no
-//! progression event.
+//! Kids mode: a text-free world for a child, from age 3. Four doors (free play, wake the
+//! notes, first song, the learning path) where every note is a character. No score, no
+//! error and no progression event.
 
 mod art;
 pub mod learn;
@@ -58,6 +58,9 @@ enum Target {
     Lock,
     Home,
     Door(usize),
+    Stone(usize),
+    /// The ear of a lesson: hear it again.
+    Replay,
     Key(Key),
 }
 
@@ -71,17 +74,23 @@ fn target_at(l: &Layout, screen: Screen, x: f32, y: f32) -> Option<Target> {
     if !matches!(screen, Screen::Home | Screen::Asleep) && round(l.home) {
         return Some(Target::Home);
     }
-    match screen {
-        Screen::Home | Screen::Shelf => l
-            .doors
+    let door = |doors: &[crate::ui::layout::Rect]| {
+        doors
             .iter()
             .position(|r| r.contains(x, y))
-            .map(Target::Door),
+            .map(Target::Door)
+    };
+    match screen {
+        Screen::Home => door(&l.home_doors),
+        Screen::Shelf => door(&l.doors),
+        Screen::Path => l.stones.iter().position(|&r| round(r)).map(Target::Stone),
+        Screen::Lesson(stone) if round(l.replay_button(stone == learn::EAR)) => {
+            Some(Target::Replay)
+        }
         Screen::Free | Screen::Wake | Screen::Song(_) | Screen::Lesson(_) => {
             l.key_at(x, y).map(Target::Key)
         }
-        // The stones are not drawn yet.
-        Screen::Path | Screen::Asleep => None,
+        Screen::Asleep => None,
     }
 }
 
@@ -143,11 +152,22 @@ impl Core {
             }
             Target::Door(i) => {
                 let screen = match self.game.screen() {
-                    Screen::Home => [Screen::Free, Screen::Wake, Screen::Shelf][i],
+                    Screen::Home => [Screen::Free, Screen::Wake, Screen::Shelf, Screen::Path][i],
                     Screen::Shelf => Screen::Song(view::SHELF[i]),
                     _ => return,
                 };
                 self.go(screen, now);
+            }
+            Target::Stone(stone) => {
+                if self.game.is_open(stone) {
+                    self.go(Screen::Lesson(stone), now);
+                }
+            }
+            Target::Replay => {
+                if !self.game.dancing() {
+                    self.release_all();
+                    self.game.replay(now);
+                }
             }
             Target::Key(key) => {
                 self.release_mouse();
@@ -212,16 +232,18 @@ impl Core {
 
     fn open_panel(&mut self) {
         self.release_all();
+        self.game.pause();
         self.panel = true;
     }
 
-    fn close_panel(&mut self) {
+    fn close_panel(&mut self, now: f64) {
+        self.game.resume(now);
         self.panel = false;
     }
 
     /// "Back to the game": a new play period.
     fn back_to_game(&mut self, now: f64) {
-        self.close_panel();
+        self.close_panel(now);
         self.game.restart_period(now);
         self.sync_mute();
     }
@@ -345,7 +367,7 @@ impl KidsScene {
                     self.save_gain(ctx);
                 }
                 PanelAction::Dismiss => {
-                    self.core.close_panel();
+                    self.core.close_panel(get_time());
                     self.save_gain(ctx);
                 }
                 PanelAction::Leave => {
@@ -414,11 +436,12 @@ impl PlyScene for KidsScene {
         let still = reduce_motion();
         let game = &self.core.game;
         let id = WidgetId::new("kids");
+        let jump = view::jump_height(game.screen());
         let lift = std::array::from_fn(|i| {
             let up = !still && game.jumping(i, now);
             tween(
                 id.with("lift").with(i),
-                if up { view::JUMP } else { 0.0 },
+                if up { jump } else { 0.0 },
                 JUMP_MS,
             )
         });
@@ -444,8 +467,11 @@ impl PlyScene for KidsScene {
         };
         view::draw(&scenery, &Layout::new(vw()));
         if self.core.panel {
-            self.pending
-                .extend(view::panel(ctx.config.audio_gain(), self.minutes));
+            self.pending.extend(view::panel(
+                ctx.config.audio_gain(),
+                self.minutes,
+                game.marks(),
+            ));
         }
     }
 }
@@ -549,7 +575,7 @@ mod tests {
         core.click(PRESS, 0.0);
         assert_eq!(core.game.pos(), 0);
         assert_eq!(take(&mut core), []);
-        core.close_panel();
+        core.close_panel(0.0);
         core.midi(72, 0.0);
         assert_eq!(core.game.pos(), 1);
     }
@@ -564,6 +590,86 @@ mod tests {
         assert!(core.panel);
     }
 
+    fn mid(r: crate::ui::layout::Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    fn click_at(core: &mut Core, l: &Layout, r: crate::ui::layout::Rect, now: f64) {
+        let (x, y) = mid(r);
+        if let Some(target) = target_at(l, core.game.screen(), x, y) {
+            core.click(target, now);
+        }
+    }
+
+    #[test]
+    fn the_fourth_door_leads_to_the_stones_and_only_an_open_one_starts() {
+        let l = Layout::new(1920.0);
+        let mut core = core_on(Screen::Home, 0);
+        click_at(&mut core, &l, l.home_doors[3], 0.0);
+        assert_eq!(core.game.screen(), Screen::Path);
+        click_at(&mut core, &l, l.stones[1], 0.0);
+        assert_eq!(core.game.screen(), Screen::Path, "closed");
+        click_at(&mut core, &l, l.stones[0], 0.0);
+        assert_eq!(core.game.screen(), Screen::Lesson(0));
+        click_at(&mut core, &l, l.home, 0.0);
+        assert_eq!(core.game.screen(), Screen::Path);
+        click_at(&mut core, &l, l.home, 0.0);
+        assert_eq!(core.game.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn the_ear_button_starts_the_listening_again() {
+        let l = Layout::new(1920.0);
+        let mut core = core_on(Screen::Path, 0);
+        core.game.set_marks([learn::Mark::Alone; learn::STONES]);
+        core.click(Target::Stone(2), 0.0);
+        core.frame(0.81, false);
+        assert_eq!(take(&mut core), [Out::On(60)]);
+        click_at(&mut core, &l, l.replay_button(false), 0.9);
+        assert_eq!(take(&mut core), [Out::Off(60)]);
+        core.frame(1.71, false);
+        assert_eq!(take(&mut core), [Out::On(60)]);
+    }
+
+    fn singing() -> Core {
+        let mut core = core_on(Screen::Lesson(0), 10);
+        core.frame(0.81, false);
+        assert_eq!(take(&mut core), [Out::On(60)]);
+        core
+    }
+
+    #[test]
+    fn sung_notes_are_released_on_panel_leave_and_screen_change() {
+        let releases: [fn(&mut Core); 3] = [Core::open_panel, Core::leave, |core| {
+            core.click(Target::Home, 0.9)
+        }];
+        for release in releases {
+            let mut core = singing();
+            release(&mut core);
+            assert_eq!(take(&mut core), [Out::Off(60)]);
+        }
+    }
+
+    #[test]
+    fn a_sung_note_is_released_when_play_time_ends() {
+        let mut core = core_on(Screen::Lesson(0), 10);
+        core.frame(599.9, false);
+        assert_eq!(take(&mut core), [Out::On(60)]);
+        core.frame(600.0, false);
+        assert_eq!(take(&mut core), [Out::Off(60), Out::Mute(true)]);
+    }
+
+    #[test]
+    fn the_panel_holds_the_lesson_and_closing_it_sings_again() {
+        let mut core = core_on(Screen::Lesson(0), 0);
+        core.open_panel();
+        core.frame(5.0, false);
+        assert_eq!(take(&mut core), []);
+        core.close_panel(5.0);
+        core.frame(5.81, false);
+        assert_eq!(take(&mut core), [Out::On(60)]);
+    }
+
     #[test]
     fn clicks_land_on_what_the_screen_shows() {
         let l = Layout::new(1920.0);
@@ -573,7 +679,20 @@ mod tests {
         assert_eq!(at(Screen::Home, l.lock), Some(Target::Lock));
         assert_eq!(at(Screen::Home, l.home), None);
         assert_eq!(at(Screen::Free, l.home), Some(Target::Home));
-        assert_eq!(at(Screen::Home, l.doors[1]), Some(Target::Door(1)));
+        assert_eq!(at(Screen::Home, l.home_doors[1]), Some(Target::Door(1)));
+        assert_eq!(at(Screen::Path, l.stones[4]), Some(Target::Stone(4)));
+        assert_eq!(
+            at(Screen::Lesson(0), l.replay_button(true)),
+            Some(Target::Replay)
+        );
+        assert_eq!(
+            at(Screen::Lesson(2), l.replay_button(false)),
+            Some(Target::Replay)
+        );
+        assert_eq!(
+            at(Screen::Lesson(2), l.whites[0]),
+            Some(Target::Key(Key::White(0)))
+        );
         assert_eq!(at(Screen::Shelf, l.doors[2]), Some(Target::Door(2)));
         assert_eq!(
             at(Screen::Wake, l.blacks[0]),

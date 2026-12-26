@@ -5,7 +5,7 @@ use super::logic::Tune;
 
 pub const STONES: usize = 6;
 /// The stone where the child says who sang, the tall or the small one.
-const EAR: usize = 0;
+pub const EAR: usize = 0;
 
 /// Before the first note.
 const LEAD_SECS: f64 = 0.8;
@@ -103,7 +103,6 @@ impl Lesson {
         self.stone == EAR
     }
 
-    #[cfg(test)]
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -111,6 +110,20 @@ impl Lesson {
     #[cfg(test)]
     pub fn pos(&self) -> usize {
         self.pos
+    }
+
+    /// The characters of this stone, in order.
+    pub fn notes(&self) -> &'static [usize] {
+        notes(self.stone)
+    }
+
+    /// How many notes show as done: those sung while listening, those played otherwise.
+    pub fn progress(&self) -> usize {
+        if self.phase == Phase::Listen && !self.is_ear() {
+            self.sung
+        } else {
+            self.pos
+        }
     }
 
     /// The mark this lesson earns when it ends.
@@ -231,6 +244,21 @@ impl Lesson {
             self.due = Some(now);
         } else {
             self.start(Phase::Listen, now);
+            self.sung = 0;
+        }
+    }
+
+    /// Nothing went by while the lesson was held: a listening starts again from its first
+    /// note, a wait starts again, and a note still to come is sung.
+    pub fn resume(&mut self, now: f64) {
+        if self.is_ear() {
+            if self.due.is_some() {
+                self.due = Some(now + LEAD_SECS);
+            }
+            return;
+        }
+        self.since = now;
+        if self.phase == Phase::Listen {
             self.sung = 0;
         }
     }

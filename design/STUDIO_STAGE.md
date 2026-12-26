@@ -520,7 +520,7 @@ Snapshots
 
 ## Kids mode
 
-A world without text for a child, from age 3. Mockup: `design/studio-stage/kids/Main.dc.html`. The code is `neothesia/src/scene/kids/`: `logic.rs` (rules, no drawing), `art.rs` (the note characters and pictures), `view.rs` (layout and drawing), `mod.rs` (the scene) and `snapshots.rs`.
+A world without text for a child, from age 3. Mockups: `design/studio-stage/kids/Main.dc.html` and `Learn.dc.html` (the learning path). The code is `neothesia/src/scene/kids/`: `logic.rs` (rules, no drawing), `learn.rs` (one stone of the path, no drawing), `art.rs` (the note characters and pictures), `view.rs` (layout and drawing), `mod.rs` (the scene) and `snapshots.rs`.
 
 Who is a child
 
@@ -536,9 +536,18 @@ In and out
 
 The game
 
-- Stage layout, always dark. Three doors: free play, wake the notes, first song. Keys match by pitch class, a wrong key only makes its character sway, and nothing is scored.
+- Stage layout, always dark. Four doors: free play, wake the notes, first song, the learning path. Keys match by pitch class, a wrong key only makes its character sway, and nothing is scored.
 - With play time over, the characters fall asleep and the sound is muted until a grown-up chooses "Back to the game".
 - Reduce motion keeps the characters still.
+
+The learning path
+
+- The fourth door (brown, ringed in amber) leads to six stones on a dotted path: low and high sounds, do, do-ré-mi, the two phrases of Au clair de la lune, then its start whole. A stone opens when the one before has a mark; closed stones are grey; a star marks a stone played alone. The blue character stands beside the next one.
+- A lesson goes listen (ear), play with the light (bulb), play without it (star). In the last part the key lights only after a wrong key or 4 s of waiting. The ear mark is a button that plays it again. The dots under the marks are coloured while the notes may be shown, grey until played after that.
+- The first stone asks who sang, the tall or the small one: the other characters sleep, no key lights, and nothing moves while the note sounds. A C below the C above middle C is the tall one.
+- Characters jump lower in a lesson, so that they never cover the dots.
+- While the grown-ups' panel is open the lesson is held; closing it starts the listening again, or the wait.
+- Marks are saved as soon as a stone ends, in `kids-learning` in the player's folder, and shown under "Learning" in the grown-ups' panel. A mark never goes down.
 
 Snapshots
 

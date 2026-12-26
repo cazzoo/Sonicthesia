@@ -23,6 +23,14 @@ pub const PINE: Color = Color::from_hex(0x1F4A46);
 pub const MEADOW: Color = Color::from_hex(0x2F6B45);
 pub const DUSK: Color = Color::from_hex(0x4A3A78);
 pub const CREAM: Color = Color::from_hex(0xF2F0EC);
+/// The door of the learning path.
+pub const BROWN: Color = Color::from_hex(0x6B3A1E);
+/// The path between the stones, a phase not current, a dot not yet played, and the icon of
+/// a closed stone.
+pub const TRAIL: Color = Color::from_hex(0x4A4A53);
+pub const PHASE_OFF: Color = Color::from_hex(0x6B6B74);
+pub const DOT_GREY: Color = Color::from_hex(0x8A8A94);
+pub const CLOSED_INK: Color = Color::from_hex(0xC2BFB8);
 
 pub fn height(i: usize) -> f32 {
     HEIGHTS[i] * CQW
@@ -56,6 +64,8 @@ pub struct Character {
     /// Centre.
     pub x: f32,
     pub feet_y: f32,
+    /// Height at scale 1, crest included.
+    pub tall: f32,
     pub scale: f32,
     pub face: Face,
     pub alpha: f32,
@@ -71,6 +81,7 @@ impl Character {
             i,
             x,
             feet_y,
+            tall: height(i),
             scale: 1.0,
             face: Face {
                 awake: true,
@@ -400,7 +411,7 @@ fn crest(space: &Space, i: usize, color: Color) {
 /// Character `i`, its feet at `feet_y`.
 pub fn character(ch: &Character) {
     let s = ch.scale;
-    let (w, h) = (BODY_W * s, height(ch.i) * s);
+    let (w, h) = (BODY_W * s, ch.tall * s);
     let (left, top) = (ch.x - w / 2.0, ch.feet_y - h);
     let pivot = pt(ch.x, ch.feet_y - h / 2.0);
     let color = tint(note_color(ch.i), ch.alpha, ch.bg);
@@ -502,6 +513,193 @@ pub fn sheep(x: f32, y: f32, size: f32) {
     }
     space.convex(&rounded(66.0, 26.0, 24.0, 32.0, [12.0; 4]), ink);
     space.disc(78.0, 38.0, 3.0, CREAM);
+}
+
+// --------------------------------------------------------------------------- learning path
+
+fn quad(p: [(f32, f32); 2]) -> [Vec2; 2] {
+    p.map(|(x, y)| pt(x, y))
+}
+
+/// Round dots every `period` along `points`, as a dashed SVG line with round ends.
+pub fn dotted(points: &[Vec2], period: f32, radius: f32, color: Color) {
+    let mut next = 0.0;
+    let mut gone = 0.0;
+    for pair in points.windows(2) {
+        let (dx, dy) = (pair[1].x - pair[0].x, pair[1].y - pair[0].y);
+        let len = dx.hypot(dy);
+        while len > 0.0 && next <= gone + len {
+            let t = (next - gone) / len;
+            let p = pt(pair[0].x + dx * t, pair[0].y + dy * t);
+            draw_convex(&ellipse(p, radius), color);
+            next += period;
+        }
+        gone += len;
+    }
+}
+
+/// Where the path between the stones runs, on the 1920 x 1080 stage.
+pub fn stone_path() -> Vec<Vec2> {
+    let mut out = vec![pt(130.0, 420.0)];
+    // Each segment's two controls and end, in the mockup's 1000 x 562 box.
+    let segments = [
+        [(210.0, 420.0), (200.0, 250.0), (290.0, 250.0)],
+        [(380.0, 250.0), (390.0, 420.0), (470.0, 420.0)],
+        [(550.0, 420.0), (560.0, 230.0), (640.0, 230.0)],
+        [(720.0, 230.0), (730.0, 400.0), (800.0, 400.0)],
+        [(870.0, 400.0), (870.0, 300.0), (870.0, 200.0)],
+    ];
+    for [a, b, to] in segments {
+        let from = *out.last().expect("a start");
+        out.extend(cubic(from, pt(a.0, a.1), pt(b.0, b.1), pt(to.0, to.1)));
+    }
+    out.into_iter()
+        .map(|p| pt(p.x * 1.92, p.y * 1.92))
+        .collect()
+}
+
+/// The path and the star drawn on the fourth door, `unit` px for each of its 210 x 300.
+pub fn door_path(x: f32, y: f32, unit: f32) {
+    let space = Space::new(pt(x, y), unit);
+    let mut line = vec![pt(30.0, 262.0)];
+    line.extend(cubic(
+        pt(30.0, 262.0),
+        pt(90.0, 262.0),
+        pt(60.0, 190.0),
+        pt(110.0, 180.0),
+    ));
+    line.extend(cubic(
+        pt(110.0, 180.0),
+        pt(160.0, 170.0),
+        pt(190.0, 150.0),
+        pt(170.0, 100.0),
+    ));
+    dotted(&space.map(&line), 25.0 * unit, 4.8 * unit, CREAM);
+    let star = [
+        (168.0, 26.0),
+        (177.0, 45.0),
+        (198.0, 48.0),
+        (183.0, 62.0),
+        (187.0, 83.0),
+        (168.0, 73.0),
+        (149.0, 83.0),
+        (153.0, 62.0),
+        (138.0, 48.0),
+        (159.0, 45.0),
+    ]
+    .map(|(x, y)| pt(x, y));
+    space.polygon(&star, c(theme().accent));
+}
+
+/// What a stone teaches, `size` wide around `x`, `y`.
+pub fn stone_icon(stone: usize, x: f32, y: f32, size: f32, color: Color) {
+    let space = picture(x - size / 2.0, y - size / 2.0, size);
+    let dots = |at: &[(f32, f32)]| {
+        for &(x, y) in at {
+            space.disc(x, y, 6.5, color);
+        }
+    };
+    match stone {
+        // A tall one and a small one.
+        0 => {
+            space.stroke(&quad([(30.0, 88.0), (30.0, 30.0)]), 13.0, color);
+            space.stroke(&quad([(68.0, 88.0), (68.0, 62.0)]), 13.0, color);
+        }
+        1 => dots(&[(50.0, 50.0)]),
+        2 => dots(&[(20.0, 72.0), (50.0, 50.0), (80.0, 28.0)]),
+        3 => dots(&[(14.0, 60.0), (38.0, 60.0), (62.0, 40.0), (86.0, 22.0)]),
+        4 => dots(&[(14.0, 60.0), (38.0, 22.0), (62.0, 40.0), (86.0, 60.0)]),
+        // Au clair de la lune.
+        _ => {
+            let (top, tip) = (pt(58.0, 14.0), pt(84.0, 64.0));
+            let mut outline = vec![top];
+            outline.extend(svg_arc(top, tip, 38.0, true, false));
+            outline.extend(svg_arc(tip, top, 31.0, false, true));
+            outline.pop();
+            space.polygon(&outline, color);
+            outline.push(top);
+            space.stroke(&outline, 6.0, color);
+        }
+    }
+}
+
+/// The three phases of a lesson, as icons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhaseIcon {
+    Ear,
+    Bulb,
+    Star,
+}
+
+/// A phase's icon in dark ink, `size` wide around `x`, `y`.
+pub fn phase_icon(icon: PhaseIcon, x: f32, y: f32, size: f32) {
+    let space = Space::new(pt(x - size / 2.0, y - size / 2.0), size / 24.0);
+    let ink = c(theme().on_accent);
+    let line = |points: &[Vec2]| space.stroke(points, 2.4, ink);
+    match icon {
+        PhaseIcon::Ear => {
+            let mut outer = vec![pt(7.0, 9.0)];
+            outer.extend(svg_arc(pt(7.0, 9.0), pt(17.0, 9.0), 5.0, false, true));
+            outer.extend(cubic(
+                pt(17.0, 9.0),
+                pt(17.0, 13.0),
+                pt(13.0, 13.0),
+                pt(13.0, 17.0),
+            ));
+            outer.extend(svg_arc(pt(13.0, 17.0), pt(7.5, 18.5), 3.0, false, true));
+            line(&outer);
+            let mut inner = vec![pt(10.0, 9.0)];
+            inner.extend(svg_arc(pt(10.0, 9.0), pt(14.0, 9.0), 2.0, false, true));
+            line(&inner);
+        }
+        PhaseIcon::Bulb => {
+            line(&quad([(9.0, 18.0), (15.0, 18.0)]));
+            line(&quad([(10.0, 21.0), (14.0, 21.0)]));
+            let mut glass = vec![pt(12.0, 3.0)];
+            glass.extend(svg_arc(pt(12.0, 3.0), pt(8.5, 13.8), 6.0, false, false));
+            glass.extend([pt(8.5, 15.0), pt(15.5, 15.0), pt(15.5, 13.8)]);
+            glass.extend(svg_arc(pt(15.5, 13.8), pt(12.0, 3.0), 6.0, false, false));
+            line(&glass);
+        }
+        PhaseIcon::Star => {
+            let star = [
+                (12.0, 3.0),
+                (14.7, 8.8),
+                (21.0, 9.5),
+                (16.3, 13.8),
+                (17.6, 20.0),
+                (12.0, 17.0),
+                (6.4, 20.0),
+                (7.7, 13.8),
+                (3.0, 9.5),
+                (9.3, 8.8),
+                (12.0, 3.0),
+            ];
+            line(&star.map(|(x, y)| pt(x, y)));
+        }
+    }
+}
+
+/// The amber star of a stone played alone, filling `x`, `y`, `size`, edged with `bg`.
+pub fn award_star(x: f32, y: f32, size: f32, bg: Color) {
+    let space = Space::new(pt(x, y), size / 24.0);
+    let outline = [
+        (12.0, 2.0),
+        (15.0, 8.5),
+        (22.0, 9.3),
+        (16.8, 14.1),
+        (18.3, 21.1),
+        (12.0, 17.6),
+        (5.7, 21.0),
+        (7.2, 14.0),
+        (2.0, 9.3),
+        (9.0, 8.5),
+    ]
+    .map(|(x, y)| pt(x, y));
+    space.polygon(&outline, c(theme().accent));
+    let mut closed = outline.to_vec();
+    closed.push(outline[0]);
+    space.stroke(&closed, 1.5, bg);
 }
 
 #[cfg(test)]
