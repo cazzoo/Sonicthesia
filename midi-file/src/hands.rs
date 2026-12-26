@@ -259,6 +259,9 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
 
 /// Notes starting this close to the first of a group belong to it.
 const GROUP_WINDOW: Duration = Duration::from_millis(30);
+/// Held notes remembered per hand, the newest ones: a file that leaves thousands of notes
+/// sounding must not make the search quadratic.
+const HELD_CAP: usize = 10;
 /// States kept after each group.
 const BEAM: usize = 16;
 const MIDDLE_C: f32 = 60.0;
@@ -380,6 +383,8 @@ fn split_hands(notes: &[&MidiNote]) -> Vec<Hand> {
                 let mut held = beam[parent].held.clone();
                 for (h, new) in [&group_notes[..k], &group_notes[k..]].iter().enumerate() {
                     held[h].extend(new.iter().map(|n| (n.note, n.end)));
+                    let excess = held[h].len().saturating_sub(HELD_CAP);
+                    held[h].drain(..excess);
                 }
                 State { cost, pos, held }
             })
@@ -683,6 +688,15 @@ mod tests {
             })
             .collect();
         let f = file(&[track(notes)]);
+        // And as many notes that are never released until the end.
+        let held = file(&[track(
+            (0..20_000)
+                .map(|i| (i as f32 * 0.01, 24 + (i % 80) as u8, 250.0))
+                .collect(),
+        )]);
+        let started = std::time::Instant::now();
+        HandMap::detect(&held);
+        let held_took = started.elapsed();
         let started = std::time::Instant::now();
         let map = HandMap::detect(&f);
         let took = started.elapsed();
@@ -691,5 +705,6 @@ mod tests {
         // Well under 100 ms in release; unoptimised builds are several times slower.
         let limit = if cfg!(debug_assertions) { 1000 } else { 100 };
         assert!(took < Duration::from_millis(limit), "{took:?}");
+        assert!(held_took < Duration::from_millis(limit), "{held_took:?}");
     }
 }
