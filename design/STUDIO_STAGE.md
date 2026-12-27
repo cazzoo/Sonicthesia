@@ -195,6 +195,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Code editor | `code_editor(id, rect, &mut CodeEditorState, error_line, read_only) -> CodeEditorResponse{changed, focused}` (`code_editor.rs`); `paint_code_editor` | Plug-in scripts: multi-line, monospaced (JetBrains Mono), line numbers, syntax colours. While editing it takes every key; Escape stops editing so Tab moves on |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
 | Segmented, maybe unset | `segmented_fit_pick(id, rect, &["Left hand", "Right hand"], Option<usize>, compact, enabled) -> Option<usize>` | A choice that can be empty or mixed (no pill); returns the segment picked this frame, even the one already shown |
@@ -280,12 +281,12 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage; the Stage page shows the toggle chips, transport, panels and tooltip). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage, Code; the Stage page shows the toggle chips, transport, panels and tooltip). PageUp and PageDown change page, T
   changes theme, Esc goes back.
 - `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
 - Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Batch 6 adds `PLAY_PNG_DIR` (`write_play_pngs`) and `FREEPLAY_PNG_DIR` (`write_free_play_pngs`), written to `design/studio-stage/6/`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
-  `design/studio-stage/0b/gallery-<page>-<theme>.png` (6 pages x 3 themes). See
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (7 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.
