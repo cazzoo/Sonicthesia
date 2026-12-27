@@ -1460,7 +1460,7 @@ impl PianoKeyboardRenderer {
             return;
         }
         let baseline = key.y + key.height - NAME_BOTTOM;
-        let is_c = key.note % 12 == 0;
+        let is_c = key.note.is_multiple_of(12);
         match plan.white {
             WhiteNames::All => draw_note_name(&name, cx, baseline, style, color),
             WhiteNames::CWithOctave if is_c => {

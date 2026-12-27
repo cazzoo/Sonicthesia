@@ -12,8 +12,6 @@ use piano_layout::KeyboardLayout;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::render::ply::piano_keyboard::KeyboardTheme;
-
 pub mod renderer_2d;
 
 pub use renderer_2d::Waterfall2D;
