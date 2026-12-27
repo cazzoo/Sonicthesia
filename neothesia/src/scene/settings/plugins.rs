@@ -473,6 +473,7 @@ mod tests {
             name: name.into(),
             keyboard: keyboard.into(),
             body: Body::Blocks(Template::OneColour.blocks()),
+            rules: light_plugins::default_rules(),
         }
     }
 

@@ -15,6 +15,7 @@ fn plugin(id: &str, name: &str, keyboard: &str, body: Body) -> Vec<u8> {
         name: name.into(),
         keyboard: keyboard.into(),
         body,
+        rules: light_plugins::default_rules(),
     }
     .to_text()
     .into_bytes()

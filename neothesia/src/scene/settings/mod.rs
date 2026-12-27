@@ -837,6 +837,7 @@ mod delete_tests {
             name: "Settings delete".into(),
             keyboard: String::new(),
             body: Body::Blocks(Template::OneColour.blocks()),
+            rules: light_plugins::default_rules(),
         };
         let key = store::save(None, &plugin).unwrap();
         let mut config = Config::for_tests();

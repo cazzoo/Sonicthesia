@@ -200,6 +200,7 @@ mod tests {
             name: name.into(),
             keyboard: "Glow".into(),
             body: Body::Blocks(Template::OneColour.blocks()),
+            rules: light_plugins::default_rules(),
         }
     }
 

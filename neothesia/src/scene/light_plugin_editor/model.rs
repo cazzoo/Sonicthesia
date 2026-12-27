@@ -2,8 +2,8 @@
 //! picked box, the moves between blocks and code, and when to save.
 
 use light_plugins::{
-    Blocks, Body, Dark, LightPlugin, PaletteColour, PluginError, Slot, Template, check, to_code,
-    visible_text,
+    Blocks, Body, Dark, LightPlugin, PaletteColour, PluginError, Rule, Slot, Template, check,
+    starting_rules, to_code, visible_text,
 };
 
 pub const MAX_BOXES: usize = 64;
@@ -101,6 +101,8 @@ pub struct Editor {
     pub name: String,
     pub keyboard: String,
     blocks: Option<Blocks>,
+    /// Not edited here yet; kept so that saving does not lose them.
+    rules: Vec<Rule>,
     /// The code, once it differs from what the blocks would write.
     source: Option<String>,
     mode: Mode,
@@ -126,6 +128,7 @@ impl Editor {
             name: name.chars().take(MAX_NAME_CHARS).collect(),
             keyboard: keyboard.chars().take(MAX_NAME_CHARS).collect(),
             blocks: None,
+            rules: starting_rules(template == Template::OneColour),
             source: None,
             mode: Mode::Blocks,
             message: Message::Light,
@@ -154,6 +157,7 @@ impl Editor {
             name: plugin.name,
             keyboard: plugin.keyboard,
             blocks,
+            rules: plugin.rules,
             source,
             mode,
             message: Message::Light,
@@ -204,6 +208,7 @@ impl Editor {
             name: self.name.clone(),
             keyboard: self.keyboard.clone(),
             body,
+            rules: self.rules.clone(),
         }
     }
 
@@ -448,6 +453,7 @@ impl Editor {
 
     pub fn apply_template(&mut self, template: Template) {
         self.template = Some(template);
+        self.rules = starting_rules(template == Template::OneColour);
         self.set_blocks(template.blocks());
         self.touch();
     }
@@ -585,6 +591,23 @@ mod tests {
 
     fn editor() -> Editor {
         Editor::new(Template::SeveralColours, "Colour Keys 61", "Colour Keys 61")
+    }
+
+    #[test]
+    fn a_new_plugin_gets_the_starting_rules_of_its_template() {
+        let mut e = Editor::new(Template::SeveralColours, "A", "");
+        assert_eq!(e.plugin().rules, light_plugins::starting_rules(false));
+        e.pick_template(Template::OneColour);
+        assert_eq!(e.plugin().rules, light_plugins::starting_rules(true));
+    }
+
+    #[test]
+    fn saving_keeps_the_rules_of_the_plugin() {
+        let mut plugin = Editor::new(Template::OneColour, "A", "").plugin();
+        plugin.rules.clear();
+        let mut e = Editor::open(plugin, false);
+        e.set_name("B");
+        assert_eq!(e.plugin().rules, []);
     }
 
     #[test]

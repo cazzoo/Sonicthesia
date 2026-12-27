@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::rules::{MAX_RULES, Rule, default_rules};
+
 pub const MAX_FILE_BYTES: usize = 64 * 1024;
 const FORMAT: u32 = 1;
 const MAX_NAME_CHARS: usize = 60;
@@ -61,6 +63,10 @@ pub struct LightPlugin {
     /// Part of the MIDI device name it is made for; may be empty.
     pub keyboard: String,
     pub body: Body,
+    /// What is lit when, the first rule that fits winning. A file without them lights the
+    /// waiting notes.
+    #[serde(default = "default_rules")]
+    pub rules: Vec<Rule>,
 }
 
 impl LightPlugin {
@@ -88,6 +94,9 @@ impl LightPlugin {
         }
         if self.keyboard.chars().count() > MAX_NAME_CHARS {
             return Err("The keyboard name may have at most 60 characters".into());
+        }
+        if self.rules.len() > MAX_RULES {
+            return Err("At most 8 rules".into());
         }
         match &self.body {
             Body::Blocks(blocks)
@@ -218,6 +227,7 @@ mod tests {
             name: "My keys".into(),
             keyboard: "Lumina".into(),
             body: Body::Blocks(Template::SeveralColours.blocks()),
+            rules: default_rules(),
         }
     }
 
@@ -314,6 +324,24 @@ mod tests {
         };
         assert!(bad(&|b| b.palette = vec![colour; 129]));
         assert!(!bad(&|b| b.palette = vec![colour; 128]));
+    }
+
+    #[test]
+    fn a_file_without_rules_lights_the_waiting_notes() {
+        let old = r#"(format: 1, id: "old", name: "Old", keyboard: "",
+            body: Code(source: "", blocks: None))"#;
+        assert_eq!(LightPlugin::parse(old).unwrap().rules, default_rules());
+    }
+
+    #[test]
+    fn eight_rules_are_accepted_and_nine_refused() {
+        let mut p = plugin();
+        p.rules.clear();
+        assert_eq!(parse(&p), Ok(p.clone()));
+        p.rules = default_rules().repeat(8);
+        assert_eq!(parse(&p), Ok(p.clone()));
+        p.rules = default_rules().repeat(9);
+        assert!(parse(&p).is_err());
     }
 
     #[test]

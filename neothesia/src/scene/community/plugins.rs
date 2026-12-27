@@ -282,6 +282,7 @@ pub(crate) mod tests {
             } else {
                 Body::Blocks(blocks)
             },
+            rules: light_plugins::default_rules(),
         }
     }
 

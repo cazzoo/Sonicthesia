@@ -8,6 +8,7 @@ mod explain;
 pub mod lights;
 pub mod message;
 pub mod model;
+pub mod rules;
 mod script;
 
 pub use codegen::*;
@@ -16,3 +17,4 @@ pub use engine::*;
 pub use lights::*;
 pub use message::*;
 pub use model::*;
+pub use rules::*;

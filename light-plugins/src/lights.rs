@@ -108,6 +108,7 @@ mod tests {
             name: "T".into(),
             keyboard: String::new(),
             body,
+            rules: crate::default_rules(),
         })
         .unwrap()
     }
@@ -188,6 +189,42 @@ mod tests {
         let later = later + Duration::from_secs(1);
         assert_eq!(lights.step(&mut r, &all, later).unwrap().len(), 13);
         assert_eq!(lights.step(&mut r, &all, later).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn every_key_lit_by_a_rule_arrives_within_the_budget() {
+        use crate::{KeyEvent, KeyState, Rule, RuleColour, RuleHand, What, When, apply};
+        let rule = Rule {
+            when: When::Press,
+            hand: RuleHand::Any,
+            what: What::Every,
+            colour: RuleColour::Hand,
+        };
+        let event = KeyEvent {
+            key: 60,
+            state: KeyState::Pressed,
+            left: false,
+            colour: RED,
+        };
+        let lit = apply(&[rule], &[event]).lit;
+        let (mut r, t) = (blocks(Template::AnyColour), Instant::now());
+        let mut lights = KeyLights::new(t);
+        let (mut keys, mut bytes) = (Vec::new(), 0);
+        for frame in 0..60u64 {
+            let at = Duration::from_millis(16 * frame);
+            for message in lights.step(&mut r, &lit, t + at).unwrap() {
+                bytes += message.len();
+                keys.push(message[2]);
+            }
+            // The last message may go over by its own length.
+            assert!(bytes as f64 <= BURST_BYTES + BYTES_PER_SECOND * at.as_secs_f64() + 7.0);
+        }
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            (0..128).collect::<Vec<u8>>(),
+            "each key once, all of them"
+        );
     }
 
     #[test]

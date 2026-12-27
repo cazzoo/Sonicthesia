@@ -278,6 +278,7 @@ mod tests {
                 source: source.into(),
                 blocks: None,
             },
+            rules: light_plugins::default_rules(),
         }
     }
 

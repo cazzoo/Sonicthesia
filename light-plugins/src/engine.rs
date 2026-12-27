@@ -154,6 +154,7 @@ mod tests {
             name: "T".into(),
             keyboard: String::new(),
             body,
+            rules: crate::default_rules(),
         }
     }
 
