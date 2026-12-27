@@ -2710,6 +2710,7 @@ dependencies = [
  "futures",
  "futures-channel",
  "image",
+ "light-plugins",
  "lilt",
  "log",
  "lumi",
