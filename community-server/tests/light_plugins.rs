@@ -192,6 +192,32 @@ async fn uploads_are_limited_per_day() {
 }
 
 #[tokio::test]
+async fn the_daily_limit_comes_before_the_file_is_read() {
+    let t = test_app_with(|c| c.limits.uploads_per_key_per_day = 1);
+    let a = t.account("alice").await;
+    assert_eq!(share(&t, &a, &blocks("one")).await.0, StatusCode::CREATED);
+    let (s, v) = share(&t, &a, b"not a plug-in").await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited"))
+    );
+}
+
+#[tokio::test]
+async fn only_two_plug_ins_are_checked_at_a_time() {
+    let t = test_app();
+    let a = t.account("alice").await;
+    let busy = t.state.plugin_checks().acquire_many_owned(2).await.unwrap();
+    let file = blocks("one");
+    let upload = share(&t, &a, &file);
+    tokio::pin!(upload);
+    let wait = std::time::Duration::from_millis(300);
+    assert!(tokio::time::timeout(wait, &mut upload).await.is_err());
+    drop(busy);
+    assert_eq!(upload.await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
 async fn report_hide_and_takedown() {
     let t = test_app();
     let a = t.account("alice").await;

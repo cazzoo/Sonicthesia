@@ -330,6 +330,11 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             "uploads are blocked for this account after repeated copyright takedowns",
         ));
     }
+    // The daily limit, before any work on the file. Checked again when the row is written.
+    let max_uploads = limits.uploads_per_key_per_day;
+    if state.limiter().uploads_today(&s.key, now) >= max_uploads {
+        return Err(daily_limit());
+    }
     let (mut meta, bytes) = read_multipart(&s).await?;
     // 2. rights
     if !meta.rights_confirmed {
@@ -342,7 +347,19 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     // 3 + 4. size and parse
     // Parsing is CPU work: keep it off the async workers.
     let (limits_owned, bytes) = (limits.clone(), bytes);
+    // The permit goes with the thread, which runs on even if the request is dropped.
+    let permit = match kind {
+        ItemKind::LightPlugin => Some(
+            state
+                .plugin_checks()
+                .acquire_owned()
+                .await
+                .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?,
+        ),
+        ItemKind::Song | ItemKind::Course => None,
+    };
     let (checked, bytes) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let r = match kind {
             ItemKind::Song => validate::check_midi(&bytes, &limits_owned).map(|_| Checked::Song),
             ItemKind::Course => validate::check_course(&bytes, &limits_owned).map(Checked::Course),
@@ -375,7 +392,6 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     };
     let tags_json = serde_json::to_string(&meta.tags).unwrap_or_else(|_| "[]".into());
     let key = s.key.clone();
-    let max_uploads = limits.uploads_per_key_per_day;
     let uploads_today = state.limiter().uploads_today(&key, now);
 
     let (summary, created) = state.with_db(|c| {
@@ -489,7 +505,7 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         };
         // 8. daily limit
         if uploads_today >= max_uploads {
-            return Err(ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached"));
+            return Err(daily_limit());
         }
         if created {
             tx.execute(
@@ -547,6 +563,10 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         StatusCode::OK
     };
     Ok((status, Json(summary)).into_response())
+}
+
+fn daily_limit() -> ApiFail {
+    ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached")
 }
 
 fn noun(kind: ItemKind) -> &'static str {
