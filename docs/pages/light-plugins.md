@@ -44,6 +44,9 @@ own.
 
 **Play a test** plays a few notes on screen, and on your keyboard when it uses the plug-in.
 
+Press a key on your keyboard, or click the one on screen: the blocks show the numbers sent for that
+key, and your keyboard lights it even before you choose **Use on my keyboard**.
+
 ### Find the colours
 
 Many keyboards pick a colour from a number, and the manual does not always say which. **Find the

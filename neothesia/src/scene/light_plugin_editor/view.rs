@@ -8,6 +8,7 @@ use neothesia_core::design::studio::{NOTE_PALETTE, Rgba, TextStyle, ThemeKind, r
 use super::colours::{COLOURS, FindColours};
 use super::demo::{Note, key_name, resting};
 use super::graph::{self, CLOSEST, GAME, Graph, SEND, WireKind};
+use super::live::{Live, SPAN};
 use super::model::{Choice, Editor, Message, Mode};
 use crate::gfx::{
     self, Color, KeyCode, code_line_xs, draw_circle, draw_code_line, draw_line,
@@ -59,6 +60,11 @@ pub enum Action {
     /// Yes to replacing the boxes with the ones the colours need.
     ReplaceWithColours,
     CloseColours,
+    /// A key of the on-screen keyboard is held down, then let go.
+    PressScreen(u8),
+    ReleaseScreen,
+    /// The window lost focus: releases may never arrive.
+    FocusLost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +95,10 @@ pub struct ViewState {
     shown: Option<(Message, usize, usize)>,
     /// The keyboards offered by the open "Use on my keyboard" menu.
     offered: Vec<DeviceId>,
+    /// Where the on-screen keyboard was last drawn.
+    pub keyboard_rect: Rect,
+    /// The pointer is holding a key of it.
+    screen_down: bool,
 }
 
 impl ViewState {
@@ -157,6 +167,11 @@ pub struct Props<'a> {
     /// The test's note; `None` when no test runs.
     pub playing: Option<Note>,
     pub buttons: Buttons,
+    pub live: &'a Live,
+    /// How far the dot is along the wires.
+    pub pulse: Option<f32>,
+    /// The line under "Test".
+    pub hint: &'static str,
 }
 
 /// The header's buttons.
@@ -336,11 +351,22 @@ pub fn draw(state: &mut ViewState, p: &Props) -> Vec<Action> {
     graph_column(state, p, left, &mut out);
     right_column(state, p, right, &mut out);
     overlays(state, p, &mut out);
+    if state.screen_down && !input::input().primary_down {
+        state.screen_down = false;
+        out.push(Action::ReleaseScreen);
+    }
+    focus_lost(&mut out);
     // Escape first leaves the name field.
     if focus::consume_unclaimed(KeyCode::Escape) && state.title.take().is_none() {
         out.push(Action::Back);
     }
     out
+}
+
+fn focus_lost(out: &mut Vec<Action>) {
+    if input::input().focus_lost {
+        out.push(Action::FocusLost);
+    }
 }
 
 /// Draw the open question or menu; a "yes" becomes its action.
@@ -536,17 +562,26 @@ fn node_box(r: Rect, title: &str) {
     text(title, r.x + 25.0, r.y + 18.0, TextStyle::H3, pal.text);
 }
 
-fn draw_wire(from: (f32, f32), to: (f32, f32), color: Color) {
+/// A wire; `live` while a key is pressed: brighter and thicker.
+fn draw_wire(from: (f32, f32), to: (f32, f32), color: Color, live: bool) {
+    let (color, width) = if live {
+        (
+            crate::ui::kit::button::lerp(color, c(theme().text), 0.4),
+            7.0,
+        )
+    } else {
+        (color, 5.0)
+    };
     if from.0 == to.0 {
-        draw_line(from.0, from.1, to.0, to.1, 5.0, color);
+        draw_line(from.0, from.1, to.0, to.1, width, color);
         return;
     }
     let points = graph::curve(from, to, 40);
     for pair in points.windows(2) {
-        draw_line(pair[0].0, pair[0].1, pair[1].0, pair[1].1, 5.0, color);
+        draw_line(pair[0].0, pair[0].1, pair[1].0, pair[1].1, width, color);
     }
     for (x, y) in points {
-        draw_circle(x, y, 2.2, color);
+        draw_circle(x, y, width * 0.44, color);
     }
 }
 
@@ -561,7 +596,7 @@ fn blocks_graph(state: &mut ViewState, p: &Props, x: f32, y: f32, out: &mut Vec<
     let at = |r: Rect| Rect::new(r.x + x, r.y + y, r.w, r.h);
     let slots = editor.slots();
     let dark = editor.message() == Message::Dark;
-    let note = p.playing.unwrap_or_else(resting);
+    let note = p.playing.or_else(|| p.live.shown()).unwrap_or_else(resting);
     let palette = editor.blocks().map_or(&[][..], |b| &b.palette);
 
     // Keep the picked box in view when it changes; the wheel moves freely.
@@ -580,8 +615,9 @@ fn blocks_graph(state: &mut ViewState, p: &Props, x: f32, y: f32, out: &mut Vec<
     state.scroll = g.scroll;
     let shift = |(px, py): (f32, f32)| (px + x, py + y);
 
+    let live = p.live.lead().is_some();
     for wire in &g.wires {
-        draw_wire(shift(wire.from), shift(wire.to), wire_ink(wire.kind));
+        draw_wire(shift(wire.from), shift(wire.to), wire_ink(wire.kind), live);
     }
 
     // The game's box.
@@ -687,6 +723,15 @@ fn blocks_graph(state: &mut ViewState, p: &Props, x: f32, y: f32, out: &mut Vec<
     for wire in &g.wires {
         if wire.to.1 == SEND.y {
             port(shift(wire.to), wire_ink(wire.kind));
+        }
+    }
+    if let Some(along) = p.pulse {
+        for wire in &g.wires {
+            let points = graph::curve(wire.from, wire.to, 100);
+            let at = (along.clamp(0.0, 1.0) * (points.len() - 1) as f32).round() as usize;
+            let (px, py) = shift(points[at]);
+            draw_circle(px, py, 10.0, c(pal.text));
+            draw_circle(px, py, 5.0, wire_ink(wire.kind));
         }
     }
 }
@@ -1109,10 +1154,10 @@ fn right_column(state: &mut ViewState, p: &Props, col: Rect, out: &mut Vec<Actio
         }
         Mode::Code => y = words_panel(col.x, y, col.w) + GAP,
     }
-    test_card(p, Rect::new(col.x, y, col.w, col.bottom() - y), out);
+    test_card(state, p, Rect::new(col.x, y, col.w, col.bottom() - y), out);
 }
 
-fn test_card(p: &Props, r: Rect, out: &mut Vec<Action>) {
+fn test_card(state: &mut ViewState, p: &Props, r: Rect, out: &mut Vec<Action>) {
     let pal = theme();
     card(r, radius::CARD);
     let x = r.x + CARD_PAD;
@@ -1143,60 +1188,95 @@ fn test_card(p: &Props, r: Rect, out: &mut Vec<Action>) {
     if button(id("find"), find_r, &find).clicked {
         out.push(Action::FindColours);
     }
-    let kb_y = y + 48.0 + 20.0;
+    let hint_y = y + 48.0 + space::S12;
+    let lines = gfx::wrap_lines(p.hint, TextStyle::Small, w, Some(2));
+    let small = line_h(TextStyle::Small);
+    for (i, line) in lines.iter().enumerate() {
+        let ly = hint_y + i as f32 * small;
+        text(line, x, ly, TextStyle::Small, pal.text_muted);
+    }
+    let kb_y = hint_y + lines.len() as f32 * small + space::S12;
     let kb_h = (r.bottom() - CARD_PAD - kb_y).min(260.0);
-    if kb_h > 40.0 {
-        keyboard(Rect::new(x, kb_y, w, kb_h), p);
+    if kb_h > 60.0 {
+        keyboard(state, Rect::new(x, kb_y, w, kb_h), p, out);
     }
 }
 
-/// Two octaves from C3, the test's key lit. Dark in every theme but high contrast, as a
-/// keyboard is.
-fn keyboard(r: Rect, p: &Props) {
-    let lit = p
+/// Room under the keys for the names of the Cs.
+const NAMES_H: f32 = 28.0;
+
+/// The two octaves from `base`: where each key is, the white ones first.
+fn key_rects(r: Rect, base: u8) -> Vec<(u8, Rect)> {
+    let kw = (r.w - 20.0) / 14.0;
+    let keys_h = r.h - 10.0 - NAMES_H;
+    let mut out = Vec::new();
+    for black in [false, true] {
+        for key in base..base.saturating_add(SPAN).min(128) {
+            let pc = usize::from(key % 12);
+            if matches!(pc, 1 | 3 | 6 | 8 | 10) != black {
+                continue;
+            }
+            let index = usize::from(key - base) / 12 * 7 + [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pc];
+            let rect = if black {
+                let bw = kw * 0.62;
+                Rect::new(
+                    r.x + 10.0 + (index as f32 + 1.0) * kw - bw / 2.0,
+                    r.y + 10.0,
+                    bw,
+                    keys_h * 0.6,
+                )
+            } else {
+                Rect::new(r.x + 11.0 + index as f32 * kw, r.y + 10.0, kw - 2.0, keys_h)
+            };
+            out.push((key, rect));
+        }
+    }
+    out
+}
+
+/// Two octaves, the pressed keys or the test's key lit; a click plays one. Dark in every theme
+/// but high contrast, as a keyboard is.
+fn keyboard(state: &mut ViewState, r: Rect, p: &Props, out: &mut Vec<Action>) {
+    let test = p
         .playing
         .filter(|_| p.editor.mode() == Mode::Code || p.editor.slots().contains(&Slot::Key));
+    let held = p.live.lit();
+    let keys = key_rects(r, p.live.window());
+    state.keyboard_rect = r;
+    if input::input().primary_pressed
+        && let Some(&(key, _)) = keys.iter().rev().find(|(_, k)| pointer_over(*k))
+    {
+        state.screen_down = true;
+        out.push(Action::PressScreen(key));
+    }
     with_theme(stage_theme(theme_kind()), || {
         let pal = theme();
         let white = crate::ui::kit::button::lerp(c(pal.border), c(pal.text_muted), 0.15);
         fill(r, radius::CONTROL, c(pal.bg));
-        let kw = (r.w - 20.0) / 14.0;
-        for black in [false, true] {
-            for key in 48u8..72 {
-                let pc = usize::from(key % 12);
-                if matches!(pc, 1 | 3 | 6 | 8 | 10) != black {
-                    continue;
-                }
-                let index =
-                    (usize::from(key) - 48) / 12 * 7 + [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pc];
-                let colour = match lit {
-                    Some(n) if n.key == key => rgb(n.colour),
-                    _ if black => c(pal.surface),
-                    _ => white,
-                };
-                let key_rect = if black {
-                    let bw = kw * 0.62;
-                    Rect::new(
-                        r.x + 10.0 + (index as f32 + 1.0) * kw - bw / 2.0,
-                        r.y + 10.0,
-                        bw,
-                        (r.h - 20.0) * 0.6,
-                    )
-                } else {
-                    Rect::new(
-                        r.x + 11.0 + index as f32 * kw,
-                        r.y + 10.0,
-                        kw - 2.0,
-                        r.h - 20.0,
-                    )
-                };
-                gfx::draw_rounded_rectangle_corners(
-                    key_rect.x,
-                    key_rect.y,
-                    key_rect.w,
-                    key_rect.h,
-                    [0.0, 0.0, 6.0, 6.0],
-                    colour,
+        for &(key, key_rect) in &keys {
+            let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
+            let lit =
+                held[usize::from(key)].or_else(|| test.filter(|n| n.key == key).map(|n| n.colour));
+            let colour = match lit {
+                Some(lit) => rgb(lit),
+                None if black => c(pal.surface),
+                None => white,
+            };
+            gfx::draw_rounded_rectangle_corners(
+                key_rect.x,
+                key_rect.y,
+                key_rect.w,
+                key_rect.h,
+                [0.0, 0.0, 6.0, 6.0],
+                colour,
+            );
+            if key % 12 == 0 {
+                centred(
+                    &key_name(key),
+                    Rect::new(key_rect.x - 6.0, 0.0, key_rect.w + 12.0, 0.0),
+                    key_rect.bottom() + 3.0,
+                    TextStyle::Caption,
+                    c(pal.text_muted),
                 );
             }
         }
@@ -1382,6 +1462,7 @@ pub fn draw_colours(
         out.push(Action::UseColours);
     }
     confirm(state, &mut out);
+    focus_lost(&mut out);
     if focus::consume_unclaimed(KeyCode::Escape) {
         out.push(Action::CloseColours);
     }

@@ -5,15 +5,18 @@
 mod colours;
 mod demo;
 mod graph;
+mod live;
 mod model;
 mod view;
 
 use std::time::{Duration, Instant};
 
-use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
+use ::devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
 use light_plugins::{LightPlugin, PluginError, Template};
+use midi_file::midly::MidiMessage;
 
 use self::colours::{FindColours, KEYS};
+use self::live::{Live, Source};
 use self::model::{Autosave, Due, Editor, Move};
 use self::view::{Action, Ask, Buttons, ViewState};
 use crate::NeothesiaEvent;
@@ -47,6 +50,14 @@ pub struct LightPluginEditorScene {
     picked: Option<DeviceId>,
     /// When "Play a test" was pressed.
     playing: Option<Instant>,
+    /// The keys pressed now, and the one the blocks show.
+    live: Live,
+    /// The keyboard pressed keys are lit on; it stays in preview, dark, after they are let go.
+    live_device: Option<DeviceId>,
+    /// When the last key was pressed, for the dot on the wires.
+    pressed_at: Option<Instant>,
+    /// A LUMI is connected: it lights itself.
+    lumi: bool,
     colours: Option<FindColours>,
     /// The keyboard shows a preview that must be stopped.
     previewing: bool,
@@ -119,6 +130,10 @@ impl LightPluginEditorScene {
             keyboards: Vec::new(),
             picked: None,
             playing: None,
+            live: Live::default(),
+            live_device: None,
+            pressed_at: None,
+            lumi: false,
             colours: None,
             previewing: false,
             actions: Vec::new(),
@@ -238,6 +253,8 @@ impl LightPluginEditorScene {
         let key = self.saved_key(toast)?;
         // Nothing keeps playing behind the dialog.
         self.playing = None;
+        self.live.release_all();
+        self.live_device = None;
         self.colours = None;
         Some(NeothesiaEvent::ShareToCommunity(ShareTarget::LightPlugin(
             key,
@@ -279,16 +296,11 @@ impl LightPluginEditorScene {
             Action::DarkOwn(own) => editor.set_dark_own(own),
             Action::EditMessage(message) => editor.edit_message(message),
             Action::Source(text) => editor.set_source(&text),
-            Action::TogglePlay => {
-                self.playing = match self.playing {
-                    Some(_) => None,
-                    None => Some(Instant::now()),
-                };
-            }
-            Action::FindColours => {
-                self.playing = None;
-                self.colours = Some(FindColours::default());
-            }
+            Action::TogglePlay => self.toggle_play(),
+            Action::FindColours => self.start_colours(),
+            Action::PressScreen(key) => self.press(Source::Screen, key),
+            Action::ReleaseScreen => self.live.release_source(&Source::Screen),
+            Action::FocusLost => self.live.release_all(),
             Action::Answer(colour) => {
                 if let Some(c) = &mut self.colours {
                     c.answer(colour);
@@ -360,35 +372,77 @@ impl LightPluginEditorScene {
 
     /// The keyboard "Find the colours" tries numbers on: the target, else the only one.
     fn colour_target(&self, ctx: &Context) -> Option<DeviceId> {
-        self.target(ctx)
-            .or_else(|| match self.keyboards.as_slice() {
-                [(id, _)] => Some(id.clone()),
-                _ => None,
-            })
+        live::preview_device(self.target(ctx), &Source::Screen, &self.keyboards)
     }
 
-    /// Show on the keyboard what the test or "Find the colours" wants, or stop doing so.
-    fn drive_preview(&mut self, ctx: &mut Context) {
-        let mut wanted = [None; 128];
-        let shown = if let Some(colours) = &self.colours {
+    fn toggle_play(&mut self) {
+        self.playing = match self.playing {
+            Some(_) => None,
+            None => {
+                // The test takes over from the player's keys.
+                self.live = Live::default();
+                self.live_device = None;
+                Some(Instant::now())
+            }
+        };
+    }
+
+    fn start_colours(&mut self) {
+        self.playing = None;
+        self.live.release_all();
+        self.live_device = None;
+        self.colours = Some(FindColours::default());
+    }
+
+    /// A key went down, on a keyboard or on the screen. Ignored while finding the colours.
+    fn press(&mut self, source: Source, key: u8) {
+        if self.colours.is_some() {
+            return;
+        }
+        self.playing = None;
+        self.live.press(source, key);
+        self.pressed_at = Some(Instant::now());
+    }
+
+    /// What the keyboard should show now, and which one. `target` is the keyboard that uses
+    /// this plug-in or was picked for it.
+    fn shown_on_keyboard(
+        &mut self,
+        target: Option<DeviceId>,
+    ) -> Option<(DeviceId, LightPlugin, [Option<light_plugins::Rgb>; 128])> {
+        if let Some(colours) = &self.colours {
+            let mut wanted = [None; 128];
             for key in KEYS {
                 wanted[usize::from(key)] = Some([0xFF; 3]);
             }
-            self.colour_target(ctx).map(|d| {
-                (
-                    d,
-                    colours.trial(&self.editor.plugin(), self.editor.blocks()),
-                )
-            })
+            let device = live::preview_device(target, &Source::Screen, &self.keyboards)?;
+            let trial = colours.trial(&self.editor.plugin(), self.editor.blocks());
+            return Some((device, trial, wanted));
+        }
+        let (device, wanted) = if let Some((source, _)) = self.live.lead() {
+            self.live_device = live::preview_device(target, source, &self.keyboards);
+            (self.live_device.clone(), self.live.lit())
         } else if let Some(since) = self.playing {
             let note = demo::note_at(since.elapsed().as_secs_f64());
+            let mut wanted = [None; 128];
             wanted[usize::from(note.key)] = Some(note.colour);
-            self.target(ctx).zip(self.previewed().cloned())
+            (target, wanted)
         } else {
-            None
+            // Released keys go dark; the keyboard stays ready for the next press.
+            let still_there = self
+                .live_device
+                .clone()
+                .filter(|d| self.keyboards.iter().any(|(id, _)| id == d));
+            (still_there, [None; 128])
         };
-        match shown {
-            Some((device, plugin)) => {
+        Some((device?, self.previewed()?.clone(), wanted))
+    }
+
+    /// Show on the keyboard what is pressed, the test or "Find the colours", or stop doing so.
+    fn drive_preview(&mut self, ctx: &mut Context) {
+        let target = self.target(ctx);
+        match self.shown_on_keyboard(target) {
+            Some((device, plugin, wanted)) => {
                 let devices = ctx.midi_input.devices();
                 ctx.light_plugins.sync(&devices, &ctx.config);
                 ctx.light_plugins.preview(&device, &plugin, wanted);
@@ -434,7 +488,11 @@ impl PlyScene for LightPluginEditorScene {
     }
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        self.keyboards = keyboards(&ctx.midi_input.devices());
+        let devices = ctx.midi_input.devices();
+        self.keyboards = keyboards(&devices);
+        self.lumi = devices
+            .iter()
+            .any(|(i, s, connected)| i.kind == DeviceKind::Lumi && s.enabled && *connected);
         let mut event = None;
         for action in std::mem::take(&mut self.actions) {
             event = self.handle(ctx, action).or(event);
@@ -461,10 +519,41 @@ impl PlyScene for LightPluginEditorScene {
                     .playing
                     .map(|since| demo::note_at(since.elapsed().as_secs_f64())),
                 buttons: self.buttons,
+                live: &self.live,
+                pulse: self.pressed_at.and_then(|at| {
+                    live::pulse(
+                        at.elapsed().as_secs_f32(),
+                        crate::ui::theme::reduce_motion(),
+                    )
+                }),
+                hint: live::hint(self.keyboards.len(), self.lumi),
             };
             view::draw(&mut self.view, &props)
         };
         self.actions.extend(actions);
+    }
+
+    fn handle_device_event(&mut self, event: &DeviceEvent) {
+        match event {
+            DeviceEvent::Midi {
+                device, message, ..
+            } if device.0 != ::devices::MIC_ID => {
+                let source = Source::Device(device.clone());
+                match *message {
+                    MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
+                        self.press(source, key.as_int());
+                    }
+                    MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
+                        self.live.release(&source, key.as_int());
+                    }
+                    _ => {}
+                }
+            }
+            DeviceEvent::Disconnected(id) => {
+                self.live.release_source(&Source::Device(id.clone()));
+            }
+            _ => {}
+        }
     }
 
     fn on_window_close(&mut self, ctx: &mut Context) {

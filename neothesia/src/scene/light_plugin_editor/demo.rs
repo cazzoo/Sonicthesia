@@ -27,6 +27,14 @@ pub fn note_at(elapsed: f64) -> Note {
     }
 }
 
+/// A key the player pressed: amber from middle C up, blue below.
+pub fn key_note(key: u8) -> Note {
+    Note {
+        key,
+        colour: rgb(NOTE_PALETTE[usize::from(key < 60)]),
+    }
+}
+
 /// The note the boxes show while no test runs.
 pub fn resting() -> Note {
     note_at(3.0 * STEP_SECS)

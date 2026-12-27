@@ -1,6 +1,7 @@
 use neothesia_core::design::studio::ThemeKind;
 
 use super::*;
+use crate::scene::light_plugin_editor::live::{Live, Source, hint};
 use crate::ui::kit::input::FrameInput;
 use crate::ui::kit::testing::{
     assert_no_problems, at, drawn_at_scale, frame, keys, press, release,
@@ -16,6 +17,18 @@ struct Shot {
     playing: Option<Note>,
     colours: Option<FindColours>,
     buttons: Buttons,
+    live: Live,
+    pulse: Option<f32>,
+    hint: &'static str,
+}
+
+/// G3 held on a keyboard, then E4.
+fn pressed() -> Live {
+    let mut live = Live::default();
+    let device = Source::Device(DeviceId("Colour Keys 61".into()));
+    live.press(device.clone(), 55);
+    live.press(device, 64);
+    live
 }
 
 fn new_editor() -> Editor {
@@ -40,6 +53,9 @@ fn shot(name: &'static str, editor: Editor) -> Shot {
         playing: Some(resting()),
         colours: None,
         buttons: Buttons::Own,
+        live: Live::default(),
+        pulse: None,
+        hint: hint(1, false),
     }
 }
 
@@ -54,6 +70,9 @@ fn draw_shot(state: &mut ViewState, s: &Shot) -> Vec<Action> {
                 error_line: s.error_line,
                 playing: s.playing,
                 buttons: s.buttons,
+                live: &s.live,
+                pulse: s.pulse,
+                hint: s.hint,
             },
         ),
     }
@@ -103,6 +122,12 @@ fn shots() -> Vec<Shot> {
             kind: ThemeKind::Light,
             ..shot("editor-blocks-light", new_editor())
         },
+        Shot {
+            live: pressed(),
+            pulse: Some(0.5),
+            playing: None,
+            ..shot("editor-live-key-dark", new_editor())
+        },
         shot("editor-code-dark", code_editor_model()),
         Shot {
             status: (broken.check().unwrap_err().to_string(), false),
@@ -139,6 +164,22 @@ fn shots() -> Vec<Shot> {
         Shot {
             window: 1440.0,
             ..shot("extra-own-dark", own_dark)
+        },
+        Shot {
+            window: 1440.0,
+            live: pressed(),
+            playing: None,
+            hint: hint(0, true),
+            ..shot("extra-lumi-code-1440", code_editor_model())
+        },
+        Shot {
+            window: 1440.0,
+            hint: hint(0, true),
+            ..shot("extra-lumi-own-dark", {
+                let mut e = opened(Template::OneColour);
+                e.edit_message(Message::Dark);
+                e
+            })
         },
         Shot {
             buttons: Buttons::Community,
@@ -217,6 +258,26 @@ fn boxes_back_and_escape_report_what_was_done() {
     // An open question takes Escape first.
     state.ask(Ask::Leave);
     assert!(run(&mut state, &s, keys(&[crate::gfx::KeyCode::Escape])).is_empty());
+    crate::ui::kit::reset();
+}
+
+#[test]
+fn a_click_on_the_screen_keyboard_holds_the_key_until_the_button_is_let_go() {
+    crate::ui::kit::reset();
+    let s = shot("", new_editor());
+    let mut state = ViewState::default();
+    run(&mut state, &s, FrameInput::default());
+    let r = state.keyboard_rect;
+    // Low on the first white key, below the black ones.
+    let (x, y) = (r.x + 14.0, r.y + r.h * 0.7);
+    let down = run(&mut state, &s, press(x, y));
+    assert_eq!(down, [Action::PressScreen(48)]);
+    assert_eq!(run(&mut state, &s, release(x, y)), [Action::ReleaseScreen]);
+    let lost = FrameInput {
+        focus_lost: true,
+        ..Default::default()
+    };
+    assert_eq!(run(&mut state, &s, lost), [Action::FocusLost]);
     crate::ui::kit::reset();
 }
 

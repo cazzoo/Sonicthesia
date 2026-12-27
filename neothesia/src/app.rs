@@ -436,6 +436,7 @@ impl Sonicthesia {
                 {
                     self.mic_guard.reset();
                 }
+                self.current_scene.handle_device_event(event);
                 let routed = crate::device_routing::route(
                     event,
                     self.context.midi_input.settings(),
