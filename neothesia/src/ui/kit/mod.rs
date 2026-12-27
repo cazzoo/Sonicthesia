@@ -7,6 +7,7 @@
 
 pub mod anim;
 pub mod button;
+pub mod choice_grid;
 pub mod containers;
 pub mod display;
 pub mod focus;

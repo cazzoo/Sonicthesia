@@ -677,6 +677,39 @@ pub fn draw_triangle(v1: Vec2, v2: Vec2, v3: Vec2, color: Color) {
     });
 }
 
+/// A filled convex polygon, its corners in order. Fewer than three draw nothing.
+pub fn draw_convex(points: &[Vec2], color: Color) {
+    if points.len() < 3 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        s.push(Shape::convex_polygon(
+            points.iter().map(|p| t.apply(p.x, p.y)).collect(),
+            color.to_egui(),
+            Stroke::NONE,
+        ))
+    });
+}
+
+/// A rectangle shading from `top` at its top edge to `bottom` at its bottom edge.
+pub fn draw_gradient_rect(area: crate::ui::layout::Rect, top: Color, bottom: Color) {
+    if area.w <= 0.0 || area.h <= 0.0 || (top.a <= 0.0 && bottom.a <= 0.0) {
+        return;
+    }
+    paint(|t, s| {
+        let r = rect(t, area.x, area.y, area.w, area.h);
+        let mut mesh = egui::Mesh::default();
+        let (top, bottom) = (top.to_egui(), bottom.to_egui());
+        mesh.colored_vertex(r.left_top(), top);
+        mesh.colored_vertex(r.right_top(), top);
+        mesh.colored_vertex(r.right_bottom(), bottom);
+        mesh.colored_vertex(r.left_bottom(), bottom);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        s.push(Shape::mesh(mesh));
+    });
+}
+
 /// Seconds since the app started.
 pub fn get_time() -> f64 {
     start_instant().elapsed().as_secs_f64()
@@ -833,6 +866,47 @@ mod tests {
         // Virtual 1920×1080 at half size: the clip is y 100..300 in points.
         let clipped = Rect::from_min_max(pos2(0.0, 100.0), pos2(960.0, 300.0));
         assert_eq!(clips, vec![screen, clipped, screen]);
+    }
+
+    #[test]
+    fn polygons_and_gradients_follow_the_transform_and_the_clip() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera(VIRTUAL_W);
+            push_clip(0.0, 0.0, 200.0, 200.0);
+            set_paint_offset(20.0);
+            draw_convex(
+                &[
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(100.0, 0.0),
+                    Vec2::new(100.0, 100.0),
+                ],
+                WHITE,
+            );
+            draw_gradient_rect(
+                crate::ui::layout::Rect::new(0.0, 0.0, 100.0, 40.0),
+                WHITE,
+                Color::new(1.0, 1.0, 1.0, 0.0),
+            );
+            clear_paint_offset();
+            pop_clip();
+            end_frame();
+        });
+        out.textures_delta.clear();
+        assert_eq!(out.shapes.len(), 2);
+        // Half-size window: 20 virtual px of paint offset is 10 points.
+        for shape in &out.shapes {
+            let bounds = shape.shape.visual_bounding_rect();
+            assert!((bounds.min.x - 10.0).abs() < 1.0, "{bounds:?}");
+            assert!((bounds.max.x - 60.0).abs() < 1.0, "{bounds:?}");
+            // The clip was set before the offset, so it stays put.
+            assert_eq!(shape.clip_rect.max, pos2(100.0, 100.0));
+        }
     }
 
     #[test]
