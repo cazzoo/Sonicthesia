@@ -165,6 +165,14 @@ enum State {
     Highway,
     /// The road with names, one colour per note.
     HighwayNotes,
+    /// The scrolling staff.
+    Sheet,
+    /// The staff with names on the heads.
+    SheetNames,
+    /// The staff in a passage full of notes.
+    SheetDense,
+    /// The staff above the falling notes.
+    Duo,
 }
 
 impl State {
@@ -182,6 +190,10 @@ impl State {
             State::PerNote => "per_note",
             State::Highway => "highway",
             State::HighwayNotes => "highway-notes",
+            State::Sheet => "sheet",
+            State::SheetNames => "sheet-names",
+            State::SheetDense => "sheet-dense",
+            State::Duo => "duo",
         }
     }
 }
@@ -283,6 +295,23 @@ fn shots() -> Vec<Shot> {
             pct: 100,
         });
     }
+    for (state, kind, width) in [
+        (State::Sheet, ThemeKind::Dark, 1920.0),
+        (State::Sheet, ThemeKind::Dark, 1440.0),
+        (State::Sheet, ThemeKind::Light, 1920.0),
+        (State::Sheet, ThemeKind::HighContrast, 1920.0),
+        (State::SheetNames, ThemeKind::Dark, 1920.0),
+        (State::SheetDense, ThemeKind::Dark, 1920.0),
+        (State::Duo, ThemeKind::Dark, 1920.0),
+        (State::Duo, ThemeKind::Dark, 1440.0),
+    ] {
+        out.push(Shot {
+            state,
+            kind,
+            width,
+            pct: 100,
+        });
+    }
     out
 }
 
@@ -304,6 +333,16 @@ fn scene_for(state: State) -> PlyPlayingScene {
     let mut config = Config::for_tests();
     if matches!(state, State::Highway | State::HighwayNotes) {
         config.set_note_view(NoteView::Highway);
+    }
+    if matches!(state, State::Sheet | State::SheetNames | State::SheetDense) {
+        config.set_note_view(NoteView::Sheet);
+    }
+    if state == State::Duo {
+        config.set_note_view(NoteView::SheetFalling);
+    }
+    if state == State::SheetNames {
+        config.set_key_names(KeyNames::All);
+        config.set_note_labels(true);
     }
     if matches!(state, State::Solfege | State::PerNote | State::HighwayNotes) {
         config.set_note_naming(NoteNaming::Solfege);
@@ -334,6 +373,8 @@ fn scene_for(state: State) -> PlyPlayingScene {
         scene
     };
     scene.build_waterfall(&config);
+    scene.sync_sheet();
+    scene.sheet.wait();
     scene
 }
 
@@ -352,7 +393,11 @@ fn pose(view: &mut HudView, state: State) {
         | State::Solfege
         | State::PerNote
         | State::Highway
-        | State::HighwayNotes => {}
+        | State::HighwayNotes
+        | State::Sheet
+        | State::SheetNames
+        | State::SheetDense
+        | State::Duo => {}
         State::Paused => {
             view.paused = true;
             view.modal = Modal::Pause;
@@ -405,7 +450,13 @@ fn render_shot(shot: &Shot) -> image::RgbaImage {
             scene.piano_keyboard.update(1.0);
         }
         if let Some(waterfall) = &mut scene.waterfall {
-            waterfall.update(if state == State::Lesson { -0.4 } else { 1.7 });
+            waterfall.update(match state {
+                State::Lesson => -0.4,
+                // Well into the song, where the staff has a past; the ninth phrase is busy.
+                State::Sheet | State::SheetNames | State::Duo => 8.05,
+                State::SheetDense => 50.6,
+                _ => 1.7,
+            });
         }
         scene.feed_key_hands();
         scene.feedback = Feedback::default();

@@ -3,8 +3,12 @@
 
 mod falling;
 mod highway;
+mod sheet;
+mod sheet_layout;
 
 use neothesia_core::config::NoteView;
+use sheet_layout::SheetLayout;
+pub use sheet_layout::SheetLoader;
 
 use crate::coach::bars::BarMap;
 use crate::render::ply::PlyWaterfallRenderer;
@@ -28,6 +32,8 @@ pub struct ViewFrame<'a> {
     pub keyboard: Rect,
     pub keys: &'a [KeySpan],
     pub bars: &'a BarMap,
+    /// The song as a staff, once built; the sheet views fall back to falling notes without.
+    pub sheet: Option<&'a SheetLayout>,
     #[allow(dead_code)] // for the views with effects of their own
     pub reduce_motion: bool,
 }
@@ -47,17 +53,26 @@ impl ViewFrame<'_> {
     }
 }
 
+/// Whether a view needs the song engraved.
+pub fn needs_sheet(view: NoteView) -> bool {
+    matches!(view.shown(), NoteView::Sheet | NoteView::SheetFalling)
+}
+
 pub fn render(view: NoteView, frame: &ViewFrame) {
-    match view.shown() {
-        NoteView::Highway => highway::render(frame),
+    match (view.shown(), frame.sheet) {
+        (NoteView::Highway, _) => highway::render(frame),
+        (NoteView::Sheet, Some(sheet)) => sheet::render(frame, sheet),
+        (NoteView::SheetFalling, Some(sheet)) => sheet::render_duo(frame, sheet),
         _ => falling::render(frame),
     }
 }
 
 /// The seconds of the song on screen: before the current time and after it.
 pub fn window_secs(view: NoteView, frame: &ViewFrame) -> (f32, f32) {
-    match view.shown() {
-        NoteView::Highway => highway::window_secs(frame),
+    match (view.shown(), frame.sheet) {
+        (NoteView::Highway, _) => highway::window_secs(frame),
+        (NoteView::Sheet, Some(sheet)) => sheet::window_secs(frame, sheet),
+        (NoteView::SheetFalling, Some(_)) => sheet::duo_window_secs(frame),
         _ => falling::window_secs(frame),
     }
 }

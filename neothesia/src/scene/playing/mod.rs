@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::coach::bars::BarMap;
 use crate::gfx::prelude::*;
 use crate::note_style::NoteStyle;
-use crate::render::note_view::{self, KeySpan, ViewFrame};
+use crate::render::note_view::{self, KeySpan, SheetLoader, ViewFrame};
 use crate::render::ply::PianoKeyboardRenderer;
 use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::logic::{self, Modal};
@@ -48,6 +48,8 @@ pub struct PlyPlayingScene {
     note_view: NoteView,
     /// The song's bars, which some views draw.
     bars: BarMap,
+    /// The song engraved, for the sheet views.
+    sheet: SheetLoader,
     playback_time: f32,
 
     // Top bar state
@@ -233,6 +235,7 @@ impl PlyPlayingScene {
             waterfall: None,
             note_view: config.note_view(),
             bars,
+            sheet: SheetLoader::default(),
             playback_time: -lead_in,
             speed_multiplier: logic::clamp_speed(playback.speed),
             runtime_gain,
@@ -684,8 +687,28 @@ impl PlyPlayingScene {
             keyboard: self.piano_keyboard.rect(),
             keys,
             bars: &self.bars,
+            sheet: self.sheet.ready(),
             reduce_motion: reduce_motion(),
         })
+    }
+
+    /// With a sheet view chosen, have the staff built for the hands and tracks in play, and
+    /// take it in once it is. The building is done on a thread of its own.
+    fn sync_sheet(&mut self) {
+        if !note_view::needs_sheet(self.note_view) {
+            return;
+        }
+        let hands = self.hand_map().clone();
+        let hidden = self
+            .song
+            .config
+            .tracks
+            .iter()
+            .filter(|t| !t.visible)
+            .map(|t| t.track_id)
+            .collect();
+        self.sheet.request(&self.song.file, &hands, hidden);
+        self.sheet.poll();
     }
 
     /// The seconds of the song the note view shows, behind and ahead.
@@ -1065,6 +1088,7 @@ impl PlyPlayingScene {
 
         // Before the HUD reads `keyboard_top`: a window resize moves the keys this frame.
         self.piano_keyboard.update_window_size();
+        self.sync_sheet();
 
         if self.waterfall.is_none() {
             self.initialize_waterfall(ctx);
@@ -2126,8 +2150,27 @@ mod behaviour_tests {
         assert_eq!(behind, 0.0);
         assert!(ahead > scene.keyboard_top() / speed, "the road shows more");
         // A view that is not built yet draws as Falling.
-        scene.set_note_view(&mut config, NoteView::Sheet);
+        scene.set_note_view(&mut config, NoteView::SideScroll);
         assert_eq!(scene.window_secs(), (0.0, scene.keyboard_top() / speed));
+    }
+
+    #[test]
+    fn the_sheet_views_fall_back_until_the_staff_is_built() {
+        let mut config = Config::for_tests();
+        let mut scene = scene_with_notes();
+        let falling = scene.window_secs();
+        scene.sync_sheet();
+        assert!(scene.sheet.ready().is_none(), "not built for Falling");
+        scene.set_note_view(&mut config, NoteView::Sheet);
+        assert_eq!(scene.window_secs(), falling);
+        scene.sync_sheet();
+        scene.sheet.wait();
+        let (behind, ahead) = scene.window_secs();
+        assert!(behind > 0.0 && ahead > 0.0);
+        scene.set_note_view(&mut config, NoteView::SheetFalling);
+        let (behind, ahead) = scene.window_secs();
+        assert_eq!(behind, 0.0);
+        assert!(ahead > 0.0 && ahead < falling.1, "the lower half");
     }
 
     #[test]

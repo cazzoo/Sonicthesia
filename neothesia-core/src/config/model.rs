@@ -259,7 +259,12 @@ impl NoteView {
     ];
 
     /// The views that can be chosen now.
-    pub const BUILT: &[Self] = &[Self::Falling, Self::Highway];
+    pub const BUILT: &[Self] = &[
+        Self::Falling,
+        Self::Highway,
+        Self::Sheet,
+        Self::SheetFalling,
+    ];
 
     /// The view drawn for this choice: itself once built, else `Falling`.
     pub fn shown(self) -> Self {
