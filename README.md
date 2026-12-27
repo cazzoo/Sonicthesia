@@ -43,6 +43,21 @@ All binary releases:
 
 The game renders with macroquad; build with `cargo build`. On Linux, install the build deps first: `libasound2-dev libudev-dev pkg-config libx11-dev libxi-dev libgl1-mesa-dev`.
 
+## Try a pull request
+
+Launch the build of any open pull request or branch with one command. You need a clone of this repository, Rust, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). On Linux you also need `unzip`.
+
+```sh
+cargo try            # list open pull requests, then pick one
+cargo try 70         # launch pull request 70
+cargo try master     # launch a branch
+```
+
+- `--build` compiles on your machine instead of downloading the CI build. macOS always does this.
+- `--reset` wipes that version's test data before launching.
+
+Each version has its own data under `target/try/`, so songs and profiles from your normal install don't appear there. `cargo clean` removes these copies and their data.
+
 ## Thanks to
 
 - [WGPU](https://wgpu.rs/)
