@@ -308,3 +308,130 @@ fn an_empty_sheet_is_empty() {
     assert_eq!(engraving.x_at(3.0), 3.0);
     assert_eq!(engraving.secs_at(3.0), 3.0);
 }
+
+// ---------------------------------------------------------------- the two staves
+
+/// Quarters of one treble and one bass pitch together, `count` times.
+fn pairs(right_pitch: u8, left_pitch: u8, count: u32) -> Song {
+    let mut song = Song::default();
+    for i in 0..count {
+        song.right.push((i * Q, Q, right_pitch));
+        song.left.push((i * Q, Q, left_pitch));
+    }
+    song
+}
+
+/// (lowest point of the treble, highest of the bass) over the whole engraving.
+fn facing(e: &Engraving) -> (f32, f32) {
+    let of = |staff| e.items.iter().filter(move |i| i.staff == Some(staff));
+    (
+        of(Staff::Treble).fold(f32::MIN, |m, i| m.max(i.extent().1)),
+        of(Staff::Bass).fold(f32::MAX, |m, i| m.min(i.extent().0)),
+    )
+}
+
+#[test]
+fn the_staves_part_for_notes_between_them() {
+    // C5 over C3: nothing between them.
+    assert_eq!(engrave(&pairs(72, 48, 8).sheet()).bass_top, 8.5);
+    // G3 in the treble over F4 in the bass.
+    let engraving = engrave(&pairs(55, 65, 8).sheet());
+    assert!(engraving.bass_top > 10.0 && engraving.bass_top < 14.0);
+    let (treble, bass) = facing(&engraving);
+    assert!(bass - treble >= CLEARANCE - 0.001, "{treble} {bass}");
+    // Too far out: the distance stops at 14.
+    assert_eq!(engrave(&pairs(55, 77, 8).sheet()).bass_top, 14.0);
+    // Bar lines and the header follow.
+    let bar = lines(&engraving).find(|l| l.0.staff.is_none()).unwrap();
+    assert!((bar.2 - (engraving.bass_top + 4.0)).abs() < 0.001);
+    let (header, _) = engraving.header(0.0).items();
+    let clef = |g: Glyph| {
+        header
+            .iter()
+            .find(|i| i.shape == Shape::Glyph(g))
+            .unwrap()
+            .y
+    };
+    assert_eq!(clef(Glyph::BassClef), engraving.bass_top + 1.0);
+    assert_eq!(clef(Glyph::TrebleClef), 3.0);
+}
+
+#[test]
+fn one_freak_chord_does_not_part_the_staves() {
+    let mut song = pairs(72, 48, 200);
+    song.right[40].2 = 55;
+    song.left[40].2 = 65;
+    assert_eq!(engrave(&song.sheet()).bass_top, 8.5);
+}
+
+#[test]
+fn top_and_bottom_hold_every_item() {
+    let engraving = engrave(&random_song(2000).sheet());
+    for item in &engraving.items {
+        let (top, bottom) = item.extent();
+        assert!(top >= engraving.top && bottom <= engraving.bottom);
+    }
+    assert!(engraving.top < 0.0 && engraving.bottom > engraving.bass_top + 4.0);
+}
+
+/// The staff each head of a hand is drawn on.
+fn drawn(e: &Engraving, hand: Staff) -> Vec<Staff> {
+    glyphs(e)
+        .filter(|(i, g)| is_head(*g) && i.note.unwrap().1 == hand)
+        .map(|(i, _)| i.staff.unwrap())
+        .collect()
+}
+
+fn rests(e: &Engraving, staff: Staff) -> usize {
+    glyphs(e)
+        .filter(|(i, g)| i.staff == Some(staff) && matches!(g, Glyph::Rest(_)))
+        .count()
+}
+
+#[test]
+fn a_hand_alone_far_out_crosses_to_the_other_staff() {
+    let eighths = |pitches: [u8; 2]| [(0, Q / 2, pitches[0]), (Q / 2, Q / 2, pitches[1])];
+    // C3 and D3 in the right hand, the left silent.
+    let engraving = engrave(&right(&eighths([48, 50])).sheet());
+    assert_eq!(drawn(&engraving, Staff::Treble), [Staff::Bass; 2]);
+    // The bass has no rest left to land on; the treble keeps its own.
+    assert_eq!(rests(&engraving, Staff::Bass), 0);
+    assert!(rests(&engraving, Staff::Treble) > 0);
+    let beam = engraving
+        .items
+        .iter()
+        .find(|i| matches!(i.shape, Shape::Beam { .. }))
+        .unwrap();
+    assert_eq!(beam.staff, Some(Staff::Bass));
+
+    // A4 in the left hand, the right silent.
+    let song = Song {
+        left: eighths([69, 71]).to_vec(),
+        ..Song::default()
+    };
+    let engraving = engrave(&song.sheet());
+    assert_eq!(drawn(&engraving, Staff::Bass), [Staff::Treble; 2]);
+    assert_eq!(rests(&engraving, Staff::Treble), 0);
+
+    // Not with the other hand playing, nor with one note of the group nearer home.
+    let mut song = right(&eighths([48, 50]));
+    song.left = vec![(0, Q, 36)];
+    let engraving = engrave(&song.sheet());
+    assert_eq!(drawn(&engraving, Staff::Treble), [Staff::Treble; 2]);
+    let engraving = engrave(&right(&eighths([48, 60])).sheet());
+    assert_eq!(drawn(&engraving, Staff::Treble), [Staff::Treble; 2]);
+}
+
+#[test]
+fn a_triplet_of_quarters_has_one_bracketed_three() {
+    let q3 = 2 * Q / 3;
+    let engraving = engrave(&right(&[(0, q3, 72), (q3, q3, 74), (2 * q3, q3, 76)]).sheet());
+    let threes: Vec<&Item> = engraving
+        .items
+        .iter()
+        .filter(|i| matches!(i.shape, Shape::Triplet { .. }))
+        .collect();
+    assert_eq!(threes.len(), 1);
+    // The bracket: two level halves and two hooks.
+    assert_eq!(lines(&engraving).filter(|l| l.3 == 0.1).count(), 4);
+}

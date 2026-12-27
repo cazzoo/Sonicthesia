@@ -7,7 +7,7 @@ use std::{env, fmt::Write, fs};
 use midi_file::{HandMap, MidiFile};
 use sheet_model::{
     Staff,
-    engrave::{BASS_TOP, Item, Shape, TREBLE_TOP, engrave},
+    engrave::{Item, Shape, TREBLE_TOP, engrave},
 };
 
 /// Pixels a staff space.
@@ -105,19 +105,20 @@ fn main() {
     let (header, header_width) = engraving.header(start).items();
 
     let width = (header_width + engraving.width + 1.0) * S;
-    let top = 6.0;
-    let height = (BASS_TOP + 4.0 + 2.0 * top) * S;
+    // Room for the treble clef, and a margin.
+    let top = engraving.top.min(-1.6) - 1.0;
+    let height = (engraving.bottom.max(engraving.bass_top + 4.0) + 1.0 - top) * S;
     let font = base64(&fs::read(font).expect("font file"));
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 {} {width} {height}">
 <style>@font-face{{font-family:B;src:url(data:font/otf;base64,{font})}}text{{font-family:B;font-size:{}px}}</style>
 <rect y="{}" width="100%" height="100%" fill="#fff"/>
 "##,
-        -top * S,
+        top * S,
         4.0 * S,
-        -top * S,
+        top * S,
     );
-    for staff in [TREBLE_TOP, BASS_TOP] {
+    for staff in [TREBLE_TOP, engraving.bass_top] {
         for line in 0..5 {
             let y = (staff + line as f32) * S;
             let _ = writeln!(
@@ -130,7 +131,7 @@ fn main() {
     let _ = writeln!(
         svg,
         r##"<line x1="10" y1="0" x2="10" y2="{}" stroke="#000" stroke-width="3"/>"##,
-        (BASS_TOP + 4.0) * S
+        (engraving.bass_top + 4.0) * S
     );
     for item in &header {
         draw(&mut svg, item, 0.0);

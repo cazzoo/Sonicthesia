@@ -1,6 +1,7 @@
 //! Positions of everything on a scrolling grand staff, in staff spaces (1.0 is the distance
 //! between two staff lines), y down. No colours and no pixels. The staff lines themselves
-//! are left to the renderer: five from [`TREBLE_TOP`] and five from [`BASS_TOP`].
+//! are left to the renderer: five from [`TREBLE_TOP`] and five from
+//! [`Engraving::bass_top`].
 //!
 //! Glyph items are at their SMuFL origin. Items are sorted by `x`, which is where each one
 //! starts.
@@ -12,14 +13,25 @@ use crate::{Accidental, Bar, Base, Event, Head, NoteId, Sheet, Staff, TPQ};
 #[cfg(test)]
 mod tests;
 
-/// The top staff line of the treble and of the bass staff.
+/// The top staff line of the treble staff.
 pub const TREBLE_TOP: f32 = 0.0;
-pub const BASS_TOP: f32 = 8.5;
+/// The least and the most the top line of the bass staff is put down.
+const BASS_NEAR: f32 = 8.5;
+const BASS_FAR: f32 = 14.0;
+/// The room wanted between the signs of the two staves,
+const CLEARANCE: f32 = 1.5;
+/// in this share of the columns.
+const CLEAR_PERCENT: usize = 98;
 
-const TOPS: [f32; 2] = [TREBLE_TOP, BASS_TOP];
+/// Where everything is laid out; the bass staff is moved down afterwards.
+const TOPS: [f32; 2] = [TREBLE_TOP, BASS_NEAR];
 /// The diatonic step of the top line of each staff: F5 and A3.
 const TOP_STEPS: [i32; 2] = [38, 26];
 const STAVES: [Staff; 2] = [Staff::Treble, Staff::Bass];
+/// A treble chord wholly under this step may be drawn on the bass staff (below G3),
+const TREBLE_CROSSES: i32 = 25;
+/// and a bass chord wholly over this one on the treble staff (above F4).
+const BASS_CROSSES: i32 = 31;
 
 /// Least distance between two columns, and the distance per tick of a long one.
 const MIN_GAP: f32 = 2.5;
@@ -115,6 +127,29 @@ impl Glyph {
             Glyph::Dot => DOT,
         }
     }
+
+    /// How far Bravura draws above and below the glyph's origin.
+    fn reach(self) -> (f32, f32) {
+        match self {
+            Glyph::TrebleClef => (4.4, 2.63),
+            Glyph::BassClef => (1.05, 2.54),
+            Glyph::Flat | Glyph::DoubleFlat => (1.75, 0.7),
+            Glyph::Sharp | Glyph::Natural => (1.4, 1.4),
+            Glyph::DoubleSharp => (0.5, 0.5),
+            Glyph::HeadBlack | Glyph::HeadHalf | Glyph::HeadWhole => (0.5, 0.5),
+            // A flag hangs from, or rises to, the tip of its stem.
+            Glyph::FlagUp(_) => (0.05, 3.25),
+            Glyph::FlagDown(_) => (3.25, 0.05),
+            Glyph::Rest(Base::Whole) => (0.05, 0.55),
+            Glyph::Rest(Base::Half) => (0.55, 0.05),
+            Glyph::Rest(Base::Quarter) => (1.5, 1.5),
+            Glyph::Rest(Base::Eighth) => (0.7, 1.0),
+            Glyph::Rest(Base::Sixteenth) => (0.7, 2.0),
+            Glyph::Rest(Base::ThirtySecond) => (1.7, 2.0),
+            Glyph::Digit(_) => (1.0, 1.0),
+            Glyph::Dot => (0.2, 0.2),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,9 +183,9 @@ pub struct Item {
     pub x: f32,
     pub y: f32,
     pub shape: Shape,
-    /// The note a head, accidental, dot or tie belongs to.
+    /// The note a head, accidental, dot or tie belongs to, with its hand.
     pub note: Option<(NoteId, Staff)>,
-    /// `None`: the item spans both staves.
+    /// The staff it is drawn on. `None`: it spans both.
     pub staff: Option<Staff>,
 }
 
@@ -164,14 +199,44 @@ impl Item {
                 Shape::Beam { dx, .. } | Shape::Tie { dx, .. } | Shape::Triplet { dx } => dx,
             }
     }
+
+    /// The highest and lowest y the item reaches (y down).
+    fn extent(&self) -> (f32, f32) {
+        let around = |above: f32, below: f32| (self.y - above, self.y + below);
+        match self.shape {
+            Shape::Glyph(glyph) => {
+                let (above, below) = glyph.reach();
+                around(above, below)
+            }
+            Shape::Line { dy, width, .. } => {
+                // Stems end flat; level lines have their width.
+                let half = if dy == 0.0 { width / 2.0 } else { 0.0 };
+                around(half - dy.min(0.0), half + dy.max(0.0))
+            }
+            Shape::Beam { dy, thick, .. } => {
+                around(thick / 2.0 - dy.min(0.0), thick / 2.0 + dy.max(0.0))
+            }
+            Shape::Tie { dx, up } => {
+                let bulge = (0.25 + dx * 0.06).min(0.9);
+                if up {
+                    around(bulge, 0.0)
+                } else {
+                    around(0.0, bulge)
+                }
+            }
+            Shape::Triplet { .. } => around(0.75, 0.75),
+        }
+    }
 }
 
 /// The key and time signature in force, for the fixed left part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Header {
     /// Sharps when positive, flats when negative.
     pub key: i8,
     pub time_sig: (u8, u8),
+    /// The engraving's [`Engraving::bass_top`].
+    pub bass_top: f32,
 }
 
 impl Header {
@@ -184,6 +249,7 @@ impl Header {
         let mut x = 3.75;
         x += key_signature(&mut out, x, 0, self.key);
         x += time_signature(&mut out, x + 0.3, self.time_sig) + 0.3;
+        lower_bass(&mut out, self.bass_top);
         (out, x + 0.5)
     }
 }
@@ -193,6 +259,12 @@ pub struct Engraving {
     /// By x.
     pub items: Vec<Item>,
     pub width: f32,
+    /// The top line of the bass staff: far enough down for the song's low treble and high
+    /// bass notes.
+    pub bass_top: f32,
+    /// The highest and lowest y of all items (y down).
+    pub top: f32,
+    pub bottom: f32,
     /// (seconds, x) of the columns, both strictly increasing.
     columns: Vec<(f32, f32)>,
     /// Staff spaces per second before the first column and after the last one.
@@ -244,13 +316,16 @@ impl Engraving {
 
     pub fn header(&self, secs: f32) -> Header {
         let n = self.headers.partition_point(|h| h.0 <= secs);
-        self.headers.get(n.saturating_sub(1)).map_or(
-            Header {
-                key: 0,
-                time_sig: (4, 4),
-            },
-            |h| h.1,
-        )
+        let empty = Header {
+            key: 0,
+            time_sig: (4, 4),
+            bass_top: self.bass_top,
+        };
+        let found = self.headers.get(n.saturating_sub(1));
+        found.map_or(empty, |h| Header {
+            bass_top: self.bass_top,
+            ..h.1
+        })
     }
 }
 
@@ -354,7 +429,11 @@ struct Note<'a> {
 /// One event of one staff, laid out against its column's x.
 struct Chord<'a> {
     event: &'a Event,
+    /// The staff it is drawn on, and the hand that plays it.
     staff: usize,
+    hand: usize,
+    /// A rest that notes of the other hand are drawn over.
+    hidden: bool,
     bar: usize,
     /// By step, one per pitch.
     notes: Vec<Note<'a>>,
@@ -393,7 +472,7 @@ fn stem_up(staff: usize, low: i32, high: i32) -> bool {
 }
 
 impl<'a> Chord<'a> {
-    fn new(event: &'a Event, staff: usize, bar: usize) -> Self {
+    fn new(event: &'a Event, hand: usize, bar: usize) -> Self {
         // Two tracks doubling a pitch: one head, the first.
         let mut heads: Vec<&Head> = Vec::with_capacity(event.heads.len());
         for head in &event.heads {
@@ -403,7 +482,9 @@ impl<'a> Chord<'a> {
         }
         Self {
             event,
-            staff,
+            staff: hand,
+            hand,
+            hidden: false,
             bar,
             notes: heads
                 .into_iter()
@@ -546,7 +627,7 @@ impl<'a> Chord<'a> {
         let staff = self.staff;
         let value = self.event.value;
         if self.notes.is_empty() {
-            if self.event.full_bar_rest {
+            if self.event.full_bar_rest || self.hidden {
                 return;
             }
             // Whole rests hang from the fourth line, the others sit on the middle one.
@@ -569,7 +650,7 @@ impl<'a> Chord<'a> {
         let mut dotted: Vec<i32> = Vec::new();
         for note in self.notes.iter().rev() {
             let step = note.head.step;
-            let of_note = Some((note.head.id, STAVES[staff]));
+            let of_note = Some((note.head.id, STAVES[self.hand]));
             let mut push = |x: f32, y: f32, shape: Glyph| {
                 out.push(Item {
                     note: of_note,
@@ -749,11 +830,9 @@ fn draw_triplets(chords: &[Chord], xs: &[f32], tips: &[Option<f32>], out: &mut V
             continue;
         }
         let group = &chords[i..end];
-        let staff = group[0].staff;
-        let up = group
-            .iter()
-            .find(|c| !c.notes.is_empty())
-            .is_none_or(|c| c.up);
+        let lead = group.iter().find(|c| !c.notes.is_empty());
+        let staff = lead.map_or(group[0].staff, |c| c.staff);
+        let up = lead.is_none_or(|c| c.up);
         let beam = group[0].event.beam;
         let beamed = beam.is_some() && group.iter().all(|c| c.event.beam == beam);
         let width = |c: &Chord| {
@@ -769,8 +848,8 @@ fn draw_triplets(chords: &[Chord], xs: &[f32], tips: &[Option<f32>], out: &mut V
         for (k, chord) in group.iter().enumerate() {
             let mut ys = vec![tips[i + k]];
             if !chord.notes.is_empty() {
-                ys.push(Some(step_y(staff, chord.low())));
-                ys.push(Some(step_y(staff, chord.high())));
+                ys.push(Some(step_y(chord.staff, chord.low())));
+                ys.push(Some(step_y(chord.staff, chord.high())));
             }
             for at in ys.into_iter().flatten() {
                 y = if up { y.min(at) } else { y.max(at) };
@@ -836,7 +915,7 @@ fn draw_ties(chords: &[Chord], xs: &[f32], out: &mut Vec<Item>) {
                     dx: (end - from).max(0.4),
                     up,
                 },
-                note: Some((note.head.id, STAVES[chord.staff])),
+                note: Some((note.head.id, STAVES[chord.hand])),
                 staff: Some(STAVES[chord.staff]),
             });
         }
@@ -867,29 +946,140 @@ fn signatures(previous: &Bar, bar: &Bar, x: f32, out: &mut Vec<Item>) -> f32 {
     at - x
 }
 
+/// Per hand, per event of a bar.
+type Marks = [Vec<bool>; 2];
+
+/// The events of `bar` drawn on the other hand's staff, and the rests hidden for them.
+///
+/// A beam group (or a chord alone) crosses when all its notes are far out on the other
+/// side, the other staff has only rests all along it, and none of its notes is tied.
+fn crossing(bar: &Bar) -> (Marks, Marks) {
+    let marks = || {
+        [
+            vec![false; bar.staves[0].len()],
+            vec![false; bar.staves[1].len()],
+        ]
+    };
+    let (mut moved, mut hidden) = (marks(), marks());
+    let end_of = |e: &Event| {
+        e.tick
+            + if e.full_bar_rest {
+                bar.ticks
+            } else {
+                e.value.ticks()
+            }
+    };
+    for (hand, events) in bar.staves.iter().enumerate() {
+        let far = |h: &Head| {
+            let out = if hand == 0 {
+                h.step < TREBLE_CROSSES
+            } else {
+                h.step > BASS_CROSSES
+            };
+            out && !h.tie_in && !h.tie_out
+        };
+        let mut i = 0;
+        while i < events.len() {
+            let end = group_end(events, i);
+            let group = &events[i..end];
+            let (from, to) = (group[0].tick, end_of(&group[group.len() - 1]));
+            let under = |e: &Event| e.tick < to && end_of(e) > from;
+            let other = &bar.staves[1 - hand];
+            if group.iter().any(|e| !e.heads.is_empty())
+                && group.iter().all(|e| e.heads.iter().all(far))
+                && other.iter().all(|e| !under(e) || e.heads.is_empty())
+            {
+                moved[hand][i..end].fill(true);
+                for (mark, event) in hidden[1 - hand].iter_mut().zip(other) {
+                    *mark |= under(event);
+                }
+            }
+            i = end;
+        }
+    }
+    (moved, hidden)
+}
+
+/// The index after the last event of the beam group starting at `i`.
+fn group_end(events: &[Event], i: usize) -> usize {
+    let beam = events[i].beam;
+    let mut end = i + 1;
+    while beam.is_some() && end < events.len() && events[end].beam == beam {
+        end += 1;
+    }
+    end
+}
+
+/// Move what was laid out on the bass staff down to `bass_top`.
+fn lower_bass(items: &mut [Item], bass_top: f32) {
+    let by = bass_top - BASS_NEAR;
+    for item in items {
+        match (item.staff, &mut item.shape) {
+            (Some(Staff::Bass), _) => item.y += by,
+            // The bar lines reach the bottom of the bass staff.
+            (None, Shape::Line { dy, .. }) => *dy += by,
+            _ => {}
+        }
+    }
+}
+
+/// Where the bass staff goes: down until the two staves clear each other by [`CLEARANCE`]
+/// wherever they share an x range, in all columns but the worst few. `items` are by x.
+fn staff_distance(items: &[Item], columns: &[(f32, f32)]) -> f32 {
+    // What each column asks for.
+    let mut wanted = vec![0.0f32; columns.len()];
+    // Per staff: (right end, the edge that faces the other staff).
+    let mut open: [Vec<(f32, f32)>; 2] = Default::default();
+    for item in items {
+        let Some(staff) = item.staff else { continue };
+        let (side, edge) = match staff {
+            Staff::Treble => (0, item.extent().1),
+            // Above the bass staff's top line.
+            Staff::Bass => (1, item.extent().0 - BASS_NEAR),
+        };
+        open[1 - side].retain(|o| o.0 > item.x);
+        let column = columns.partition_point(|c| c.1 <= item.x).saturating_sub(1);
+        if let Some(wanted) = wanted.get_mut(column) {
+            for &(_, other) in &open[1 - side] {
+                let (low, high) = if side == 0 {
+                    (edge, other)
+                } else {
+                    (other, edge)
+                };
+                *wanted = wanted.max(low - high + CLEARANCE);
+            }
+        }
+        open[side].push((item.right(), edge));
+    }
+    wanted.sort_by(f32::total_cmp);
+    let rank = (wanted.len() * CLEAR_PERCENT).div_ceil(100);
+    let found = wanted.get(rank.saturating_sub(1)).copied();
+    found.unwrap_or(0.0).clamp(BASS_NEAR, BASS_FAR)
+}
+
 /// Place every sign of `sheet`.
 pub fn engrave(sheet: &Sheet) -> Engraving {
-    // The chords of each staff, in order, with stems and room.
+    // The chords of each hand, in order, with stems and room.
+    let crossings: Vec<(Marks, Marks)> = sheet.bars.iter().map(crossing).collect();
     let mut staves: [Vec<Chord>; 2] = Default::default();
-    for (staff, chords) in staves.iter_mut().enumerate() {
-        for (bar, b) in sheet.bars.iter().enumerate() {
-            let events = &b.staves[staff];
+    for (hand, chords) in staves.iter_mut().enumerate() {
+        for (bar, (b, (moved, hidden))) in sheet.bars.iter().zip(&crossings).enumerate() {
+            let events = &b.staves[hand];
             let mut i = 0;
             while i < events.len() {
-                let beam = events[i].beam;
-                let mut end = i + 1;
-                while beam.is_some() && end < events.len() && events[end].beam == beam {
-                    end += 1;
-                }
+                let end = group_end(events, i);
                 let first = chords.len();
-                chords.extend(events[i..end].iter().map(|e| Chord::new(e, staff, bar)));
+                chords.extend(events[i..end].iter().map(|e| Chord::new(e, hand, bar)));
                 let group = &mut chords[first..];
+                let staff = if moved[hand][i] { 1 - hand } else { hand };
                 let sounding = || group.iter().filter(|c| !c.notes.is_empty());
                 let low = sounding().map(Chord::low).min().unwrap_or(0);
                 let high = sounding().map(Chord::high).max().unwrap_or(0);
                 let up = stem_up(staff, low, high);
                 let beamed = group.len() > 1;
-                for chord in group {
+                for (chord, &hidden) in group.iter_mut().zip(&hidden[hand][i..end]) {
+                    chord.staff = staff;
+                    chord.hidden = hidden;
                     chord.up = up;
                     chord.lay_out(beamed);
                 }
@@ -918,7 +1108,7 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
             x,
             TREBLE_TOP,
             0.0,
-            BASS_TOP + 4.0 - TREBLE_TOP,
+            BASS_NEAR + 4.0 - TREBLE_TOP,
             BAR_WIDTH,
             None,
         )
@@ -930,6 +1120,7 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
             Header {
                 key: bar.key,
                 time_sig: bar.time_sig,
+                bass_top: BASS_NEAR,
             },
         ));
         let mut i = 0;
@@ -1015,7 +1206,8 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
                 tips[i] = chord.single_stem(xs[i], &mut items);
             }
             let bar_ends = (lines.get(chord.bar), lines.get(chord.bar + 1));
-            if let (true, (Some(start), Some(next))) = (chord.event.full_bar_rest, bar_ends) {
+            let shown = chord.event.full_bar_rest && !chord.hidden;
+            if let (true, (Some(start), Some(next))) = (shown, bar_ends) {
                 // In the middle of the bar.
                 let rest = Glyph::Rest(Base::Whole);
                 let at = (start.1 + next.0 - rest.width()) / 2.0;
@@ -1036,6 +1228,13 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
     }
 
     items.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let bass_top = staff_distance(&items, &columns);
+    lower_bass(&mut items, bass_top);
+    let (top, bottom) = items
+        .iter()
+        .map(Item::extent)
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        .unwrap_or((TREBLE_TOP, bass_top + 4.0));
     let reach = items.iter().fold(0.0f32, |m, i| m.max(i.right() - i.x));
 
     let rate = |a: (f32, f32), b: (f32, f32)| (b.1 - a.1) / (b.0 - a.0).max(1e-6);
@@ -1055,6 +1254,9 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
     Engraving {
         items,
         width,
+        bass_top,
+        top,
+        bottom,
         columns,
         rates,
         headers,
