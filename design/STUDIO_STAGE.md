@@ -575,6 +575,16 @@ Free Play
 - A press has to start on the keys to play; a release always reaches the keyboard. The volume is saved when the popover closes or the scene is left.
 - Device toasts use the kit: Success for connected and Warning for disconnected.
 
+Note views
+
+- Six views: Falling, 3D highway, Sheet music, Sheet + falling, Side scroll and Keys only (`render/note_view/`). The choice is the "Note view" grid of the play view's Settings popover (also in a lesson) and the one in Settings, Appearance; it is kept per player. Changing it never pauses, seeks or resets the score.
+- `KeyboardFrame` says where a view wants the keyboard: none (along the bottom), `Horizontal { rect }` (Keys only) or `Upright { rect, low, high }` (Side scroll, one row a semitone, the song's range). The keyboard component stays the only owner of key state: the player's presses and the game's notes are separate sources.
+- Keys only: each key fills before its note and stays full until the player holds it, also while the game sounds it. On a window at least 900 points high the keys take 36 % of the canvas and a visualiser stands between them and the control pill (its top comes from the HUD layout). On a smaller window the keys are as tall as the note area, and the Wait cue sits on their top, clear of the names.
+- The visualiser is driven by the notes, never by the sound, so the same moment gives the same picture. It has 84 bars in the colour of the strongest note, and a few sparks a note. Notes the player does not play count 40 %. While the song waits the levels hold and the bars still tremble. Reduce motion: no trembling, no sparks.
+- Side scroll: hit labels stand on a panel. A LUMI range wholly off the song's keys is announced at the nearest end.
+- The Fall speed slider is off (40 %, "Not used in this view") in Sheet music and Keys only.
+- The music symbols are Bravura (SIL OFL, unmodified in `assets/fonts` with its licence).
+
 Snapshots
 
 - `PLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_play_pngs -- --ignored` and `FREEPLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_free_play_pngs -- --ignored`. Free Play files are named `free-play-<theme>[-<w>].png`. Look at every PNG before committing it.
