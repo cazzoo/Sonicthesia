@@ -1136,6 +1136,11 @@ impl PianoKeyboardRenderer {
     }
 
     /// Handle mouse drag (return notes that started being pressed)
+    /// The pointer is holding this key.
+    pub fn mouse_holds(&self, note: u8) -> bool {
+        self.mouse_pressed_keys.contains_key(&note)
+    }
+
     pub fn handle_mouse_drag(&mut self, mouse_pos: Vec2) -> Option<Vec<u8>> {
         log::debug!(
             "[DEBUG] [handle_mouse_drag] Entry\n  - Context: mouse_pos=({:.1},{:.1}), mouse_is_down={}",

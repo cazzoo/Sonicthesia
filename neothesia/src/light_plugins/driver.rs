@@ -8,20 +8,15 @@ use std::{
 };
 
 use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
-use light_plugins::{KeyLights, LightPlugin, PluginError, Rgb, Runner};
+use light_plugins::{KeyEvent, KeyLights, LightPlugin, PluginError, Rgb, Runner, apply};
 use neothesia_core::config::Config;
 
 use super::store;
 
-/// What the keyboards should show now, by MIDI note. The default is all dark.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LightView(pub [Option<Rgb>; 128]);
-
-impl Default for LightView {
-    fn default() -> Self {
-        Self([None; 128])
-    }
-}
+/// What is happening to the keys in a song; each plug-in's rules say what that lights. The
+/// default is nothing happening.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LightView(pub Vec<KeyEvent>);
 
 struct Slot {
     plugin: LightPlugin,
@@ -46,7 +41,7 @@ enum Mode {
     #[default]
     Idle,
     Song,
-    Preview(DeviceId, Box<LightView>),
+    Preview(DeviceId, Box<[Option<Rgb>; 128]>),
 }
 
 #[derive(Default)]
@@ -100,7 +95,7 @@ fn close(
 fn drive(
     id: &DeviceId,
     slot: &mut Slot,
-    wanted: &LightView,
+    wanted: &[Option<Rgb>; 128],
     now: Instant,
     out: &mut Vec<(DeviceId, Vec<u8>)>,
 ) -> Result<(), PluginError> {
@@ -110,7 +105,7 @@ fn drive(
         out.extend(addressed(id, runner.start()?));
     }
     if let Some((runner, lights)) = &mut slot.running {
-        out.extend(addressed(id, lights.step(runner, &wanted.0, now)?));
+        out.extend(addressed(id, lights.step(runner, wanted, now)?));
     }
     Ok(())
 }
@@ -205,7 +200,7 @@ impl LightPluginDriver {
             self.finish();
             self.slots.insert(device.clone(), Slot::new(plugin.clone()));
         }
-        self.mode = Mode::Preview(device.clone(), Box::new(LightView(wanted)));
+        self.mode = Mode::Preview(device.clone(), Box::new(wanted));
     }
 
     pub fn stop_preview(&mut self) {
@@ -228,20 +223,22 @@ impl LightPluginDriver {
         self.notices.pop_front()
     }
 
-    /// Run every frame. Returns the messages to send, each to its device. `view` is the song's;
-    /// a preview shows its own keys.
+    /// Run every frame. Returns the messages to send, each to its device. `view` is the song's,
+    /// lit on each keyboard as its plug-in's rules say; a preview shows its own keys.
     pub fn update(&mut self, now: Instant, view: &LightView) -> Vec<(DeviceId, Vec<u8>)> {
         let mut out = std::mem::take(&mut self.queue);
-        let wanted = match &self.mode {
-            Mode::Idle => return out,
-            Mode::Song => view,
-            Mode::Preview(_, wanted) => wanted,
-        };
+        if matches!(self.mode, Mode::Idle) {
+            return out;
+        }
         for (id, slot) in &mut self.slots {
             if slot.failed || !self.ready.contains(id) {
                 continue;
             }
-            if let Err(error) = drive(id, slot, wanted, now, &mut out) {
+            let wanted = match &self.mode {
+                Mode::Preview(_, wanted) => **wanted,
+                _ => apply(&slot.plugin.rules, &view.0).lit,
+            };
+            if let Err(error) = drive(id, slot, &wanted, now, &mut out) {
                 // What cannot be darkened or said goodbye to now is the same error again.
                 close(id, slot, &mut out);
                 slot.failed = true;
@@ -257,7 +254,7 @@ mod tests {
     use std::{collections::HashMap, time::Duration};
 
     use devices::{DeviceManager, fake::FakeBackend};
-    use light_plugins::{Body, Template};
+    use light_plugins::{Body, KeyState, Rule, RuleColour, RuleHand, Template, What, When};
 
     use super::*;
 
@@ -282,12 +279,23 @@ mod tests {
         }
     }
 
+    /// A song in which `keys` wait for the player.
     fn view(keys: &[u8]) -> LightView {
-        let mut view = LightView::default();
-        for &k in keys {
-            view.0[usize::from(k)] = Some([255, 0, 0]);
-        }
-        view
+        LightView(
+            keys.iter()
+                .map(|&key| KeyEvent {
+                    key,
+                    state: KeyState::Waiting,
+                    left: false,
+                    colour: [255, 0, 0],
+                })
+                .collect(),
+        )
+    }
+
+    /// The colours a preview asks for, with `keys` lit.
+    fn colours(keys: &[u8]) -> [Option<Rgb>; 128] {
+        std::array::from_fn(|k| keys.contains(&(k as u8)).then_some([255, 0, 0]))
     }
 
     struct Harness {
@@ -388,6 +396,32 @@ mod tests {
         h.update(&view(&[60]));
         assert!(h.bytes().is_empty());
         assert_eq!(h.driver.take_notice(), None);
+    }
+
+    #[test]
+    fn each_keyboard_lights_what_its_own_rules_say() {
+        let mut h = Harness::new(&["Glow 61", "Plain 49"]);
+        h.assign("Glow 61", "p", &plugin("P", CODE));
+        let mut wrong = plugin("Q", CODE);
+        wrong.rules = vec![Rule {
+            when: When::Wrong,
+            hand: RuleHand::Any,
+            what: What::Key,
+            colour: RuleColour::Hand,
+        }];
+        h.assign("Plain 49", "q", &wrong);
+        h.driver.begin_song();
+        let mut song = view(&[60]);
+        song.0.push(KeyEvent {
+            key: 62,
+            state: KeyState::Wrong,
+            ..song.0[0]
+        });
+        h.update(&song);
+        let mut sent = h.sent();
+        sent.retain(|(_, m)| m[0] == 144);
+        sent.sort();
+        assert_eq!(sent, [(0, vec![144, 60, 1]), (1, vec![144, 62, 1])]);
     }
 
     #[test]
@@ -512,12 +546,12 @@ mod tests {
         let mut h = Harness::new(&["Glow 61"]);
         let id = DeviceId("Glow 61".into());
         let p = plugin("P", CODE);
-        h.driver.preview(&id, &p, view(&[60]).0);
+        h.driver.preview(&id, &p, colours(&[60]));
         // The song's view does not apply.
         h.update(&view(&[10]));
         assert_eq!(h.bytes(), msgs(&[START, [144, 60, 1]]));
         assert!(!h.driver.is_driving());
-        h.driver.preview(&id, &p, view(&[64]).0);
+        h.driver.preview(&id, &p, colours(&[64]));
         h.update(&LightView::default());
         assert_eq!(h.bytes(), msgs(&[[144, 64, 1], [128, 60, 0]]));
         h.driver.stop_preview();
@@ -531,18 +565,18 @@ mod tests {
     fn a_changed_preview_starts_over_and_a_song_takes_its_place() {
         let mut h = Harness::new(&["Glow 61"]);
         let id = DeviceId("Glow 61".into());
-        h.driver.preview(&id, &plugin("P", CODE), view(&[60]).0);
+        h.driver.preview(&id, &plugin("P", CODE), colours(&[60]));
         h.update(&LightView::default());
         h.bytes();
         let mut second = plugin("Colour 2", "");
         let mut blocks = Template::OneColour.blocks();
         blocks.light[2] = light_plugins::Slot::Fixed(2);
         second.body = Body::Blocks(blocks);
-        h.driver.preview(&id, &second, view(&[60]).0);
+        h.driver.preview(&id, &second, colours(&[60]));
         h.update(&LightView::default());
         assert_eq!(h.bytes(), msgs(&[[128, 60, 0], STOP, [144, 60, 2]]));
         h.driver.begin_song();
-        h.driver.preview(&id, &second, view(&[61]).0);
+        h.driver.preview(&id, &second, colours(&[61]));
         h.driver.stop_preview();
         h.update(&view(&[62]));
         assert_eq!(h.bytes(), msgs(&[[128, 60, 0]]));
