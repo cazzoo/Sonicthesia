@@ -391,8 +391,13 @@ impl CommunityState {
                     }
                     continue;
                 }
-                Response::Downloaded { .. } => self.app_events.push(AppEvent::Downloaded),
-                Response::Shared(_) => self.app_events.push(AppEvent::Shared),
+                // A light plug-in's own page says so, and it is no song to add to the library.
+                Response::Downloaded { kind, .. } if *kind != ItemKind::LightPlugin => {
+                    self.app_events.push(AppEvent::Downloaded)
+                }
+                Response::Shared(item) if item.kind != ItemKind::LightPlugin => {
+                    self.app_events.push(AppEvent::Shared)
+                }
                 Response::StatsPushed => continue,
                 Response::Failed {
                     op: Op::Submit | Op::Stats,
