@@ -39,6 +39,11 @@ Note palette (falling notes, track colours, song icons), the same in every theme
 amber #F2A93B, blue #7AA7FF, coral #FF7A59, teal #4FD1C5, violet #B49CFF, lime #B8E05A, pink #FF8FB1,
 sand #E6D3A3.
 
+Hand shades (`HAND_RIGHT_SHADES`, `HAND_LEFT_SHADES` in `design/studio.rs`), one per pitch class from C to B, the same in every theme. Text on them is dark or white by their luminance, at least 4.5:1.
+
+- Right: #D36C1B #D87722 #DD832A #E18E33 #E5993D #E9A448 #EDAF52 #F1BA5E #F4C569 #F8D076 #FBDB82 #FEE58F.
+- Left: #5E74E7 #5F80EB #618DEF #6498F2 #6AA4F4 #71AFF7 #79BAF9 #84C4FA #90CEFC #9CD7FE #AAE1FF #B9EAFF.
+
 ## Type
 
 Sora (headings) and Inter (everything else), bundled static TTFs. Text is drawn only with
@@ -486,6 +491,7 @@ Sections and deep links
 `setting_row`
 
 - Every row of every card is a kit `setting_row` inside a `settings_card` (see the kit index). The caller draws the control in the returned rect. A row that needs more room under its help uses `extra_h` and `setting_row_extra` (the Text size preview does). Pure sections compute card heights with `settings_card_height` before drawing.
+- The LUMI options choose the song colours (same as the screen, by hand or one per note) and whether the keys with nothing to play are softly lit, at 8 % of their colour. `lumi_driver::note_lights` answers the colour of any MIDI note (rest, upcoming, sounding, waiting, flash, from low to high priority); `light_frame` puts it on the 24 keys.
 - Choice tiles (`choice_tile`) hold the app theme and piano theme pickers. The piano tile shows the real `KeyboardTheme` colours, so a row reflects the setting.
 - Two cards sit side by side when the card area is 1100 px wide or more (about an 1850 px window); below that they stack in one column.
 
@@ -526,6 +532,14 @@ Text scale
 - Text scale applies to the HUD only (`hud_layout` and the Free Play layout take `text_scale()`). The waterfall, the keyboard and the count-in digit do not scale. The count-in digit keeps its fixed 220 px Sora 800.
 - At 130 % the pill drops below the score card when the two would overlap (1440 px wide).
 
+Notes: colours and names
+
+- `note_style::NoteStyle` answers the colour and the name of a pitch for a hand; the waterfall, the keyboard, the LUMI and the Notes card all ask it. Colours are by hand (the shades above; accompaniment is `text_muted` grey), one per note (the note palette, a sharp at 62 %; the left hand's bars are hollow) or the piano theme's.
+- Falling bars have a 6 px radius, a 3 px gap below and the faint glow. A hollow bar is filled at 25 % with a 4 px border. Notes the player does not play are drawn at 35 % opacity.
+- Names are English, solfège or German, with sharps or flats. On a bar the name sits 8 px above its bottom; if it does not leave 2 px clear inside the bar (inside the border of a hollow one), it sits on a tag of the bar's colour. The bundled fonts have no sharp or flat sign, so those are drawn as strokes (`#` and `b` in running text).
+- On the keyboard the names are Off, Only C (with the octave) or All; black keys are named on two lines when they are wide enough. Keys too narrow for the widest white name fall back to the C keys.
+- The settings popover (450 wide, also in a lesson) chooses the names (Off, or a naming) and the colours; Off turns keyboard and falling names off. Appearance has the Notes card with a live preview, and picking a piano theme there sets the colours to the theme.
+
 Fade and motion
 
 - The HUD fades after 3 s idle to 30 %, and returns in 0.25 s. It fades through `gfx::with_opacity`, so the tooltip follows the fade too.
@@ -534,6 +548,7 @@ Fade and motion
 Free Play
 
 - The sound pill holds the previous and next preset buttons, the preset name and the volume button. The name is the bundled bank's real preset name ("Piano" when there is none). The volume popover has one value row (`slider_bare`).
+- The keys take the same names and colours as in the play view; with no song, the hand is split at middle C (below is the left hand).
 - A press has to start on the keys to play; a release always reaches the keyboard. The volume is saved when the popover closes or the scene is left.
 - Device toasts use the kit: Success for connected and Warning for disconnected.
 

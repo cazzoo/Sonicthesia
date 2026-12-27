@@ -155,6 +155,10 @@ enum State {
     Volume,
     Settings,
     Idle,
+    /// Solfège names everywhere, coloured by hand.
+    Solfege,
+    /// One colour per note, the left hand's bars hollow.
+    PerNote,
 }
 
 impl State {
@@ -167,6 +171,8 @@ impl State {
             State::Volume => "volume",
             State::Settings => "settings",
             State::Idle => "idle",
+            State::Solfege => "solfege",
+            State::PerNote => "per_note",
         }
     }
 }
@@ -235,6 +241,14 @@ fn shots() -> Vec<Shot> {
         width: 1920.0,
         pct: 130,
     });
+    for state in [State::Solfege, State::PerNote] {
+        out.push(Shot {
+            state,
+            kind: ThemeKind::Dark,
+            width: 1920.0,
+            pct: 100,
+        });
+    }
     out
 }
 
@@ -252,7 +266,16 @@ fn lesson_play() -> crate::scene::courses::LessonPlay {
 }
 
 fn scene_for(state: State) -> PlyPlayingScene {
-    let config = Config::for_tests();
+    use neothesia_core::config::{KeyNames, NoteColours, NoteNaming};
+    let mut config = Config::for_tests();
+    if matches!(state, State::Solfege | State::PerNote) {
+        config.set_note_naming(NoteNaming::Solfege);
+        config.set_key_names(KeyNames::All);
+        config.set_note_labels(true);
+    }
+    if state == State::PerNote {
+        config.set_note_colours(NoteColours::PerNote);
+    }
     let mut scene = if state == State::Lesson {
         PlyPlayingScene::new_lesson_with_config(
             phrase_song("Ode to Joy.mid"),
@@ -286,7 +309,7 @@ fn pose(view: &mut HudView, state: State) {
     view.accuracy = 96.4;
     view.gain = 0.8;
     match state {
-        State::Play | State::Idle => {}
+        State::Play | State::Idle | State::Solfege | State::PerNote => {}
         State::Paused => {
             view.paused = true;
             view.modal = Modal::Pause;
