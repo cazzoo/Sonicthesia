@@ -262,12 +262,11 @@ impl PlyWaterfallRenderer {
         self.hands.as_ref().and_then(|hands| hands(note))
     }
 
-    /// Whether a note is drawn bright: what the focus says, else every note of a hand (the
-    /// left hand is often on its own channel) and the first channel.
+    /// Whether a note is drawn bright.
     pub(crate) fn is_bright(&self, note: &MidiNote) -> bool {
         match &self.dimmed {
             Some(dimmed) => !dimmed(note),
-            None => note.channel == 0 || self.hand_of(note).is_some(),
+            None => note.channel == 0,
         }
     }
 
@@ -620,10 +619,6 @@ mod hidden_tests {
     fn a_focus_dims_by_note_else_the_channel_does() {
         let mut w = PlyWaterfallRenderer::new();
         assert!(w.is_bright(&note(1, 0)) && !w.is_bright(&note(0, 1)));
-        // Both hands: a note of the left hand is bright whatever its channel.
-        w.set_hands(Some(Box::new(|n| (n.track_id == 1).then_some(Hand::Left))));
-        assert!(w.is_bright(&note(1, 1)) && !w.is_bright(&note(0, 1)));
-        w.set_hands(None);
         // Two notes of one track, one dimmed.
         w.set_dimmed_notes(Some(Box::new(|n| n.note < 60)));
         let low = MidiNote {

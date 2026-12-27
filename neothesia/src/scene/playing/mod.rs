@@ -1851,6 +1851,41 @@ mod switch_tests {
     }
 
     #[test]
+    fn hands_and_key_colours_follow_the_track_roles_and_a_switch() {
+        use midi_file::{Hand, HandMap, TrackRole::*};
+        let config = Config::for_tests();
+        let mut song = violin_song();
+        // The song page's choice: the hands swapped.
+        song.hands = std::sync::Arc::new(HandMap::with_roles(&song.file, &[Left, Right, Auto]));
+        let mut scene = PlyPlayingScene::with_config(song, &SessionConfig::default(), &config);
+        scene.set_hands(HandSelection::Both);
+        scene.build_waterfall(&config);
+        scene.waterfall.as_mut().unwrap().update(0.0);
+
+        let seen = |scene: &PlyPlayingScene| {
+            let waterfall = scene.waterfall.as_ref().unwrap();
+            let of_tracks: Vec<Option<Hand>> = scene
+                .song
+                .file
+                .tracks
+                .iter()
+                .map(|t| waterfall.hand_of(&t.notes[0]))
+                .collect();
+            (of_tracks, waterfall.key_hands(100.0))
+        };
+        let (of_tracks, keys) = seen(&scene);
+        assert_eq!(of_tracks, vec![Some(Hand::Left), Some(Hand::Right), None]);
+        for track in scene.song.file.tracks.iter() {
+            let hand = scene.song.hands.hand_of(&track.notes[0]);
+            assert!(keys.contains(&(track.notes[0].note, hand)));
+        }
+
+        // A switch changes what is played, never whose note it is.
+        assert!(scene.switch_hands(HandSelection::Right));
+        assert_eq!(seen(&scene), (of_tracks, keys));
+    }
+
+    #[test]
     fn a_switch_before_the_first_note_leaves_the_run_clean() {
         let mut scene = scene_at(-1.0);
         assert!(scene.switch_hands(HandSelection::Left));
