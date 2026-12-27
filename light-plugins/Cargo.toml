@@ -7,4 +7,6 @@ description = "Player-made descriptions of how a light-up keyboard is lit, as bl
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 ron.workspace = true
-rhai = { version = "1.27", default-features = false, features = ["std"] }
+# `no_closure`: a function cannot keep hold of variables, so no script can build a chain or a
+# loop of them that the size limits do not see.
+rhai = { version = "1.27", default-features = false, features = ["std", "no_closure"] }

@@ -356,6 +356,64 @@ mod tests {
     }
 
     #[test]
+    fn curry_is_disabled() {
+        for body in [
+            r#"let f = Fn("dark"); loop { f = f.curry(f); }"#,
+            r#"let a = []; a.pad(200, 0); let f = Fn("dark"); loop { f = f.curry(a); }"#,
+            r#"let f = Fn("dark"); f = curry(f, 1);"#,
+        ] {
+            assert!(run(body).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn functions_cannot_capture_variables() {
+        for body in [
+            "let x = 1; let f = || x; f.call();",
+            "let f = || 0; loop { let g = f; f = || g.call(); }",
+        ] {
+            assert!(run(body).is_err(), "{body}");
+        }
+        // Holding itself is harmless: the function has no hold on `x`.
+        assert_eq!(run("let x = 0; let f = || x; x = f;"), Ok(vec![]));
+        // Without captures they still work.
+        assert_eq!(run("[1, 2].map(|n| n * 2);"), Ok(vec![]));
+    }
+
+    #[test]
+    fn costly_scripts_end_quickly() {
+        let big = "let a = []; a.pad(256, 0);";
+        let args = vec!["a"; 20_000].join(",");
+        let vars: String = (0..4000).map(|i| format!("let v{i} = a;")).collect();
+        let long = "x".repeat(30_000);
+        let bodies = [
+            format!("{big} loop {{ nope({args}); }}"),
+            format!("{big} {vars}"),
+            format!("{big} loop {{ let b = a; }}"),
+            format!("{big} loop {{ let b = a + a; }}"),
+        ];
+        let scripts = bodies.iter().map(|b| light_body(b)).chain([code(&format!(
+            "fn {long}y() {{}}\nfn light(key, colour) {{ {long}(); }}\nfn dark(key) {{}}"
+        ))]);
+        for plugin in scripts {
+            let mut runner = Runner::new(&plugin).unwrap();
+            let start = std::time::Instant::now();
+            assert!(runner.light(60, [255, 0, 101]).is_err());
+            assert!(start.elapsed().as_millis() < 300, "{:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn many_variables_and_big_lists_are_refused() {
+        let vars: String = (0..100).map(|i| format!("let v{i} = 0;")).collect();
+        assert_eq!(error(&vars).message, "This makes too many variables");
+        assert_eq!(
+            error("let a = []; a.pad(257, 0);").message,
+            "This makes a list or a text that is too big"
+        );
+    }
+
+    #[test]
     fn nothing_outside_the_sandbox() {
         for body in [
             "eval(\"1\");",

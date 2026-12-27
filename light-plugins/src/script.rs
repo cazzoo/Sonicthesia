@@ -1,6 +1,10 @@
 //! The Rhai sandbox: a script can call our functions and plain language, nothing else.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use rhai::{
     AST, Array, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, Position, Scope,
@@ -15,15 +19,20 @@ use crate::{
 };
 
 const MAX_MESSAGES: usize = 16;
+/// How long one call may run.
+const BUDGET: Duration = Duration::from_millis(50);
 
 type Messages = Result<Vec<Vec<u8>>, PluginError>;
 type Outbox = Rc<RefCell<Vec<Vec<u8>>>>;
+type Deadline = Rc<Cell<Instant>>;
 
 /// The `colour` a script gets.
 #[derive(Clone)]
 struct Colour(Rgb);
 
 pub(crate) struct Script {
+    budget: Duration,
+    deadline: Deadline,
     engine: Engine,
     ast: AST,
     outbox: Outbox,
@@ -32,9 +41,12 @@ pub(crate) struct Script {
 impl Script {
     pub(crate) fn new(source: &str) -> Result<Self, PluginError> {
         let outbox = Outbox::default();
-        let engine = engine(outbox.clone());
+        let deadline = Rc::new(Cell::new(Instant::now()));
+        let engine = engine(outbox.clone(), deadline.clone());
         let ast = engine.compile(source).map_err(parse_error)?;
         let script = Self {
+            budget: BUDGET,
+            deadline,
             engine,
             ast,
             outbox,
@@ -80,6 +92,7 @@ impl Script {
 
     fn call(&mut self, name: &str, args: impl FuncArgs) -> Messages {
         self.outbox.borrow_mut().clear();
+        self.deadline.set(Instant::now() + self.budget);
         // Only the function runs, not the statements around it.
         let options = CallFnOptions::new().eval_ast(false);
         let _: Dynamic = self
@@ -93,7 +106,7 @@ impl Script {
     }
 }
 
-fn engine(outbox: Outbox) -> Engine {
+fn engine(outbox: Outbox, deadline: Deadline) -> Engine {
     let mut engine = Engine::new_raw();
     // Not the language core package: it has `sleep` and `exit`.
     ArithmeticPackage::new().register_into_engine(&mut engine);
@@ -102,15 +115,22 @@ fn engine(outbox: Outbox) -> Engine {
     MoreStringPackage::new().register_into_engine(&mut engine);
     BasicArrayPackage::new().register_into_engine(&mut engine);
     BasicIteratorPackage::new().register_into_engine(&mut engine);
-    for symbol in ["eval", "import", "export", "print", "debug"] {
+    // `curry` copies its arguments where no limit counts them.
+    for symbol in ["eval", "import", "export", "print", "debug", "curry"] {
         engine.disable_symbol(symbol);
     }
-    engine.set_max_operations(20_000);
+    // Together these bound what one call can cost: a list or a variable is copied whole, so
+    // lists, variables and operations all have to stay small.
+    engine.set_max_operations(5_000);
     engine.set_max_call_levels(16);
-    engine.set_max_array_size(1024);
+    engine.set_max_variables(64);
+    engine.set_max_array_size(256);
     engine.set_max_string_size(4096);
     engine.set_max_map_size(64);
     engine.set_max_expr_depths(32, 32);
+
+    // For work that stays within the counts above and is still slow.
+    engine.on_progress(move |_| (Instant::now() >= deadline.get()).then_some(Dynamic::UNIT));
 
     engine
         .register_type_with_name::<Colour>("colour")
@@ -158,4 +178,22 @@ fn parse_colour(text: &str) -> Option<Rgb> {
     let value = u32::from_str_radix(hex, 16).ok()?;
     let [_, r, g, b] = value.to_be_bytes();
     Some([r, g, b])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_call_past_its_deadline_is_stopped() {
+        let mut script =
+            Script::new("fn light(key, colour) { let x = 1; }\nfn dark(key) {}").unwrap();
+        script.budget = Duration::ZERO;
+        assert_eq!(
+            script.light(1, [0; 3]).unwrap_err().message,
+            "This takes too long. Is there a loop that never ends?"
+        );
+    }
 }

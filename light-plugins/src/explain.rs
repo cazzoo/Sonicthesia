@@ -7,6 +7,8 @@ use crate::PluginError;
 /// The functions we give to scripts.
 const OURS: [&str; 2] = ["send", "nearest"];
 const MAX_TYPO: usize = 2;
+/// Names longer than this are cut in messages and get no suggestion: comparing them is slow.
+const MAX_NAME_CHARS: usize = 40;
 
 pub(crate) fn parse_error(e: ParseError) -> PluginError {
     PluginError {
@@ -23,9 +25,10 @@ pub(crate) fn explain(mut e: EvalAltResult, own: &[&str]) -> PluginError {
     }
     let line = e.position().line();
     let message = match &e {
-        EvalAltResult::ErrorTooManyOperations(..) => {
+        EvalAltResult::ErrorTooManyOperations(..) | EvalAltResult::ErrorTerminated(..) => {
             "This takes too long. Is there a loop that never ends?".into()
         }
+        EvalAltResult::ErrorTooManyVariables(..) => "This makes too many variables".into(),
         EvalAltResult::ErrorStackOverflow(..) => "A function calls itself too many times".into(),
         EvalAltResult::ErrorDataTooLarge(..) => {
             "This makes a list or a text that is too big".into()
@@ -43,7 +46,14 @@ pub(crate) fn explain(mut e: EvalAltResult, own: &[&str]) -> PluginError {
 /// `signature` is like `sned (array)`.
 fn unknown(signature: &str, own: &[&str]) -> String {
     let name = signature.split([' ', '(']).next().unwrap_or(signature);
-    let known = || OURS.iter().chain(own).copied();
+    if name.chars().count() > MAX_NAME_CHARS {
+        let start: String = name.chars().take(MAX_NAME_CHARS).collect();
+        return format!("“{start}…” does not exist.");
+    }
+    let known = || {
+        let short = |n: &&str| n.chars().count() <= MAX_NAME_CHARS;
+        OURS.iter().chain(own).copied().filter(short)
+    };
     if !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
         || known().any(|candidate| candidate == name)
     {

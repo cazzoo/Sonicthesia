@@ -95,6 +95,8 @@ Press **Escape** to leave the code.
 - A message that starts with 240 ends with 247 and holds at most 256 numbers.
 - At most 16 messages each time a function runs.
 - A function that runs too long, such as an endless loop, is stopped.
+- A list holds at most 256 things, and a function at most 64 variables.
+- A short function like `|n| n * 2` cannot use the variables around it, and `curry` is not available.
 - A plug-in cannot open your files, go online, or read your profile, songs or scores.
 - A plug-in file is at most 64 KiB.
 
