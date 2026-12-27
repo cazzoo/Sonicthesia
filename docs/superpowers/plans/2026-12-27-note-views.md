@@ -99,12 +99,12 @@ Bravura (SIL OFL, unmodified file and licence in `assets/fonts`) as an egui font
 The two renderers in the two halves of the note area. Nothing new to draw.
 
 ### Task 8. Side scroll
-Upright keyboard (16% wide, at most 220) cropped to the song's range plus a third on each side. The HUD's left column moves over the notes with its panel background; the keyboard starts right of it. Mouse play on the upright keys works.
+Upright keyboard, 200 px wide, right of the note map and under the Hands control, down to 20 px above the bottom. One row of equal height a semitone, black keys 62% long, low notes at the bottom. Range: the song's lowest to highest note plus two semitones each side, at least 25, widened by one where an end would be a black key; the same for the whole song. Notes are bars 1.2 rows high moving at the fall speed. The keyboard component stays the only owner of key state (`KeyboardFrame`). The LUMI bracket stands along the keys. Mouse play on the upright keys works.
 
 ### Task 9. Keys only and the visualiser
-- Keys fill from the bottom over the last 1.2 s before the note; full means play. A repeated note empties and fills again.
-- Window at least 900 px high: the keyboard takes 36% of the height and the visualiser the rest. Smaller: the keyboard takes 76%.
-- Visualiser, driven by the notes and never by the sound, so it is the same at the same moment: 84 bars. For each note, `a = min(1, 5 * held16) * exp(-0.34 * since_release16)` spreads to nearby bars as `exp(-d²/1.1) + 0.3 * exp(-d²/16)`, `d` in white keys. Height `1 - exp(-1.05 * sum)`. Colour of the stronger hand, brighter towards the top. Five sparks a note, placed by a hash of the note. In Wait mode it settles while the song waits.
+- Keys fill from the bottom over the last 1.2 s before the note, or over what is left of it once the note before on that key is over, opacity 0.35 to 0.85; full means play. A sounding note of the player stays full until the key is held; in Wait mode a waited-for key is full. The keys' early highlight is off in this view.
+- Window at least 900 points high: the keyboard takes 36% of the canvas and the visualiser the room up to the control pill. Smaller: the keyboard stands from under the Hands control to the bottom, right of the note map.
+- Visualiser, driven by the notes and never by the sound, so it is the same at the same moment: 84 bars. For each note, `a = min(1, 5 * held16) * exp(-0.34 * since_release16)` spreads to nearby bars as `exp(-d²/1.1) + 0.3 * exp(-d²/16)`, `d` in white keys, `16` = 0.15 s. Height `1 - exp(-1.05 * sum)`. Notes the player does not play count 40%. Colour of the strongest note in the bar, brighter towards the top. Five sparks a note, placed by a hash of the note. While the song waits the levels hold and the wobble goes on.
 - Reduce motion: bars without wobble, no sparks.
 
 ### Task 10. Review and pictures
