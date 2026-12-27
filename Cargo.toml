@@ -9,6 +9,7 @@ members = [
   "devices",
   "lumi",
   "course-model",
+  "sheet-model",
   "community-proto",
   "community-server",
 ]
