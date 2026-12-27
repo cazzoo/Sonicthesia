@@ -26,6 +26,8 @@ pub(crate) struct Song {
     pub(crate) time: Vec<(u32, u8, u8)>,
     /// (pulse, fifths, minor).
     pub(crate) keys: Vec<(u32, i8, bool)>,
+    /// (pulse, microseconds a quarter), after the 120 BPM of the start.
+    pub(crate) tempo: Vec<(u32, u32)>,
 }
 
 impl Song {
@@ -37,6 +39,9 @@ impl Song {
         for &(at, n, d) in &self.time {
             let d = d.trailing_zeros() as u8;
             first.push((at, 0, meta(MetaMessage::TimeSignature(n, d, 24, 8))));
+        }
+        for &(at, micros) in &self.tempo {
+            first.push((at, 0, meta(MetaMessage::Tempo(u24::new(micros)))));
         }
         for &(at, fifths, minor) in &self.keys {
             first.push((at, 0, meta(MetaMessage::KeySignature(fifths, minor))));
@@ -678,4 +683,210 @@ fn twenty_thousand_notes_are_quick() {
     let took = from.elapsed();
     println!("{} bars in {took:?}", sheet.bars.len());
     assert!(cfg!(debug_assertions) || took < Duration::from_millis(200));
+}
+
+// ---------------------------------------------------------------- bars add up
+
+/// Up to a dozen notes a hand in the first few beats, anywhere at all.
+fn short_song(seed: u64) -> Song {
+    const SIGNATURES: [(u8, u8); 9] = [
+        (2, 4),
+        (3, 4),
+        (4, 4),
+        (3, 8),
+        (6, 8),
+        (9, 8),
+        (5, 8),
+        (2, 2),
+        (9, 32),
+    ];
+    let mut random = Random(seed);
+    let (n, d) = SIGNATURES[seed as usize % SIGNATURES.len()];
+    let mut song = Song {
+        time: vec![(0, n, d)],
+        ..Song::default()
+    };
+    // One song in three changes signature somewhere, also in the middle of a bar.
+    if random.below(3) == 0 {
+        let (n, d) = SIGNATURES[random.below(9) as usize];
+        song.time.push((random.below(3 * Q), n, d));
+    }
+    for hand in [&mut song.right, &mut song.left] {
+        for _ in 0..random.below(9) {
+            let start = random.below(4 * Q);
+            let len = random.below(2 * Q);
+            hand.push((start, len, 60 + random.below(12) as u8));
+        }
+    }
+    song.right.push((random.below(Q), 1 + random.below(Q), 72));
+    song
+}
+
+fn check_complete(song: &Song) {
+    let file = song.file();
+    let hands = HandMap::with_roles(&file, &[TrackRole::Auto, TrackRole::Right, TrackRole::Left]);
+    let sheet = build(&file, &hands);
+    assert_complete(&sheet, &file, &hands);
+    for event in sheet.bars.iter().flat_map(|b| b.staves.iter().flatten()) {
+        assert!(
+            event.value.ticks() >= 6 || event.value.ticks() == 8,
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn releases_across_grids_fill_their_bars() {
+    let mut song = right(&[(313, 363, 61), (452, 24, 60), (896, 123, 62)]);
+    song.time = vec![(0, 2, 4)];
+    check_complete(&song);
+    let mut song = right(&[(444, 20, 60)]);
+    song.left = vec![(157, 11, 62)];
+    song.time = vec![(0, 9, 32)];
+    check_complete(&song);
+}
+
+#[test]
+fn thousands_of_short_songs_are_complete() {
+    for seed in 0..3600 {
+        let song = short_song(seed);
+        let found = std::panic::catch_unwind(|| check_complete(&song));
+        assert!(found.is_ok(), "seed {seed}");
+    }
+}
+
+// ---------------------------------------------------------------- loose playing
+
+/// The share of wrong bars when `beat` (onset and length in pulses, per quarter) is played
+/// for four bars with onsets and releases up to 20 ms off, over 100 seeds.
+fn wrong_bars(beat: &[(u32, u32)]) -> f32 {
+    let notes: Vec<N> = (0..16u32)
+        .flat_map(|q| beat.iter().map(move |&(at, len)| (4 * Q + q * Q + at, len)))
+        .enumerate()
+        .map(|(i, (at, len))| (at, len, [72, 74, 76, 77][i % 4]))
+        .collect();
+    let written = |sheet: &Sheet, bar: usize| sheet.bars.get(bar).map(|b| shape(&b.staves[0]));
+    let exact = right(&notes).sheet();
+    let most = (0.020 * PPS) as u32;
+    let mut wrong = 0;
+    for seed in 0..100 {
+        let mut random = Random(seed * 7919 + 1);
+        let mut off = |at: u32| at + random.below(2 * most + 1) - most;
+        let loose: Vec<N> = notes
+            .iter()
+            .map(|&(at, len, pitch)| {
+                let start = off(at);
+                (start, off(at + len) - start, pitch)
+            })
+            .collect();
+        let loose = right(&loose).sheet();
+        wrong += (1..5)
+            .filter(|&bar| written(&loose, bar) != written(&exact, bar))
+            .count();
+    }
+    wrong as f32 / 400.0
+}
+
+#[test]
+fn loose_playing_is_read_as_meant() {
+    let s = Q / 4;
+    let t = Q / 3;
+    /// (name, the notes of a quarter, the most wrong bars allowed).
+    type Case = (&'static str, Vec<(u32, u32)>, f32);
+    let cases: [Case; 5] = [
+        ("sixteenths", (0..4).map(|i| (i * s, s)).collect(), 0.01),
+        ("eighths", vec![(0, 2 * s), (2 * s, 2 * s)], 0.01),
+        ("quarters", vec![(0, Q)], 0.01),
+        ("triplets", (0..3).map(|i| (i * t, t)).collect(), 0.03),
+        ("swing", vec![(0, 2 * t), (2 * t, t)], 0.10),
+    ];
+    let mut failed = false;
+    for (name, beat, most) in cases {
+        let rate = wrong_bars(&beat);
+        println!("{name}: {:.2}% wrong bars", rate * 100.0);
+        failed |= rate > most;
+    }
+    assert!(!failed);
+}
+
+#[test]
+fn a_triplet_beat_between_sixteenths_is_exact() {
+    let t = Q / 3;
+    let notes = [(S, 60), (S, 62), (S, 64), (S, 65)];
+    let mut all = notes.to_vec();
+    all.extend([(t, 67), (t, 69), (t, 71)]);
+    all.extend(notes);
+    let sheet = right(&line(0, &all)).sheet();
+    let ticks: Vec<u32> = sheet.bars[0].staves[0]
+        .iter()
+        .filter(|e| !e.heads.is_empty())
+        .map(|e| e.tick)
+        .collect();
+    assert_eq!(ticks, [0, 12, 24, 36, 48, 64, 80, 96, 108, 120, 132]);
+}
+
+// ---------------------------------------------------------------- quarter-note triplets
+
+#[test]
+fn three_notes_in_a_half_note_are_quarter_triplets() {
+    // Two beats' worth, then a rest of the other half.
+    let q3 = 2 * Q / 3;
+    let sheet = right(&line(0, &[(q3, 60), (q3, 62), (q3, 64)])).sheet();
+    assert_eq!(
+        shape(&sheet.bars[0].staves[0]),
+        [
+            (0, triplet(Base::Quarter), 1),
+            (32, triplet(Base::Quarter), 1),
+            (64, triplet(Base::Quarter), 1),
+            (96, value(Base::Half), 0),
+        ]
+    );
+    // In the second half, and with a half note's worth tied into one value.
+    let sheet = right(&line(2 * Q, &[(2 * q3, 60), (q3, 62)])).sheet();
+    assert_eq!(
+        shape(&sheet.bars[0].staves[0]),
+        [
+            (0, value(Base::Half), 0),
+            (96, triplet(Base::Half), 1),
+            (160, triplet(Base::Quarter), 1),
+        ]
+    );
+}
+
+// ---------------------------------------------------------------- times and beams
+
+#[test]
+fn a_tempo_change_inside_a_bar_moves_its_times() {
+    let mut song = right(&line(0, &[(Q, 60); 8]));
+    // Half as fast from the third beat on.
+    song.tempo = vec![(2 * Q, 1_000_000)];
+    let sheet = song.sheet();
+    let first = &sheet.bars[0];
+    assert_eq!((first.start, first.end), (0.0, 3.0));
+    assert_eq!(first.beats, [0.0, 0.5, 1.0, 2.0]);
+    let second = &sheet.bars[1];
+    assert_eq!((second.start, second.end), (3.0, 7.0));
+    assert_eq!(second.beats, [3.0, 4.0, 5.0, 6.0]);
+}
+
+/// The number of notes under each beam of the first bar, 0 for a note outside one.
+fn beams_of_eighths(time: (u8, u8), count: usize) -> Vec<usize> {
+    let mut song = right(&line(0, &vec![(2 * S, 72); count]));
+    song.time = vec![(0, time.0, time.1)];
+    let events = &song.sheet().bars[0].staves[0];
+    let mut groups: Vec<(Option<u32>, usize)> = Vec::new();
+    for event in events {
+        match groups.last_mut() {
+            Some(g) if g.0.is_some() && g.0 == event.beam => g.1 += 1,
+            _ => groups.push((event.beam, 1)),
+        }
+    }
+    groups.iter().map(|g| g.0.map_or(0, |_| g.1)).collect()
+}
+
+#[test]
+fn beams_in_9_8_5_8_and_2_2() {
+    assert_eq!(beams_of_eighths((9, 8), 9), [3, 3, 3]);
+    assert_eq!(beams_of_eighths((5, 8), 5), [2, 2, 0]);
+    assert_eq!(beams_of_eighths((2, 2), 8), [4, 4]);
 }

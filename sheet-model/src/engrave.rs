@@ -734,13 +734,15 @@ fn draw_beam(group: &[Chord], xs: &[f32], out: &mut Vec<Item>) -> Vec<f32> {
 fn draw_triplets(chords: &[Chord], xs: &[f32], tips: &[Option<f32>], out: &mut Vec<Item>) {
     let mut i = 0;
     while i < chords.len() {
-        let window = chords[i].event.tick / TPQ;
+        // A group ends where its values add up to a beat: a quarter, or a half note
+        // for a triplet of quarters.
         let mut end = i;
-        while end < chords.len()
-            && chords[end].event.value.triplet
-            && chords[end].event.tick / TPQ == window
-        {
+        while end < chords.len() && chords[end].event.value.triplet {
+            let event = chords[end].event;
             end += 1;
+            if (event.tick + event.value.ticks()).is_multiple_of(TPQ) {
+                break;
+            }
         }
         if end == i {
             i += 1;
