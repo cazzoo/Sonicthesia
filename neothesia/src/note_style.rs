@@ -3,7 +3,7 @@
 //! way of showing notes can share it.
 
 use midi_file::Hand;
-use neothesia_core::config::{Accidentals, Config, NoteColours, NoteNaming};
+use neothesia_core::config::{Accidentals, Config, LumiSongColours, NoteColours, NoteNaming};
 use neothesia_core::design::studio::{
     DARK, HAND_LEFT_SHADES, HAND_RIGHT_SHADES, NOTE_PALETTE, Rgba,
 };
@@ -146,6 +146,25 @@ impl NoteStyle {
             colours: config.note_colours(),
             theme,
         }
+    }
+
+    /// This style as the LUMI shows it: the screen's colours, or the LUMI's own choice.
+    pub fn for_lumi(self, choice: LumiSongColours) -> Self {
+        let colours = match choice {
+            LumiSongColours::SameAsScreen => self.colours,
+            LumiSongColours::ByHand => NoteColours::ByHand,
+            LumiSongColours::PerNote => NoteColours::PerNote,
+        };
+        Self { colours, ..self }
+    }
+
+    /// The colour of every key when the keys with nothing to play are softly lit: each pitch
+    /// in the hand of its side of middle C.
+    pub fn rest_colours(&self) -> [[u8; 3]; 128] {
+        std::array::from_fn(|p| {
+            let pitch = p as u8;
+            self.look(pitch, Some(hand_or_split(None, pitch))).fill
+        })
     }
 
     /// The colours of `pitch` played by `hand`; `None` is the accompaniment.

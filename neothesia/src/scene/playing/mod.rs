@@ -497,6 +497,9 @@ impl PlyPlayingScene {
         let speed = crate::lumi_driver::clamp_speed(self.speed_multiplier);
         let lead = ctx.lumi.lead();
         let window = lead.max(4.0);
+        let settings = ctx.lumi.settings();
+        let style = self.note_style.for_lumi(settings.song_colours);
+        let rest = settings.soft_keys.then(|| style.rest_colours());
         // With a focus only the player's notes are lit.
         let notes = self
             .waterfall
@@ -505,6 +508,7 @@ impl PlyPlayingScene {
                 w.lumi_notes_where(
                     self.playback_time,
                     self.playback_time + window * speed,
+                    &style,
                     |n| self.is_scored(n),
                 )
             })
@@ -515,6 +519,7 @@ impl PlyPlayingScene {
             notes: crate::lumi_driver::notes_to_real_time(notes, speed),
             waiting: self.waiting_for_notes.keys().copied().collect(),
             flashes: self.lumi_flashes.clone(),
+            rest,
         });
     }
 
@@ -1799,6 +1804,57 @@ mod behaviour_tests {
 
     fn scene(session: &SessionConfig) -> PlyPlayingScene {
         PlyPlayingScene::with_config(two_hand_song(), session, &Config::for_tests())
+    }
+
+    #[test]
+    fn the_lumi_lights_take_the_colours_of_its_choice() {
+        use neothesia_core::config::LumiSongColours;
+        let mut scene = scene_with_notes();
+        let waterfall = scene.waterfall.as_mut().unwrap();
+        waterfall.set_hands(Some(Box::new(|n: &midi_file::MidiNote| {
+            Some(if n.note < 60 {
+                midi_file::Hand::Left
+            } else {
+                midi_file::Hand::Right
+            })
+        })));
+        let waterfall = scene.waterfall.as_ref().unwrap();
+        let colours = |choice| -> Vec<(u8, [u8; 3])> {
+            let style = scene.note_style.for_lumi(choice);
+            waterfall
+                .lumi_notes_where(0.0, 100.0, &style, |_| true)
+                .iter()
+                .map(|n| (n.note, n.colour))
+                .collect()
+        };
+        let expected = |choice| -> Vec<(u8, [u8; 3])> {
+            let style = scene.note_style.for_lumi(choice);
+            waterfall
+                .notes()
+                .inner()
+                .iter()
+                .map(|n| (n.note, style.look(n.note, waterfall.hand_of(n)).fill))
+                .collect()
+        };
+        for choice in [
+            LumiSongColours::SameAsScreen,
+            LumiSongColours::ByHand,
+            LumiSongColours::PerNote,
+        ] {
+            assert_eq!(colours(choice), expected(choice), "{choice:?}");
+        }
+        assert_eq!(
+            colours(LumiSongColours::SameAsScreen),
+            colours(LumiSongColours::ByHand),
+            "the screen colours by hand by default"
+        );
+        assert_ne!(
+            colours(LumiSongColours::ByHand),
+            colours(LumiSongColours::PerNote)
+        );
+        // The left hand's notes (on the second track) are at full colour.
+        let left = scene.note_style.look(40, Some(midi_file::Hand::Left)).fill;
+        assert!(colours(LumiSongColours::ByHand).contains(&(40, left)));
     }
 
     #[test]

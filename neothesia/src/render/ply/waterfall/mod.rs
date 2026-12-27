@@ -410,20 +410,16 @@ impl PlyWaterfallRenderer {
         keys.into_iter().map(|k| (k.2, k.3)).collect()
     }
 
-    /// Notes still sounding or starting before `until`, coloured like the waterfall bars
-    /// (theme colour by pitch class, dimmed for the non-right-hand channel).
-    pub fn lumi_notes(&self, from: f32, until: f32) -> Vec<crate::lumi_driver::UpcomingNote> {
-        self.lumi_notes_where(from, until, |_| true)
-    }
-
-    /// Like `lumi_notes`, keeping only notes for which `keep` is true (a lesson's active hand).
+    /// Notes sounding or starting between `from` and `until`, keeping those for which `keep`
+    /// is true (a lesson's active hand), each in the colour `style` gives it in its hand.
     pub fn lumi_notes_where(
         &self,
         from: f32,
         until: f32,
+        style: &NoteStyle,
         keep: impl Fn(&MidiNote) -> bool,
     ) -> Vec<crate::lumi_driver::UpcomingNote> {
-        if !self.initialized || self.config.color_scheme.is_empty() {
+        if !self.initialized {
             return Vec::new();
         }
         self.notes
@@ -436,15 +432,11 @@ impl PlyWaterfallRenderer {
                 if end <= from || start >= until {
                     return None;
                 }
-                let c = &self.config.color_scheme
-                    [(n.note % 12) as usize % self.config.color_scheme.len()];
-                let k = if n.channel == 0 { 1.0 } else { 0.5 };
-                let ch = |v: f32| (v * k).clamp(0.0, 255.0) as u8;
                 Some(crate::lumi_driver::UpcomingNote {
                     note: n.note,
                     start,
                     end,
-                    colour: [ch(c.r), ch(c.g), ch(c.b)],
+                    colour: style.look(n.note, self.hand_of(n)).fill,
                 })
             })
             .collect()
@@ -537,7 +529,6 @@ impl PlyWaterfallRenderer {
 
 struct RenderConfig {
     animation_speed: f32,
-    color_scheme: Vec<Rgb255>,
     background_color: Rgb255,
 }
 
@@ -545,12 +536,6 @@ impl RenderConfig {
     fn default() -> Self {
         Self {
             animation_speed: 1.0,
-            color_scheme: vec![
-                Rgb255::rgb(255.0, 0.0, 0.0),
-                Rgb255::rgb(0.0, 0.0, 255.0),
-                Rgb255::rgb(0.0, 255.0, 0.0),
-                Rgb255::rgb(255.0, 255.0, 0.0),
-            ],
             background_color: Rgb255::rgb(0.0, 0.0, 0.0),
         }
     }
@@ -559,22 +544,8 @@ impl RenderConfig {
         config: &neothesia_core::config::Config,
         layout: &piano_layout::KeyboardLayout,
     ) -> Self {
-        let theme_name = config.piano_theme_name();
-        let theme = KeyboardTheme::get_theme(theme_name).unwrap_or_else(|| {
-            log::warn!(
-                "Unknown theme name '{}' for waterfall, falling back to Modern",
-                theme_name
-            );
-            KeyboardTheme::modern()
-        });
-        let pressed_colors = theme.pressed_colors();
-
         Self {
             animation_speed: config.animation_speed(),
-            color_scheme: pressed_colors
-                .iter()
-                .map(|(r, g, b)| Rgb255::u_rgba(*r, *g, *b, 255))
-                .collect(),
             background_color: {
                 let bg = config.background_color();
                 Rgb255::u_rgba(bg.0, bg.1, bg.2, 255)
