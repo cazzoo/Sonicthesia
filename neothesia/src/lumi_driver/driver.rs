@@ -11,8 +11,9 @@ use lumi::factory::{
     factory_pressure_sensitivity, factory_strike_sensitivity,
 };
 use lumi::{LumiSession, SessionState};
-use neothesia_core::config::{ColourModeV1, LumiSettingsV1, OctaveModeV1};
+use neothesia_core::config::{ColourModeV1, LumiSettingsV1, LumiSongColours, OctaveModeV1};
 
+use super::lights::low_note;
 use super::{LightInputs, OctaveModel, OctavePlanner, UpcomingNote, light_frame};
 
 /// Octave limits assumed until the device reports its own (SYSEX.txt: -4..+5).
@@ -47,6 +48,10 @@ pub struct DriverSettings {
     /// Seconds a note is dimly shown before it sounds.
     pub lead: f32,
     pub model: OctaveModel,
+    /// Colours of the lights during a song.
+    pub song_colours: LumiSongColours,
+    /// Softly light the keys with nothing to play.
+    pub soft_keys: bool,
 }
 
 impl Default for DriverSettings {
@@ -56,6 +61,8 @@ impl Default for DriverSettings {
             brightness: 1.0,
             lead: 1.5,
             model: OctaveModel::default(),
+            song_colours: LumiSongColours::default(),
+            soft_keys: false,
         }
     }
 }
@@ -67,6 +74,8 @@ impl DriverSettings {
             brightness: s.light_brightness.unwrap_or(100).min(100) as f32 / 100.0,
             lead: s.hint_lead_ms.clamp(500, 3000) as f32 / 1000.0,
             model: OctaveModel::default(),
+            song_colours: s.song_colours,
+            soft_keys: s.soft_keys,
         }
     }
 }
@@ -119,6 +128,8 @@ pub struct SongView {
     pub waiting: Vec<u8>,
     /// `(note, correct, until)` in song time.
     pub flashes: Vec<(u8, bool, f32)>,
+    /// The colours of the keys with nothing to play, when they are softly lit.
+    pub rest: Option<[[u8; 3]; 128]>,
 }
 
 pub struct LumiDriver {
@@ -364,6 +375,7 @@ impl LumiDriver {
             notes: celebration_notes(lo, hi),
             waiting: Vec::new(),
             flashes: Vec::new(),
+            rest: None,
         })
     }
 
@@ -372,7 +384,7 @@ impl LumiDriver {
         if !self.lights_available() {
             return None;
         }
-        let lo = range_low(self.current_octave(), self.settings.model);
+        let lo = low_note(self.current_octave(), self.settings.model);
         let hi = lo + super::lights::KEY_COUNT as i32 - 1;
         (lo >= 0 && hi <= 127).then_some((lo as u8, hi as u8))
     }
@@ -503,7 +515,7 @@ impl LumiDriver {
                         session.request_octave();
                         self.last_poll = Some(now);
                     }
-                    let low = range_low(octave, self.settings.model);
+                    let low = low_note(octave, self.settings.model);
                     self.manual_hint = song
                         .notes
                         .iter()
@@ -523,6 +535,7 @@ impl LumiDriver {
                         notes: &song.notes,
                         waiting_for: &song.waiting,
                         flashes: &song.flashes,
+                        rest: song.rest.as_ref(),
                     },
                     octave,
                     self.settings.model,
@@ -623,15 +636,6 @@ pub fn notes_to_real_time(notes: Vec<UpcomingNote>, speed: f32) -> Vec<UpcomingN
             ..n
         })
         .collect()
-}
-
-/// Lowest MIDI note of the LUMI's keys at `octave`.
-fn range_low(octave: i8, model: OctaveModel) -> i32 {
-    super::lights::BASE_NOTE
-        + match model {
-            OctaveModel::NotesIncludeShift => 12 * octave as i32,
-            OctaveModel::NotesFixed => 0,
-        }
 }
 
 fn effective_octave(forced: Option<i8>, session: Option<&LumiSession>) -> i8 {

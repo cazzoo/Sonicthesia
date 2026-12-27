@@ -3,16 +3,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod model;
 
+pub use model::{
+    Accidentals, BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice,
+    ComputerKeyboardLayout, KeyNames, KnownDeviceV1, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY,
+    LUMI_UI_SENSITIVITY, LumiSettingsV1, LumiSongColours, MicSettingsV1, NoteColours, NoteNaming,
+    OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
+};
 use model::{
     AppearanceConfig, AppearanceConfigV1, DevicesConfig, DevicesConfigV1, FilterState, History,
     HistoryV1, LayoutConfig, LayoutConfigV1, Model, PianoThemeConfig, PlaybackConfig,
     PlaybackConfigV1, SongLibraryConfig, SortPreference, SynthConfig, SynthConfigV2,
     WaterfallConfig, WaterfallConfigV1,
-};
-pub use model::{
-    BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout,
-    KnownDeviceV1, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1,
-    MicSettingsV1, OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
 };
 
 pub use model::default_playback_gain;
@@ -751,6 +752,47 @@ impl Config {
         self.waterfall.note_labels
     }
 
+    pub fn note_naming(&self) -> NoteNaming {
+        self.waterfall.naming
+    }
+
+    pub fn set_note_naming(&mut self, naming: NoteNaming) {
+        self.waterfall.naming = naming;
+    }
+
+    pub fn accidentals(&self) -> Accidentals {
+        self.waterfall.accidentals
+    }
+
+    pub fn set_accidentals(&mut self, accidentals: Accidentals) {
+        self.waterfall.accidentals = accidentals;
+    }
+
+    pub fn key_names(&self) -> KeyNames {
+        self.waterfall.key_names
+    }
+
+    pub fn set_key_names(&mut self, key_names: KeyNames) {
+        self.waterfall.key_names = key_names;
+    }
+
+    /// The colouring of notes. Until the player chooses one it follows the piano theme:
+    /// by hand with Modern (also what an unknown theme shows as), else the theme's colours,
+    /// so that someone who picked another theme keeps it.
+    pub fn note_colours(&self) -> NoteColours {
+        self.waterfall
+            .colours
+            .unwrap_or_else(|| match self.piano_theme_name() {
+                "Classic" | "Classic Colors" | "Rainbow" | "Neon" | "Pastel" | "sonic_obsidian"
+                | "classic_light" | "high_contrast" => NoteColours::PianoTheme,
+                _ => NoteColours::ByHand,
+            })
+    }
+
+    pub fn set_note_colours(&mut self, colours: NoteColours) {
+        self.waterfall.colours = Some(colours);
+    }
+
     pub fn speed_multiplier(&self) -> f32 {
         self.playback.speed_multiplier
     }
@@ -881,6 +923,66 @@ mod tests {
     }
 
     #[test]
+    fn a_config_without_the_note_fields_loads() {
+        let cfg = parse(
+            r#"(waterfall: V1(animation_speed: 300.0), devices: V1(known_devices: [(id: "L", enabled: true, game_sound: true, lumi: Some(hint_lead_ms: 1500))]))"#,
+        );
+        assert_eq!(cfg.animation_speed(), 300.0);
+        assert_eq!(cfg.note_naming(), NoteNaming::English);
+        assert_eq!(cfg.accidentals(), Accidentals::Sharps);
+        assert_eq!(cfg.key_names(), KeyNames::Off);
+        assert!(!cfg.note_labels());
+        assert_eq!(cfg.note_colours(), NoteColours::ByHand);
+        let lumi = cfg.lumi_settings("L").unwrap();
+        assert_eq!(lumi.song_colours, LumiSongColours::SameAsScreen);
+        assert!(!lumi.soft_keys);
+    }
+
+    #[test]
+    fn note_settings_round_trip() {
+        let dir = temp_dir("notes");
+        let path = dir.join("settings.ron");
+        let mut cfg = Config::at_path(&path);
+        cfg.set_note_naming(NoteNaming::German);
+        cfg.set_accidentals(Accidentals::Flats);
+        cfg.set_key_names(KeyNames::All);
+        cfg.set_note_labels(true);
+        cfg.set_note_colours(NoteColours::PerNote);
+        cfg.set_lumi_settings(
+            "L",
+            LumiSettingsV1 {
+                song_colours: LumiSongColours::ByHand,
+                soft_keys: true,
+                ..LumiSettingsV1::default()
+            },
+        );
+        cfg.save();
+        let back = Config::at_path(&path);
+        assert_eq!(back.note_naming(), NoteNaming::German);
+        assert_eq!(back.accidentals(), Accidentals::Flats);
+        assert_eq!(back.key_names(), KeyNames::All);
+        assert!(back.note_labels());
+        assert_eq!(back.note_colours(), NoteColours::PerNote);
+        let lumi = back.lumi_settings("L").unwrap();
+        assert_eq!(lumi.song_colours, LumiSongColours::ByHand);
+        assert!(lumi.soft_keys);
+    }
+
+    #[test]
+    fn unchosen_note_colours_follow_the_piano_theme() {
+        for (theme, colours) in [
+            ("Modern", NoteColours::ByHand),
+            ("dark_pro", NoteColours::ByHand),
+            ("Rainbow", NoteColours::PianoTheme),
+            ("high_contrast", NoteColours::PianoTheme),
+        ] {
+            let cfg = parse(&format!(r#"(piano_theme: V1(theme_name: "{theme}"))"#));
+            assert_eq!(cfg.piano_theme_name(), theme);
+            assert_eq!(cfg.note_colours(), colours, "{theme}");
+        }
+    }
+
+    #[test]
     fn known_devices_roundtrip() {
         let mut cfg = Config::from_model_default();
         let v = vec![
@@ -903,6 +1005,8 @@ mod tests {
                     strike_sensitivity: Some(10),
                     pressure_sensitivity: None,
                     fixed_velocity: Some(90),
+                    song_colours: LumiSongColours::SameAsScreen,
+                    soft_keys: false,
                 }),
                 mic: None,
             },
@@ -973,6 +1077,8 @@ mod tests {
             strike_sensitivity: Some(33),
             pressure_sensitivity: Some(99),
             fixed_velocity: Some(100),
+            song_colours: LumiSongColours::PerNote,
+            soft_keys: true,
         };
         cfg.set_lumi_settings("LUMI Keys", s.clone());
         let text = ron_options().to_string(&Model::from_config(cfg)).unwrap();
