@@ -181,6 +181,9 @@ pub struct SheetLoader {
     generation: u64,
     key: Option<Key>,
     ready: Option<SheetLayout>,
+    /// The result of the last request has come in, even if empty.
+    #[cfg(test)]
+    received: bool,
     tx: Sender<Built>,
     rx: Receiver<Built>,
 }
@@ -192,6 +195,8 @@ impl Default for SheetLoader {
             generation: 0,
             key: None,
             ready: None,
+            #[cfg(test)]
+            received: false,
             tx,
             rx,
         }
@@ -211,6 +216,10 @@ impl SheetLoader {
         }
         self.generation += 1;
         self.ready = None;
+        #[cfg(test)]
+        {
+            self.received = false;
+        }
         self.key = Some(Key {
             hands: hands.clone(),
             hidden: hidden.clone(),
@@ -232,6 +241,10 @@ impl SheetLoader {
         let wanted = generation == self.generation;
         if wanted {
             self.ready = layout;
+            #[cfg(test)]
+            {
+                self.received = true;
+            }
         }
         wanted
     }
@@ -251,7 +264,7 @@ impl SheetLoader {
     /// Wait for the layout asked for last.
     #[cfg(test)]
     pub fn wait(&mut self) {
-        if self.key.is_none() {
+        if self.key.is_none() || self.received {
             return;
         }
         let timeout = std::time::Duration::from_secs(60);
@@ -373,5 +386,29 @@ pub(super) mod tests {
         assert!(loader.ready().is_none());
         loader.wait();
         assert!(loader.ready().is_none(), "nothing left to write");
+    }
+
+    #[test]
+    fn waiting_after_the_result_was_polled_returns_at_once() {
+        let f = file(&[(0, 1, 72)], 0);
+        let hands = Arc::new(HandMap::detect(&f));
+        let mut loader = SheetLoader::default();
+        loader.request(&f, &hands, Vec::new());
+        let start = std::time::Instant::now();
+        while loader.ready().is_none() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "the sheet was never polled in"
+            );
+            loader.poll();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let waited = std::time::Instant::now();
+        loader.wait();
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(5),
+            "wait blocked on a result already taken in"
+        );
+        assert!(loader.ready().is_some());
     }
 }
