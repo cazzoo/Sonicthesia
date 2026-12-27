@@ -570,6 +570,10 @@ pub struct DevicesConfigV1 {
 
     #[serde(default)]
     pub known_devices: Vec<KnownDeviceV1>,
+
+    /// The light plug-in of each keyboard: device id to plug-in key.
+    #[serde(default)]
+    pub light_plugins: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -735,6 +739,7 @@ impl Default for DevicesConfig {
             input: None,
             separate_channels: default_separate_channels(),
             known_devices: Vec::new(),
+            light_plugins: BTreeMap::new(),
         })
     }
 }
