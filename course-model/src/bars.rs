@@ -137,6 +137,12 @@ impl BarMap {
         seg.bar + bars as u32
     }
 
+    /// Length of `bar` in quarter notes, from the time signature in force there.
+    pub fn quarters_per_bar(&self, bar: u32) -> f32 {
+        let seg = self.sig_seg(self.sigs.partition_point(|s| s.bar <= bar.max(1)));
+        (seg.pulses_per_bar as f64 / self.ppq) as f32
+    }
+
     /// Tempo in beats per minute (quarter notes) at song time `secs`.
     pub fn bpm_at(&self, secs: f32) -> f32 {
         let seg = self.tempo_seg(self.tempos.partition_point(|s| s.secs <= secs as f64));

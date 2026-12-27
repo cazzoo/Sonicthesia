@@ -9,6 +9,9 @@ use midi_file::{MidiNote, MidiTrack};
 
 const TICKS_PER_QUARTER: u16 = 480;
 
+/// The General MIDI percussion channel (0-based): never played by a hand.
+pub const DRUM_CHANNEL: u8 = 9;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Hand {
     Right,
@@ -292,14 +295,18 @@ pub fn read_smf(bytes: &[u8]) -> Result<(Vec<LessonNote>, SmfMeta), String> {
 }
 
 /// Track ids (right, left) when the song has exactly two parts with notes; the part with the
-/// higher average pitch is the right hand.
+/// higher average pitch is the right hand. Drum notes (channel 9) are no part.
 pub fn two_part_map(tracks: &[MidiTrack]) -> Option<(usize, usize)> {
     let parts: Vec<(usize, f32)> = tracks
         .iter()
-        .filter(|t| !t.notes.is_empty())
-        .map(|t| {
-            let sum: f32 = t.notes.iter().map(|n| n.note as f32).sum();
-            (t.notes[0].track_id, sum / t.notes.len() as f32)
+        .filter_map(|t| {
+            let (mut id, mut sum, mut count) = (0, 0.0, 0u32);
+            for n in t.notes.iter().filter(|n| n.channel != DRUM_CHANNEL) {
+                id = n.track_id;
+                sum += n.note as f32;
+                count += 1;
+            }
+            (count > 0).then(|| (id, sum / count as f32))
         })
         .collect();
     match parts.as_slice() {

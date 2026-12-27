@@ -967,6 +967,7 @@ impl PlyPlayingScene {
                     lesson.play.active,
                     lesson.play.rh_track,
                     lesson.play.lh_track,
+                    &ctx.config.piano_range(),
                 );
                 let accuracy = crate::scene::courses::rung_accuracy(
                     &expected,

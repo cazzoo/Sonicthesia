@@ -313,6 +313,25 @@ Queries run only when the query changes, never in `render`. Only visible cards r
 - Hands is hidden when there are fewer than two note tracks. Left and Right use `hand_tracks`, then `courses::HandFocus`.
 - One-hand runs are not ranked and do not save high scores (`community/ranked.rs`).
 
+Progress and board card
+
+The card under Tracks has two tabs, `Progress` (the default) and the board (`Leaderboard` or
+`Your best runs`). The All / Following control shows on the board tab only, on a row of its own when
+it does not fit beside the tabs. The board tab is otherwise unchanged.
+
+- `progress_view` (`song_details/progress.rs`) is built once when the page opens, from the song's 20
+  kept runs. Only timed runs of the song itself count; drill runs stay out.
+- `Locked`: fewer than 3 timed runs. Three segments show how many are done.
+- `Clean`: no weak passage. The chart shows the whole song, run by run.
+- `Tricky`: up to 3 passages, worst first. Chips pick one when there are several. The trend compares
+  the first and last shown run (5 points or more is a change; `success` when better). "Step by step"
+  sends `NeothesiaEvent::StartDrill`.
+- The chart shows the newest 8 runs, scaled to the largest value shown, with the speed under each bar.
+  It labels every other bar when the columns are too narrow, and is left out when the card has less
+  than 40 px of bar height (the narrow layout with tall track rows).
+- The section strip draws the weak passages' columns in `danger` (the loop's `accent` wins) and its
+  caption says so.
+
 Loop hand-off
 
 1. The selection snaps to whole columns (`snap_to_columns`).
@@ -347,7 +366,11 @@ Score
 - Timing histogram: `coach::recorder::timing_histogram` bins the hit timings into 21 bins of 20 ms
   across ±210 ms (bin 10 is −10 to +10 ms). Values beyond ±210 ms fall in the outer bins. Misses are
   ignored.
-- "Practice these bars" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
+- Each Hardest bars row has two buttons. "Step by step" sends
+  `NeothesiaEvent::StartDrill { song_path, section }`; a hint under the rows explains it when there is
+  room. With fewer than 3 timed runs the card says tricky bars show up after 3 runs. The subtitle
+  counts the runs read (at most 5).
+- "Loop" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
   details in Practice mode with the loop set (`set_loop_bars`). The page is recorded in history, so
   The Score is a screen, not a page, so it is not recorded: Back from Song details goes to the page before the song.
 - `RankView` (`community/ranked.rs`) is the ranking row: `Hidden`, `NotRanked(label)`, `Pending`,

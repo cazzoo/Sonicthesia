@@ -68,15 +68,18 @@ impl HandFocus {
     }
 }
 
-/// The notes the player is expected to play in a rung: only the active hand's track.
-pub fn scored_notes(
-    all: &[MidiNote],
+/// The notes the player is expected to play in a rung: only the active hand's track, and only
+/// the keys inside the player's keyboard `range`.
+pub fn scored_notes<'a>(
+    all: &'a [MidiNote],
     active: Hands,
     rh_track: usize,
     lh_track: usize,
-) -> Vec<&MidiNote> {
+    range: &std::ops::RangeInclusive<u8>,
+) -> Vec<&'a MidiNote> {
     all.iter()
         .filter(|n| track_active(active, rh_track, lh_track, n.track_id))
+        .filter(|n| range.contains(&n.note))
         .collect()
 }
 
@@ -299,12 +302,12 @@ mod tests {
             note(62, 1.0, 1),
             note(50, 1.0, 2),
         ];
-        let rh = scored_notes(&all, Hands::Right, 1, 2);
+        let rh = scored_notes(&all, Hands::Right, 1, 2, &(21..=108));
         assert_eq!(rh.len(), 2);
         assert!(rh.iter().all(|n| n.track_id == 1));
-        let lh = scored_notes(&all, Hands::Left, 1, 2);
+        let lh = scored_notes(&all, Hands::Left, 1, 2, &(21..=108));
         assert!(lh.iter().all(|n| n.track_id == 2) && lh.len() == 2);
-        assert_eq!(scored_notes(&all, Hands::Both, 1, 2).len(), 4);
+        assert_eq!(scored_notes(&all, Hands::Both, 1, 2, &(21..=108)).len(), 4);
     }
 
     #[test]
@@ -315,7 +318,7 @@ mod tests {
             note(48, 0.0, 2),
             note(50, 1.0, 2),
         ];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, Hands::Right, 1, 2, &(21..=108));
         let right_only = [(60u8, 0.02f32), (62, 1.0)];
         let with_left = [(60u8, 0.02f32), (48, 0.0), (62, 1.0), (50, 1.0), (48, 0.5)];
         assert_eq!(rung_accuracy(&expected, &right_only, 1.0), 1.0);
@@ -325,9 +328,19 @@ mod tests {
     }
 
     #[test]
+    fn keys_outside_the_keyboard_are_not_expected() {
+        let all = vec![note(36, 0.0, 1), note(60, 1.0, 1)];
+        let expected = scored_notes(&all, Hands::Right, 1, 2, &(48..=72));
+        assert_eq!(rung_accuracy(&expected, &[(60, 1.0)], 1.0), 1.0);
+        // Nothing left to play: the rung counts as played, like an empty one.
+        let none = scored_notes(&all, Hands::Right, 1, 2, &(72..=96));
+        assert_eq!(rung_accuracy(&none, &[], 1.0), 1.0);
+    }
+
+    #[test]
     fn rung_accuracy_edges() {
         let all = vec![note(60, 0.0, 1), note(60, 1.0, 1)];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, Hands::Right, 1, 2, &(21..=108));
         // One press cannot satisfy two notes; far-off press does not count.
         assert_eq!(rung_accuracy(&expected, &[(60, 0.5)], 1.0), 0.0);
         assert_eq!(rung_accuracy(&expected, &[(60, 0.1), (60, 0.1)], 1.0), 0.5);
@@ -341,7 +354,7 @@ mod tests {
         assert_eq!(hit_window_song_secs(0.0), HIT_WINDOW_SECS); // degenerate speed
         // A press 0.15 song-seconds late is 0.25 real seconds at 60 % speed: a miss.
         let all = vec![note(60, 1.0, 1)];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, Hands::Right, 1, 2, &(21..=108));
         let late = [(60u8, 1.15f32)];
         assert_eq!(rung_accuracy(&expected, &late, 1.0), 1.0);
         assert_eq!(rung_accuracy(&expected, &late, 0.6), 0.0);

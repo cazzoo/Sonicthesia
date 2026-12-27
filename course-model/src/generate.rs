@@ -192,6 +192,7 @@ pub fn rhythm(
 
 /// Notes of bars `start_bar..=end_bar` of a MIDI file, shifted so the first bar starts at 0
 /// and expressed in beats at `bpm` (the tempo of the first bar), hands split by `hand_for`.
+/// Drum notes are left out: the player never plays them.
 fn song_file_notes(
     path: &std::path::Path,
     start_bar: u32,
@@ -208,7 +209,7 @@ fn song_file_notes(
         .flat_map(|t| t.notes.iter())
         .filter(|n| {
             let s = n.start.as_secs_f32();
-            s >= t0 - 1e-4 && s < t1 - 1e-4
+            n.channel != crate::smf::DRUM_CHANNEL && s >= t0 - 1e-4 && s < t1 - 1e-4
         })
         .map(|n| LessonNote {
             hand: crate::smf::hand_for(n, map),
@@ -309,6 +310,69 @@ mod tests {
     }
 
     use super::*;
+
+    /// A MIDI file with one track per entry, each a list of (channel, pitch) quarter notes.
+    fn write_tracks(dir: &std::path::Path, tracks: &[&[(u8, u8)]]) -> std::path::PathBuf {
+        use midi_file::midly::{
+            Format, Header, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
+            num::{u4, u7, u15, u28},
+        };
+        let event = |delta: u32, channel: u8, message| TrackEvent {
+            delta: u28::new(delta),
+            kind: TrackEventKind::Midi {
+                channel: u4::new(channel),
+                message,
+            },
+        };
+        let tracks = tracks
+            .iter()
+            .map(|notes| {
+                notes
+                    .iter()
+                    .flat_map(|&(channel, pitch)| {
+                        let (key, vel) = (u7::new(pitch), u7::new(80));
+                        [
+                            event(0, channel, MidiMessage::NoteOn { key, vel }),
+                            event(480, channel, MidiMessage::NoteOff { key, vel }),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect();
+        let smf = Smf {
+            header: Header::new(Format::Parallel, Timing::Metrical(u15::new(480))),
+            tracks,
+        };
+        let mut data = Vec::new();
+        smf.write_std(&mut data).unwrap();
+        let path = dir.join("tracks.mid");
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    #[test]
+    fn drum_notes_are_left_out_and_are_no_part() {
+        let dir = tempfile::tempdir().unwrap();
+        // Two piano parts and a drum track: the drums neither sound nor make a third part.
+        let path = write_tracks(
+            dir.path(),
+            &[
+                &[(0, 55), (0, 57)],
+                &[(1, 40), (1, 41)],
+                &[(9, 36), (9, 81)],
+            ],
+        );
+        let notes = song_file_notes(&path, 1, 1, 120.0).unwrap();
+        assert_eq!(pitches(&notes), [40, 55, 41, 57]);
+        assert!(
+            notes
+                .iter()
+                .all(|n| (n.hand == Hand::Right) == (n.pitch >= 55)),
+            "the higher part is the right hand, though it sits under middle C"
+        );
+        let only_drums = write_tracks(dir.path(), &[&[(9, 36)]]);
+        assert!(song_file_notes(&only_drums, 1, 1, 120.0).is_err());
+    }
 
     fn pitches(n: &[LessonNote]) -> Vec<u8> {
         n.iter().map(|x| x.pitch).collect()

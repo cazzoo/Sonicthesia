@@ -3,6 +3,8 @@
 //! The page's data is gathered when it opens, never per frame; `render` only draws.
 
 pub mod data;
+pub mod progress;
+mod progress_card;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::snapshot::text_scale_shots;
@@ -11,6 +13,7 @@ use std::time::Duration;
 
 use crate::NeothesiaEvent;
 use crate::coach::bars::BarMap;
+use crate::coach::recorder::KEEP_RUNS;
 use crate::context::Context;
 use crate::scene::PlyScene;
 use crate::scene::leaderboard_panel::LeaderboardPanel;
@@ -22,6 +25,7 @@ use community_proto::api::Scope;
 use data::{
     Overflow, PlanState, SongDetailsData, TracksData, board_mode, local_runs, overflow_items,
 };
+use progress::{ProgressView, progress_view};
 use view::{DetailsUi, SideData};
 
 /// What the player asked for in `render`, carried out in `update`.
@@ -34,6 +38,8 @@ enum Pending {
     /// A Leaderboard tab was picked.
     BoardScope(Scope),
     SignIn,
+    /// "Step by step" on this passage of the Progress tab.
+    Drill(usize),
 }
 
 pub struct PlySongSelectedScene {
@@ -63,6 +69,33 @@ pub fn load_entry(repo: &impl SongRepository, song: &Song) -> SongEntry {
     });
     id.and_then(|id| repo.get_song(id).ok().flatten())
         .unwrap_or_else(|| fallback_entry(song))
+}
+
+/// The Progress tab's data, from the song's kept runs.
+fn load_progress(
+    db: &crate::song_library::SongLibraryDatabase,
+    song: &Song,
+    bars: &BarMap,
+) -> ProgressView {
+    let Some(path) = &song.path else {
+        return ProgressView::Locked { runs: 0 };
+    };
+    let runs = db
+        .recent_runs(&path.to_string_lossy(), KEEP_RUNS)
+        .unwrap_or_else(|e| {
+            log::warn!("Could not read runs: {e}");
+            Vec::new()
+        });
+    progress_view(&runs, bars)
+}
+
+/// The event that drills passage `i` of the Progress tab.
+fn drill_event(song: &Song, progress: &ProgressView, i: usize) -> Option<NeothesiaEvent> {
+    Some(NeothesiaEvent::StartDrill {
+        // Passages only exist for a song with a file.
+        song_path: song.path.clone()?,
+        section: progress.passages().get(i)?.section.clone(),
+    })
 }
 
 fn fallback_entry(song: &Song) -> SongEntry {
@@ -117,6 +150,7 @@ impl PlySongSelectedScene {
             ),
             runs: local_runs(&scores),
             panel: None,
+            progress: load_progress(&ctx.song_library_db, &song, &section.bars),
         };
         let own = crate::create::store::recordings_dir()
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
@@ -213,6 +247,7 @@ impl PlyScene for PlySongSelectedScene {
                 None
             }
             Pending::SignIn => Some(NeothesiaEvent::ShowCommunity),
+            Pending::Drill(i) => drill_event(&self.song, &self.side.progress, i),
             Pending::Overflow(Overflow::Share) => Some(NeothesiaEvent::ShareToCommunity(
                 crate::community::share::ShareTarget::Song(self.file.clone()),
             )),
@@ -259,6 +294,8 @@ impl PlyScene for PlySongSelectedScene {
             self.pending = Some(Pending::BoardScope(scope));
         } else if out.sign_in {
             self.pending = Some(Pending::SignIn);
+        } else if let Some(i) = out.drill {
+            self.pending = Some(Pending::Drill(i));
         } else if let Some(item) = out.overflow {
             self.pending = Some(Pending::Overflow(item));
         } else if out.back {
@@ -317,6 +354,26 @@ mod tests {
         by_id.song_id = Some(id);
         by_id.path = None;
         assert_eq!(load_entry(&repo, &by_id).name, "Prelude in C major");
+    }
+
+    #[test]
+    fn the_drill_event_names_the_song_and_the_passage() {
+        let (_dir, repo) = repo();
+        let mut s = song();
+        let bars = BarMap::from_file(&s.file);
+        s.path = None;
+        assert_eq!(
+            load_progress(&repo, &s, &bars),
+            ProgressView::Locked { runs: 0 }
+        );
+        s.path = Some("/music/t.mid".into());
+        let view = view::tests::tricky(3);
+        assert!(matches!(
+            drill_event(&s, &view, 1),
+            Some(NeothesiaEvent::StartDrill { song_path, section })
+                if song_path == std::path::Path::new("/music/t.mid") && section.first_bar == 24
+        ));
+        assert!(drill_event(&s, &view, 3).is_none());
     }
 
     #[test]
