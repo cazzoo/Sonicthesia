@@ -77,6 +77,18 @@ Tests: named hands win over note counts, in English and French; piano pair plus 
 5. `is_piano`: a track with no program change of its own takes the first program set anywhere in the file on its first note's channel.
 6. Old best scores on songs with accompaniment are kept. They counted more notes, so some can no longer be beaten. Say so in the pull request.
 
+## Ruling 7, after trying real orchestral files
+
+A small piano part was taken as both hands even when it entered after a minute. This replaces steps 2 and 4 of Task 2's `detect`. Names (step 1) still come first.
+
+- Windows are the 4-second windows of the coverage count. A window is busy if any candidate starts a note in it.
+- The piano tracks are the pool only if, together, they start notes in at least half of the busy windows. Otherwise the pool is all candidates.
+- A piano pool keeps the anchors of step 4 and the extra voices of step 5; a single piano track is still `Both`.
+- A pool of all candidates with two or more tracks, with or without pianos in the file:
+  1. Keep only the tracks whose first note is at most 15 s after the song's first candidate note, if at least two do; else keep all.
+  2. The first anchor is the widest coverage (ties: note count, then order). The second is the widest coverage among the tracks whose mean pitch is at least 5 semitones from the first's; if there is none, the widest of the rest.
+  3. The higher mean pitch is `Right`, the other `Left`; every other track is `Auto`.
+
 ## Part B: hand choice and note map
 
 Approved mockup: style A (each note a small dash), compact. The values below are complete.

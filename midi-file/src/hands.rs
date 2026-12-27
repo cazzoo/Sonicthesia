@@ -1,7 +1,10 @@
 //! Which hand plays which note. Built once per song by [`HandMap::detect`], or from explicit
 //! track roles by [`HandMap::with_roles`].
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use crate::{MidiFile, MidiNote, MidiTrack};
 
@@ -47,7 +50,8 @@ fn playable(track: &MidiTrack) -> impl Iterator<Item = &MidiNote> {
 }
 
 impl HandMap {
-    /// Guess the hands of `file`: track names, else the piano tracks (else all tracks).
+    /// Guess the hands of `file`: track names, else the piano tracks when they play through
+    /// at least half of the song (else all tracks).
     pub fn detect(file: &MidiFile) -> Self {
         Self::with_roles(file, &detect_roles(file))
     }
@@ -178,12 +182,30 @@ fn is_piano(track: &MidiTrack, file_programs: &[Option<u8>; 16]) -> bool {
     })
 }
 
-/// The number of 4-second windows in which a note starts.
-fn coverage(track: &MidiTrack) -> usize {
-    playable(track)
-        .map(|n| n.start.as_secs() / 4)
-        .collect::<std::collections::HashSet<_>>()
+/// The 4-second windows in which a note starts.
+fn windows(track: &MidiTrack) -> impl Iterator<Item = u64> + '_ {
+    playable(track).map(|n| n.start.as_secs() / 4)
+}
+
+/// The number of windows in which any of `tracks` starts a note.
+fn windows_of(file: &MidiFile, tracks: &[usize]) -> usize {
+    tracks
+        .iter()
+        .flat_map(|&i| windows(&file.tracks[i]))
+        .collect::<HashSet<_>>()
         .len()
+}
+
+/// The number of windows in which `track` starts a note.
+fn coverage(track: &MidiTrack) -> usize {
+    windows(track).collect::<HashSet<_>>().len()
+}
+
+fn first_start(track: &MidiTrack) -> Duration {
+    playable(track)
+        .map(|n| n.start)
+        .min()
+        .unwrap_or(Duration::MAX)
 }
 
 fn mean_pitch(track: &MidiTrack) -> f32 {
@@ -218,15 +240,15 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
         return roles;
     }
 
-    // 2. Pool: the pianos, else everything.
+    // 2. Pool: the pianos if they play through at least half of the song, else everything.
     let programs = file_programs(file);
     let pianos: Vec<usize> = candidates
         .iter()
         .copied()
         .filter(|&i| is_piano(&file.tracks[i], &programs))
         .collect();
-    let all_pianos = !pianos.is_empty();
-    let pool = if all_pianos { pianos } else { candidates };
+    let piano_pool = 2 * windows_of(file, &pianos) >= windows_of(file, &candidates);
+    let pool = if piano_pool { pianos } else { candidates };
 
     // 3. One track: both hands.
     if let [only] = pool[..] {
@@ -234,17 +256,13 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
         return roles;
     }
 
-    // 4. The two widest-coverage tracks are the hands.
-    let mut ranked = pool.clone();
-    ranked.sort_by_cached_key(|&i| {
-        let t = &file.tracks[i];
-        (
-            std::cmp::Reverse(coverage(t)),
-            std::cmp::Reverse(playable(t).count()),
-            i,
-        )
-    });
-    let (mut right, mut left) = (ranked[0], ranked[1]);
+    // 4. Two anchors are the hands.
+    let (mut right, mut left) = if piano_pool {
+        let ranked = by_coverage(file, &pool);
+        (ranked[0], ranked[1])
+    } else {
+        orchestra_anchors(file, &pool)
+    };
     if mean_pitch(&file.tracks[left]) > mean_pitch(&file.tracks[right]) {
         std::mem::swap(&mut right, &mut left);
     }
@@ -252,7 +270,7 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
     roles[left] = TrackRole::Left;
 
     // 5. A few more piano voices join the nearer hand.
-    if all_pianos && pool.len() <= 4 {
+    if piano_pool && pool.len() <= 4 {
         let (high, low) = (
             mean_pitch(&file.tracks[right]),
             mean_pitch(&file.tracks[left]),
@@ -269,6 +287,49 @@ fn detect_roles(file: &MidiFile) -> Vec<TrackRole> {
         }
     }
     roles
+}
+
+/// `tracks`, the widest coverage first; ties by note count, then track order.
+fn by_coverage(file: &MidiFile, tracks: &[usize]) -> Vec<usize> {
+    let mut ranked = tracks.to_vec();
+    ranked.sort_by_cached_key(|&i| {
+        let t = &file.tracks[i];
+        (
+            std::cmp::Reverse(coverage(t)),
+            std::cmp::Reverse(playable(t).count()),
+            i,
+        )
+    });
+    ranked
+}
+
+/// A track may be a hand of an orchestra if it enters this soon after the first note.
+const EARLY_ENTRY: Duration = Duration::from_secs(15);
+/// The second hand of an orchestra is at least this many semitones from the first, if any is.
+const HAND_GAP: f32 = 5.0;
+
+/// The two anchors among the two or more tracks of a file that is not led by its pianos:
+/// early ones, the widest, then the widest in another register.
+fn orchestra_anchors(file: &MidiFile, pool: &[usize]) -> (usize, usize) {
+    let start = |i: usize| first_start(&file.tracks[i]);
+    let begin = pool.iter().map(|&i| start(i)).min().unwrap_or_default();
+    let mut early: Vec<usize> = pool
+        .iter()
+        .copied()
+        .filter(|&i| start(i) - begin <= EARLY_ENTRY)
+        .collect();
+    if early.len() < 2 {
+        early = pool.to_vec();
+    }
+    let ranked = by_coverage(file, &early);
+    let first = ranked[0];
+    let pitch = mean_pitch(&file.tracks[first]);
+    let second = ranked[1..]
+        .iter()
+        .copied()
+        .find(|&i| (mean_pitch(&file.tracks[i]) - pitch).abs() >= HAND_GAP)
+        .unwrap_or(ranked[1]);
+    (first, second)
 }
 
 // ---------------------------------------------------------------- splitting one track
@@ -590,6 +651,97 @@ mod tests {
                 channel: 2,
                 ..track(line(62.0, &[70; 200]))
             },
+        ]);
+        assert_eq!(map, [Right, Left, Auto]);
+    }
+
+    /// `count` notes of `pitch`, one every `step` seconds from `from`.
+    fn every(from: f32, step: f32, pitch: u8, count: usize) -> Vec<(f32, u8, f32)> {
+        (0..count)
+            .map(|i| (from + i as f32 * step, pitch, 0.5))
+            .collect()
+    }
+
+    fn played(program: u8, channel: u8, notes: Vec<(f32, u8, f32)>) -> T<'static> {
+        T {
+            program: Some(program),
+            channel,
+            ..track(notes)
+        }
+    }
+
+    #[test]
+    fn a_small_late_piano_is_not_both_hands_over_a_full_orchestra() {
+        let map = roles(&[
+            // Piano: 154 notes from 63 s.
+            played(0, 0, every(63.0, 0.25, 64, 154)),
+            played(48, 1, every(0.0, 1.0, 74, 200)),
+            played(61, 2, every(2.0, 2.0, 66, 90)),
+            played(43, 3, every(0.0, 2.0, 40, 95)),
+        ]);
+        assert_eq!(map, [Auto, Right, Auto, Left]);
+    }
+
+    #[test]
+    fn a_piano_covering_the_song_wins_over_a_few_more_instruments() {
+        let map = roles(&[
+            played(0, 0, every(0.0, 0.5, 72, 200)),
+            played(0, 0, every(0.0, 0.5, 48, 200)),
+            played(48, 1, every(0.0, 0.25, 79, 500)),
+            played(32, 2, every(0.0, 0.5, 33, 240)),
+        ]);
+        assert_eq!(map, [Right, Left, Auto, Auto]);
+    }
+
+    #[test]
+    fn a_piano_in_just_over_half_the_windows_keeps_the_hands() {
+        // One note per window: the orchestra plays 20 windows.
+        let concerto = |windows| {
+            roles(&[
+                played(0, 0, every(0.0, 4.0, 72, windows)),
+                played(0, 0, every(0.0, 4.0, 48, windows)),
+                played(48, 1, every(0.0, 4.0, 79, 20)),
+                played(43, 2, every(0.0, 4.0, 36, 20)),
+            ])
+        };
+        assert_eq!(concerto(11), [Right, Left, Auto, Auto]);
+        assert_eq!(concerto(10), [Right, Left, Auto, Auto]);
+        assert_eq!(concerto(9), [Auto, Auto, Right, Left]);
+    }
+
+    #[test]
+    fn two_high_tracks_and_a_bass_give_a_high_hand_and_the_bass() {
+        let map = roles(&[
+            played(40, 0, every(0.0, 1.0, 76, 100)),
+            played(73, 1, every(0.0, 1.0, 79, 90)),
+            played(43, 2, every(0.0, 4.0, 40, 20)),
+        ]);
+        assert_eq!(map, [Right, Auto, Left]);
+        // Nothing far enough in pitch: the next widest.
+        let map = roles(&[
+            played(40, 0, every(0.0, 1.0, 76, 100)),
+            played(73, 1, every(0.0, 1.0, 79, 90)),
+            played(71, 2, every(0.0, 4.0, 74, 20)),
+        ]);
+        assert_eq!(map, [Left, Right, Auto]);
+    }
+
+    #[test]
+    fn a_busy_track_entering_late_is_left_out_of_an_orchestra() {
+        let map = roles(&[
+            played(40, 0, every(0.0, 4.0, 72, 10)),
+            played(42, 1, every(15.0, 4.0, 48, 10)),
+            played(56, 2, every(15.5, 0.5, 36, 400)),
+        ]);
+        assert_eq!(map, [Right, Left, Auto]);
+    }
+
+    #[test]
+    fn a_single_early_track_leaves_all_tracks_eligible() {
+        let map = roles(&[
+            played(40, 0, every(0.0, 4.0, 72, 5)),
+            played(42, 1, every(20.0, 4.0, 48, 30)),
+            played(56, 2, every(24.0, 4.0, 50, 10)),
         ]);
         assert_eq!(map, [Right, Left, Auto]);
     }
