@@ -458,6 +458,8 @@ impl CommunityScene {
             Response::Downloaded { id, version, .. } => {
                 self.list.mark_downloaded(&id, version);
             }
+            // Taken by the light plug-in screens.
+            Response::LightPluginFile { .. } => {}
             Response::Shared(_) => {
                 self.dlg.share = None;
                 self.dlg.open = None;

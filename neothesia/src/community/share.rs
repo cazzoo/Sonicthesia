@@ -1,4 +1,4 @@
-//! Preparing and uploading songs and courses. No local path ever leaves the computer.
+//! Preparing and uploading songs, courses and light plug-ins. No local path ever leaves the computer.
 
 use super::client::{Client, ClientError};
 use community_proto::api::{ApiErrorCode, ItemKind, ItemSummary, ShareMeta};
@@ -54,6 +54,22 @@ pub struct CourseShare {
 pub enum ShareItem {
     Song(Vec<u8>),
     Course(CourseShare),
+    /// The text of a `.lightplugin` file.
+    #[allow(dead_code)] // built by the light plug-in screens
+    LightPlugin(Vec<u8>),
+}
+
+/// What to send along with a light plug-in. The server takes its title, keyboard and tags from
+/// the file, so only the player's rights tick matters.
+#[allow(dead_code)] // used by the light plug-in screens
+pub fn light_plugin_meta(rights_confirmed: bool) -> ShareMeta {
+    ShareMeta {
+        title: String::new(),
+        subtitle: String::new(),
+        difficulty: 1,
+        tags: Vec::new(),
+        rights_confirmed,
+    }
 }
 
 fn file_stem(path: &Path) -> String {
@@ -126,6 +142,7 @@ pub fn run_share(
 ) -> Result<ItemSummary, ClientError> {
     match item {
         ShareItem::Song(bytes) => client.share(ItemKind::Song, bytes, meta),
+        ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta),
         ShareItem::Course(course) => {
             for (path, _) in &course.songs {
                 let bytes = std::fs::read(path)

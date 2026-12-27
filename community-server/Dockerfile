@@ -1,5 +1,5 @@
-# Build from the repository root (the server uses the course-model, community-proto and
-# midi-file crates of this workspace):
+# Build from the repository root (the server uses the course-model, community-proto,
+# light-plugins and midi-file crates of this workspace):
 #   docker build -f community-server/Dockerfile -t community-server .
 FROM rust:slim AS build
 WORKDIR /src

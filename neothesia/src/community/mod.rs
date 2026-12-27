@@ -80,6 +80,13 @@ pub enum Request {
         id: String,
         version: u32,
     },
+    /// The text of a shared light plug-in, to show its code or to install it. Nothing is
+    /// written to disk here.
+    #[allow(dead_code)] // sent by the light plug-in screens
+    LightPluginFile {
+        id: String,
+        version: u32,
+    },
     Share {
         item: share::ShareItem,
         meta: ShareMeta,
@@ -143,6 +150,16 @@ pub enum Response {
         kind: ItemKind,
         id: String,
         version: u32,
+    },
+    /// Answer to [`Request::LightPluginFile`]. The text is another player's: parse it with
+    /// the light plug-in crate before using it.
+    LightPluginFile {
+        #[allow(dead_code)] // read by the light plug-in screens
+        id: String,
+        #[allow(dead_code)]
+        version: u32,
+        #[allow(dead_code)]
+        text: String,
     },
     Shared(ItemSummary),
     Reported,
@@ -511,6 +528,13 @@ impl Worker {
                     error,
                 },
             },
+            Request::LightPluginFile { id, version } => match self.light_plugin_text(&id) {
+                Ok(text) => Response::LightPluginFile { id, version, text },
+                Err(error) => Response::Failed {
+                    op: Op::Download,
+                    error,
+                },
+            },
             Request::Share { item, meta } => match share::run_share(&self.client, item, &meta) {
                 Ok(summary) => Response::Shared(summary),
                 Err(error) => Response::Failed {
@@ -784,6 +808,11 @@ impl Worker {
         }
     }
 
+    fn light_plugin_text(&self, id: &str) -> Result<String, ClientError> {
+        let bytes = self.client.download(ItemKind::LightPlugin, id)?;
+        String::from_utf8(bytes).map_err(|e| ClientError::BadResponse(e.to_string()))
+    }
+
     fn download(&mut self, kind: ItemKind, id: &str, version: u32) -> Result<(), ClientError> {
         let bad = |m: String| ClientError::BadResponse(m);
         let base = self
@@ -822,6 +851,10 @@ impl Worker {
                     download::install_course_in(&download::courses_dir_in(&base), nick, &text)
                         .map_err(bad)?;
                 self.mark(kind, id, version, &path);
+            }
+            // Installing belongs to the light plug-in store; see `Request::LightPluginFile`.
+            ItemKind::LightPlugin => {
+                return Err(bad("light plug-ins cannot be installed yet".into()));
             }
         }
         Ok(())
