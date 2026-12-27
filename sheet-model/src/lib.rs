@@ -2,6 +2,7 @@
 //! drawing and no interface. One voice per staff: a chord ends where the next one starts.
 
 mod beams;
+pub mod engrave;
 mod key;
 mod quantise;
 mod rhythm;
@@ -113,6 +114,9 @@ pub struct Bar {
     /// Seconds.
     pub start: f32,
     pub end: f32,
+    /// Seconds at each quarter from the bar's start, so that a change of tempo inside the
+    /// bar is followed.
+    pub beats: Vec<f32>,
     pub time_sig: (u8, u8),
     /// Sharps when positive, flats when negative.
     pub key: i8,
@@ -258,6 +262,9 @@ pub fn build(file: &MidiFile, hands: &HandMap) -> Sheet {
             ticks: span.ticks,
             start: secs(span.start),
             end: secs(span.start + u64::from(span.ticks)),
+            beats: (0..span.ticks.div_ceil(TPQ))
+                .map(|k| secs(span.start + u64::from(k * TPQ)))
+                .collect(),
             time_sig,
             key: key.fifths,
             show_time_sig: previous.is_none_or(|b| b.time_sig != time_sig),

@@ -16,21 +16,21 @@ const Q: u32 = PPQ;
 const PPS: f32 = 960.0;
 
 /// (start, length, pitch) in pulses.
-type N = (u32, u32, u8);
+pub(crate) type N = (u32, u32, u8);
 
 #[derive(Default)]
-struct Song {
-    right: Vec<N>,
-    left: Vec<N>,
+pub(crate) struct Song {
+    pub(crate) right: Vec<N>,
+    pub(crate) left: Vec<N>,
     /// (pulse, numerator, denominator).
-    time: Vec<(u32, u8, u8)>,
+    pub(crate) time: Vec<(u32, u8, u8)>,
     /// (pulse, fifths, minor).
-    keys: Vec<(u32, i8, bool)>,
+    pub(crate) keys: Vec<(u32, i8, bool)>,
 }
 
 impl Song {
     /// A 120 BPM file: a track of signatures, then the right and the left hand.
-    fn file(&self) -> MidiFile {
+    pub(crate) fn file(&self) -> MidiFile {
         let meta = |kind| TrackEventKind::Meta(kind);
         let mut first: Vec<(u32, u8, TrackEventKind)> =
             vec![(0, 0, meta(MetaMessage::Tempo(u24::new(500_000))))];
@@ -92,7 +92,7 @@ impl Song {
         MidiFile::from_bytes("t", &bytes).unwrap()
     }
 
-    fn sheet(&self) -> Sheet {
+    pub(crate) fn sheet(&self) -> Sheet {
         let file = self.file();
         let hands =
             HandMap::with_roles(&file, &[TrackRole::Auto, TrackRole::Right, TrackRole::Left]);
@@ -100,7 +100,7 @@ impl Song {
     }
 }
 
-fn right(notes: &[N]) -> Song {
+pub(crate) fn right(notes: &[N]) -> Song {
     Song {
         right: notes.to_vec(),
         ..Song::default()
@@ -161,7 +161,7 @@ fn heads(sheet: &Sheet) -> impl Iterator<Item = &Head> {
 // ---------------------------------------------------------------- Für Elise
 
 /// The pickup (in a full first bar) and bars 1 to 8, in 3/8.
-fn fur_elise() -> Song {
+pub(crate) fn fur_elise() -> Song {
     // In sixteenths, from the start of the bar: (start, length, pitch).
     let pickup: &[N] = &[(4, 1, 76), (5, 1, 75)];
     let turn: &[N] = &[
@@ -615,7 +615,7 @@ fn assert_complete(sheet: &Sheet, file: &MidiFile, hands: &HandMap) {
 }
 
 /// `count` notes of all sorts of lengths and places, over several signatures.
-fn random_song(count: u32) -> Song {
+pub(crate) fn random_song(count: u32) -> Song {
     let mut random = Random(42);
     let mut song = Song {
         time: vec![
