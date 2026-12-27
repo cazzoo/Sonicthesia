@@ -5,7 +5,7 @@ use neothesia_core::config::{
     ComputerKeyboardChoice, ComputerKeyboardLayout, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY,
     LUMI_UI_SENSITIVITY, LumiSettingsV1, LumiSongColours, MicSettingsV1,
 };
-use neothesia_core::design::studio::{TextStyle, radius, size, space};
+use neothesia_core::design::studio::{TextStyle, radius, size, space, text_scale};
 
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceSettings, MIC_ID};
@@ -591,9 +591,11 @@ fn lumi_fields(settings: &LumiSettingsV1) -> Vec<LumiField> {
 }
 
 fn lumi_row(field: LumiField, first: bool) -> SettingRow<'static> {
+    // The selects widen with the text, so that their longest choice is not cut.
+    let select_w = LUMI_SELECT_W * text_scale();
     let (title, control_w) = match field {
-        LumiField::Octave => ("Octave", LUMI_SELECT_W),
-        LumiField::Colours => ("Light colours", LUMI_SELECT_W),
+        LumiField::Octave => ("Octave", select_w),
+        LumiField::Colours => ("Light colours", select_w),
         LumiField::SongColours => (
             "Song colours",
             segmented_fit_width(&SONG_COLOUR_LABELS, false),
