@@ -9,6 +9,8 @@ use neothesia_core::design::studio::{Rgba, TextStyle};
 
 use super::logic::{LABEL_LIFE_SECS, label_pose, streak_pulse};
 
+/// Between a label and its anchor.
+pub const LABEL_GAP: f32 = 28.0;
 /// Labels alive at once; a burst of hits drops the oldest.
 const MAX_LABELS: usize = 8;
 
@@ -96,7 +98,7 @@ impl Feedback {
             // The token styles have fixed sizes, so the pose's pop-in scale is not used.
             let (rise, alpha, _) = label_pose(l.age, reduce_motion());
             let (text, color) = style_for(l.quality);
-            let (x, bottom) = (l.anchor.0, l.anchor.1 - 28.0 - rise);
+            let (x, bottom) = (l.anchor.0, l.anchor.1 - LABEL_GAP - rise);
             let top = bottom - TextStyle::H2.spec().line_height;
             with_opacity(alpha, || {
                 draw_styled(
