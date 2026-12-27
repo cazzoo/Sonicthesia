@@ -5,10 +5,12 @@
 //! the same picture.
 
 use midi_file::MidiNote;
+use neothesia_core::design::studio::text_scale;
 
 use super::ViewFrame;
 use crate::gfx::{Color, draw_circle, draw_gradient_rect, draw_rounded_rectangle_corners};
 use crate::render::ply::piano_keyboard::{KeyFill, KeyFills};
+use crate::scene::play_hud::layout::hud_layout;
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -23,8 +25,8 @@ const BARS: usize = 84;
 const SIXTEENTH: f32 = 0.15;
 /// How long a note is still looked at, in units.
 const MEMORY: f32 = 14.0;
-/// The top of the visualiser: under the control pill.
-const TOP: f32 = 184.0;
+/// Between the control pill and the visualiser.
+const UNDER_PILL: f32 = 12.0;
 /// What the notes the player does not play count for.
 const OTHERS: f32 = 0.4;
 const SPARKS: usize = 5;
@@ -219,9 +221,15 @@ fn white_width(frame: &ViewFrame) -> f32 {
         .map_or(frame.keyboard.w / 52.0, |k| k.w)
 }
 
+/// The room over the keys `kb`, down from the control pill at this text scale.
+fn visualiser_area(kb: Rect, (w, h): (f32, f32), text_scale: f32) -> Rect {
+    let top = hud_layout(w, h, h, text_scale).pill.bottom() + UNDER_PILL;
+    Rect::new(kb.x, top, kb.w, (kb.y - top).max(0.0))
+}
+
 fn draw_visualiser(frame: &ViewFrame) {
     let (kb, song, now) = (frame.keyboard, frame.song, frame.time());
-    let area = Rect::new(kb.x, TOP, kb.w, (kb.y - TOP).max(0.0));
+    let area = visualiser_area(kb, frame.canvas, text_scale());
     let notes = song.drawn_notes().filter_map(|n| {
         let key = frame.key(n.note)?;
         let own = song.is_bright(n) && song.hand_of(n).is_some();
@@ -399,6 +407,18 @@ mod tests {
         // The game letting go does not lift the player's key.
         keys.handle_song_note(60, 0);
         assert_eq!(keys.key_look(60, None), (1.0, None));
+    }
+
+    #[test]
+    fn the_visualiser_starts_under_the_control_pill() {
+        let kb = Rect::new(36.0, 671.0, 1368.0, 389.0);
+        for (w, scale) in [(1440.0, 1.3), (1440.0, 1.0), (1920.0, 1.0), (2560.0, 1.15)] {
+            let area = visualiser_area(kb, (w, 1080.0), scale);
+            let pill = hud_layout(w, 1080.0, 1080.0, scale).pill;
+            assert!(area.y >= pill.bottom(), "{w} {scale}: {}", area.y);
+            assert_eq!(area.bottom(), kb.y);
+        }
+        assert_eq!(visualiser_area(kb, (1920.0, 1080.0), 1.0).y, 184.0);
     }
 
     #[test]

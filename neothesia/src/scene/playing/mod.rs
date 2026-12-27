@@ -19,6 +19,7 @@ use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::layout::hud_layout;
 use crate::scene::play_hud::logic::{self, Modal};
 use crate::scene::play_hud::note_map::MapSource;
+use crate::scene::play_hud::overlays::tall_keys_chip_top;
 use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
@@ -681,6 +682,7 @@ impl PlyPlayingScene {
             modal: self.modal,
             fall_speed: self.fall_speed,
             keyboard_top: self.keyboard_top(),
+            wait_chip_top: self.wait_chip_top(),
             map: Some(self.map_source()),
             note_style: self.note_style,
             names_on: self.names_on,
@@ -799,6 +801,16 @@ impl PlyPlayingScene {
             keys.bottom()
         } else {
             keys.y
+        }
+    }
+
+    /// Where the Wait cue goes over tall keys.
+    fn wait_chip_top(&self) -> Option<f32> {
+        match self.piano_keyboard.frame() {
+            Some(KeyboardFrame::Horizontal { .. }) => {
+                tall_keys_chip_top(self.piano_keyboard.rect(), self.keyboard_top())
+            }
+            _ => None,
         }
     }
 
@@ -1465,7 +1477,8 @@ impl PlyPlayingScene {
         self.piano_keyboard.render_filled(fills.as_ref());
         let (range, shift, hint) = self.lumi_overlay;
         self.piano_keyboard.render_lumi_range(range, shift, hint);
-        self.feedback.render();
+        // Over the side scroll's notes a label needs a ground of its own.
+        self.feedback.render(self.note_view == NoteView::SideScroll);
 
         // Milestone flash: a tint over the song.
         let (r, g, b, a) = self.effects.flash().color();

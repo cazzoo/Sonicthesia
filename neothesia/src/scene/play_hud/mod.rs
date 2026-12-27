@@ -68,6 +68,9 @@ pub struct HudView<'a> {
     pub fall_speed: f32,
     /// Top edge of the on-screen keyboard.
     pub keyboard_top: f32,
+    /// Where the Wait cue stands when not just above the keyboard: keys as tall as the
+    /// note area have it at their top, clear of their names.
+    pub wait_chip_top: Option<f32>,
     /// The notes the timeline's map shows; `None` draws no map.
     pub map: Option<note_map::MapSource<'a>>,
     /// The naming of the notes the HUD mentions, and their colouring.

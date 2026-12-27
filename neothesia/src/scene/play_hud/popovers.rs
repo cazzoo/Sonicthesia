@@ -2,7 +2,9 @@
 //!
 //! Layout and slider maths are pure; [`Popovers`] turns presses into actions and draws.
 
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
+use crate::gfx::{
+    draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width, with_opacity,
+};
 use crate::ui::kit::Visual;
 use crate::ui::kit::choice_grid::{choice_grid_height, choice_grid_rects, paint_choice_button};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
@@ -10,13 +12,16 @@ use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::segmented::{paint_segmented_fit, paint_slider, segmented_fit_rects};
 use crate::ui::kit::stage::paint_popover_panel;
 use crate::ui::theme::{c, theme};
-use neothesia_core::config::{NoteColours, NoteNaming};
+use neothesia_core::config::{NoteColours, NoteNaming, NoteView};
 use neothesia_core::design::studio::{TextStyle, radius};
 
 use super::layout::{HudLayout, Rect};
 use super::logic::{GAIN_MAX, Modal};
 use super::pointer::{Pointer, interact};
 use super::{HudAction, HudView};
+
+/// The opacity of a control that is off.
+const OFF_ALPHA: f32 = 0.4;
 
 /// The waterfall's fall speed range, in the config's own unit (pixels per second).
 pub const FALL_MIN: f32 = 100.0;
@@ -238,6 +243,14 @@ pub fn pop_layout(
     })
 }
 
+/// Whether the notes of this view move at the fall speed.
+fn uses_fall_speed(view: NoteView) -> bool {
+    !matches!(view.shown(), NoteView::Sheet | NoteView::KeysOnly)
+}
+
+/// Why the slider is off, under it.
+const UNUSED: &str = "Not used in this view";
+
 #[derive(Default)]
 pub struct Popovers {
     /// A slider is being dragged (it keeps following the pointer outside its track).
@@ -257,12 +270,13 @@ impl Popovers {
             self.dragging = false;
             return;
         };
-        if !p.down {
+        let off = view.modal == Modal::Settings && !uses_fall_speed(view.note_view);
+        if !p.down || off {
             self.dragging = false;
         }
         if p.just_pressed {
             if slider_hit(&pl.slider).contains(p.x, p.y) {
-                self.dragging = true;
+                self.dragging = !off;
             } else if pl.mute.is_some_and(|r| r.contains(p.x, p.y)) {
                 actions.push(HudAction::ToggleMute);
             } else if pl.all_settings.is_some_and(|r| r.contains(p.x, p.y)) {
@@ -337,28 +351,33 @@ impl Popovers {
             };
             paint_choice_button(r.kit(), v.label(), visual, *v == view.note_view.shown());
         }
+        // The fall speed means nothing in some views: drawn off, with why under it.
+        let off = view.modal == Modal::Settings && !uses_fall_speed(view.note_view);
+        let dim = if off { OFF_ALPHA } else { 1.0 };
         // The slider's header sits right above its track.
         let top = pl.slider.y - header;
-        let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
-        draw_styled(
-            overline,
-            r.x + PAD,
-            overline_top,
-            TextStyle::Overline,
-            c(pal.text_muted),
-        );
-        let value_w = text_width(&value, TextStyle::BodyStrong);
-        draw_styled(
-            &value,
-            r.right() - PAD - value_w,
-            top,
-            TextStyle::BodyStrong,
-            c(pal.text),
-        );
+        with_opacity(dim, || {
+            let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
+            draw_styled(
+                overline,
+                r.x + PAD,
+                overline_top,
+                TextStyle::Overline,
+                c(pal.text_muted),
+            );
+            let value_w = text_width(&value, TextStyle::BodyStrong);
+            draw_styled(
+                &value,
+                r.right() - PAD - value_w,
+                top,
+                TextStyle::BodyStrong,
+                c(pal.text),
+            );
+        });
 
         let track = pl.slider;
         let paint = Rect::new(track.x - KNOB / 2.0, track.y, track.w + KNOB, track.h);
-        let over = slider_hit(&track).contains(p.x, p.y);
+        let over = !off && slider_hit(&track).contains(p.x, p.y);
         let held = self.dragging && p.down;
         paint_slider(
             paint.kit(),
@@ -366,10 +385,23 @@ impl Popovers {
             Visual {
                 hover: if over || held { 1.0 } else { 0.0 },
                 pressed: held,
+                disabled: off,
                 ..Visual::default()
             },
         );
         let captions_top = track.bottom();
+        if off {
+            let w = text_width(UNUSED, TextStyle::Caption);
+            draw_styled(
+                UNUSED,
+                r.x + (r.w - w) / 2.0,
+                captions_top,
+                TextStyle::Caption,
+                c(pal.text_muted),
+            );
+        }
+        // The ends say nothing while the reason stands there.
+        let (low, high) = if off { ("", "") } else { (low, high) };
         draw_styled(
             low,
             r.x + PAD,
@@ -510,6 +542,51 @@ mod tests {
         ] {
             let r = popover_rect(anchor, 320.0, 220.0, 1280.0, 720.0);
             assert!(inside(&r, 1280.0, 720.0), "{r:?} leaves a small canvas");
+        }
+    }
+
+    #[test]
+    fn the_fall_speed_slider_is_off_where_no_note_falls() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let views = NoteView::BUILT;
+        for (chosen, used) in [
+            (NoteView::Falling, true),
+            (NoteView::Highway, true),
+            (NoteView::Sheet, false),
+            (NoteView::SheetFalling, true),
+            (NoteView::SideScroll, true),
+            (NoteView::KeysOnly, false),
+        ] {
+            let view = HudView {
+                modal: Modal::Settings,
+                note_view: chosen,
+                views,
+                fall_speed: 400.0,
+                ..Default::default()
+            };
+            let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+            let pl = popover(&view, &l, (1920.0, 1080.0)).unwrap();
+            let press = Pointer {
+                x: pl.slider.center().0 + 40.0,
+                y: pl.slider.center().1,
+                down: true,
+                just_pressed: true,
+            };
+            let mut actions = Vec::new();
+            Popovers::default().update(&l, &view, (1920.0, 1080.0), &press, &mut actions);
+            let moved = actions
+                .iter()
+                .any(|a| matches!(a, HudAction::SetFallSpeed(_)));
+            assert_eq!(moved, used, "{chosen:?}");
+
+            let drawn = drawn_at_scale(100, || {
+                Popovers::default().render(&l, &view, (1920.0, 1080.0), &Pointer::default())
+            });
+            let says = |t: &str| drawn.iter().any(|d| d.text == t);
+            assert_eq!(says(UNUSED), !used, "{chosen:?}");
+            assert_eq!(says("Slower"), used, "{chosen:?}");
+            let header = drawn.iter().find(|d| d.text == "FALL SPEED").unwrap();
+            assert_eq!(header.alpha < 0.5, !used, "{chosen:?}");
         }
     }
 

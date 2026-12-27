@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 
 use crate::gfx::{draw_styled, text_width, with_opacity};
 use crate::scoring::TimingQuality;
+use crate::ui::kit::stage::paint_floating_panel;
+use crate::ui::layout::Rect;
 use crate::ui::theme::{c, reduce_motion, theme};
-use neothesia_core::design::studio::{Rgba, TextStyle};
+use neothesia_core::design::studio::{Rgba, TextStyle, radius, space};
 
 use super::logic::{LABEL_LIFE_SECS, label_pose, streak_pulse};
 
@@ -29,6 +31,21 @@ struct Label {
     quality: TimingQuality,
     anchor: (f32, f32),
     age: f32,
+}
+
+/// Room round a label on its panel.
+const PANEL_PAD: (f32, f32) = (space::S8, space::S4);
+
+/// The panel behind a label `width` wide, centred on `x`, its line starting at `top`.
+fn panel_of(x: f32, top: f32, width: f32) -> Rect {
+    let (px, py) = PANEL_PAD;
+    let line = TextStyle::H2.spec().line_height;
+    Rect::new(
+        x - width / 2.0 - px,
+        top - py,
+        width + 2.0 * px,
+        line + 2.0 * py,
+    )
 }
 
 pub struct Feedback {
@@ -93,21 +110,20 @@ impl Feedback {
         self.labels.retain(|l| l.age < LABEL_LIFE_SECS);
     }
 
-    pub fn render(&self) {
+    /// Draw the labels; `backed` puts each on a panel, to be read over the notes.
+    pub fn render(&self, backed: bool) {
         for l in &self.labels {
             // The token styles have fixed sizes, so the pose's pop-in scale is not used.
             let (rise, alpha, _) = label_pose(l.age, reduce_motion());
             let (text, color) = style_for(l.quality);
             let (x, bottom) = (l.anchor.0, l.anchor.1 - LABEL_GAP - rise);
             let top = bottom - TextStyle::H2.spec().line_height;
+            let width = text_width(text, TextStyle::H2);
             with_opacity(alpha, || {
-                draw_styled(
-                    text,
-                    x - text_width(text, TextStyle::H2) / 2.0,
-                    top,
-                    TextStyle::H2,
-                    c(color),
-                );
+                if backed {
+                    paint_floating_panel(panel_of(x, top, width), radius::CONTROL);
+                }
+                draw_styled(text, x - width / 2.0, top, TextStyle::H2, c(color));
             });
         }
     }
@@ -156,6 +172,15 @@ mod tests {
             f.streak_scale() > 1.2,
             "a streak that broke and restarted pops"
         );
+    }
+
+    #[test]
+    fn a_labels_panel_holds_it_with_room_around() {
+        let line = TextStyle::H2.spec().line_height;
+        let panel = panel_of(400.0, 500.0, 100.0);
+        assert!(panel.x < 350.0 && panel.right() > 450.0);
+        assert!(panel.y < 500.0 && panel.bottom() > 500.0 + line);
+        assert_eq!(panel.x + panel.w / 2.0, 400.0);
     }
 
     #[test]

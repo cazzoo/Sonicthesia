@@ -1883,15 +1883,27 @@ impl PianoKeyboardRenderer {
             .iter()
             .filter(|k| (lo..=hi).contains(&k.note))
             .collect();
-        let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
-            return;
-        };
         let accent = crate::ui::theme::c(crate::ui::theme::theme().info);
         if let Some(KeyboardFrame::Upright { rect, low, high }) = self.frame {
             let span = (rect, low, high);
-            Self::render_upright_range(span, (first.note, last.note), shift, hint, accent);
+            match (inside.first(), inside.last()) {
+                (Some(first), Some(last)) => {
+                    let keys = (first.note, last.note);
+                    Self::render_upright_range(span, keys, true, shift, hint, accent);
+                }
+                // The LUMI is wholly off the song's keys: its banner and an arrow towards it
+                // stand at the nearest end.
+                _ => {
+                    let (end, towards) = if lo > high { (high, 1) } else { (low, -1) };
+                    let hint = Some(hint.unwrap_or(towards));
+                    Self::render_upright_range(span, (end, end), false, shift, hint, accent);
+                }
+            }
             return;
         }
+        let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
+            return;
+        };
         let x0 = first.x - 2.0;
         let x1 = last.x + last.width + 2.0;
         let y0 = first.y - 6.0;
@@ -1933,6 +1945,7 @@ impl PianoKeyboardRenderer {
     fn render_upright_range(
         (rect, low, high): (Rect, u8, u8),
         (lo, hi): (u8, u8),
+        bracket: bool,
         shift: Option<i8>,
         hint: Option<i8>,
         accent: Color,
@@ -1942,9 +1955,11 @@ impl PianoKeyboardRenderer {
         let y1 = top + row + 2.0;
         let (x0, x1) = (rect.x - 6.0, rect.right() + 2.0);
         let t = 2.0;
-        draw_rectangle(x0, y0, t, y1 - y0, accent);
-        draw_rectangle(x0, y0, x1 - x0, t, accent);
-        draw_rectangle(x0, y1 - t, x1 - x0, t, accent);
+        if bracket {
+            draw_rectangle(x0, y0, t, y1 - y0, accent);
+            draw_rectangle(x0, y0, x1 - x0, t, accent);
+            draw_rectangle(x0, y1 - t, x1 - x0, t, accent);
+        }
 
         if let Some(dir) = shift {
             use crate::ui::kit::display::{CHIP_H, ChipTone, chip};
@@ -2105,6 +2120,25 @@ mod tests {
         }
         assert_eq!(k.key_anchor(47), None);
         assert_eq!(k.key_anchor(73), None);
+    }
+
+    #[test]
+    fn a_lumi_range_off_the_upright_keys_is_still_announced_at_that_end() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let k = upright(48, 72);
+        let chip = |range| {
+            let drawn = drawn_at_scale(100, || {
+                k.render_lumi_range(Some(range), Some(1), None);
+            });
+            drawn
+                .iter()
+                .find(|d| d.text == "LUMI octave up")
+                .map(|d| d.y + d.h / 2.0)
+                .expect("the banner")
+        };
+        let row = UPRIGHT.h / 25.0;
+        assert!((chip((84, 107)) - (UPRIGHT.y + row / 2.0)).abs() < 2.0);
+        assert!((chip((21, 44)) - (UPRIGHT.bottom() - row / 2.0)).abs() < 2.0);
     }
 
     #[test]
