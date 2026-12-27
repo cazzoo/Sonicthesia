@@ -59,7 +59,9 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
-        E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
+        E::ShowCommunity | E::ShowCommunityPlugins | E::ShowPlayer(_) | E::ShareToCommunity(_) => {
+            Some(RouteKey::Community)
+        }
         E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
@@ -806,6 +808,10 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
+            NeothesiaEvent::ShowCommunityPlugins => {
+                let scene = crate::scene::community::CommunityScene::for_plugins(&mut self.context);
+                self.set_scene(Box::new(scene));
+            }
             NeothesiaEvent::ShowPlayer(nick) => {
                 let scene =
                     crate::scene::community::CommunityScene::for_player(&mut self.context, nick);

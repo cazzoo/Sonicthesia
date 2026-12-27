@@ -10,6 +10,8 @@ use std::{
 use community_proto::ids::validate_nickname;
 use light_plugins::{LightPlugin, MAX_FILE_BYTES, slug};
 
+/// The folder's name under the config root.
+pub const FOLDER: &str = "light_plugins";
 const EXTENSION: &str = "lightplugin";
 /// A nickname, `@` and an id.
 const MAX_KEY_CHARS: usize = 96;
@@ -17,7 +19,7 @@ const MAX_ID_CHARS: usize = 64;
 
 /// Resolved on every call: the active profile can change between application sessions.
 pub fn folder() -> Option<PathBuf> {
-    crate::utils::config_root().map(|root| root.join("light_plugins"))
+    crate::utils::config_root().map(|root| root.join(FOLDER))
 }
 
 fn required_folder() -> Result<PathBuf, String> {
@@ -169,8 +171,12 @@ fn delete_in(dir: &Path, key: &str) -> Result<(), String> {
     std::fs::remove_file(file_in(dir, key)?).map_err(|e| e.to_string())
 }
 
-#[allow(dead_code)] // for the community screens and sharing to a file
-fn install_in(dir: &Path, nick: &str, text: &str) -> Result<String, String> {
+/// Whether the plug-in `id` of `nick` is in `dir`.
+pub fn has_in(dir: &Path, nick: &str, id: &str) -> bool {
+    file_in(dir, &format!("{nick}@{id}")).is_ok_and(|p| p.is_file())
+}
+
+pub fn install_in(dir: &Path, nick: &str, text: &str) -> Result<String, String> {
     // The server is untrusted: both parts end up in a file name. `parse` checks the id.
     let nick = validate_nickname(nick).map_err(|_| "bad uploader name".to_string())?;
     let plugin = LightPlugin::parse(text)?;

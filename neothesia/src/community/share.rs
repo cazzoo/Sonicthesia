@@ -13,6 +13,9 @@ pub enum ShareTarget {
     Song(PathBuf),
     /// One of the player's own courses, by course id.
     Course(String),
+    /// One of the player's light plug-ins, by its local key (`light_plugins::store`). The
+    /// dialog also saves it as a file, so this works without a server.
+    LightPlugin(String),
 }
 
 /// Courses the player made themselves, with their file text. Downloaded community courses
@@ -55,13 +58,11 @@ pub enum ShareItem {
     Song(Vec<u8>),
     Course(CourseShare),
     /// The text of a `.lightplugin` file.
-    #[allow(dead_code)] // built by the light plug-in screens
     LightPlugin(Vec<u8>),
 }
 
 /// What to send along with a light plug-in. The server takes its title, keyboard and tags from
 /// the file, so only the player's rights tick matters.
-#[allow(dead_code)] // used by the light plug-in screens
 pub fn light_plugin_meta(rights_confirmed: bool) -> ShareMeta {
     ShareMeta {
         title: String::new(),
