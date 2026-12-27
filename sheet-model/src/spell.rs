@@ -87,6 +87,10 @@ pub(crate) fn spell(events: &mut [Event], key: Key) {
             .iter()
             .map(|h| spelled(h.id.note, key).1)
             .collect();
+        // Two heads on one step with different alterations: both say which they are.
+        let steps: Vec<i32> = event.heads.iter().map(|h| h.step).collect();
+        let differs =
+            |i: usize| (0..steps.len()).any(|k| steps[k] == steps[i] && alters[k] != alters[i]);
         for (i, head) in event.heads.iter_mut().enumerate() {
             if head.tie_in {
                 continue;
@@ -96,7 +100,7 @@ pub(crate) fn spell(events: &mut [Event], key: Key) {
                 .get(&head.step)
                 .copied()
                 .unwrap_or_else(|| signature_alter(head.step, key.fifths));
-            if alter != last {
+            if alter != last || differs(i) {
                 head.accidental = Some(accidental(alter));
                 written.insert(head.step, alter);
             }
@@ -135,5 +139,39 @@ mod tests {
         assert_eq!(signature_alter(34, -1), -1);
         assert_eq!(signature_alter(28, 1), 0);
         assert_eq!(signature_alter(28, -1), 0);
+    }
+
+    #[test]
+    fn both_heads_of_an_altered_unison_show_their_sign() {
+        let key = Key {
+            fifths: 0,
+            minor: false,
+        };
+        let head = |note| Head {
+            id: crate::NoteId {
+                track_id: 0,
+                start: std::time::Duration::ZERO,
+                note,
+                channel: 0,
+            },
+            step: 0,
+            accidental: None,
+            tie_in: false,
+            tie_out: false,
+        };
+        let mut events = [Event {
+            tick: 0,
+            value: crate::Value {
+                base: crate::Base::Quarter,
+                dots: 0,
+                triplet: false,
+            },
+            heads: vec![head(60), head(61)],
+            beam: None,
+            full_bar_rest: false,
+        }];
+        spell(&mut events, key);
+        let signs: Vec<_> = events[0].heads.iter().map(|h| h.accidental).collect();
+        assert_eq!(signs, [Some(Accidental::Natural), Some(Accidental::Sharp)]);
     }
 }
