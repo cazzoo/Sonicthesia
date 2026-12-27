@@ -11,7 +11,6 @@ mod side_scroll;
 use neothesia_core::config::NoteView;
 use sheet_layout::SheetLayout;
 pub use sheet_layout::SheetLoader;
-pub use side_scroll::range as side_range;
 
 use crate::coach::bars::BarMap;
 use crate::render::ply::PlyWaterfallRenderer;
@@ -66,6 +65,20 @@ pub fn keyboard_frame(
         }),
         _ => None,
     }
+}
+
+/// Where the keyboard goes for `view` with this song: the upright one is as wide in range
+/// as the song, which the song knows already.
+pub fn place_keys(
+    view: NoteView,
+    song: Option<&PlyWaterfallRenderer>,
+    canvas: (f32, f32),
+    window_h: f32,
+    text_scale: f32,
+) -> Option<KeyboardFrame> {
+    let pitches = song.and_then(PlyWaterfallRenderer::pitch_range);
+    let range = side_scroll::range(pitches.into_iter().flat_map(|(lo, hi)| [lo, hi]));
+    keyboard_frame(view, canvas, window_h, text_scale, range)
 }
 
 /// What the keys show of the notes to come, in the view that fills them.

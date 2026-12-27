@@ -59,7 +59,8 @@ pub(super) fn fills(frame: &ViewFrame) -> KeyFills {
     let mut sounding: [Option<&MidiNote>; 128] = [None; 128];
     let mut next: [Option<&MidiNote>; 128] = [None; 128];
     let mut ended = [f32::MIN; 128];
-    for note in song.drawn_notes() {
+    // A note that ended longer ago than a fill lasts changes nothing.
+    for note in song.drawn_notes_near(now - FILL_SECS, now + FILL_SECS) {
         let key = usize::from(note.note.min(127));
         let start = note.start.as_secs_f32();
         let end = start + note.duration.as_secs_f32();
@@ -230,12 +231,18 @@ fn visualiser_area(kb: Rect, (w, h): (f32, f32), text_scale: f32) -> Rect {
 fn draw_visualiser(frame: &ViewFrame) {
     let (kb, song, now) = (frame.keyboard, frame.song, frame.time());
     let area = visualiser_area(kb, frame.canvas, text_scale());
-    let notes = song.drawn_notes().filter_map(|n| {
+    // Only what still shows is looked up.
+    let memory = MEMORY * SIXTEENTH;
+    let notes = song.drawn_notes_near(now - memory, now).filter_map(|n| {
+        let (start, secs) = (n.start.as_secs_f32(), n.duration.as_secs_f32());
+        if start >= now || now >= start + secs + memory {
+            return None;
+        }
         let key = frame.key(n.note)?;
         let own = song.is_bright(n) && song.hand_of(n).is_some();
         Some(VNote {
-            start: n.start.as_secs_f32(),
-            secs: n.duration.as_secs_f32(),
+            start,
+            secs,
             pitch: n.note,
             x: key.x + key.w / 2.0 - kb.x,
             strength: if own { 1.0 } else { OTHERS },
@@ -407,6 +414,29 @@ mod tests {
         // The game letting go does not lift the player's key.
         keys.handle_song_note(60, 0);
         assert_eq!(keys.key_look(60, None), (1.0, None));
+    }
+
+    #[test]
+    fn a_long_held_note_is_still_found_far_from_its_start() {
+        // A note held for a minute under a row of short ones.
+        let mut notes = vec![(40u8, 0u32, 57_600u32)];
+        notes.extend((0..100).map(|i| (60 + (i % 5) as u8, i * 480, 240)));
+        let mut song = renderer(&notes);
+        let filled = fills_at(&mut song, 45.0, false, &[]);
+        assert_eq!(filled[40].map(|f| f.amount), Some(1.0));
+        assert!(song.drawn_notes_near(45.0, 45.0).any(|n| n.note == 40));
+        // Without it, the search starts close to the time asked for.
+        let song = renderer(&notes[1..]);
+        let near = song.drawn_notes_near(45.0, 46.2).count();
+        assert!((2..=4).contains(&near), "{near}");
+    }
+
+    #[test]
+    fn the_pitches_follow_the_hidden_tracks() {
+        let mut song = renderer(&[(40, 0, 480), (90, 480, 480)]);
+        assert_eq!(song.pitch_range(), Some((40, 90)));
+        song.set_hidden_tracks(vec![0]);
+        assert_eq!(song.pitch_range(), None);
     }
 
     #[test]

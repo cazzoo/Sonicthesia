@@ -214,6 +214,11 @@ pub struct PlyWaterfallRenderer {
     /// Whether names are written on the notes.
     labels: bool,
     hands: Option<HandLookup>,
+    /// The longest note's length in seconds, which says how far back a note may have
+    /// started and still be on screen.
+    longest: f32,
+    /// The lowest and highest pitch drawn, for the song and its hidden tracks.
+    pitches: Option<(u8, u8)>,
 }
 
 impl PlyWaterfallRenderer {
@@ -229,6 +234,8 @@ impl PlyWaterfallRenderer {
             style: NoteStyle::default(),
             labels: false,
             hands: None,
+            longest: 0.0,
+            pitches: None,
         }
     }
 
@@ -239,6 +246,38 @@ impl PlyWaterfallRenderer {
 
     pub fn set_hidden_tracks(&mut self, tracks: Vec<usize>) {
         self.hidden_tracks = tracks;
+        self.measure();
+    }
+
+    /// Read the song once, so that no frame has to.
+    fn measure(&mut self) {
+        self.longest = self
+            .notes
+            .inner()
+            .iter()
+            .map(|n| n.duration.as_secs_f32())
+            .fold(0.0, f32::max);
+        self.pitches = self.drawn_notes().fold(None, |found, n| {
+            let (lo, hi) = found.unwrap_or((n.note, n.note));
+            Some((lo.min(n.note), hi.max(n.note)))
+        });
+    }
+
+    /// The lowest and highest pitch drawn.
+    pub fn pitch_range(&self) -> Option<(u8, u8)> {
+        self.pitches
+    }
+
+    /// The drawn notes that start by `until` and may still sound at `from` or later: those
+    /// that started up to the longest note's length before it. Found by search, so the cost
+    /// does not grow with the song.
+    pub fn drawn_notes_near(&self, from: f32, until: f32) -> impl Iterator<Item = &MidiNote> {
+        let notes = self.notes.inner();
+        // A millisecond of slack for the rounding of the seconds.
+        let earliest = from - self.longest - 0.001;
+        let first = notes.partition_point(|n| n.start.as_secs_f32() < earliest);
+        let past = notes.partition_point(|n| n.start.as_secs_f32() <= until);
+        self.drawn(&notes[first..past.max(first)])
     }
 
     pub fn set_dimmed_notes(&mut self, dimmed: Option<DimNote>) {
@@ -272,9 +311,12 @@ impl PlyWaterfallRenderer {
 
     /// The notes a view draws: on the keyboard's range, without drums and hidden tracks.
     pub fn drawn_notes(&self) -> impl Iterator<Item = &MidiNote> {
+        self.drawn(self.notes.inner())
+    }
+
+    fn drawn<'a>(&'a self, notes: &'a [MidiNote]) -> impl Iterator<Item = &'a MidiNote> {
         let range = self.layout.as_ref().map(|l| l.range.clone());
-        self.notes
-            .inner()
+        notes
             .iter()
             .filter(move |n| self.is_drawn(n) && range.as_ref().is_some_and(|r| r.contains(n.note)))
     }
@@ -342,6 +384,7 @@ impl PlyWaterfallRenderer {
         self.labels = config.note_labels();
         self.layout = Some(layout.clone());
         self.initialized = true;
+        self.measure();
 
         log::debug!(
             "[WATERFALL INIT] Initialized with animation_speed={}",

@@ -735,18 +735,12 @@ impl PlyPlayingScene {
 
     /// Put the keyboard where the note view wants it.
     fn place_keyboard(&mut self) {
-        let range = self
-            .waterfall
-            .as_ref()
-            .filter(|_| self.note_view == NoteView::SideScroll)
-            .map(|w| note_view::side_range(w.drawn_notes().map(|n| n.note)))
-            .unwrap_or_else(|| note_view::side_range(std::iter::empty()));
-        let frame = note_view::keyboard_frame(
+        let frame = note_view::place_keys(
             self.note_view,
+            self.waterfall.as_ref(),
             (vw(), vh()),
             crate::gfx::screen_height(),
             text_scale(),
-            range,
         );
         self.piano_keyboard.set_frame(frame);
     }

@@ -399,7 +399,8 @@ mod tests {
     use super::super::sheet_layout::tests::file;
     use super::*;
     use crate::coach::bars::BarMap;
-    use crate::render::note_view::{self, key_fills, keyboard_frame, side_range};
+    use crate::render::note_view::{self, key_fills, place_keys};
+    use crate::render::ply::piano_keyboard::KeyboardFrame;
     use crate::render::ply::piano_keyboard::PianoKeyboardRenderer;
     use crate::render::ply::waterfall::PlyWaterfallRenderer;
     use midi_file::HandMap;
@@ -536,21 +537,32 @@ mod tests {
         );
         let mut song = PlyWaterfallRenderer::new();
         song.initialize(&file.tracks, &[], &[], &config, &layout);
+        let hands = HandMap::detect(file);
+        song.set_hands(Some(Box::new(move |n: &midi_file::MidiNote| {
+            hands.hand_of(n)
+        })));
         let bars = BarMap::from_file(file);
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::gfx::font_definitions());
 
+        // One keyboard for all the frames, placed each frame as the scene does.
+        let mut keyboard = None;
         let mut spent = Duration::ZERO;
         for &time in times {
             song.update(time);
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 crate::gfx::begin_frame(ui.ctx());
                 crate::gfx::set_virtual_camera(1920.0);
-                let mut keyboard = PianoKeyboardRenderer::new(layout.clone(), &config);
-                let range = side_range(song.drawn_notes().map(|n| n.note));
-                keyboard.set_frame(keyboard_frame(view, (1920.0, 1080.0), 1080.0, 1.0, range));
-                let keys = keyboard.key_spans();
+                let keyboard = keyboard
+                    .get_or_insert_with(|| PianoKeyboardRenderer::new(layout.clone(), &config));
                 let started = Instant::now();
+                let frame = place_keys(view, Some(&song), (1920.0, 1080.0), 1080.0, 1.0);
+                keyboard.set_frame(frame);
+                let keys = keyboard.key_spans();
+                let range = match frame {
+                    Some(KeyboardFrame::Upright { low, high, .. }) => Some((low, high)),
+                    _ => None,
+                };
                 let frame = ViewFrame {
                     song: &song,
                     canvas: (1920.0, 1080.0),
@@ -559,7 +571,7 @@ mod tests {
                     bars: &bars,
                     sheet: Some(sheet),
                     reduce_motion: false,
-                    range: matches!(view, NoteView::SideScroll).then_some(range),
+                    range,
                     large: true,
                     waiting: &[],
                     wait_mode: false,
