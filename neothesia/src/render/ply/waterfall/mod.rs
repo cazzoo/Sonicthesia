@@ -1,12 +1,16 @@
+use crate::gfx::{
+    self, Color, draw_note_name, draw_rounded_rectangle, draw_rounded_rectangle_lines,
+    note_name_width,
+};
+use crate::note_style::{NoteLook, NoteName, NoteStyle};
 use crate::virtual_resolution::{vh, vw};
-use midi_file::{MidiNote, MidiTrack};
+use midi_file::{Hand, MidiNote, MidiTrack};
 use neothesia_core::config;
+use neothesia_core::design::studio::TextStyle;
 use neothesia_core::waterfall::{NoteList, TrackChannelConfig};
 use piano_layout::KeyboardLayout;
 use std::rc::Rc;
 use std::time::Duration;
-
-use crate::render::ply::piano_keyboard::KeyboardTheme;
 
 pub mod renderer_2d;
 
@@ -121,6 +125,80 @@ impl Waterfall {
 /// Says whether a note is drawn dimmed.
 pub type DimNote = Box<dyn Fn(&MidiNote) -> bool>;
 
+/// Says which hand plays a note (`None`: the accompaniment).
+pub type HandLookup = Box<dyn Fn(&MidiNote) -> Option<Hand>>;
+
+/// Corner radius of a note bar.
+const NOTE_RADIUS: f32 = 6.0;
+/// Space left under a bar, so that repeated notes stay apart.
+const NOTE_GAP: f32 = 3.0;
+/// Border of a hollow bar.
+const HOLLOW_BORDER: f32 = 4.0;
+/// Opacity of the notes the player does not play.
+const DIMMED_OPACITY: f32 = 0.35;
+/// Space between a name and the bottom of its bar.
+const LABEL_BOTTOM: f32 = 8.0;
+/// Side padding of the tag under a name that is wider than its bar.
+const TAG_PAD: f32 = 5.0;
+const TAG_RADIUS: f32 = 6.0;
+
+fn rgb(c: [u8; 3], alpha: u8) -> Color {
+    Color::from_rgba(c[0], c[1], c[2], alpha)
+}
+
+/// One note bar with its faint glow. `w` and `h` are its visible size.
+pub fn draw_note_bar(x: f32, y: f32, w: f32, h: f32, look: &NoteLook) {
+    let radius = NOTE_RADIUS.min(w / 2.0).min(h / 2.0);
+    let glow = rgb(look.fill, 40);
+    if look.hollow {
+        // The glow stays outside, so the inside of the bar keeps its faint fill.
+        draw_rounded_rectangle_lines(x - 2.0, y - 2.0, w + 4.0, h + 4.0, radius + 2.0, 2.0, glow);
+        draw_rounded_rectangle(x, y, w, h, radius, rgb(look.fill, 64));
+        draw_rounded_rectangle_lines(x, y, w, h, radius, HOLLOW_BORDER, rgb(look.fill, 255));
+    } else {
+        draw_rounded_rectangle(x - 2.0, y - 2.0, w + 4.0, h + 4.0, radius + 2.0, glow);
+        draw_rounded_rectangle(x, y, w, h, radius, rgb(look.fill, 255));
+    }
+}
+
+/// Room left clear on each side of a name inside its bar.
+const NAME_CLEAR: f32 = 2.0;
+
+/// Whether a name needs its own tag: wider than the bar (black keys mostly), or the visible
+/// bar is too short to hold it. A hollow bar holds a name only inside its border.
+fn label_needs_tag(name_w: f32, bar_w: f32, bar_h: f32, hollow: bool) -> bool {
+    let border = if hollow { HOLLOW_BORDER } else { 0.0 };
+    name_w > bar_w - 2.0 * (border + NAME_CLEAR)
+        || bar_h < LABEL_BOTTOM + TextStyle::Caption.spec().line_height
+}
+
+/// The name of the note whose bar is at `x, y, w, h`, just above the bar's bottom.
+pub fn draw_note_label(name: &NoteName, x: f32, y: f32, w: f32, h: f32, look: &NoteLook) {
+    let style = TextStyle::Caption;
+    let line = style.spec().line_height;
+    let name_w = note_name_width(name, style);
+    let cx = x + w / 2.0;
+    let top = y + h - LABEL_BOTTOM - line;
+    let ink = if label_needs_tag(name_w, w, h, look.hollow) {
+        draw_rounded_rectangle(
+            cx - name_w / 2.0 - TAG_PAD,
+            top - 1.0,
+            name_w + 2.0 * TAG_PAD,
+            line + 2.0,
+            TAG_RADIUS,
+            rgb(look.fill, 255),
+        );
+        rgb(look.ink, 255)
+    } else if look.hollow {
+        gfx::WHITE
+    } else {
+        rgb(look.ink, 255)
+    };
+    // The capitals sit in the middle of the line box.
+    let baseline = top + line / 2.0 + style.spec().size * 0.36;
+    draw_note_name(name, cx, baseline, style, ink);
+}
+
 pub struct PlyWaterfallRenderer {
     notes: NoteList,
     config: RenderConfig,
@@ -132,6 +210,10 @@ pub struct PlyWaterfallRenderer {
     dimmed: Option<DimNote>,
     /// Tracks the player hid on the song's page: not drawn (they still sound and still count).
     hidden_tracks: Vec<usize>,
+    style: NoteStyle,
+    /// Whether names are written on the notes.
+    labels: bool,
+    hands: Option<HandLookup>,
 }
 
 impl PlyWaterfallRenderer {
@@ -144,6 +226,9 @@ impl PlyWaterfallRenderer {
             initialized: false,
             dimmed: None,
             hidden_tracks: Vec::new(),
+            style: NoteStyle::default(),
+            labels: false,
+            hands: None,
         }
     }
 
@@ -160,11 +245,29 @@ impl PlyWaterfallRenderer {
         self.dimmed = dimmed;
     }
 
-    /// Whether a note is drawn bright.
+    pub fn set_note_style(&mut self, style: NoteStyle) {
+        self.style = style;
+    }
+
+    pub fn set_note_labels(&mut self, labels: bool) {
+        self.labels = labels;
+    }
+
+    pub fn set_hands(&mut self, hands: Option<HandLookup>) {
+        self.hands = hands;
+    }
+
+    /// The hand of a note, as the lookup says now.
+    pub fn hand_of(&self, note: &MidiNote) -> Option<Hand> {
+        self.hands.as_ref().and_then(|hands| hands(note))
+    }
+
+    /// Whether a note is drawn bright: what the focus says, else every note of a hand (the
+    /// left hand is often on its own channel) and the first channel.
     pub(crate) fn is_bright(&self, note: &MidiNote) -> bool {
         match &self.dimmed {
             Some(dimmed) => !dimmed(note),
-            None => note.channel == 0,
+            None => note.channel == 0 || self.hand_of(note).is_some(),
         }
     }
 
@@ -203,6 +306,8 @@ impl PlyWaterfallRenderer {
         }
 
         self.config = RenderConfig::from_neothesia_config(config, layout);
+        self.style = NoteStyle::from_config(config);
+        self.labels = config.note_labels();
         self.layout = Some(layout.clone());
         self.initialized = true;
 
@@ -282,20 +387,37 @@ impl PlyWaterfallRenderer {
             })
     }
 
-    /// Notes still sounding or starting before `until`, coloured like the waterfall bars
-    /// (theme colour by pitch class, dimmed as the bars are).
-    pub fn lumi_notes(&self, from: f32, until: f32) -> Vec<crate::lumi_driver::UpcomingNote> {
-        self.lumi_notes_where(from, until, |_| true)
+    /// The pitches sounding now or starting within `ahead` seconds, with their hands. For a
+    /// pitch listed twice the last wins: sounding over upcoming, a hand over accompaniment.
+    pub fn key_hands(&self, ahead: f32) -> Vec<(u8, Option<Hand>)> {
+        let now = self.current_time;
+        let mut keys: Vec<(bool, bool, u8, Option<Hand>)> = self
+            .notes
+            .inner()
+            .iter()
+            .filter_map(|n| {
+                let start = n.start.as_secs_f32();
+                let end = start + n.duration.as_secs_f32();
+                (self.initialized && start <= now + ahead && end > now).then(|| {
+                    let hand = self.hand_of(n);
+                    (start <= now, hand.is_some(), n.note, hand)
+                })
+            })
+            .collect();
+        keys.sort_by_key(|k| (k.0, k.1));
+        keys.into_iter().map(|k| (k.2, k.3)).collect()
     }
 
-    /// Like `lumi_notes`, keeping only notes for which `keep` is true (a lesson's active hand).
+    /// Notes sounding or starting between `from` and `until`, keeping those for which `keep`
+    /// is true (a lesson's active hand), each in the colour `style` gives it in its hand.
     pub fn lumi_notes_where(
         &self,
         from: f32,
         until: f32,
+        style: &NoteStyle,
         keep: impl Fn(&MidiNote) -> bool,
     ) -> Vec<crate::lumi_driver::UpcomingNote> {
-        if !self.initialized || self.config.color_scheme.is_empty() {
+        if !self.initialized {
             return Vec::new();
         }
         self.notes
@@ -308,15 +430,11 @@ impl PlyWaterfallRenderer {
                 if end <= from || start >= until {
                     return None;
                 }
-                let c = &self.config.color_scheme
-                    [(n.note % 12) as usize % self.config.color_scheme.len()];
-                let k = if self.is_bright(n) { 1.0 } else { 0.5 };
-                let ch = |v: f32| (v * k).clamp(0.0, 255.0) as u8;
                 Some(crate::lumi_driver::UpcomingNote {
                     note: n.note,
                     start,
                     end,
-                    colour: [ch(c.r), ch(c.g), ch(c.b)],
+                    colour: style.look(n.note, self.hand_of(n)).fill,
                 })
             })
             .collect()
@@ -345,8 +463,6 @@ impl PlyWaterfallRenderer {
             return;
         }
 
-        use crate::gfx::prelude::*;
-
         let layout = match &self.layout {
             Some(l) => l,
             None => return,
@@ -360,13 +476,12 @@ impl PlyWaterfallRenderer {
         let scale_x = keyboard_width / layout.width;
 
         let range_start = layout.range.start() as usize;
+        // Names come after every bar, so that no bar covers one.
+        let mut labels = Vec::new();
 
         for note in self.notes.inner().iter() {
             if layout.range.contains(note.note) && self.is_drawn(note) {
                 let key = &layout.keys[note.note as usize - range_start];
-
-                let color_idx = (note.note % 12) as usize % self.config.color_scheme.len();
-                let ply_color = &self.config.color_scheme[color_idx];
 
                 let note_start = note.start.as_secs_f32();
                 let note_duration = note.duration.as_secs_f32();
@@ -378,34 +493,28 @@ impl PlyWaterfallRenderer {
                 let w = key.width() * scale_x - 1.0;
 
                 let note_bottom = y + height;
-                let clipped_bottom = note_bottom.min(keyboard_top);
-                let clipped_height = (clipped_bottom - y).max(0.0);
-
-                if clipped_height <= 0.0 || y > keyboard_top || y + clipped_height < cy {
+                if note_bottom.min(keyboard_top) <= y || y > keyboard_top {
+                    continue;
+                }
+                let h = ((note_bottom - NOTE_GAP).min(keyboard_top) - y).max(4.0);
+                if y + h < cy {
                     continue;
                 }
 
-                let bright = self.is_bright(note);
-                let brightness = if bright { 1.0 } else { 0.5 };
-                let alpha: u8 = if bright { 255 } else { 180 };
-
-                let r = ((ply_color.r / 255.0) * brightness * 255.0) as u8;
-                let g = ((ply_color.g / 255.0) * brightness * 255.0) as u8;
-                let b = ((ply_color.b / 255.0) * brightness * 255.0) as u8;
-
-                let color = Color::from_rgba(r, g, b, alpha);
-
-                let glow = Color::from_rgba(r, g, b, 40);
-                draw_rectangle(x - 2.0, y - 2.0, w + 4.0, clipped_height + 4.0, glow);
-
-                draw_rectangle(x, y, w, clipped_height.max(4.0), color);
-
-                let highlight_height = (clipped_height * 0.15).min(8.0);
-                let hr = ((r as f32) * 1.3).min(255.0) as u8;
-                let hg = ((g as f32) * 1.3).min(255.0) as u8;
-                let hb = ((b as f32) * 1.3).min(255.0) as u8;
-                draw_rectangle(x, y, w, highlight_height, Color::from_rgba(hr, hg, hb, 160));
+                let look = self.style.look(note.note, self.hand_of(note));
+                let opacity = if self.is_bright(note) {
+                    1.0
+                } else {
+                    DIMMED_OPACITY
+                };
+                gfx::with_opacity(opacity, || draw_note_bar(x, y, w, h, &look));
+                if self.labels {
+                    labels.push((self.style.name(note.note), x, y, w, h, look, opacity));
+                }
             }
+        }
+        for (name, x, y, w, h, look, opacity) in labels {
+            gfx::with_opacity(opacity, || draw_note_label(&name, x, y, w, h, &look));
         }
     }
     pub fn render_ply_fullscreen(&self) {
@@ -418,7 +527,6 @@ impl PlyWaterfallRenderer {
 
 struct RenderConfig {
     animation_speed: f32,
-    color_scheme: Vec<Rgb255>,
     background_color: Rgb255,
 }
 
@@ -426,12 +534,6 @@ impl RenderConfig {
     fn default() -> Self {
         Self {
             animation_speed: 1.0,
-            color_scheme: vec![
-                Rgb255::rgb(255.0, 0.0, 0.0),
-                Rgb255::rgb(0.0, 0.0, 255.0),
-                Rgb255::rgb(0.0, 255.0, 0.0),
-                Rgb255::rgb(255.0, 255.0, 0.0),
-            ],
             background_color: Rgb255::rgb(0.0, 0.0, 0.0),
         }
     }
@@ -440,22 +542,8 @@ impl RenderConfig {
         config: &neothesia_core::config::Config,
         layout: &piano_layout::KeyboardLayout,
     ) -> Self {
-        let theme_name = config.piano_theme_name();
-        let theme = KeyboardTheme::get_theme(theme_name).unwrap_or_else(|| {
-            log::warn!(
-                "Unknown theme name '{}' for waterfall, falling back to Modern",
-                theme_name
-            );
-            KeyboardTheme::modern()
-        });
-        let pressed_colors = theme.pressed_colors();
-
         Self {
             animation_speed: config.animation_speed(),
-            color_scheme: pressed_colors
-                .iter()
-                .map(|(r, g, b)| Rgb255::u_rgba(*r, *g, *b, 255))
-                .collect(),
             background_color: {
                 let bg = config.background_color();
                 Rgb255::u_rgba(bg.0, bg.1, bg.2, 255)
@@ -503,6 +591,10 @@ mod hidden_tests {
     fn a_focus_dims_by_note_else_the_channel_does() {
         let mut w = PlyWaterfallRenderer::new();
         assert!(w.is_bright(&note(1, 0)) && !w.is_bright(&note(0, 1)));
+        // Both hands: a note of the left hand is bright whatever its channel.
+        w.set_hands(Some(Box::new(|n| (n.track_id == 1).then_some(Hand::Left))));
+        assert!(w.is_bright(&note(1, 1)) && !w.is_bright(&note(0, 1)));
+        w.set_hands(None);
         // Two notes of one track, one dimmed.
         w.set_dimmed_notes(Some(Box::new(|n| n.note < 60)));
         let low = MidiNote {
@@ -511,6 +603,28 @@ mod hidden_tests {
         };
         assert!(w.is_bright(&note(0, 1)));
         assert!(!w.is_bright(&low));
+    }
+
+    #[test]
+    fn a_name_takes_a_tag_when_the_bar_cannot_hold_it() {
+        assert!(!label_needs_tag(20.0, 34.0, 100.0, false));
+        assert!(label_needs_tag(32.0, 22.0, 100.0, false), "too narrow");
+        assert!(label_needs_tag(20.0, 34.0, 12.0, false), "too short");
+        assert!(!label_needs_tag(20.0, 32.0, 100.0, true));
+        assert!(
+            label_needs_tag(20.0, 31.0, 100.0, true),
+            "no room inside the border"
+        );
+        assert!(!label_needs_tag(20.0, 31.0, 100.0, false));
+    }
+
+    #[test]
+    fn the_hand_of_a_note_comes_from_the_lookup() {
+        let mut w = PlyWaterfallRenderer::new();
+        w.set_hands(Some(Box::new(|_| Some(Hand::Left))));
+        assert_eq!(w.hand_of(&note(0, 0)), Some(Hand::Left));
+        w.set_hands(None);
+        assert_eq!(w.hand_of(&note(0, 0)), None);
     }
 
     #[test]

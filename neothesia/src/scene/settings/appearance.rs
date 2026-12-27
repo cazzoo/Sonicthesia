@@ -1,7 +1,10 @@
 //! Appearance (app theme, piano theme, motion) and Accessibility (high contrast, text size,
 //! motion). Both show the same theme and motion state; a change in one is visible in the other.
 
+use midi_file::Hand;
+use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming};
 use neothesia_core::design::studio::{TextStyle, ThemeKind, radius, size, space, with_text_scale};
+use piano_layout::KeyboardLayout;
 
 use super::data::{
     PIANO_THEMES, TEXT_SCALES, Values, piano_theme_index, text_scale_index, theme_label,
@@ -11,12 +14,15 @@ use crate::gfx::{
     draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines,
     draw_styled, draw_wrapped, text_width, wrap_lines,
 };
+use crate::note_style::NoteStyle;
+use crate::render::ply::PianoKeyboardRenderer;
 use crate::render::ply::piano_keyboard::KeyboardTheme;
+use crate::render::ply::waterfall::{draw_note_bar, draw_note_label};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::with_alpha;
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
-use crate::ui::kit::segmented::segmented;
+use crate::ui::kit::segmented::{segmented, segmented_fit, segmented_fit_width};
 use crate::ui::kit::settings::{
     SettingRow, choice_tile, choice_tile_height, setting_row, setting_row_control,
     setting_row_extra, setting_row_height, settings_card, settings_card_content,
@@ -37,7 +43,13 @@ const SEGMENT_W: f32 = 276.0;
 const PREVIEW_PAD_Y: f32 = space::S20;
 const PREVIEW_PAD_X: f32 = space::S24;
 const PREVIEW_GAP: f32 = 6.0;
-const PIANO_HELP: &str = "Colours of the keyboard and the falling notes while you play.";
+const PIANO_HELP: &str = "Colours of the keyboard and the falling notes while you play. Picking one also sets the note colours to Piano theme.";
+const PREVIEW_STAGE_H: f32 = 216.0;
+/// The part of the preview below the falling notes.
+const PREVIEW_KEYS_H: f32 = 96.0;
+const PREVIEW_STAGE_PAD: f32 = 8.0;
+/// The preview's keyboard is two octaves, C to C.
+const PREVIEW_RANGE: std::ops::RangeInclusive<u8> = 48..=72;
 
 const THEMES: [ThemeKind; 3] = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast];
 
@@ -283,6 +295,160 @@ fn paint_piano_preview(r: Rect, name: &str) {
     }
 }
 
+// ---------------------------------------------------------------- notes
+
+/// A falling note of the preview: its pitch, hand, top and height in the space above the keys
+/// (0 to 1). One that reaches the bottom is playing, so its key is pressed.
+const PREVIEW_NOTES: [(u8, Hand, f32, f32); 7] = [
+    (48, Hand::Left, 0.45, 0.55),
+    (52, Hand::Left, 0.12, 0.46),
+    (56, Hand::Left, 0.34, 0.46),
+    (60, Hand::Right, 0.0, 0.36),
+    (62, Hand::Right, 0.20, 0.36),
+    (64, Hand::Right, 0.60, 0.40),
+    (69, Hand::Right, 0.06, 0.42),
+];
+
+/// Two octaves of keys and a few falling notes, drawn with the play view's own code.
+fn paint_notes_preview(r: Rect, values: &Values) {
+    // The play view is always dark.
+    with_theme(ThemeKind::Dark, || {
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, c(theme().bg));
+        let keys = Rect::new(
+            r.x + PREVIEW_STAGE_PAD,
+            r.bottom() - PREVIEW_STAGE_PAD - PREVIEW_KEYS_H,
+            r.w - 2.0 * PREVIEW_STAGE_PAD,
+            PREVIEW_KEYS_H,
+        );
+        let layout = KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(PREVIEW_RANGE),
+        );
+        let style = values.note_style;
+        let mut keyboard = PianoKeyboardRenderer::preview(
+            layout,
+            (keys.x, keys.y, keys.w, keys.h),
+            &values.piano_theme,
+            style,
+            values.key_names,
+        );
+        keyboard.set_key_hands(PREVIEW_NOTES.iter().map(|n| (n.0, Some(n.1))));
+        let top = r.y + PREVIEW_STAGE_PAD;
+        let space = keys.y - top;
+        for (pitch, _, from, len) in PREVIEW_NOTES {
+            if from + len >= 1.0 {
+                keyboard.highlight_key(pitch, true);
+            }
+        }
+        keyboard.update(1.0);
+        keyboard.render();
+        let mut bars = Vec::new();
+        for (pitch, hand, from, len) in PREVIEW_NOTES {
+            let Some((x, w)) = keyboard.key_span(pitch) else {
+                continue;
+            };
+            let look = style.look(pitch, Some(hand));
+            let bar = (x + 0.5, top + from * space, w - 1.0, len * space - 3.0);
+            draw_note_bar(bar.0, bar.1, bar.2, bar.3, &look);
+            bars.push((pitch, bar, look));
+        }
+        if values.note_labels {
+            for (pitch, (x, y, w, h), look) in bars {
+                draw_note_label(&style.name(pitch), x, y, w, h, &look);
+            }
+        }
+    });
+}
+
+/// The C of the chosen naming.
+fn c_name(style: &NoteStyle) -> String {
+    style.text(60)
+}
+
+fn naming_labels() -> [&'static str; 3] {
+    ["Do R\u{e9} Mi", "C D E", "C D E \u{2026} H"]
+}
+
+const NAMINGS: [NoteNaming; 3] = [NoteNaming::Solfege, NoteNaming::English, NoteNaming::German];
+const ACCIDENTAL_CHOICES: [Accidentals; 2] = [Accidentals::Sharps, Accidentals::Flats];
+const KEY_NAME_CHOICES: [KeyNames; 3] = [KeyNames::Off, KeyNames::OnlyC, KeyNames::All];
+const COLOUR_CHOICES: [NoteColours; 3] = [
+    NoteColours::ByHand,
+    NoteColours::PerNote,
+    NoteColours::PianoTheme,
+];
+
+/// The options of one segmented row of the Notes card, and which is chosen.
+fn note_choice(values: &Values, row: usize) -> (Vec<String>, usize) {
+    let strings = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let style = &values.note_style;
+    let at = |found: Option<usize>| found.unwrap_or(0);
+    match row {
+        0 => (
+            strings(&naming_labels()),
+            at(NAMINGS.iter().position(|n| *n == style.naming)),
+        ),
+        1 => (
+            strings(&["Sharps", "Flats"]),
+            at(ACCIDENTAL_CHOICES
+                .iter()
+                .position(|a| *a == style.accidentals)),
+        ),
+        2 => (
+            vec![
+                "Off".to_string(),
+                format!("Only {}", c_name(style)),
+                "All".to_string(),
+            ],
+            at(KEY_NAME_CHOICES.iter().position(|k| *k == values.key_names)),
+        ),
+        _ => (
+            strings(&["By hand", "One per note", "Piano theme"]),
+            at(COLOUR_CHOICES.iter().position(|k| *k == style.colours)),
+        ),
+    }
+}
+
+/// The interaction for segment `k` of the segmented row `row`.
+fn note_interaction(row: usize, k: usize) -> SettingsInteraction {
+    match row {
+        0 => SettingsInteraction::NoteNamingSelected(NAMINGS[k]),
+        1 => SettingsInteraction::AccidentalsSelected(ACCIDENTAL_CHOICES[k]),
+        2 => SettingsInteraction::KeyNamesSelected(KEY_NAME_CHOICES[k]),
+        _ => SettingsInteraction::NoteColoursSelected(COLOUR_CHOICES[k]),
+    }
+}
+
+/// The setting rows of the Notes card: names, sharps or flats, keyboard, falling notes
+/// (a toggle), colours. `choice` maps a segmented row to its row here.
+const NOTE_TITLES: [&str; 5] = [
+    "Note names",
+    "Sharps or flats",
+    "On the keyboard",
+    "On falling notes",
+    "Colours",
+];
+const TOGGLE_ROW: usize = 3;
+/// Which row each segmented choice sits on.
+const CHOICE_ROWS: [usize; 4] = [0, 1, 2, 4];
+
+fn note_row(values: &Values, row: usize) -> SettingRow<'static> {
+    let control_w = match CHOICE_ROWS.iter().position(|r| *r == row) {
+        Some(choice) => {
+            let options = note_choice(values, choice).0;
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            segmented_fit_width(&labels, false)
+        }
+        None => TOGGLE_W,
+    };
+    SettingRow {
+        title: NOTE_TITLES[row],
+        control_w,
+        first: row == 0,
+        ..Default::default()
+    }
+}
+
 // ---------------------------------------------------------------- appearance
 
 fn app_tile_h() -> f32 {
@@ -305,16 +471,22 @@ fn toggle_rect(slot: Rect) -> Rect {
 
 /// Where everything on Appearance is, for a body `rect`.
 pub(super) struct Layout {
-    pub cards: [Rect; 3],
+    /// App theme, piano theme, notes, motion.
+    pub cards: [Rect; 4],
     pub app_tiles: [Rect; 3],
     pub follow_row: Rect,
     pub follow_toggle: Rect,
     pub piano_tiles: [Rect; 5],
+    pub notes_preview: Rect,
+    pub note_rows: [Rect; 5],
+    /// The segmented controls, in the order of the rows without the toggle.
+    pub note_choices: [Rect; 4],
+    pub labels_toggle: Rect,
     pub motion_row: Rect,
     pub motion_toggle: Rect,
 }
 
-pub(super) fn layout(rect: Rect) -> Layout {
+pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let inner = settings_card_content_w(rect.w);
     let (follow, motion) = (follow_row(), motion_row(MOTION_HELP_APPEARANCE));
     let (follow_h, motion_h) = (
@@ -327,6 +499,11 @@ pub(super) fn layout(rect: Rect) -> Layout {
     ));
     let piano_card = stack.next(settings_card_height(
         piano_help_h(inner) + TILES_PAD_TOP + piano_tile_h() + TILES_PAD_BOTTOM,
+    ));
+    let note_heights: [f32; 5] =
+        [0, 1, 2, 3, 4].map(|i| setting_row_height(&note_row(values, i), inner));
+    let notes_card = stack.next(settings_card_height(
+        PREVIEW_STAGE_H + TILES_PAD_BOTTOM + note_heights.iter().sum::<f32>(),
     ));
     let motion_card = stack.next(settings_card_height(motion_h));
 
@@ -360,10 +537,24 @@ pub(super) fn layout(rect: Rect) -> Layout {
         )
     });
 
+    let body = settings_card_content(notes_card);
+    let notes_preview = Rect::new(body.x, body.y, body.w, PREVIEW_STAGE_H);
+    let mut y = notes_preview.bottom() + TILES_PAD_BOTTOM;
+    let note_rows = note_heights.map(|h| {
+        let row = Rect::new(body.x, y, body.w, h);
+        y += h;
+        row
+    });
+    let control = |i: usize| setting_row_control(note_rows[i], &note_row(values, i));
+
     let body = settings_card_content(motion_card);
     let motion_row = Rect::new(body.x, body.y, body.w, motion_h);
     Layout {
-        cards: [theme_card, piano_card, motion_card],
+        cards: [theme_card, piano_card, notes_card, motion_card],
+        notes_preview,
+        note_rows,
+        note_choices: CHOICE_ROWS.map(control),
+        labels_toggle: toggle_rect(control(TOGGLE_ROW)),
         app_tiles,
         follow_row,
         follow_toggle: toggle_rect(setting_row_control(follow_row, &follow)),
@@ -373,9 +564,9 @@ pub(super) fn layout(rect: Rect) -> Layout {
     }
 }
 
-pub fn height(_values: &Values, w: f32) -> f32 {
-    let l = layout(Rect::new(0.0, 0.0, w, 0.0));
-    l.cards[2].bottom() - l.cards[0].y
+pub fn height(values: &Values, w: f32) -> f32 {
+    let l = layout(values, Rect::new(0.0, 0.0, w, 0.0));
+    l.cards[3].bottom() - l.cards[0].y
 }
 
 /// A toggle at `rect`; `Some` with the new value when it flipped.
@@ -387,7 +578,7 @@ fn flip(name: &str, rect: Rect, on: bool) -> Option<bool> {
 }
 
 pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
-    let l = layout(rect);
+    let l = layout(values, rect);
 
     settings_card(l.cards[0], "App theme");
     for (kind, r) in THEMES.into_iter().zip(l.app_tiles) {
@@ -439,7 +630,25 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
         }
     }
 
-    settings_card(l.cards[2], "Motion");
+    settings_card(l.cards[2], "Notes");
+    paint_notes_preview(l.notes_preview, values);
+    for (i, row) in l.note_rows.into_iter().enumerate() {
+        setting_row(id("note_row").with(i), row, &note_row(values, i));
+    }
+    for (choice, r) in l.note_choices.into_iter().enumerate() {
+        let (options, mut selected) = note_choice(values, choice);
+        let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+        let key = id("note_choice").with(choice);
+        if segmented_fit(key, r, &labels, &mut selected, false, true).clicked {
+            out.interactions.push(note_interaction(choice, selected));
+        }
+    }
+    if let Some(on) = flip("falling_names", l.labels_toggle, values.note_labels) {
+        out.interactions
+            .push(SettingsInteraction::FallingNoteNames(on));
+    }
+
+    settings_card(l.cards[3], "Motion");
     setting_row(
         id("motion_row"),
         l.motion_row,

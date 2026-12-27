@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
 use neothesia_core::config::{
-    ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, LumiSettingsV1,
-    MicSettingsV1, OctaveModeV1, ToneV1,
+    ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, KeyNames, LumiSettingsV1,
+    MicSettingsV1, NoteColours, OctaveModeV1, ToneV1,
 };
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
+use crate::note_style::NoteStyle;
 use crate::render::ply::piano_keyboard::KeyboardTheme;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::icon::Icon;
@@ -503,19 +504,9 @@ pub fn range_preset(range: RangeInclusive<u8>) -> Option<usize> {
         .position(|(lo, hi, _)| *range.start() == *lo && *range.end() == *hi)
 }
 
-fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[(note % 12) as usize],
-        i32::from(note / 12) - 1
-    )
-}
-
 /// "A0 to C8 \u{b7} 88 keys" for a preset, "Custom: E1\u{2013}G7" for anything else.
-pub fn range_caption(range: &RangeInclusive<u8>) -> String {
+pub fn range_caption(range: &RangeInclusive<u8>, style: &NoteStyle) -> String {
+    let note_name = |note| style.text_with_octave(note);
     let (lo, hi) = (*range.start(), *range.end());
     if range_preset(range.clone()).is_some() {
         format!(
@@ -728,6 +719,12 @@ pub struct Values {
     pub follow_system: bool,
     /// The stored piano theme name.
     pub piano_theme: String,
+    /// How notes are named and coloured.
+    pub note_style: NoteStyle,
+    /// Which keys carry their name.
+    pub key_names: KeyNames,
+    /// Whether names are written on the falling notes.
+    pub note_labels: bool,
     pub reduce_motion: bool,
     pub text_scale: u16,
     pub glance: Vec<GlanceRow>,
@@ -801,6 +798,9 @@ impl Values {
             theme: chosen_theme(config),
             follow_system: config.follow_system_theme(),
             piano_theme: config.piano_theme_name().to_string(),
+            note_style: NoteStyle::from_config(config),
+            key_names: config.key_names(),
+            note_labels: config.note_labels(),
             reduce_motion: config.reduce_motion(),
             text_scale: config.text_scale(),
             glance,
@@ -873,7 +873,16 @@ pub fn apply(
         SettingsInteraction::FollowSystemTheme(on) => config.set_follow_system_theme(*on),
         SettingsInteraction::ReduceMotion(on) => config.set_reduce_motion(*on),
         SettingsInteraction::TextScale(pct) => config.set_text_scale(*pct),
-        SettingsInteraction::PianoThemeSelected(name) => config.set_piano_theme_name(name.clone()),
+        SettingsInteraction::PianoThemeSelected(name) => {
+            config.set_piano_theme_name(name.clone());
+            // Otherwise the pick would seem to do nothing while notes are coloured by hand.
+            config.set_note_colours(NoteColours::PianoTheme);
+        }
+        SettingsInteraction::NoteNamingSelected(naming) => config.set_note_naming(*naming),
+        SettingsInteraction::AccidentalsSelected(a) => config.set_accidentals(*a),
+        SettingsInteraction::KeyNamesSelected(names) => config.set_key_names(*names),
+        SettingsInteraction::FallingNoteNames(on) => config.set_note_labels(*on),
+        SettingsInteraction::NoteColoursSelected(colours) => config.set_note_colours(*colours),
         SettingsInteraction::PianoRangeChanged(lo, hi) => {
             config.set_piano_range_start(*lo);
             config.set_piano_range_end(*hi);
@@ -908,6 +917,15 @@ mod tests {
     use ::devices::Capabilities;
 
     use super::*;
+
+    #[test]
+    fn picking_a_piano_theme_colours_the_notes_with_it() {
+        let mut config = Config::for_tests();
+        config.set_note_colours(NoteColours::PerNote);
+        let picked = SettingsInteraction::PianoThemeSelected("Modern".into());
+        assert!(apply(&mut config, &mut None, &picked));
+        assert_eq!(config.note_colours(), NoteColours::PianoTheme);
+    }
 
     #[test]
     fn the_list_has_eleven_sections_in_the_spec_order() {
@@ -1342,12 +1360,28 @@ mod tests {
 
     #[test]
     fn the_range_caption_names_the_notes_and_the_key_count() {
-        assert_eq!(range_caption(&(21..=108)), "A0 to C8 \u{b7} 88 keys");
-        assert_eq!(range_caption(&(28..=103)), "E1 to G7 \u{b7} 76 keys");
-        assert_eq!(range_caption(&(36..=96)), "C2 to C7 \u{b7} 61 keys");
-        assert_eq!(range_caption(&(36..=84)), "C2 to C6 \u{b7} 49 keys");
-        assert_eq!(range_caption(&(28..=100)), "Custom: E1\u{2013}E7");
-        assert_eq!(range_caption(&(22..=104)), "Custom: A#0\u{2013}G#7");
+        let english = NoteStyle::default();
+        assert_eq!(
+            range_caption(&(21..=108), &english),
+            "A0 to C8 \u{b7} 88 keys"
+        );
+        assert_eq!(
+            range_caption(&(28..=103), &english),
+            "E1 to G7 \u{b7} 76 keys"
+        );
+        assert_eq!(
+            range_caption(&(36..=96), &english),
+            "C2 to C7 \u{b7} 61 keys"
+        );
+        assert_eq!(
+            range_caption(&(36..=84), &english),
+            "C2 to C6 \u{b7} 49 keys"
+        );
+        assert_eq!(range_caption(&(28..=100), &english), "Custom: E1\u{2013}E7");
+        assert_eq!(
+            range_caption(&(22..=104), &english),
+            "Custom: A#0\u{2013}G#7"
+        );
     }
 
     #[test]

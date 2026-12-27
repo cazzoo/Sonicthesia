@@ -738,6 +738,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         Values {
+            note_style: Default::default(),
             glance: glance_rows(
                 &device,
                 None,
@@ -1254,7 +1255,7 @@ pub(crate) mod tests {
     #[test]
     fn the_tiles_and_switches_of_appearance_send_their_choice() {
         let p = props(SettingsSection::Appearance, 1920.0);
-        let l = appearance::layout(section_body(SettingsSection::Appearance, 1920.0));
+        let l = appearance::layout(&p.values, section_body(SettingsSection::Appearance, 1920.0));
         let out = click(&p, l.app_tiles[1], 1920.0);
         assert!(matches!(
             only(out),
@@ -1393,7 +1394,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             appearance::height(&v, body.w),
-            appearance::layout(body).cards[2].bottom() - body.y
+            appearance::layout(&v, body).cards[3].bottom() - body.y
         );
         assert_eq!(
             about::height(&v, body.w),
@@ -2012,6 +2013,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_lumi_song_colours_and_soft_keys_are_chosen_on_their_rows() {
+        use neothesia_core::config::LumiSongColours;
+        let open = with_values(SettingsSection::Devices, 1920.0, lumi_values());
+        let body = section_body(SettingsSection::Devices, 1920.0);
+        let devices::Layout::Lumi(lumi) = devices::layout(&open.values, body) else {
+            panic!("open")
+        };
+        let last_segment =
+            |row: Rect| Rect::new(row.right() - 40.0, row.y + row.h / 2.0 - 1.0, 2.0, 2.0);
+        match only(click(&open, last_segment(lumi.rows[2]), 1920.0)) {
+            SettingsInteraction::LumiSettingsChanged(_, s) => {
+                assert_eq!(s.song_colours, LumiSongColours::PerNote)
+            }
+            _ => panic!("a LUMI setting"),
+        }
+        match only(click(&open, last_segment(lumi.rows[3]), 1920.0)) {
+            SettingsInteraction::LumiSettingsChanged(_, s) => assert!(s.soft_keys),
+            _ => panic!("a LUMI setting"),
+        }
+    }
+
+    #[test]
+    fn the_notes_card_sends_each_choice() {
+        use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming};
+        let p = props(SettingsSection::Appearance, 1920.0);
+        let l = appearance::layout(&p.values, section_body(SettingsSection::Appearance, 1920.0));
+        let first = |r: Rect| Rect::new(r.x + 20.0, r.y + r.h / 2.0 - 1.0, 2.0, 2.0);
+        let last = |r: Rect| Rect::new(r.right() - 20.0, r.y + r.h / 2.0 - 1.0, 2.0, 2.0);
+        let send = |at: Rect| only(click(&p, at, 1920.0));
+        assert!(matches!(
+            send(first(l.note_choices[0])),
+            SettingsInteraction::NoteNamingSelected(NoteNaming::Solfege)
+        ));
+        assert!(matches!(
+            send(last(l.note_choices[1])),
+            SettingsInteraction::AccidentalsSelected(Accidentals::Flats)
+        ));
+        assert!(matches!(
+            send(last(l.note_choices[2])),
+            SettingsInteraction::KeyNamesSelected(KeyNames::All)
+        ));
+        assert!(matches!(
+            send(last(l.note_choices[3])),
+            SettingsInteraction::NoteColoursSelected(NoteColours::PianoTheme)
+        ));
+        assert!(matches!(
+            send(l.labels_toggle),
+            SettingsInteraction::FallingNoteNames(true)
+        ));
+    }
+
+    #[test]
     fn the_lumi_options_change_one_setting_and_a_fixed_velocity_adds_its_slider() {
         let open = with_values(SettingsSection::Devices, 1920.0, lumi_values());
         let body = section_body(SettingsSection::Devices, 1920.0);
@@ -2020,12 +2073,12 @@ pub(crate) mod tests {
         };
         assert_eq!(
             lumi.rows.len(),
-            7,
+            9,
             "no velocity slider while fixed velocity is off"
         );
         let out = click(
             &open,
-            controls::toggle_rect(slot(lumi.rows[6], controls::TOGGLE_W)),
+            controls::toggle_rect(slot(lumi.rows[8], controls::TOGGLE_W)),
             1920.0,
         );
         match only(out) {
@@ -2046,9 +2099,9 @@ pub(crate) mod tests {
         let devices::Layout::Lumi(lumi) = devices::layout(&on.values, body) else {
             panic!("open")
         };
-        assert_eq!(lumi.rows.len(), 8);
+        assert_eq!(lumi.rows.len(), 10);
         // Hint lead time snaps to 100 ms steps.
-        let out = press_on(&open, track_point(lumi.rows[3], 1.0), 1920.0);
+        let out = press_on(&open, track_point(lumi.rows[5], 1.0), 1920.0);
         assert!(
             matches!(only(out), SettingsInteraction::LumiSettingsChanged(_, s) if s.hint_lead_ms == 3000)
         );
@@ -3128,6 +3181,38 @@ pub(crate) mod tests {
         )
     }
 
+    /// Appearance scrolled to the Notes card, with solfège names everywhere.
+    fn notes_shot(name: &'static str, kind: ThemeKind, window: f32, pct: u16) -> Shot {
+        use neothesia_core::config::{KeyNames, NoteNaming};
+        let values = Values {
+            theme: kind,
+            text_scale: pct,
+            note_style: crate::note_style::NoteStyle {
+                naming: NoteNaming::Solfege,
+                ..Default::default()
+            },
+            key_names: KeyNames::All,
+            note_labels: true,
+            ..sample_values()
+        };
+        let body = section_body(SettingsSection::Appearance, window);
+        let notes = neothesia_core::design::studio::with_text_scale(pct, || {
+            appearance::layout(&values, body).cards[2]
+        });
+        Shot {
+            name,
+            props: Props {
+                values,
+                ..props(SettingsSection::Appearance, window)
+            },
+            kind,
+            window,
+            confirm: None,
+            scroll: notes.y - body.y,
+            piano: None,
+        }
+    }
+
     fn settings_shots() -> Vec<Shot> {
         let dark = sample_values();
         let light = Values {
@@ -3152,6 +3237,18 @@ pub(crate) mod tests {
                 SettingsSection::Appearance,
                 ThemeKind::Light,
                 light.clone(),
+            ),
+            notes_shot(
+                "settings-appearance-notes-dark.png",
+                ThemeKind::Dark,
+                1920.0,
+                100,
+            ),
+            shot(
+                "settings-lumi-dark.png",
+                SettingsSection::Devices,
+                ThemeKind::Dark,
+                lumi_values(),
             ),
             shot(
                 "settings-accessibility-high_contrast.png",

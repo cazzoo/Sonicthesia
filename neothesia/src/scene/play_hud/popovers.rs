@@ -2,13 +2,14 @@
 //!
 //! Layout and slider maths are pure; [`Popovers`] turns presses into actions and draws.
 
-use crate::gfx::{draw_rounded_rectangle, draw_styled, text_width};
+use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
 use crate::ui::kit::Visual;
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::{Icon, draw_icon};
-use crate::ui::kit::segmented::paint_slider;
+use crate::ui::kit::segmented::{paint_segmented_fit, paint_slider, segmented_fit_rects};
 use crate::ui::kit::stage::paint_popover_panel;
 use crate::ui::theme::{c, theme};
+use neothesia_core::config::{NoteColours, NoteNaming};
 use neothesia_core::design::studio::{TextStyle, radius};
 
 use super::layout::{HudLayout, Rect};
@@ -74,14 +75,56 @@ pub struct PopLayout {
     pub mute: Option<Rect>,
     /// Settings: the link to the full settings page (not in lessons).
     pub all_settings: Option<Rect>,
+    /// Settings: the note names and colours choices.
+    pub choices: Vec<Rect>,
 }
 
 const PAD: f32 = 24.0;
 const ROW_H: f32 = 44.0;
 const ROW_GAP: f32 = 12.0;
+/// Between a choice's title and its segments.
+const TITLE_GAP: f32 = 6.0;
+/// Above each choice's title.
+const CHOICE_GAP: f32 = 16.0;
 /// The kit slider's knob; the drawn track reaches half of it past the span.
 const KNOB: f32 = 24.0;
-const PANEL_W: (f32, f32) = (300.0, 320.0);
+const PANEL_W: (f32, f32) = (300.0, 450.0);
+
+/// The segmented choices of the settings popover: the title and the options of each.
+const CHOICES: [(&str, &[&str]); 2] = [
+    (
+        "Note names",
+        &["Off", "Do R\u{e9} Mi", "C D E", "C \u{2026} H"],
+    ),
+    ("Colours", &["By hand", "One per note", "Theme"]),
+];
+const NAMINGS: [NoteNaming; 3] = [NoteNaming::Solfege, NoteNaming::English, NoteNaming::German];
+const COLOURS: [NoteColours; 3] = [
+    NoteColours::ByHand,
+    NoteColours::PerNote,
+    NoteColours::PianoTheme,
+];
+
+/// The segment of choice `i` that the view shows.
+fn chosen(view: &HudView, i: usize) -> usize {
+    let style = &view.note_style;
+    match i {
+        0 if !view.names_on => 0,
+        0 => 1 + NAMINGS.iter().position(|n| *n == style.naming).unwrap_or(0),
+        _ => COLOURS
+            .iter()
+            .position(|k| *k == style.colours)
+            .unwrap_or(0),
+    }
+}
+
+/// What picking segment `k` of choice `i` asks for.
+fn pick(i: usize, k: usize) -> HudAction {
+    match i {
+        0 => HudAction::SetNoteNames(k.checked_sub(1).map(|n| NAMINGS[n])),
+        _ => HudAction::SetNoteColours(COLOURS[k]),
+    }
+}
 
 pub fn pop_layout(
     modal: Modal,
@@ -95,12 +138,25 @@ pub fn pop_layout(
         Modal::Settings => l.popover_anchor_settings,
         _ => return None,
     };
-    // The header, the slider row, the end captions, and the row under them (not in a lesson's
-    // Settings); the text scale makes the lines taller.
+    // The header, the slider row, the end captions, Settings' choices, and the row under them
+    // (not in a lesson's Settings); the text scale makes the lines taller.
     let header = TextStyle::BodyStrong.spec().line_height;
     let captions = TextStyle::Caption.spec().line_height;
     let has_row = modal == Modal::Volume || !locked;
-    let h = PAD + header + ROW_H + captions + PAD + if has_row { ROW_GAP + ROW_H } else { 0.0 };
+    let title = TextStyle::Overline.spec().line_height;
+    let choice_h = CHOICE_GAP + title + TITLE_GAP + ROW_H;
+    let choice_count = if modal == Modal::Settings {
+        CHOICES.len()
+    } else {
+        0
+    };
+    let h = PAD
+        + header
+        + ROW_H
+        + captions
+        + PAD
+        + choice_count as f32 * choice_h
+        + if has_row { ROW_GAP + ROW_H } else { 0.0 };
     let w = if modal == Modal::Volume {
         PANEL_W.0
     } else {
@@ -113,9 +169,20 @@ pub fn pop_layout(
         panel.w - 2.0 * PAD - KNOB,
         ROW_H,
     );
+    let choices: Vec<Rect> = (0..choice_count)
+        .map(|i| {
+            let top = slider.bottom() + captions + i as f32 * choice_h + CHOICE_GAP;
+            Rect::new(
+                panel.x + PAD,
+                top + title + TITLE_GAP,
+                panel.w - 2.0 * PAD,
+                ROW_H,
+            )
+        })
+        .collect();
     let row = Rect::new(
         panel.x + PAD,
-        slider.bottom() + captions + ROW_GAP,
+        slider.bottom() + captions + choice_count as f32 * choice_h + ROW_GAP,
         panel.w - 2.0 * PAD,
         ROW_H,
     );
@@ -125,12 +192,14 @@ pub fn pop_layout(
             slider,
             mute: Some(row),
             all_settings: None,
+            choices,
         },
         _ => PopLayout {
             panel,
             slider,
             mute: None,
             all_settings: has_row.then_some(row),
+            choices,
         },
     })
 }
@@ -164,6 +233,12 @@ impl Popovers {
                 actions.push(HudAction::ToggleMute);
             } else if pl.all_settings.is_some_and(|r| r.contains(p.x, p.y)) {
                 actions.push(HudAction::AllSettings);
+            }
+            for (i, r) in pl.choices.iter().enumerate() {
+                let segments = segmented_fit_rects(r.kit(), CHOICES[i].1, true);
+                if let Some(k) = segments.iter().position(|s| s.contains(p.x, p.y)) {
+                    actions.push(pick(i, k));
+                }
             }
         }
         if self.dragging && p.down {
@@ -252,6 +327,35 @@ impl Popovers {
             TextStyle::Caption,
             c(pal.text_muted),
         );
+
+        for (i, r) in pl.choices.iter().enumerate() {
+            let (title, options) = CHOICES[i];
+            let line = TextStyle::Overline.spec().line_height;
+            draw_styled(
+                title,
+                r.x,
+                r.y - TITLE_GAP - line,
+                TextStyle::Overline,
+                c(pal.text_muted),
+            );
+            paint_segmented_fit(
+                r.kit(),
+                Visual::default(),
+                options,
+                chosen(view, i) as f32,
+                true,
+            );
+            // The track is the panel's own surface: a hairline shows where it is.
+            draw_rounded_rectangle_lines(
+                r.x + 0.5,
+                r.y + 0.5,
+                r.w - 1.0,
+                r.h - 1.0,
+                radius::CONTROL - 0.5,
+                1.0,
+                c(pal.border),
+            );
+        }
 
         if let Some(m) = pl.mute {
             let hover = interact(m, p, true);
@@ -373,6 +477,7 @@ mod tests {
                     locked,
                     gain: 1.25,
                     fall_speed: 1000.0,
+                    names_on: true,
                     ..Default::default()
                 };
                 let mut areas = Vec::new();
@@ -382,6 +487,7 @@ mod tests {
                     areas = vec![("panel", pl.panel.kit())];
                     areas.extend(pl.mute.map(|r| ("mute", r.kit())));
                     areas.extend(pl.all_settings.map(|r| ("settings link", r.kit())));
+                    areas.extend(pl.choices.iter().map(|r| ("choice", r.kit())));
                     Popovers::default().render(&l, &view, (1920.0, 1080.0), &Pointer::default());
                 });
                 assert!(!drawn.is_empty());
@@ -389,6 +495,45 @@ mod tests {
                 assert_no_problems(&state, texts_crossing(&drawn, &areas));
                 assert_no_problems(&state, texts_overlapping(&drawn));
             }
+        }
+    }
+
+    #[test]
+    fn the_choices_send_their_segment_and_show_in_a_lesson_too() {
+        let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+        for locked in [false, true] {
+            let view = HudView {
+                modal: Modal::Settings,
+                locked,
+                ..Default::default()
+            };
+            let pl = pop_layout(Modal::Settings, &l, locked, 1920.0, 1080.0).unwrap();
+            assert_eq!(pl.choices.len(), 2);
+            let press = |x: f32, y: f32| {
+                let p = Pointer {
+                    x,
+                    y,
+                    down: true,
+                    just_pressed: true,
+                };
+                let mut actions = Vec::new();
+                Popovers::default().update(&l, &view, (1920.0, 1080.0), &p, &mut actions);
+                actions
+            };
+            let names = pl.choices[0];
+            let colours = pl.choices[1];
+            assert_eq!(
+                press(names.x + 10.0, names.center().1),
+                [HudAction::SetNoteNames(None)]
+            );
+            assert_eq!(
+                press(names.right() - 10.0, names.center().1),
+                [HudAction::SetNoteNames(Some(NoteNaming::German))]
+            );
+            assert_eq!(
+                press(colours.right() - 10.0, colours.center().1),
+                [HudAction::SetNoteColours(NoteColours::PianoTheme)]
+            );
         }
     }
 

@@ -41,6 +41,8 @@ const HEADER_GAP: f32 = 24.0;
 
 /// What the screen shows this frame.
 pub struct ViewModel<'a> {
+    /// How the key test names notes.
+    pub note_style: crate::note_style::NoteStyle,
     pub step: Step,
     pub devices: &'a [DeviceRow],
     pub mic_on: bool,
@@ -896,7 +898,7 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
             c(p.text_muted),
         );
     }
-    key_test::paint(inner, vm.lit, vm.last, title);
+    key_test::paint(inner, &vm.note_style, vm.lit, vm.last, title);
 }
 
 #[cfg(test)]
@@ -936,6 +938,7 @@ mod tests {
             mic_on: false,
             keyboard_on: on,
             computer_layout: layout,
+            note_style: Default::default(),
             lit: &[],
             last: None,
             folders: &folders,
@@ -1007,6 +1010,7 @@ mod tests {
                             mic_on: false,
                             keyboard_on: false,
                             computer_layout: ComputerKeyboardLayout::Qwerty,
+                            note_style: Default::default(),
                             lit: &lit,
                             last: played,
                             folders: &folders,
@@ -1049,6 +1053,7 @@ mod tests {
             mic_on: false,
             keyboard_on: false,
             computer_layout: ComputerKeyboardLayout::Qwerty,
+            note_style: Default::default(),
             lit: &[],
             last: None,
             folders,

@@ -6,8 +6,9 @@ use std::borrow::Cow;
 
 use neothesia_core::design::studio::{TextStyle, TypeSpec};
 
-use super::Color;
 use super::text::{draw_spaced, font_for, measure_spaced, row_height};
+use super::{Color, draw_line};
+use crate::note_style::{Accidental, NoteName};
 
 const ELLIPSIS: &str = "\u{2026}";
 
@@ -74,6 +75,70 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
         drawn
     };
     drawn
+}
+
+// The bundled fonts have no sharp or flat sign, so note names draw them as strokes, sized
+// from the text: all lengths are fractions of the font size.
+pub const ACCIDENTAL_W: f32 = 0.44;
+const ACCIDENTAL_GAP: f32 = 0.06;
+
+/// Width of `name` drawn in `style` by [`draw_note_name`].
+pub fn note_name_width(name: &NoteName, style: TextStyle) -> f32 {
+    let letters = text_width(name.letter, style);
+    match name.accidental {
+        Accidental::Natural => letters,
+        Accidental::Sharp | Accidental::Flat => {
+            letters + style.spec().size * (ACCIDENTAL_GAP + ACCIDENTAL_W)
+        }
+    }
+}
+
+/// Draw `text` centred on `cx` with its baseline at `baseline_y`.
+pub fn draw_styled_centred(text: &str, cx: f32, baseline_y: f32, style: TextStyle, color: Color) {
+    let (row_height, ascent) = line_metrics(style);
+    let top = baseline_y - ascent - (style.spec().line_height - row_height) / 2.0;
+    draw_styled(text, cx - text_width(text, style) / 2.0, top, style, color);
+}
+
+/// Draw a note's name centred on `cx` with its baseline at `baseline_y`.
+pub fn draw_note_name(name: &NoteName, cx: f32, baseline_y: f32, style: TextStyle, color: Color) {
+    let x = cx - note_name_width(name, style) / 2.0;
+    let spec = style.spec();
+    let letters = text_width(name.letter, style);
+    draw_styled_centred(name.letter, x + letters / 2.0, baseline_y, style, color);
+    let ax = x + letters + spec.size * ACCIDENTAL_GAP;
+    draw_accidental(name.accidental, ax, baseline_y, spec.size, color);
+}
+
+/// A sharp or flat sign in a box starting at `x`, standing on `baseline`.
+pub fn draw_accidental(accidental: Accidental, x: f32, baseline: f32, size: f32, color: Color) {
+    let at = |fx: f32, fy: f32| (x + fx * size, baseline - fy * size);
+    let stroke = |a: (f32, f32), b: (f32, f32), t: f32| {
+        draw_line(a.0, a.1, b.0, b.1, t * size, color);
+    };
+    match accidental {
+        Accidental::Natural => {}
+        Accidental::Sharp => {
+            stroke(at(0.14, -0.06), at(0.14, 0.76), 0.085);
+            stroke(at(0.31, 0.00), at(0.31, 0.82), 0.085);
+            stroke(at(0.02, 0.21), at(0.43, 0.32), 0.13);
+            stroke(at(0.02, 0.46), at(0.43, 0.57), 0.13);
+        }
+        Accidental::Flat => {
+            stroke(at(0.08, 0.0), at(0.08, 0.82), 0.1);
+            let bowl = [
+                at(0.08, 0.36),
+                at(0.22, 0.45),
+                at(0.36, 0.42),
+                at(0.39, 0.31),
+                at(0.30, 0.18),
+                at(0.08, 0.02),
+            ];
+            for pair in bowl.windows(2) {
+                stroke(pair[0], pair[1], 0.1);
+            }
+        }
+    }
 }
 
 /// Records every styled text drawn, so layout tests can check where text lands without a GPU.

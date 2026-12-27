@@ -10,6 +10,7 @@ use crate::{
 use std::time::Duration;
 
 use crate::gfx::prelude::*;
+use crate::note_style::NoteStyle;
 use crate::render::ply::PianoKeyboardRenderer;
 use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::logic::{self, Modal};
@@ -18,7 +19,7 @@ use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
 use crate::virtual_resolution::{vh, vmouse, vw};
-use neothesia_core::config::Config;
+use neothesia_core::config::{Config, KeyNames, NoteNaming};
 use piano_layout::KeyboardLayout;
 
 mod score;
@@ -28,12 +29,18 @@ pub(crate) mod snapshots;
 /// PLY Playing Scene — full top bar with playback controls
 /// How long a LUMI key flashes after a press, in real seconds.
 const LUMI_FLASH_SECS: f32 = 0.15;
+/// How long before a note its key lights up.
+const KEY_HINT_SECS: f32 = 0.5;
 
 pub struct PlyPlayingScene {
     song: Song,
     paused: bool,
     piano_keyboard: PianoKeyboardRenderer,
     mouse_was_pressed: bool,
+    /// How notes are named and coloured.
+    note_style: NoteStyle,
+    /// Names are shown on the keyboard or on the falling notes.
+    names_on: bool,
     waterfall: Option<crate::render::ply::waterfall::PlyWaterfallRenderer>,
     playback_time: f32,
 
@@ -110,6 +117,29 @@ pub struct PlyPlayingScene {
     title: String,
     /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
     subtitle: String,
+}
+
+/// Whether names are written anywhere in the play view.
+fn names_on(config: &Config) -> bool {
+    config.key_names() != KeyNames::Off || config.note_labels()
+}
+
+/// Picking a naming turns names on in both places when they were off everywhere, and otherwise
+/// only changes the naming; `None` turns both off.
+fn choose_note_names(config: &mut Config, naming: Option<NoteNaming>) {
+    match naming {
+        None => {
+            config.set_key_names(KeyNames::Off);
+            config.set_note_labels(false);
+        }
+        Some(naming) => {
+            if !names_on(config) {
+                config.set_key_names(KeyNames::All);
+                config.set_note_labels(true);
+            }
+            config.set_note_naming(naming);
+        }
+    }
 }
 
 /// The HUD subtitle: the parts that are present, joined with " \u{b7} ".
@@ -191,6 +221,8 @@ impl PlyPlayingScene {
             paused: false,
             piano_keyboard,
             mouse_was_pressed: false,
+            note_style: NoteStyle::from_config(config),
+            names_on: names_on(config),
             waterfall: None,
             playback_time: -lead_in,
             speed_multiplier: logic::clamp_speed(playback.speed),
@@ -377,6 +409,7 @@ impl PlyPlayingScene {
     /// Without a focus every note is the player's, whatever its channel.
     fn apply_waterfall_focus(&mut self) {
         let focus = self.focus().cloned();
+        let hand_map = self.hand_map().clone();
         // Tracks the player turned off on the song's page are not drawn.
         let hidden: Vec<usize> = self
             .song
@@ -393,6 +426,36 @@ impl PlyPlayingScene {
             focus.as_ref().is_some_and(|f| !f.is_scored(n))
         })));
         waterfall.set_hidden_tracks(hidden);
+        waterfall.set_hands(Some(Box::new(move |n: &midi_file::MidiNote| {
+            hand_map.hand_of(n)
+        })));
+    }
+
+    /// Who plays what: the lesson rung's hands, else the song's.
+    fn hand_map(&self) -> &std::sync::Arc<midi_file::HandMap> {
+        self.lesson
+            .as_ref()
+            .map_or(&self.song.hands, |l| &l.focus.hands)
+    }
+
+    /// Give the keyboard the hands of the notes due, which colour its keys.
+    fn feed_key_hands(&mut self) {
+        if let Some(waterfall) = &self.waterfall {
+            let hands = waterfall.key_hands(KEY_HINT_SECS);
+            self.piano_keyboard.set_key_hands(hands.into_iter());
+        }
+    }
+
+    /// The note settings changed: names and colours follow at once.
+    pub fn apply_note_style(&mut self, config: &Config) {
+        self.note_style = NoteStyle::from_config(config);
+        self.names_on = names_on(config);
+        self.piano_keyboard
+            .set_note_style(self.note_style, config.key_names());
+        if let Some(waterfall) = &mut self.waterfall {
+            waterfall.set_note_style(self.note_style);
+            waterfall.set_note_labels(config.note_labels());
+        }
     }
 
     /// The hand focus in force: the lesson rung's, else the one chosen for the song.
@@ -467,6 +530,9 @@ impl PlyPlayingScene {
         let speed = crate::lumi_driver::clamp_speed(self.speed_multiplier);
         let lead = ctx.lumi.lead();
         let window = lead.max(4.0);
+        let settings = ctx.lumi.settings();
+        let style = self.note_style.for_lumi(settings.song_colours);
+        let rest = settings.soft_keys.then(|| style.rest_colours());
         // With a focus only the player's notes are lit.
         let notes = self
             .waterfall
@@ -475,6 +541,7 @@ impl PlyPlayingScene {
                 w.lumi_notes_where(
                     self.playback_time,
                     self.playback_time + window * speed,
+                    &style,
                     |n| self.is_scored(n),
                 )
             })
@@ -485,6 +552,7 @@ impl PlyPlayingScene {
             notes: crate::lumi_driver::notes_to_real_time(notes, speed),
             waiting: self.waiting_for_notes.keys().copied().collect(),
             flashes: self.lumi_flashes.clone(),
+            rest,
         });
     }
 
@@ -548,6 +616,7 @@ impl PlyPlayingScene {
         );
         self.waterfall = Some(waterfall);
         self.apply_waterfall_focus();
+        self.apply_note_style(config);
     }
 
     /// What the HUD needs to know this frame.
@@ -588,6 +657,8 @@ impl PlyPlayingScene {
             fall_speed: self.fall_speed,
             keyboard_top: self.keyboard_top(),
             map: Some(self.map_source()),
+            note_style: self.note_style,
+            names_on: self.names_on,
         }
     }
 
@@ -613,10 +684,7 @@ impl PlyPlayingScene {
         let focus = self.focus();
         MapSource {
             tracks: &self.song.file.tracks,
-            hands: self
-                .lesson
-                .as_ref()
-                .map_or(&self.song.hands, |l| &l.focus.hands),
+            hands: self.hand_map(),
             active: focus.map_or(crate::course::Hands::Both, |f| f.active),
         }
     }
@@ -742,6 +810,16 @@ impl PlyPlayingScene {
                 if let Some(waterfall) = &mut self.waterfall {
                     waterfall.set_animation_speed(v);
                 }
+            }
+            HudAction::SetNoteNames(naming) => {
+                choose_note_names(&mut ctx.config, naming);
+                self.settings_dirty = true;
+                self.apply_note_style(&ctx.config);
+            }
+            HudAction::SetNoteColours(colours) => {
+                ctx.config.set_note_colours(colours);
+                self.settings_dirty = true;
+                self.apply_note_style(&ctx.config);
             }
             HudAction::ToggleMute => {
                 self.muted = !self.muted;
@@ -1017,6 +1095,7 @@ impl PlyPlayingScene {
 
         self.reached_first_note |= self.playback_time >= self.first_note;
         let active_notes = self.game_notes();
+        self.feed_key_hands();
         if let Some(waterfall) = &self.waterfall {
             // Waterfall audio and learn mode
             if !self.paused && !self.hud.is_scrubbing() {
@@ -1053,7 +1132,7 @@ impl PlyPlayingScene {
                 self.active_waterfall_notes = current_notes;
 
                 // Learn mode: highlight upcoming notes
-                let upcoming_notes = waterfall.get_upcoming_notes(0.5);
+                let upcoming_notes = waterfall.get_upcoming_notes(KEY_HINT_SECS);
                 for note in upcoming_notes {
                     self.piano_keyboard.highlight_key(note, true);
                 }
@@ -1877,6 +1956,73 @@ mod behaviour_tests {
 
     fn scene(session: &SessionConfig) -> PlyPlayingScene {
         PlyPlayingScene::with_config(two_hand_song(), session, &Config::for_tests())
+    }
+
+    #[test]
+    fn the_lumi_lights_take_the_colours_of_its_choice() {
+        use neothesia_core::config::LumiSongColours;
+        let mut scene = scene_with_notes();
+        let waterfall = scene.waterfall.as_mut().unwrap();
+        waterfall.set_hands(Some(Box::new(|n: &midi_file::MidiNote| {
+            Some(if n.note < 60 {
+                midi_file::Hand::Left
+            } else {
+                midi_file::Hand::Right
+            })
+        })));
+        let waterfall = scene.waterfall.as_ref().unwrap();
+        let colours = |choice| -> Vec<(u8, [u8; 3])> {
+            let style = scene.note_style.for_lumi(choice);
+            waterfall
+                .lumi_notes_where(0.0, 100.0, &style, |_| true)
+                .iter()
+                .map(|n| (n.note, n.colour))
+                .collect()
+        };
+        let expected = |choice| -> Vec<(u8, [u8; 3])> {
+            let style = scene.note_style.for_lumi(choice);
+            waterfall
+                .notes()
+                .inner()
+                .iter()
+                .map(|n| (n.note, style.look(n.note, waterfall.hand_of(n)).fill))
+                .collect()
+        };
+        for choice in [
+            LumiSongColours::SameAsScreen,
+            LumiSongColours::ByHand,
+            LumiSongColours::PerNote,
+        ] {
+            assert_eq!(colours(choice), expected(choice), "{choice:?}");
+        }
+        assert_eq!(
+            colours(LumiSongColours::SameAsScreen),
+            colours(LumiSongColours::ByHand),
+            "the screen colours by hand by default"
+        );
+        assert_ne!(
+            colours(LumiSongColours::ByHand),
+            colours(LumiSongColours::PerNote)
+        );
+        // The left hand's notes (on the second track) are at full colour.
+        let left = scene.note_style.look(40, Some(midi_file::Hand::Left)).fill;
+        assert!(colours(LumiSongColours::ByHand).contains(&(40, left)));
+    }
+
+    #[test]
+    fn picking_a_naming_turns_names_on_and_off_turns_both_off() {
+        let mut config = Config::for_tests();
+        assert!(!names_on(&config));
+        choose_note_names(&mut config, Some(NoteNaming::Solfege));
+        assert_eq!(config.key_names(), KeyNames::All);
+        assert!(config.note_labels());
+        // With names on somewhere, only the naming changes.
+        config.set_key_names(KeyNames::Off);
+        choose_note_names(&mut config, Some(NoteNaming::German));
+        assert_eq!(config.key_names(), KeyNames::Off);
+        assert_eq!(config.note_naming(), NoteNaming::German);
+        choose_note_names(&mut config, None);
+        assert!(!names_on(&config));
     }
 
     /// The scene with its waterfall built from the test config, as the first frame does.

@@ -27,6 +27,7 @@ mod effects;
 mod frame_stats;
 mod gfx;
 mod nav;
+mod note_style;
 mod progress;
 mod render;
 mod scoring;

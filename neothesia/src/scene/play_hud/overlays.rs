@@ -4,6 +4,7 @@ use crate::gfx::{
     Color, Font, TextParams, draw_circle, draw_styled, draw_styled_ellipsized, draw_text_ex,
     font_for, measure, text_width,
 };
+use crate::note_style::NoteStyle;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, paint_button, with_alpha};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
@@ -18,15 +19,12 @@ use super::pointer::{Pointer, interact, visual};
 use super::timeline::format_clock;
 use super::{HudAction, HudView};
 
-const NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 /// Names shown before the rest collapse into `+N`.
 const MAX_NAMES: usize = 4;
 
 /// Note names for the Wait cue: `C4 · E4`, sharps as `C#4`, at most four then `+N`.
-pub fn note_names(notes: &[u8]) -> String {
-    let name = |n: &u8| format!("{}{}", NAMES[(*n % 12) as usize], (*n as i32 / 12) - 1);
+pub fn note_names(style: &NoteStyle, notes: &[u8]) -> String {
+    let name = |n: &u8| style.text_with_octave(*n);
     let shown: Vec<String> = notes.iter().take(MAX_NAMES).map(name).collect();
     let mut text = shown.join(" \u{00B7} ");
     if notes.len() > MAX_NAMES {
@@ -174,7 +172,10 @@ pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
         return;
     }
     let pal = theme();
-    let text = format!("Waiting for {}", note_names(&view.waiting_notes));
+    let text = format!(
+        "Waiting for {}",
+        note_names(&view.note_style, &view.waiting_notes)
+    );
     let style = TextStyle::BodyStrong;
     let w = text_width(&text, style) + 2.0 * CHIP_PAD + 2.0 * CHIP_DOT + CHIP_GAP;
     let r = Rect::new((canvas.0 - w) / 2.0, view.keyboard_top - 64.0, w, CHIP_H);
@@ -270,18 +271,24 @@ mod tests {
 
     #[test]
     fn note_names_formats_and_caps() {
-        assert_eq!(note_names(&[60, 64]), "C4 \u{00B7} E4");
-        assert_eq!(note_names(&[61]), "C#4");
-        assert_eq!(note_names(&[21, 108]), "A0 \u{00B7} C8");
+        let english = NoteStyle::default();
+        assert_eq!(note_names(&english, &[60, 64]), "C4 \u{00B7} E4");
+        assert_eq!(note_names(&english, &[61]), "C#4");
+        assert_eq!(note_names(&english, &[21, 108]), "A0 \u{00B7} C8");
         assert_eq!(
-            note_names(&[60, 62, 64, 65]),
+            note_names(&english, &[60, 62, 64, 65]),
             "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4"
         );
         assert_eq!(
-            note_names(&[60, 62, 64, 65, 67]),
+            note_names(&english, &[60, 62, 64, 65, 67]),
             "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4 +1"
         );
-        assert_eq!(note_names(&[]), "");
+        assert_eq!(note_names(&english, &[]), "");
+        let solfege = NoteStyle {
+            naming: neothesia_core::config::NoteNaming::Solfege,
+            ..NoteStyle::default()
+        };
+        assert_eq!(note_names(&solfege, &[61]), "Do#3");
     }
 
     #[test]

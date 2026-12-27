@@ -177,6 +177,38 @@ pub const NOTE_PALETTE: [Rgba; 8] = [
     h(0xE6D3A3),
 ];
 
+/// The right hand by pitch class, C first: amber, darker to lighter.
+pub const HAND_RIGHT_SHADES: [Rgba; 12] = [
+    h(0xD36C1B),
+    h(0xD87722),
+    h(0xDD832A),
+    h(0xE18E33),
+    h(0xE5993D),
+    h(0xE9A448),
+    h(0xEDAF52),
+    h(0xF1BA5E),
+    h(0xF4C569),
+    h(0xF8D076),
+    h(0xFBDB82),
+    h(0xFEE58F),
+];
+
+/// The left hand by pitch class, C first: blue, darker to lighter.
+pub const HAND_LEFT_SHADES: [Rgba; 12] = [
+    h(0x5E75E7),
+    h(0x5F80EB),
+    h(0x618DEF),
+    h(0x6498F2),
+    h(0x6AA4F4),
+    h(0x71AFF7),
+    h(0x79BAF9),
+    h(0x84C4FA),
+    h(0x90CEFC),
+    h(0x9CD7FE),
+    h(0xAAE1FF),
+    h(0xB9EAFF),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     Sora,

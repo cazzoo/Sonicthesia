@@ -203,7 +203,7 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
         out.interactions
             .push(SettingsInteraction::PianoRangeChanged(lo, hi));
     }
-    let caption = range_caption(&range);
+    let caption = range_caption(&range, &values.note_style);
     draw_styled(
         &caption,
         l.caption.right() - text_width(&caption, TextStyle::Caption),
