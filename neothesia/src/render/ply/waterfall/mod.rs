@@ -383,6 +383,27 @@ impl PlyWaterfallRenderer {
             })
     }
 
+    /// The pitches sounding now or starting within `ahead` seconds, with their hands. For a
+    /// pitch listed twice the last wins: sounding over upcoming, a hand over accompaniment.
+    pub fn key_hands(&self, ahead: f32) -> Vec<(u8, Option<Hand>)> {
+        let now = self.current_time;
+        let mut keys: Vec<(bool, bool, u8, Option<Hand>)> = self
+            .notes
+            .inner()
+            .iter()
+            .filter_map(|n| {
+                let start = n.start.as_secs_f32();
+                let end = start + n.duration.as_secs_f32();
+                (self.initialized && start <= now + ahead && end > now).then(|| {
+                    let hand = self.hand_of(n);
+                    (start <= now, hand.is_some(), n.note, hand)
+                })
+            })
+            .collect();
+        keys.sort_by_key(|k| (k.0, k.1));
+        keys.into_iter().map(|k| (k.2, k.3)).collect()
+    }
+
     /// Notes still sounding or starting before `until`, coloured like the waterfall bars
     /// (theme colour by pitch class, dimmed for the non-right-hand channel).
     pub fn lumi_notes(&self, from: f32, until: f32) -> Vec<crate::lumi_driver::UpcomingNote> {

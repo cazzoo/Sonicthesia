@@ -341,6 +341,7 @@ fn render_shot(shot: &Shot) -> image::RgbaImage {
         if let Some(waterfall) = &mut scene.waterfall {
             waterfall.update(if state == State::Lesson { -0.4 } else { 1.7 });
         }
+        scene.feed_key_hands();
         scene.feedback = Feedback::default();
         if state == State::Play
             && let Some(anchor) = scene.piano_keyboard.key_anchor(79)

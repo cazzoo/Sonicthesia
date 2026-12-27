@@ -8,11 +8,42 @@
 //! - Keyboard input synchronization
 
 use crate::gfx::prelude::*;
+use crate::gfx::{
+    ACCIDENTAL_W, draw_accidental, draw_note_name, draw_styled_centred, note_name_width, text_width,
+};
+use crate::note_style::{Accidental, NoteStyle, hand_or_split, ink_on, takes_dark_ink};
 use crate::virtual_resolution::{vh, vw};
-use neothesia_core::config::Config;
+use midi_file::Hand;
+use neothesia_core::config::{Config, KeyNames, NoteColours};
+use neothesia_core::design::studio::{DARK, TextStyle};
 use piano_layout::KeyboardLayout;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+/// Space between a white key's bottom and the baseline of its name.
+const NAME_BOTTOM: f32 = 10.0;
+/// The same on a black key, for the lower of its two lines.
+const BLACK_NAME_BOTTOM: f32 = 8.0;
+/// Distance between the two lines of a black key's name.
+const BLACK_NAME_LINE: f32 = 18.0;
+
+/// What the keys can carry, given their width: see [`PianoKeyboardRenderer::name_plan`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NamePlan {
+    white: WhiteNames,
+    black: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhiteNames {
+    None,
+    /// Every white key.
+    All,
+    /// The C keys, with the octave number ("C4").
+    CWithOctave,
+    /// The C keys alone, on keys too narrow for more.
+    C,
+}
 
 /// Input source for key press events
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -804,6 +835,11 @@ pub struct PianoKeyboardRenderer {
     pressed_keys_sources: HashMap<u8, HashSet<InputSource>>,
 
     pressure_sensitive: bool,
+
+    style: NoteStyle,
+    key_names: KeyNames,
+    /// The hand each pitch was last played by, which colours it.
+    key_hands: [Option<Hand>; 128],
 }
 
 impl PianoKeyboardRenderer {
@@ -840,6 +876,25 @@ impl PianoKeyboardRenderer {
             keyboard_pressed_notes: HashMap::new(),
             pressed_keys_sources: HashMap::new(),
             pressure_sensitive: false,
+            style: NoteStyle::from_config(config),
+            key_names: config.key_names(),
+            key_hands: std::array::from_fn(|p| Some(hand_or_split(None, p as u8))),
+        }
+    }
+
+    /// The naming and colouring of the keys.
+    pub fn set_note_style(&mut self, style: NoteStyle, key_names: KeyNames) {
+        self.style = style;
+        self.key_names = key_names;
+    }
+
+    /// The hand of each pitch now sounding or about to. A pitch not listed keeps the hand it
+    /// had (a fading key keeps its colour); at first it is split at middle C.
+    pub fn set_key_hands(&mut self, hands: impl Iterator<Item = (u8, Option<Hand>)>) {
+        for (note, hand) in hands {
+            if let Some(slot) = self.key_hands.get_mut(usize::from(note)) {
+                *slot = hand;
+            }
         }
     }
 
@@ -1285,17 +1340,103 @@ impl PianoKeyboardRenderer {
     }
 
     pub fn render(&self) {
+        let plan = self.name_plan();
         for key in self.keys.iter().filter(|k| !k.is_sharp) {
-            self.render_key(key);
+            self.render_key(key, plan);
         }
 
         for key in self.keys.iter().filter(|k| k.is_sharp) {
-            self.render_key(key);
+            self.render_key(key, plan);
+        }
+    }
+
+    /// Which names fit: all white keys must hold the widest white name, else only the C keys
+    /// are named (without octave if need be); black keys are all named or none is.
+    fn name_plan(&self) -> NamePlan {
+        let style = TextStyle::Caption;
+        let narrowest = |sharp: bool| {
+            self.keys
+                .iter()
+                .filter(|k| k.is_sharp == sharp)
+                .map(|k| k.width)
+                .fold(f32::INFINITY, f32::min)
+                - 2.0
+        };
+        let (white_w, black_w) = (narrowest(false), narrowest(true));
+        // One octave from middle C, split in white and black pitches.
+        let widest = |sharp: bool| {
+            (60u8..72)
+                .filter(|p| [1, 3, 6, 8, 10].contains(&(p % 12)) == sharp)
+                .map(|p| {
+                    let name = self.style.name(p);
+                    if sharp {
+                        // Two lines: the letters, then the accidental.
+                        let sign = match name.accidental {
+                            Accidental::Natural => 0.0,
+                            _ => style.spec().size * ACCIDENTAL_W,
+                        };
+                        text_width(name.letter, style).max(sign)
+                    } else {
+                        note_name_width(&name, style)
+                    }
+                })
+                .fold(0.0, f32::max)
+        };
+        let c_with_octave = || {
+            self.keys
+                .iter()
+                .filter(|k| k.note % 12 == 0)
+                .all(|k| text_width(&self.style.text_with_octave(k.note), style) <= white_w)
+        };
+        let fits = widest(false) <= white_w;
+        let white = match self.key_names {
+            KeyNames::Off => WhiteNames::None,
+            KeyNames::All if fits => WhiteNames::All,
+            KeyNames::OnlyC if fits && c_with_octave() => WhiteNames::CWithOctave,
+            KeyNames::All | KeyNames::OnlyC => WhiteNames::C,
+        };
+        NamePlan {
+            white,
+            black: white == WhiteNames::All && widest(true) <= black_w,
+        }
+    }
+
+    /// The name on a key, in `ink`.
+    fn render_key_name(&self, key: &VisualKey, plan: NamePlan, ink: [u8; 3]) {
+        let style = TextStyle::Caption;
+        let color = Color::from_rgba(ink[0], ink[1], ink[2], 255);
+        let cx = key.x + key.width / 2.0;
+        let name = self.style.name(key.note);
+        if key.is_sharp {
+            if !plan.black {
+                return;
+            }
+            let bottom = key.y + key.height - BLACK_NAME_BOTTOM;
+            if name.accidental == Accidental::Natural {
+                draw_styled_centred(name.letter, cx, bottom, style, color);
+            } else {
+                draw_styled_centred(name.letter, cx, bottom - BLACK_NAME_LINE, style, color);
+                let size = style.spec().size;
+                let x = cx - size * ACCIDENTAL_W / 2.0;
+                draw_accidental(name.accidental, x, bottom, size, color);
+            }
+            return;
+        }
+        let baseline = key.y + key.height - NAME_BOTTOM;
+        let is_c = key.note % 12 == 0;
+        match plan.white {
+            WhiteNames::All => draw_note_name(&name, cx, baseline, style, color),
+            WhiteNames::CWithOctave if is_c => {
+                let text = self.style.text_with_octave(key.note);
+                draw_styled_centred(&text, cx, baseline, style, color);
+            }
+            WhiteNames::C if is_c => draw_note_name(&name, cx, baseline, style, color),
+            _ => {}
         }
     }
 
     /// Render a single key
-    fn render_key(&self, key: &VisualKey) {
+    fn render_key(&self, key: &VisualKey, names: NamePlan) {
         let note_color = self.get_note_color(key.note);
         let settings = &self.theme.octave_theme.settings;
 
@@ -1310,6 +1451,14 @@ impl PianoKeyboardRenderer {
                 ((255, 255, 255), (76, 175, 80))
             }
         };
+
+        // With the piano theme's colours the keys look as the theme says; otherwise a pressed
+        // key takes the colour of its note.
+        let look = (self.style.colours != NoteColours::PianoTheme).then(|| {
+            let hand = self.key_hands.get(usize::from(key.note)).copied().flatten();
+            self.style.look(key.note, hand)
+        });
+        let pressed_rgb = look.map_or(pressed_rgb, |l| (l.fill[0], l.fill[1], l.fill[2]));
 
         let base_color = Color::from_rgba(base_rgb.0, base_rgb.1, base_rgb.2, 255);
         let pressed_color = Color::from_rgba(pressed_rgb.0, pressed_rgb.1, pressed_rgb.2, 255);
@@ -1373,7 +1522,7 @@ impl PianoKeyboardRenderer {
 
         // Glow effect
         if anim > 0.1 {
-            let glow_rgb = note_color.glow_color();
+            let glow_rgb = look.map_or_else(|| note_color.glow_color(), |_| pressed_rgb);
             let glow_intensity = note_color.glow_intensity * anim;
 
             let glow_color = Color {
@@ -1403,6 +1552,24 @@ impl PianoKeyboardRenderer {
                 highlight_height,
                 highlight_color,
             );
+        }
+
+        if self.key_names != KeyNames::Off {
+            let resting = [base_rgb.0, base_rgb.1, base_rgb.2];
+            let ink = if anim > 0.5 {
+                look.map_or_else(
+                    || ink_on([pressed_rgb.0, pressed_rgb.1, pressed_rgb.2]),
+                    |l| l.ink,
+                )
+            } else {
+                let dark = if takes_dark_ink(resting) {
+                    DARK.border
+                } else {
+                    DARK.text
+                };
+                [dark.r, dark.g, dark.b]
+            };
+            self.render_key_name(key, names, ink);
         }
     }
 
@@ -1478,6 +1645,47 @@ impl PianoKeyboardRenderer {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use neothesia_core::config::NoteNaming;
+
+    fn keyboard(naming: NoteNaming, names: KeyNames, width: f32) -> PianoKeyboardRenderer {
+        let mut config = Config::for_tests();
+        config.set_note_naming(naming);
+        config.set_key_names(names);
+        let range = piano_layout::KeyboardRange::new(config.piano_range());
+        let layout = KeyboardLayout::from_range(piano_layout::Sizing::new(40.0, 120.0), range);
+        let mut keyboard = PianoKeyboardRenderer::new(layout, &config);
+        keyboard.set_position_and_size(0.0, 0.0, width, 216.0);
+        keyboard
+    }
+
+    #[test]
+    fn the_names_that_fit_are_drawn() {
+        let plan = |names, width| keyboard(NoteNaming::Solfege, names, width).name_plan();
+        assert_eq!(plan(KeyNames::Off, 1824.0).white, WhiteNames::None);
+        assert_eq!(plan(KeyNames::All, 1824.0).white, WhiteNames::All);
+        assert_eq!(plan(KeyNames::OnlyC, 1824.0).white, WhiteNames::CWithOctave);
+        // Keys too narrow for "Sol": only the C keys, without octave.
+        for names in [KeyNames::All, KeyNames::OnlyC] {
+            let narrow = plan(names, 900.0);
+            assert_eq!((narrow.white, narrow.black), (WhiteNames::C, false));
+        }
+        assert!(!plan(KeyNames::All, 1368.0).black);
+        let wide = plan(KeyNames::All, 3000.0);
+        assert!(wide.black);
+    }
+
+    #[test]
+    fn a_key_keeps_the_hand_it_was_last_given() {
+        let mut keyboard = keyboard(NoteNaming::English, KeyNames::Off, 1824.0);
+        assert_eq!(keyboard.key_hands[59], Some(Hand::Left));
+        assert_eq!(keyboard.key_hands[60], Some(Hand::Right));
+        keyboard.set_key_hands([(60, Some(Hand::Left)), (40, None)].into_iter());
+        keyboard.set_key_hands([(62, Some(Hand::Left))].into_iter());
+        assert_eq!(keyboard.key_hands[60], Some(Hand::Left));
+        assert_eq!(keyboard.key_hands[40], None);
+    }
+
     #[test]
     fn the_lumi_overlay_uses_theme_tokens_only() {
         let src = include_str!("piano_keyboard.rs");

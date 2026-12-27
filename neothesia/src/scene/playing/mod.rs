@@ -29,6 +29,8 @@ pub(crate) mod snapshots;
 /// PLY Playing Scene — full top bar with playback controls
 /// How long a LUMI key flashes after a press, in real seconds.
 const LUMI_FLASH_SECS: f32 = 0.15;
+/// How long before a note its key lights up.
+const KEY_HINT_SECS: f32 = 0.5;
 
 pub struct PlyPlayingScene {
     song: Song,
@@ -377,9 +379,19 @@ impl PlyPlayingScene {
             .map_or(&self.song.hands, |l| &l.focus.hands)
     }
 
+    /// Give the keyboard the hands of the notes due, which colour its keys.
+    fn feed_key_hands(&mut self) {
+        if let Some(waterfall) = &self.waterfall {
+            let hands = waterfall.key_hands(KEY_HINT_SECS);
+            self.piano_keyboard.set_key_hands(hands.into_iter());
+        }
+    }
+
     /// The note settings changed: names and colours follow at once.
     pub fn apply_note_style(&mut self, config: &Config) {
         self.note_style = NoteStyle::from_config(config);
+        self.piano_keyboard
+            .set_note_style(self.note_style, config.key_names());
         if let Some(waterfall) = &mut self.waterfall {
             waterfall.set_note_style(self.note_style);
             waterfall.set_note_labels(config.note_labels());
@@ -997,6 +1009,7 @@ impl PlyPlayingScene {
 
         self.reached_first_note |= self.playback_time >= self.first_note;
         let active_notes = self.game_notes();
+        self.feed_key_hands();
         if let Some(waterfall) = &self.waterfall {
             // Waterfall audio and learn mode
             if !self.paused && !self.hud.is_scrubbing() {
@@ -1033,7 +1046,7 @@ impl PlyPlayingScene {
                 self.active_waterfall_notes = current_notes;
 
                 // Learn mode: highlight upcoming notes
-                let upcoming_notes = waterfall.get_upcoming_notes(0.5);
+                let upcoming_notes = waterfall.get_upcoming_notes(KEY_HINT_SECS);
                 for note in upcoming_notes {
                     self.piano_keyboard.highlight_key(note, true);
                 }

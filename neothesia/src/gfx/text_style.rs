@@ -79,7 +79,7 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
 
 // The bundled fonts have no sharp or flat sign, so note names draw them as strokes, sized
 // from the text: all lengths are fractions of the font size.
-const ACCIDENTAL_W: f32 = 0.44;
+pub const ACCIDENTAL_W: f32 = 0.44;
 const ACCIDENTAL_GAP: f32 = 0.06;
 
 /// Width of `name` drawn in `style` by [`draw_note_name`].
@@ -93,14 +93,20 @@ pub fn note_name_width(name: &NoteName, style: TextStyle) -> f32 {
     }
 }
 
+/// Draw `text` centred on `cx` with its baseline at `baseline_y`.
+pub fn draw_styled_centred(text: &str, cx: f32, baseline_y: f32, style: TextStyle, color: Color) {
+    let (row_height, ascent) = line_metrics(style);
+    let top = baseline_y - ascent - (style.spec().line_height - row_height) / 2.0;
+    draw_styled(text, cx - text_width(text, style) / 2.0, top, style, color);
+}
+
 /// Draw a note's name centred on `cx` with its baseline at `baseline_y`.
 pub fn draw_note_name(name: &NoteName, cx: f32, baseline_y: f32, style: TextStyle, color: Color) {
     let x = cx - note_name_width(name, style) / 2.0;
     let spec = style.spec();
-    let (row_height, ascent) = line_metrics(style);
-    let top = baseline_y - ascent - (spec.line_height - row_height) / 2.0;
-    draw_styled(name.letter, x, top, style, color);
-    let ax = x + text_width(name.letter, style) + spec.size * ACCIDENTAL_GAP;
+    let letters = text_width(name.letter, style);
+    draw_styled_centred(name.letter, x + letters / 2.0, baseline_y, style, color);
+    let ax = x + letters + spec.size * ACCIDENTAL_GAP;
     draw_accidental(name.accidental, ax, baseline_y, spec.size, color);
 }
 
