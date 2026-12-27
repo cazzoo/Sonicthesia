@@ -1,10 +1,8 @@
-//! "Find the colours": one number at a time goes to the keyboard and the player says what
-//! they see.
+//! The colour step of the set-up: one number at a time goes to the keyboard and the player
+//! says what they see.
 
-use light_plugins::{Blocks, LightPlugin, PaletteColour, Rgb, Slot, Template};
+use light_plugins::{PaletteColour, Rgb};
 
-/// The keys that light while a number is tried.
-pub const KEYS: [u8; 3] = [60, 64, 67];
 const LAST: u8 = 127;
 
 /// What the player can say they see. These are what a keyboard shows, not theme colours.
@@ -58,29 +56,11 @@ impl FindColours {
             .filter_map(|(c, number)| c.map(|colour| PaletteColour { number, colour }))
             .collect()
     }
-
-    /// The plug-in that sends the number being tried: the player's message when it sends a
-    /// colour number, else the usual one.
-    pub fn trial(&self, plugin: &LightPlugin, blocks: Option<&Blocks>) -> LightPlugin {
-        let mut trial = blocks
-            .filter(|b| b.light.contains(&Slot::ColourNumber))
-            .cloned()
-            .unwrap_or_else(|| Template::SeveralColours.blocks());
-        trial.palette = vec![PaletteColour {
-            number: self.number(),
-            colour: [0xFF, 0xFF, 0xFF],
-        }];
-        LightPlugin {
-            body: light_plugins::Body::Blocks(trial),
-            ..plugin.clone()
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use light_plugins::Runner;
 
     #[test]
     fn answers_are_numbered_from_one_and_no_light_is_skipped() {
@@ -104,16 +84,5 @@ mod tests {
         }
         assert!(f.finished());
         assert_eq!(f.number(), 127);
-    }
-
-    #[test]
-    fn the_trial_sends_the_number_being_tried() {
-        let plugin =
-            crate::scene::light_plugin_editor::model::Editor::new(Template::OneColour, "A", "");
-        let mut f = FindColours::default();
-        f.answer(None);
-        let trial = f.trial(&plugin.plugin(), plugin.blocks());
-        let sent = Runner::new(&trial).unwrap().light(KEYS[0], [1, 2, 3]);
-        assert_eq!(sent, Ok(vec![vec![144, 60, 2]]));
     }
 }

@@ -1,29 +1,29 @@
-//! Drawing the editor and "Find the colours". Reads the [`Editor`] model and reports what the
-//! player did as [`Action`]s; the scene carries them out.
+//! Drawing the editor: the header, the rules or the code, and the small song to try them.
+//! Reads the [`Editor`] model and reports what the player did as [`Action`]s; the scene
+//! carries them out.
 
 use ::devices::DeviceId;
-use light_plugins::{PaletteColour, Rgb, Slot, Template, nearest};
-use neothesia_core::design::studio::{NOTE_PALETTE, Rgba, TextStyle, ThemeKind, radius, space};
+use light_plugins::{Applied, MAX_RULES, Rgb, Rule, RuleColour, RuleHand, apply};
+use neothesia_core::design::studio::{Rgba, TextStyle, ThemeKind, radius, space};
 
-use super::colours::{COLOURS, FindColours};
-use super::demo::{Note, key_name, resting};
-use super::graph::{self, CLOSEST, GAME, Graph, SEND, WireKind};
-use super::live::{Live, SPAN};
-use super::model::{Choice, Editor, Message, Mode};
+use super::keys::{SPAN, hand_colour, key_name};
+use super::model::Editor;
+use super::practice::Practice;
+use super::setup::Reply;
+use super::words::{Part, Word, parts};
 use crate::gfx::{
-    self, Color, KeyCode, code_line_xs, draw_circle, draw_code_line, draw_line,
-    draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_styled_ellipsized,
-    draw_wrapped, ellipsize, text_width,
+    self, Color, KeyCode, draw_circle, draw_code_line, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_styled, draw_styled_ellipsized, draw_wrapped, ellipsize,
+    text_width,
 };
 use crate::ui::kit::button::{
-    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button,
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
 };
 use crate::ui::kit::code_editor::{CodeEditorState, code_editor};
+use crate::ui::kit::containers::{scroll_area_on, scroll_start_at, scroll_to};
 use crate::ui::kit::icon::Icon;
-use crate::ui::kit::interact::{
-    interact, paint_focus_ring, pointer_over, pop_pointer_clip, push_pointer_clip,
-};
-use crate::ui::kit::overlay::{ConfirmSpec, MenuItem, MenuSpec, OverlayResult, Overlays};
+use crate::ui::kit::interact::{interact, paint_focus_ring, pointer_over};
+use crate::ui::kit::overlay::{ConfirmSpec, MenuItem, MenuSpec, OverlayResult, Overlays, tooltip};
 use crate::ui::kit::segmented::segmented;
 use crate::ui::kit::text_input::{TextInput, text_field};
 use crate::ui::kit::{WidgetId, focus, input};
@@ -33,47 +33,45 @@ use crate::ui::theme::{c, stage_theme, theme, theme_kind, with_theme};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Back,
+    LeaveAnyway,
     Rename(String),
-    SetMode(Mode),
-    PickTemplate(Template),
-    Select(usize),
-    Choose(Choice),
-    SetNumber(u8),
-    StepNumber(i16),
-    AddBox,
-    RemoveBox,
-    DarkOwn(bool),
-    EditMessage(Message),
     Source(String),
-    TogglePlay,
-    FindColours,
+    AddRule,
+    RemoveRule(usize),
+    MoveRuleUp(usize),
+    SetWord(usize, Word),
+    /// "Set up the lights".
+    SetUp,
+    /// Yes to replacing the code written by hand.
+    StartSetUp,
+    CloseSetUp,
+    Setup(Reply),
+    Skip,
+    BuildMyself,
+    SearchCommunity,
     Share,
     UseOnKeyboard,
     UseOn(DeviceId),
     MakeCopy,
-    ApplyTemplate(Template),
-    BackToBlocks,
-    LeaveAnyway,
-    Answer(Option<Rgb>),
-    AnswerBack,
-    UseColours,
-    /// Yes to replacing the boxes with the ones the colours need.
-    ReplaceWithColours,
-    CloseColours,
     /// A key of the on-screen keyboard is held down, then let go.
     PressScreen(u8),
-    ReleaseScreen,
+    ReleaseScreen(u8),
     /// The window lost focus: releases may never arrive.
     FocusLost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
-    Template(Template),
-    Blocks,
     Leave,
-    /// The found colours would replace the player's boxes.
-    Colours,
+    /// The set-up would replace code written by hand.
+    Replace,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Rules,
+    Code,
 }
 
 /// What the editor keeps between frames.
@@ -81,24 +79,22 @@ pub enum Ask {
 pub struct ViewState {
     pub overlays: Overlays,
     asking: Option<Ask>,
+    pub tab: Tab,
+    /// The word whose choices are open.
+    picking: Option<(usize, Part)>,
+    /// The rule to scroll into view, and how far the list is scrolled.
+    reveal: Option<usize>,
+    scroll: f32,
     pub code: CodeEditorState,
     /// The text last given to or taken from the code editor.
     synced: Option<String>,
     title: Option<TextInput>,
-    number: Option<TextInput>,
-    /// The number field has not been typed in since it got the focus.
-    number_fresh: bool,
-    /// Minus or plus held: which way, and when to step again.
-    hold: Option<(i16, f64)>,
-    /// How far the row of boxes is scrolled, and the box it last made room for.
-    scroll: f32,
-    shown: Option<(Message, usize, usize)>,
     /// The keyboards offered by the open "Use on my keyboard" menu.
     offered: Vec<DeviceId>,
     /// Where the on-screen keyboard was last drawn.
     pub keyboard_rect: Rect,
-    /// The pointer is holding a key of it.
-    screen_down: bool,
+    /// The key of it the pointer is holding.
+    screen_down: Option<u8>,
 }
 
 impl ViewState {
@@ -107,27 +103,28 @@ impl ViewState {
         self.title.take().map(|input| input.text)
     }
 
+    /// Open the choices of a word.
+    pub fn pick(&mut self, rule: usize, part: Part) {
+        self.picking = Some((rule, part));
+        self.reveal = Some(rule);
+    }
+
+    pub fn close_picker(&mut self) {
+        self.picking = None;
+        self.reveal = None;
+    }
+
     pub fn ask(&mut self, ask: Ask) {
         let (title, body, primary) = match ask {
-            Ask::Template(_) => (
-                "Start again from this example?",
-                "The changes to your boxes will be lost.",
-                "Start again",
-            ),
-            Ask::Blocks => (
-                "Go back to the blocks?",
-                "Your changes to the code will be lost.",
-                "Go back",
-            ),
             Ask::Leave => (
                 "Leave without saving your last changes?",
                 "The last version that was saved is kept.",
                 "Leave",
             ),
-            Ask::Colours => (
-                "Replace your message with three boxes?",
-                "Your boxes send no colour number. They will be replaced.",
-                "Replace",
+            Ask::Replace => (
+                "Replace your code?",
+                "Setting up the lights writes new code. Your rules are kept.",
+                "Set up",
             ),
         };
         self.asking = Some(ask);
@@ -161,17 +158,13 @@ impl ViewState {
 /// What the page shows besides the model.
 pub struct Props<'a> {
     pub editor: &'a Editor,
-    /// The line under the code or the boxes, and whether all is well.
+    /// The line under the code, and whether all is well.
     pub status: (String, bool),
     pub error_line: Option<usize>,
-    /// The test's note; `None` when no test runs.
-    pub playing: Option<Note>,
     pub buttons: Buttons,
-    pub live: &'a Live,
-    /// How far the dot is along the wires.
-    pub pulse: Option<f32>,
-    /// The line under "Test".
-    pub hint: &'static str,
+    pub practice: &'a Practice,
+    /// A keyboard a plug-in can light is connected.
+    pub connected: bool,
 }
 
 /// The header's buttons.
@@ -182,28 +175,42 @@ pub enum Buttons {
     Community,
 }
 
-fn id(name: &str) -> WidgetId {
+pub(super) fn id(name: &str) -> WidgetId {
     WidgetId::new("light-editor").with(name)
 }
 
 const PAD_X: f32 = 56.0;
-const PAD_Y: f32 = 36.0;
-const HEADER_H: f32 = 56.0;
-const GAP: f32 = space::S24;
-const MODE_W: f32 = 280.0;
-const CARD_PAD: f32 = 28.0;
-const TABS_H: f32 = 60.0;
-const PANEL_R: f32 = 14.0;
+pub(super) const PAD_Y: f32 = 36.0;
+/// The widest the page grows; wider windows keep it centred.
+const MAX_W: f32 = 1480.0;
+pub(super) const HEADER_H: f32 = 72.0;
+pub(super) const BUTTON_H: f32 = 56.0;
+const CONTENT_Y: f32 = PAD_Y + HEADER_H + space::S20;
+const TABS_W: f32 = 220.0;
+const KEYS_H: f32 = 200.0;
+const TRY_H: f32 = 32.0;
 
-struct Header {
-    back: Rect,
-    title: Rect,
-    mode: Rect,
-    secondary: Rect,
-    primary: Rect,
+/// The left edge and width of the page on a canvas `w` wide.
+pub(super) fn column(w: f32) -> (f32, f32) {
+    let cw = (w - 2.0 * PAD_X).min(MAX_W);
+    ((w - cw) / 2.0, cw)
 }
 
-fn large(label: &'static str, kind: ButtonKind) -> ButtonProps<'static> {
+/// Where the "Try it" row starts; what the tabs show ends above it.
+fn try_y() -> f32 {
+    gfx::VIRTUAL_H - PAD_Y - KEYS_H - space::S12 - TRY_H
+}
+
+pub(super) struct Header {
+    pub back: Rect,
+    pub title: Rect,
+    pub tabs: Rect,
+    pub set_up: Rect,
+    pub secondary: Rect,
+    pub primary: Rect,
+}
+
+pub(super) fn large(label: &'static str, kind: ButtonKind) -> ButtonProps<'static> {
     ButtonProps {
         label,
         kind,
@@ -212,66 +219,51 @@ fn large(label: &'static str, kind: ButtonKind) -> ButtonProps<'static> {
     }
 }
 
-fn header_layout(w: f32, buttons: Buttons) -> Header {
-    let back = Rect::new(PAD_X, PAD_Y, HEADER_H, HEADER_H);
-    let primary_w = button_width(&large("Use on my keyboard", ButtonKind::Primary));
-    let secondary_w = match buttons {
-        Buttons::Own => button_width(&large("Share", ButtonKind::Secondary)),
-        Buttons::Community => button_width(&large("Make my own copy", ButtonKind::Secondary)),
-    };
-    let primary = Rect::new(w - PAD_X - primary_w, PAD_Y, primary_w, HEADER_H);
-    let secondary = Rect::new(
-        primary.x - space::S16 - secondary_w,
-        PAD_Y,
-        secondary_w,
-        HEADER_H,
+pub(super) fn header_layout(w: f32, buttons: Buttons) -> Header {
+    let (x, cw) = column(w);
+    let y = PAD_Y + (HEADER_H - BUTTON_H) / 2.0;
+    let gap = space::S12;
+    let width = |label| button_width(&large(label, ButtonKind::Secondary));
+    let back = Rect::new(x, y, BUTTON_H, BUTTON_H);
+    let primary_w = width("Use on my keyboard");
+    let primary = Rect::new(x + cw - primary_w, y, primary_w, BUTTON_H);
+    let before = |r: Rect, w: f32| Rect::new(r.x - gap - w, y, w, BUTTON_H);
+    let secondary = before(
+        primary,
+        width(match buttons {
+            Buttons::Own => "Share",
+            Buttons::Community => "Make my own copy",
+        }),
     );
-    let mode = Rect::new(secondary.x - space::S16 - MODE_W, PAD_Y, MODE_W, HEADER_H);
+    let set_up = before(secondary, width("Set up the lights"));
+    // A community plug-in cannot be set up again, so its name gets the room.
+    let tabs = before(
+        match buttons {
+            Buttons::Own => set_up,
+            Buttons::Community => secondary,
+        },
+        TABS_W,
+    );
     let title_x = back.right() + space::S16;
     Header {
         back,
-        title: Rect::new(title_x, PAD_Y, mode.x - space::S16 - title_x, HEADER_H),
-        mode,
+        title: Rect::new(title_x, PAD_Y, tabs.x - space::S16 - title_x, HEADER_H),
+        tabs,
+        set_up,
         secondary,
         primary,
     }
 }
 
-/// The graph card and the right column.
-pub fn columns(w: f32) -> (Rect, Rect) {
-    let y = PAD_Y + HEADER_H + GAP;
-    let h = gfx::VIRTUAL_H - PAD_Y - y;
-    let inner = w - 2.0 * PAD_X;
-    let right_w = (inner - GAP - (graph::WIDTH + 2.0 * CARD_PAD)).clamp(480.0, 800.0);
-    let left = Rect::new(PAD_X, y, inner - GAP - right_w, h);
-    (left, Rect::new(left.right() + GAP, y, right_w, h))
-}
-
-fn card(r: Rect, corner: f32) {
-    let p = theme();
-    draw_rounded_rectangle(r.x, r.y, r.w, r.h, corner, c(p.surface));
-    if theme_kind() != ThemeKind::Dark {
-        draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, corner, 1.0, c(p.border));
-    }
-}
-
-fn fill(r: Rect, corner: f32, color: Color) {
-    draw_rounded_rectangle(r.x, r.y, r.w, r.h, corner, color);
-}
-
-fn outline(r: Rect, corner: f32, thickness: f32, color: Color) {
-    draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, corner, thickness, color);
-}
-
-fn line_h(style: TextStyle) -> f32 {
+pub(super) fn line_h(style: TextStyle) -> f32 {
     style.spec().line_height
 }
 
-fn text(s: &str, x: f32, y: f32, style: TextStyle, color: Rgba) {
+pub(super) fn text(s: &str, x: f32, y: f32, style: TextStyle, color: Rgba) {
     draw_styled(s, x, y, style, c(color));
 }
 
-fn centred(s: &str, r: Rect, y: f32, style: TextStyle, color: Color) {
+pub(super) fn centred(s: &str, r: Rect, y: f32, style: TextStyle, color: Color) {
     let s = ellipsize(s, style, r.w);
     draw_styled(
         &s,
@@ -282,102 +274,77 @@ fn centred(s: &str, r: Rect, y: f32, style: TextStyle, color: Color) {
     );
 }
 
-fn rgb(colour: Rgb) -> Color {
+pub(super) fn rgb(colour: Rgb) -> Color {
     Color::from_rgba(colour[0], colour[1], colour[2], 255)
 }
 
-/// The colour a kind of box and its wires are drawn in.
-fn ink(choice: Choice) -> Color {
+pub(super) fn fill(r: Rect, corner: f32, color: Color) {
+    draw_rounded_rectangle(r.x, r.y, r.w, r.h, corner, color);
+}
+
+pub(super) fn outline(r: Rect, corner: f32, thickness: f32, color: Color) {
+    draw_rounded_rectangle_lines(r.x, r.y, r.w, r.h, corner, thickness, color);
+}
+
+pub(super) fn card(r: Rect, corner: f32) {
     let p = theme();
-    let token = match choice {
-        Choice::Key => p.info,
-        Choice::ColourNumber => NOTE_PALETTE[4],
-        Choice::Red | Choice::Green | Choice::Blue => p.accent_text,
-        Choice::Number => p.text_muted,
-    };
-    // The violet is too faint on a light card.
-    match (choice, theme_kind()) {
-        (Choice::ColourNumber, ThemeKind::Light) => {
-            crate::ui::kit::button::lerp(c(token), c(p.text), 0.45)
-        }
-        _ => c(token),
+    fill(r, corner, c(p.surface));
+    if theme_kind() != ThemeKind::Dark {
+        outline(r, corner, 1.0, c(p.border));
     }
-}
-
-fn wire_ink(kind: WireKind) -> Color {
-    ink(match kind {
-        WireKind::Key => Choice::Key,
-        WireKind::Colour => Choice::Red,
-        WireKind::Number => Choice::ColourNumber,
-    })
-}
-
-fn short_label(choice: Choice, many: bool) -> &'static str {
-    match choice {
-        Choice::ColourNumber if many => "Colour",
-        Choice::ColourNumber => "Colour no.",
-        other => other.label(),
-    }
-}
-
-/// What a box would send for the shown note; `dark` has no colour.
-fn value(slot: Slot, note: Note, palette: &[PaletteColour], dark: bool) -> u8 {
-    let colour = |i: usize| if dark { 0 } else { note.colour[i] / 2 };
-    match slot {
-        Slot::Fixed(n) => n,
-        Slot::Key => note.key,
-        Slot::ColourNumber if dark => 0,
-        Slot::ColourNumber => closest(note.colour, palette)
-            .and_then(|i| palette.get(i))
-            .map_or(0, |p| p.number),
-        Slot::Red => colour(0),
-        Slot::Green => colour(1),
-        Slot::Blue => colour(2),
-    }
-}
-
-fn closest(colour: Rgb, palette: &[PaletteColour]) -> Option<usize> {
-    let known: Vec<Rgb> = palette.iter().map(|p| p.colour).collect();
-    (!known.is_empty()).then(|| nearest(colour, &known))
 }
 
 pub fn draw(state: &mut ViewState, p: &Props) -> Vec<Action> {
     let mut out = Vec::new();
     let (w, _) = gfx::virtual_size();
     state.overlays.handle_escape();
+    if state
+        .picking
+        .is_some_and(|(i, _)| i >= p.editor.rules().len())
+    {
+        state.close_picker();
+    }
     gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, c(theme().bg));
     header(state, p, w, &mut out);
-    let (left, right) = columns(w);
-    graph_column(state, p, left, &mut out);
-    right_column(state, p, right, &mut out);
-    overlays(state, p, &mut out);
-    if state.screen_down && !input::input().primary_down {
-        state.screen_down = false;
-        out.push(Action::ReleaseScreen);
+    let (x, cw) = column(w);
+    let applied = apply(p.editor.rules(), &p.practice.events());
+    let area = Rect::new(x, CONTENT_Y, cw, try_y() - space::S20 - CONTENT_Y);
+    match state.tab {
+        Tab::Rules => rules_tab(state, p, &applied, area, &mut out),
+        Tab::Code => code_tab(state, p, area, &mut out),
     }
-    focus_lost(&mut out);
-    // Escape first leaves the name field.
-    if focus::consume_unclaimed(KeyCode::Escape) && state.title.take().is_none() {
-        out.push(Action::Back);
+    try_it(state, p, &applied, x, cw, &mut out);
+    overlays(state, &mut out);
+    screen_release(state, &mut out);
+    // Escape closes the choices, then leaves the name field, then the page.
+    if focus::consume_unclaimed(KeyCode::Escape) {
+        if state.picking.is_some() {
+            state.close_picker();
+        } else if state.title.take().is_none() {
+            out.push(Action::Back);
+        }
     }
     out
 }
 
-fn focus_lost(out: &mut Vec<Action>) {
+/// The end of a press on the on-screen keyboard, and of every press when the window is left.
+pub(super) fn screen_release(state: &mut ViewState, out: &mut Vec<Action>) {
+    if !input::input().primary_down
+        && let Some(key) = state.screen_down.take()
+    {
+        out.push(Action::ReleaseScreen(key));
+    }
     if input::input().focus_lost {
         out.push(Action::FocusLost);
     }
 }
 
 /// Draw the open question or menu; a "yes" becomes its action.
-fn confirm(state: &mut ViewState, out: &mut Vec<Action>) {
-    let result = state.overlays.draw();
-    match result {
+fn overlays(state: &mut ViewState, out: &mut Vec<Action>) {
+    match state.overlays.draw() {
         Some(OverlayResult::DialogPrimary) => match state.asking.take() {
-            Some(Ask::Template(t)) => out.push(Action::ApplyTemplate(t)),
-            Some(Ask::Blocks) => out.push(Action::BackToBlocks),
             Some(Ask::Leave) => out.push(Action::LeaveAnyway),
-            Some(Ask::Colours) => out.push(Action::ReplaceWithColours),
+            Some(Ask::Replace) => out.push(Action::StartSetUp),
             None => {}
         },
         Some(OverlayResult::DialogSecondary | OverlayResult::DialogDismissed) => {
@@ -385,19 +352,10 @@ fn confirm(state: &mut ViewState, out: &mut Vec<Action>) {
         }
         _ => {}
     }
-}
-
-fn overlays(state: &mut ViewState, p: &Props, out: &mut Vec<Action>) {
-    confirm(state, out);
     if let Some(k) = state.overlays.take_chosen(id("use"))
         && let Some(device) = state.offered.get(k)
     {
         out.push(Action::UseOn(device.clone()));
-    }
-    if let Some(k) = state.overlays.take_chosen(id("dark-change"))
-        && !p.editor.read_only
-    {
-        out.push(Action::DarkOwn(k == 1));
     }
 }
 
@@ -418,14 +376,17 @@ fn header(state: &mut ViewState, p: &Props, w: f32, out: &mut Vec<Action>) {
     }
     title(state, p, h.title, out);
 
-    fill(h.mode, radius::CONTROL, c(pal.surface));
-    let mut mode = usize::from(p.editor.mode() == Mode::Code);
-    if segmented(id("mode"), h.mode, &["Blocks", "Code"], &mut mode, true).clicked {
-        out.push(Action::SetMode(if mode == 1 {
-            Mode::Code
-        } else {
-            Mode::Blocks
-        }));
+    fill(h.tabs, radius::CONTROL, c(pal.surface));
+    let mut tab = usize::from(state.tab == Tab::Code);
+    if segmented(id("tabs"), h.tabs, &["Rules", "Code"], &mut tab, true).clicked {
+        state.tab = if tab == 1 { Tab::Code } else { Tab::Rules };
+        state.close_picker();
+    }
+    if p.buttons == Buttons::Own {
+        let set_up = large("Set up the lights", ButtonKind::Secondary);
+        if button(id("set-up"), h.set_up, &set_up).clicked {
+            out.push(Action::SetUp);
+        }
     }
     match p.buttons {
         Buttons::Own => {
@@ -452,19 +413,30 @@ fn header(state: &mut ViewState, p: &Props, w: f32, out: &mut Vec<Action>) {
     }
 }
 
-/// The name, which turns into a text field when clicked.
+/// The name, which turns into a text field when clicked, and what the player is doing.
 fn title(state: &mut ViewState, p: &Props, rect: Rect, out: &mut Vec<Action>) {
     let pal = theme();
     let style = TextStyle::H1;
-    let y = rect.y + (rect.h - line_h(style)) / 2.0;
+    let y = rect.y;
+    // Left out rather than cut when the header is too narrow for it (large text).
+    let said = p.practice.said();
+    if text_width(&said, TextStyle::Small) <= rect.w {
+        text(
+            &said,
+            rect.x,
+            y + line_h(style),
+            TextStyle::Small,
+            pal.text_muted,
+        );
+    }
     let field = id("name");
     if state.title.is_none() {
         let shown = ellipsize(&p.editor.name, style, rect.w);
-        let hit = Rect::new(rect.x, rect.y, text_width(&shown, style), rect.h);
+        let hit = Rect::new(rect.x, y, text_width(&shown, style), line_h(style));
         let res = interact(id("title"), hit, !p.editor.read_only, true);
         if res.visual.hover > 0.0 {
             fill(
-                Rect::new(hit.x, y + line_h(style), hit.w, 2.0),
+                Rect::new(hit.x, hit.bottom() - 4.0, hit.w, 2.0),
                 1.0,
                 c(pal.text_muted),
             );
@@ -482,7 +454,13 @@ fn title(state: &mut ViewState, p: &Props, rect: Rect, out: &mut Vec<Action>) {
     let Some(input_state) = &mut state.title else {
         return;
     };
-    let r = Rect::new(rect.x, rect.y, rect.w.min(560.0), rect.h);
+    fill(rect, 0.0, c(pal.bg));
+    let r = Rect::new(
+        rect.x,
+        y + (rect.h - BUTTON_H) / 2.0,
+        rect.w.min(560.0),
+        BUTTON_H,
+    );
     let res = text_field(field, r, input_state, None, true);
     if res.clicked || !res.focused {
         out.push(Action::Rename(input_state.text.clone()));
@@ -490,59 +468,424 @@ fn title(state: &mut ViewState, p: &Props, rect: Rect, out: &mut Vec<Action>) {
     }
 }
 
-fn graph_column(state: &mut ViewState, p: &Props, left: Rect, out: &mut Vec<Action>) {
-    card(left, radius::CARD);
-    let x = left.x + (left.w - graph::WIDTH) / 2.0;
-    let mut y = left.y + CARD_PAD;
-    if let Some(template) = p.editor.template
-        && !p.editor.read_only
-    {
-        const ALL: [Template; 3] = [
-            Template::SeveralColours,
-            Template::OneColour,
-            Template::AnyColour,
-        ];
-        let r = Rect::new(x, y, graph::WIDTH, TABS_H);
-        fill(r, radius::CONTROL, c(theme().surface_raised));
-        let mut at = ALL.iter().position(|t| *t == template).unwrap_or(0);
-        let labels = ["Several colours", "One colour", "Any colour"];
-        if segmented(id("templates"), r, &labels, &mut at, true).clicked {
-            out.push(Action::PickTemplate(ALL[at]));
+// ---------------------------------------------------------------- the rules
+
+const CHIP_PAD: f32 = 14.0;
+const CHIP_GAP: f32 = 8.0;
+const DOT: f32 = 24.0;
+const ROW_PAD: f32 = 16.0;
+const ROW_LEFT: f32 = 20.0;
+const ROW_GAP: f32 = 10.0;
+/// The room of the up and remove buttons at the end of a row.
+const TOOLS_W: f32 = 48.0 + 4.0 + 48.0 + 12.0;
+pub const HELP: &str = "Tap a word to change it. If two rules fit, the one higher up wins.";
+pub const EMPTY: &str = "No rules: your keyboard stays dark. Add a rule to start.";
+pub const FULL: &str = "8 rules is the most. Remove one to add another.";
+const READ_ONLY: &str = "Make your own copy to change these rules.";
+
+fn chip_h() -> f32 {
+    (line_h(TextStyle::BodyStrong) + 20.0).max(52.0)
+}
+
+/// The colour shown before a word, if it names one. `Hand` shows the hands' own.
+fn dot_of(word: Word, hand: RuleHand) -> Option<(Rgb, Rgb)> {
+    let Word::Colour(colour) = word else {
+        return None;
+    };
+    Some(match colour {
+        RuleColour::Fixed(colour) => (colour, colour),
+        RuleColour::Hand => {
+            let (left, right) = (hand_colour(true), hand_colour(false));
+            match hand {
+                RuleHand::Any => (left, right),
+                RuleHand::Right => (right, right),
+                RuleHand::Left => (left, left),
+            }
         }
-        y += TABS_H + GAP;
+    })
+}
+
+fn chip_w(word: Word) -> f32 {
+    let dot = match word {
+        Word::Colour(_) => DOT + 10.0,
+        _ => 0.0,
+    };
+    text_width(&word.label(), TextStyle::BodyStrong) + dot + 2.0 * CHIP_PAD
+}
+
+/// One thing in a rule's sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    If,
+    Then,
+    Word(Part),
+}
+
+impl Piece {
+    fn link(self) -> Option<&'static str> {
+        match self {
+            Piece::If => Some("If"),
+            Piece::Then => Some("then"),
+            Piece::Word(_) => None,
+        }
     }
-    match p.editor.mode() {
-        Mode::Blocks => {
-            blocks_graph(state, p, x, y, out);
-            if !p.status.1 {
-                status_line(
-                    Rect::new(x, y + graph::HEIGHT + space::S16, graph::WIDTH, 28.0),
-                    &p.status,
-                );
-            }
+}
+
+/// Where the sentence of `rule` goes in a row `w` wide, from the row's corner, and the row's
+/// height. A sentence that does not fit goes on a second line; "then" stays with what follows.
+pub fn sentence(rule: &Rule, w: f32) -> (Vec<(Piece, Rect)>, f32) {
+    let mut pieces = vec![Piece::If];
+    for &part in parts(rule) {
+        if part == Part::What {
+            pieces.push(Piece::Then);
         }
-        Mode::Code => {
-            let bottom = left.bottom() - CARD_PAD;
-            let status = Rect::new(x, bottom - 56.0, graph::WIDTH, 56.0);
-            let r = Rect::new(x, y, graph::WIDTH, status.y - space::S16 - y);
-            let text = p.editor.code_text();
-            if state.synced.as_ref() != Some(&text) {
-                state.code.set_text(&text);
-                state.synced = Some(text);
-            }
-            let res = code_editor(
-                id("code"),
-                r,
-                &mut state.code,
-                p.error_line,
-                p.editor.read_only,
+        pieces.push(Piece::Word(part));
+    }
+    let width = |piece: Piece| match piece {
+        Piece::Word(part) => chip_w(part.of(rule)),
+        link => text_width(link.link().unwrap_or_default(), TextStyle::H3),
+    };
+    let end = w - TOOLS_W - ROW_PAD;
+    let h = chip_h();
+    let (mut x, mut y) = (ROW_LEFT, ROW_PAD);
+    let mut out = Vec::new();
+    for (i, &piece) in pieces.iter().enumerate() {
+        let pw = width(piece);
+        let mut need = pw;
+        if piece == Piece::Then {
+            need += CHIP_GAP + pieces.get(i + 1).map_or(0.0, |&next| width(next));
+        }
+        if x > ROW_LEFT && x + need > end && !matches!(out.last(), Some((Piece::Then, _))) {
+            x = ROW_LEFT;
+            y += h + CHIP_GAP;
+        }
+        out.push((piece, Rect::new(x, y, pw, h)));
+        x += pw + CHIP_GAP;
+    }
+    (out, y + h + ROW_PAD)
+}
+
+/// A word as a button; `on` when its choices are open or it is the chosen one.
+fn word_chip(r: Rect, word: Word, hand: RuleHand, on: Option<Rgba>, hover: f32) {
+    let pal = theme();
+    fill(
+        r,
+        radius::CONTROL,
+        lerp(c(pal.surface_raised), c(pal.surface_hover), hover),
+    );
+    match on {
+        Some(colour) => outline(r.inset(1.0), radius::CONTROL, 2.0, c(colour)),
+        None => outline(r.inset(0.5), radius::CONTROL, 1.0, c(pal.border)),
+    }
+    let style = TextStyle::BodyStrong;
+    let mut x = r.x + CHIP_PAD;
+    if let Some((first, second)) = dot_of(word, hand) {
+        let dot = Rect::new(x, r.y + (r.h - DOT) / 2.0, DOT, DOT);
+        fill(dot, radius::CHIP, rgb(first));
+        if first != second {
+            gfx::draw_rounded_rectangle_corners(
+                dot.x + DOT / 2.0,
+                dot.y,
+                DOT / 2.0,
+                DOT,
+                [0.0, radius::CHIP, radius::CHIP, 0.0],
+                rgb(second),
             );
-            if res.changed {
-                state.synced = Some(state.code.text.clone());
-                out.push(Action::Source(state.code.text.clone()));
-            }
-            status_line(status, &p.status);
         }
+        if theme_kind() != ThemeKind::Dark {
+            outline(dot, radius::CHIP, 1.0, c(pal.text_muted));
+        }
+        x += DOT + 10.0;
+    }
+    draw_styled(
+        &word.label(),
+        x,
+        r.y + (r.h - line_h(style)) / 2.0,
+        style,
+        c(pal.text),
+    );
+}
+
+fn rules_tab(
+    state: &mut ViewState,
+    p: &Props,
+    applied: &Applied,
+    area: Rect,
+    out: &mut Vec<Action>,
+) {
+    let rules = p.editor.rules();
+    let footer_h = match state.picking {
+        Some((i, part)) => rules.get(i).map_or(BUTTON_H, |_| picker_h(part, area.w)),
+        None => BUTTON_H,
+    };
+    let bar = 14.0;
+    let rows: Vec<_> = rules.iter().map(|r| sentence(r, area.w - bar)).collect();
+    let content_h = rows.iter().map(|(_, h)| h + ROW_GAP).sum::<f32>() - ROW_GAP;
+    let content_h = content_h.max(0.0);
+    let view_h = content_h.min(area.h - footer_h - space::S16);
+    let list = id("rules");
+    let view = Rect::new(area.x, area.y, area.w, view_h);
+    if let Some(i) = state.reveal.take() {
+        // Only as far as needed to show the whole row.
+        let top: f32 = rows.iter().take(i).map(|(_, h)| h + ROW_GAP).sum();
+        let bottom = top + rows.get(i).map_or(0.0, |(_, h)| *h);
+        let offset = state.scroll.min(top).max(bottom - view_h).max(0.0);
+        scroll_start_at(list, offset);
+        scroll_to(list, offset);
+    }
+    if !rules.is_empty() {
+        let scrolled = scroll_area_on(list, view, content_h, theme().bg, |content| {
+            let mut y = content.y;
+            for (i, (pieces, h)) in rows.iter().enumerate() {
+                let row = Rect::new(area.x, y, area.w - bar, *h);
+                rule_row(state, p, applied, i, row, pieces, out);
+                y += h + ROW_GAP;
+            }
+        });
+        state.scroll = scrolled.offset;
+    }
+    let y = if rules.is_empty() {
+        area.y
+    } else {
+        view.bottom() + space::S16
+    };
+    let footer = Rect::new(area.x, y, area.w, footer_h);
+    match state
+        .picking
+        .and_then(|(i, part)| Some((i, part, *rules.get(i)?)))
+    {
+        Some((i, part, rule)) => picker(state, i, part, &rule, footer, out),
+        None => help_line(p, footer, out),
+    }
+}
+
+fn rule_row(
+    state: &mut ViewState,
+    p: &Props,
+    applied: &Applied,
+    i: usize,
+    row: Rect,
+    pieces: &[(Piece, Rect)],
+    out: &mut Vec<Action>,
+) {
+    let pal = theme();
+    let rule = p.editor.rules()[i];
+    let editable = !p.editor.read_only;
+    card(row, radius::CARD);
+    if applied.fired.get(i) == Some(&true) {
+        outline(row.inset(1.5), radius::CARD, 3.0, c(pal.accent));
+    }
+    for &(piece, r) in pieces {
+        let r = Rect::new(row.x + r.x, row.y + r.y, r.w, r.h);
+        let Piece::Word(part) = piece else {
+            let style = TextStyle::H3;
+            let colour = if piece == Piece::If {
+                pal.info
+            } else {
+                pal.accent_text
+            };
+            text(
+                piece.link().unwrap_or_default(),
+                r.x,
+                r.y + (r.h - line_h(style)) / 2.0,
+                style,
+                colour,
+            );
+            continue;
+        };
+        let wid = id("word").with(i * 4 + part as usize);
+        let res = interact(wid, r, editable, true);
+        let open = state.picking == Some((i, part));
+        word_chip(
+            r,
+            part.of(&rule),
+            rule.hand,
+            open.then_some(pal.text),
+            res.visual.hover,
+        );
+        if res.visual.focused {
+            paint_focus_ring(r, radius::CONTROL, c(pal.surface));
+        }
+        if res.clicked {
+            if open {
+                state.close_picker();
+            } else {
+                state.pick(i, part);
+            }
+        }
+    }
+    if !editable {
+        return;
+    }
+    let y = row.y + (row.h - 48.0) / 2.0;
+    let remove = Rect::new(row.right() - 12.0 - 48.0, y, 48.0, 48.0);
+    let up = Rect::new(remove.x - 4.0 - 48.0, y, 48.0, 48.0);
+    let mut tool = |name: &str, r: Rect, icon: Icon, label: &str, action: Action| {
+        let wid = id(name).with(i);
+        if icon_button(wid, r, icon, label, ButtonKind::Ghost, true).clicked {
+            out.push(action);
+        }
+        tooltip(wid, r, label);
+    };
+    if i > 0 {
+        tool(
+            "up",
+            up,
+            Icon::ChevronUp,
+            "Move this rule up",
+            Action::MoveRuleUp(i),
+        );
+    }
+    tool(
+        "remove",
+        remove,
+        Icon::Close,
+        "Remove this rule",
+        Action::RemoveRule(i),
+    );
+    // The rule under the open choices is another one now.
+    if out
+        .iter()
+        .any(|a| matches!(a, Action::RemoveRule(_) | Action::MoveRuleUp(_)))
+    {
+        state.close_picker();
+    }
+}
+
+/// The line under the rules, with "Add a rule".
+fn help_line(p: &Props, r: Rect, out: &mut Vec<Action>) {
+    let pal = theme();
+    let count = p.editor.rules().len();
+    let mut w = r.w;
+    if !p.editor.read_only {
+        let add = ButtonProps {
+            icon: Some(Icon::Plus),
+            enabled: count < MAX_RULES,
+            ..large("Add a rule", ButtonKind::Secondary)
+        };
+        let add_w = button_width(&add);
+        let at = Rect::new(r.right() - add_w, r.y, add_w, BUTTON_H);
+        if button(id("add"), at, &add).clicked {
+            out.push(Action::AddRule);
+        }
+        if count >= MAX_RULES {
+            tooltip(id("add-why"), at, "A plug-in holds at most 8 rules");
+        }
+        w -= add_w + space::S16;
+    }
+    let line = if p.editor.read_only {
+        READ_ONLY
+    } else if count == 0 {
+        EMPTY
+    } else if count >= MAX_RULES {
+        FULL
+    } else {
+        HELP
+    };
+    let style = TextStyle::Body;
+    let lines = gfx::wrap_lines(line, style, w, Some(2)).len();
+    let y = r.y + (BUTTON_H - lines as f32 * line_h(style)) / 2.0;
+    draw_wrapped(line, r.x, y, w, style, c(pal.text_muted), Some(2));
+}
+
+const PICK_PAD: f32 = 20.0;
+
+/// The choices' rects, flowing over lines in a panel `w` wide, from its corner.
+pub fn option_rects(part: Part, w: f32) -> Vec<(Word, Rect)> {
+    let h = chip_h();
+    let (mut x, mut y) = (PICK_PAD, PICK_PAD + line_h(TextStyle::H3) + 12.0);
+    part.choices()
+        .into_iter()
+        .map(|word| {
+            let cw = chip_w(word);
+            if x > PICK_PAD && x + cw > w - PICK_PAD {
+                x = PICK_PAD;
+                y += h + CHIP_GAP;
+            }
+            let r = Rect::new(x, y, cw, h);
+            x += cw + CHIP_GAP;
+            (word, r)
+        })
+        .collect()
+}
+
+fn picker_h(part: Part, w: f32) -> f32 {
+    option_rects(part, w)
+        .last()
+        .map_or(0.0, |(_, r)| r.bottom() + PICK_PAD)
+}
+
+fn picker(
+    state: &mut ViewState,
+    i: usize,
+    part: Part,
+    rule: &Rule,
+    r: Rect,
+    out: &mut Vec<Action>,
+) {
+    let pal = theme();
+    card(r, radius::CARD);
+    text(
+        part.ask(),
+        r.x + PICK_PAD,
+        r.y + PICK_PAD,
+        TextStyle::H3,
+        pal.text,
+    );
+    let current = part.of(rule);
+    for (k, (word, at)) in option_rects(part, r.w).into_iter().enumerate() {
+        let at = Rect::new(r.x + at.x, r.y + at.y, at.w, at.h);
+        let res = interact(id("option").with(k), at, true, true);
+        let chosen = (word == current).then_some(pal.accent);
+        word_chip(at, word, rule.hand, chosen, res.visual.hover);
+        if res.visual.focused {
+            paint_focus_ring(at, radius::CONTROL, c(pal.surface));
+        }
+        if res.clicked {
+            out.push(Action::SetWord(i, word));
+            state.close_picker();
+            focus::focus(id("word").with(i * 4 + part as usize));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the code
+
+pub const CODE_LINE: &str =
+    "This code sends the lights to your keyboard. The rules decide which keys light up.";
+const WORDS_W: f32 = 420.0;
+
+const WORDS: [(&str, &str); 4] = [
+    ("send([\u{2026}])", "Send a message"),
+    ("nearest(colour, list)", "Closest colour"),
+    ("colour.red .green .blue", "0 to 255"),
+    ("fn start() \u{b7} fn stop()", "Around a song"),
+];
+
+fn words_panel(r: Rect) {
+    let pal = theme();
+    let row = 28.0;
+    let small = line_h(TextStyle::Small);
+    let h = 20.0 + 28.0 + WORDS.len() as f32 * (row + small + 12.0) + 20.0;
+    card(Rect::new(r.x, r.y, r.w, h.min(r.h)), radius::CARD);
+    text(
+        "Words you can use",
+        r.x + 20.0,
+        r.y + 20.0,
+        TextStyle::BodyStrong,
+        pal.text,
+    );
+    for (i, (word, what)) in WORDS.iter().enumerate() {
+        let y = r.y + 20.0 + 28.0 + 12.0 + i as f32 * (row + small + 12.0);
+        draw_code_line(&[(word, c(pal.info))], r.x + 20.0, y, row, 18.0);
+        draw_styled_ellipsized(
+            what,
+            r.x + 20.0,
+            y + row,
+            r.w - 40.0,
+            TextStyle::Small,
+            c(pal.text_muted),
+        );
     }
 }
 
@@ -555,659 +898,88 @@ fn status_line(r: Rect, (message, ok): &(String, bool)) {
     draw_wrapped(message, r.x + 24.0, r.y, r.w - 24.0, style, tone, Some(2));
 }
 
-fn node_box(r: Rect, title: &str) {
+fn code_tab(state: &mut ViewState, p: &Props, area: Rect, out: &mut Vec<Action>) {
     let pal = theme();
-    fill(r, radius::CARD, c(pal.surface_raised));
-    outline(r, radius::CARD, 1.0, c(pal.border));
-    text(title, r.x + 25.0, r.y + 18.0, TextStyle::H3, pal.text);
-}
-
-/// A wire; `live` while a key is pressed: brighter and thicker.
-fn draw_wire(from: (f32, f32), to: (f32, f32), color: Color, live: bool) {
-    let (color, width) = if live {
-        (
-            crate::ui::kit::button::lerp(color, c(theme().text), 0.4),
-            7.0,
-        )
-    } else {
-        (color, 5.0)
-    };
-    if from.0 == to.0 {
-        draw_line(from.0, from.1, to.0, to.1, width, color);
-        return;
-    }
-    let points = graph::curve(from, to, 40);
-    for pair in points.windows(2) {
-        draw_line(pair[0].0, pair[0].1, pair[1].0, pair[1].1, width, color);
-    }
-    for (x, y) in points {
-        draw_circle(x, y, width * 0.44, color);
-    }
-}
-
-fn port((x, y): (f32, f32), color: Color) {
-    draw_circle(x, y, 9.0, c(theme().surface));
-    draw_circle(x, y, 6.0, color);
-}
-
-fn blocks_graph(state: &mut ViewState, p: &Props, x: f32, y: f32, out: &mut Vec<Action>) {
-    let pal = theme();
-    let editor = p.editor;
-    let at = |r: Rect| Rect::new(r.x + x, r.y + y, r.w, r.h);
-    let slots = editor.slots();
-    let dark = editor.message() == Message::Dark;
-    let note = p.playing.or_else(|| p.live.shown()).unwrap_or_else(resting);
-    let palette = editor.blocks().map_or(&[][..], |b| &b.palette);
-
-    // Keep the picked box in view when it changes; the wheel moves freely.
-    let shown = (editor.message(), editor.selected, slots.len());
-    if state.shown != Some(shown) {
-        state.scroll = graph::scroll_to(slots.len(), editor.selected, state.scroll);
-        state.shown = Some(shown);
-    }
-    let send = at(SEND);
-    let wheel = input::input().wheel;
-    if pointer_over(send) {
-        let step = if wheel.0 != 0.0 { wheel.0 } else { wheel.1 };
-        state.scroll -= step * 60.0;
-    }
-    let g: Graph = graph::graph(slots, state.scroll);
-    state.scroll = g.scroll;
-    let shift = |(px, py): (f32, f32)| (px + x, py + y);
-
-    let live = p.live.lead().is_some();
-    for wire in &g.wires {
-        draw_wire(shift(wire.from), shift(wire.to), wire_ink(wire.kind), live);
-    }
-
-    // The game's box.
-    let game = at(GAME);
-    let title = if dark {
-        "The game darkens a key"
-    } else {
-        "The game lights a key"
-    };
-    node_box(game, title);
-    let row_y = game.y + 18.0 + 28.0 + 10.0;
-    let style = TextStyle::BodyStrong;
-    let mut cx = game.x + 25.0;
-    draw_styled("Key", cx, row_y, style, ink(Choice::Key));
-    cx += text_width("Key", style) + space::S12;
-    text(&key_name(note.key), cx, row_y, style, pal.text);
-    if !dark {
-        let col = game.x + 378.0;
-        draw_styled("Colour", col, row_y, style, ink(Choice::Red));
-        let swatch = Rect::new(
-            col + text_width("Colour", style) + space::S12,
-            row_y,
-            52.0,
-            28.0,
-        );
-        fill(swatch, radius::CHIP, rgb(note.colour));
-    }
-
-    if g.closest && !dark {
-        closest_box(at(CLOSEST), note, palette);
-    }
-
-    // The message.
-    node_box(send, "Send to the keyboard");
-    send_header(state, &g, send, slots.len(), editor.selected);
-    let row = at(graph::ROW);
-    gfx::push_clip(row.x - 4.0, row.y - 4.0, row.w + 8.0, row.h + 8.0);
-    push_pointer_clip(row);
-    let many = slots.len() > 5;
-    for (i, (slot, r)) in slots.iter().zip(&g.boxes).enumerate() {
-        let r = at(*r);
-        if r.right() < row.x || r.x > row.right() {
-            continue;
-        }
-        let choice = Choice::of(*slot);
-        let selected = i == editor.selected;
-        let res = interact(id("slot").with(i), r, true, true);
-        let fill_token = if selected {
-            pal.accent_soft
-        } else {
-            pal.surface
-        };
-        fill(r, radius::CONTROL, c(fill_token));
-        if res.visual.hover > 0.0 && !selected {
-            fill(
-                r,
-                radius::CONTROL,
-                crate::ui::kit::button::with_alpha(c(pal.surface_hover), res.visual.hover),
-            );
-        }
-        outline(
-            r.inset(1.5),
-            radius::CONTROL,
-            3.0,
-            c(if selected { pal.accent } else { pal.border }),
-        );
-        let top = r.y + (r.h - 24.0 - 4.0 - 30.0) / 2.0;
-        let inner = r.inset_xy(6.0, 0.0);
-        centred(
-            short_label(choice, many),
-            inner,
-            top,
-            TextStyle::Small,
-            ink(choice),
-        );
-        let number = value(*slot, note, palette, dark).to_string();
-        centred(&number, inner, top + 28.0, TextStyle::H3, c(pal.text));
-        if res.visual.focused {
-            paint_focus_ring(r, radius::CONTROL, c(pal.surface_raised));
-        }
-        if res.clicked {
-            out.push(Action::Select(i));
-        }
-    }
-    pop_pointer_clip();
-    gfx::pop_clip();
-
-    // Ports last, over the boxes' edges.
-    if !dark {
-        port(shift(graph::COLOUR_PORT), wire_ink(WireKind::Colour));
-    }
-    port(shift(graph::KEY_PORT), wire_ink(WireKind::Key));
-    if g.closest && !dark {
-        port(
-            shift((graph::COLOUR_PORT.0, CLOSEST.y)),
-            wire_ink(WireKind::Colour),
-        );
-        port(
-            shift((graph::COLOUR_PORT.0, CLOSEST.bottom())),
-            wire_ink(WireKind::Number),
-        );
-    }
-    for wire in &g.wires {
-        if wire.to.1 == SEND.y {
-            port(shift(wire.to), wire_ink(wire.kind));
-        }
-    }
-    if let Some(along) = p.pulse {
-        for wire in &g.wires {
-            let points = graph::curve(wire.from, wire.to, 100);
-            let at = (along.clamp(0.0, 1.0) * (points.len() - 1) as f32).round() as usize;
-            let (px, py) = shift(points[at]);
-            draw_circle(px, py, 10.0, c(pal.text));
-            draw_circle(px, py, 5.0, wire_ink(wire.kind));
-        }
-    }
-}
-
-/// The hint at the right of "Send to the keyboard", or the arrows when the boxes overflow.
-fn send_header(state: &mut ViewState, g: &Graph, send: Rect, n: usize, selected: usize) {
-    let pal = theme();
-    let right = send.right() - 25.0;
-    let y = send.y + 18.0;
-    if g.max_scroll <= 0.0 {
-        let hint = "Tap a box to change it";
-        let style = TextStyle::Small;
-        text(
-            hint,
-            right - text_width(hint, style),
-            y + 2.0,
-            style,
-            pal.text_muted,
-        );
-        return;
-    }
-    let size = 44.0;
-    let next = Rect::new(right - size, y - 8.0, size, size);
-    let prev = Rect::new(next.x - size - space::S8, next.y, size, size);
-    let step = graph::box_width(n) * 3.0;
-    let can = |r: Rect, name: &str, icon: Icon, on: bool| {
-        icon_button(id(name), r, icon, name, ButtonKind::Secondary, on).clicked
-    };
-    if can(prev, "Earlier boxes", Icon::Back, g.scroll > 0.0) {
-        state.scroll -= step;
-    }
-    if can(
-        next,
-        "Later boxes",
-        Icon::ChevronRight,
-        g.scroll < g.max_scroll,
-    ) {
-        state.scroll += step;
-    }
-    let label = format!("Box {} of {n}", selected + 1);
-    let style = TextStyle::Small;
-    text(
-        &label,
-        prev.x - space::S12 - text_width(&label, style),
-        y + 2.0,
-        style,
-        pal.text_muted,
+    let used = draw_wrapped(
+        CODE_LINE,
+        area.x,
+        area.y,
+        area.w,
+        TextStyle::Body,
+        c(pal.text_muted),
+        Some(2),
     );
-}
-
-/// The palette: four large swatches, or up to two rows of small ones.
-fn closest_box(r: Rect, note: Note, palette: &[PaletteColour]) {
-    let pal = theme();
-    node_box(r, "Closest colour");
-    let chosen = closest(note.colour, palette);
-    let inner = Rect::new(r.x + 24.0, r.y + 58.0, r.w - 48.0, r.h - 70.0);
-    let few = palette.len() <= 4;
-    let (cols, gap, sh) = if few { (4, 10.0, 52.0) } else { (8, 6.0, 28.0) };
-    let sw = (inner.w - gap * (cols as f32 - 1.0)) / cols as f32;
-    let room = 2 * cols;
-    // The chosen colour is always among those drawn.
-    let start = match chosen {
-        Some(i) if i >= room => i + 1 - room,
-        _ => 0,
-    };
-    for (k, entry) in palette.iter().enumerate().skip(start).take(room) {
-        let at = k - start;
-        let cell = Rect::new(
-            inner.x + (at % cols) as f32 * (sw + gap),
-            inner.y + (at / cols) as f32 * (sh + 24.0),
-            sw,
-            sh,
-        );
-        let selected = chosen == Some(k);
-        fill(cell, 10.0, rgb(entry.colour));
-        if theme_kind() != ThemeKind::Dark {
-            outline(cell, 10.0, 1.0, c(pal.border));
-        }
-        if selected {
-            outline(cell.inset(-4.0), 13.0, 3.0, ink(Choice::ColourNumber));
-        }
-        let style = if few {
-            TextStyle::BodyStrong
-        } else {
-            TextStyle::Caption
-        };
-        centred(
-            &entry.number.to_string(),
-            Rect::new(cell.x - 4.0, 0.0, cell.w + 8.0, 0.0),
-            cell.bottom() + if few { 6.0 } else { 3.0 },
-            style,
-            c(if selected { pal.text } else { pal.text_muted }),
-        );
+    let y = area.y + used.max(line_h(TextStyle::Body)) + space::S12;
+    let status_h = 2.0 * line_h(TextStyle::BodyStrong);
+    let editor_w = area.w - WORDS_W - space::S24;
+    let status = Rect::new(area.x, area.bottom() - status_h, editor_w, status_h);
+    let r = Rect::new(area.x, y, editor_w, status.y - space::S12 - y);
+    let source = p.editor.code_text();
+    if state.synced.as_ref() != Some(&source) {
+        state.code.set_text(&source);
+        state.synced = Some(source);
     }
-    if palette.is_empty() {
-        text(
-            "No colours yet",
-            inner.x,
-            inner.y + 12.0,
-            TextStyle::Small,
-            pal.text_muted,
-        );
+    let res = code_editor(
+        id("code"),
+        r,
+        &mut state.code,
+        p.error_line,
+        p.editor.read_only,
+    );
+    if res.changed {
+        state.synced = Some(state.code.text.clone());
+        out.push(Action::Source(state.code.text.clone()));
     }
+    status_line(status, &p.status);
+    words_panel(Rect::new(
+        r.right() + space::S24,
+        y,
+        WORDS_W,
+        area.bottom() - y,
+    ));
 }
 
-const CHIP_GAP: f32 = 10.0;
+// ---------------------------------------------------------------- the keyboard
 
-/// The chips' rects, flowing over lines `w` wide, from `(x, y)`.
-fn chip_rects(choices: &[Choice], x: f32, y: f32, w: f32) -> Vec<Rect> {
-    let (mut cx, mut cy) = (x, y);
-    choices
-        .iter()
-        .map(|choice| {
-            let cw = text_width(choice.label(), TextStyle::Small) + 36.0;
-            if cx > x && cx + cw > x + w {
-                cx = x;
-                cy += 48.0 + CHIP_GAP;
-            }
-            let r = Rect::new(cx, cy, cw, 48.0);
-            cx += cw + CHIP_GAP;
-            r
-        })
-        .collect()
-}
-
-fn box_panel(
+fn try_it(
     state: &mut ViewState,
     p: &Props,
+    applied: &Applied,
     x: f32,
-    y: f32,
-    w: f32,
+    cw: f32,
     out: &mut Vec<Action>,
-) -> f32 {
+) {
     let pal = theme();
-    let editor = p.editor;
-    let editable = !editor.read_only;
-    let choices: Vec<Choice> = editor.choices().collect();
-    let inner = w - 40.0;
-    let chips = chip_rects(&choices, x + 20.0, y + 18.0 + 28.0 + 14.0, inner);
-    let chips_bottom = chips.last().map_or(y, |r| r.bottom());
-    let mut row = Rect::new(x + 20.0, chips_bottom + 14.0, inner, 48.0);
-    let number = matches!(editor.selected_slot(), Some(Slot::Fixed(_)));
-    let medium = |label: &'static str, enabled: bool| ButtonProps {
-        label,
-        kind: ButtonKind::Secondary,
-        enabled,
-        ..Default::default()
-    };
-    let remove = medium("Remove", editor.can_remove());
-    let add = medium("Add a box", editor.can_add());
-    let (remove_w, add_w) = (button_width(&remove), button_width(&add));
-    let number_top = row.y;
-    // Too narrow for the number and the buttons: they go on their own line.
-    if number && NUMBER_W + space::S16 + add_w + space::S12 + remove_w > inner {
-        row.y += row.h + space::S12;
+    let y = try_y();
+    let style = TextStyle::H2;
+    text("Try it", x, y, style, pal.text);
+    let mut right = x + cw;
+    if !p.connected {
+        const NONE: &str = "No keyboard connected";
+        let w = text_width(NONE, TextStyle::Small);
+        right -= w;
+        text(NONE, right, y + 6.0, TextStyle::Small, pal.text_muted);
+        right -= space::S16;
     }
-    let panel = Rect::new(x, y, w, row.bottom() + 18.0 - y);
-    card(panel, PANEL_R);
-    text(
-        "What goes in this box",
-        x + 20.0,
-        y + 18.0,
-        TextStyle::BodyStrong,
-        pal.text,
-    );
-    let current = editor.selected_slot().map(Choice::of);
-    for (choice, r) in choices.iter().zip(chips) {
-        let on = current == Some(*choice);
-        let res = interact(id("choice").with(choice.label()), r, editable, true);
-        if on || res.visual.hover > 0.0 {
-            let alpha = if on { 1.0 } else { res.visual.hover };
-            fill(
-                r,
-                radius::CONTROL,
-                crate::ui::kit::button::with_alpha(c(pal.surface_hover), alpha),
-            );
-        }
-        outline(
-            r.inset(1.0),
-            radius::CONTROL,
-            2.0,
-            if on { ink(*choice) } else { c(pal.border) },
-        );
-        centred(
-            choice.label(),
-            r,
-            r.y + (r.h - line_h(TextStyle::Small)) / 2.0,
-            TextStyle::Small,
-            ink(*choice),
-        );
-        if res.visual.focused {
-            paint_focus_ring(r, radius::CONTROL, c(pal.surface));
-        }
-        if res.clicked && !on {
-            out.push(Action::Choose(*choice));
-        }
-    }
-
-    if let Some(Slot::Fixed(n)) = editor.selected_slot() {
-        number_row(
-            state,
-            n,
-            editable,
-            Rect::new(row.x, number_top, row.w, row.h),
-            out,
-        );
-    } else {
-        state.number = None;
-        state.hold = None;
-    }
-    let remove_r = Rect::new(row.right() - remove_w, row.y, remove_w, row.h);
-    let add_r = Rect::new(remove_r.x - space::S12 - add_w, row.y, add_w, row.h);
-    if button(id("add"), add_r, &add).clicked {
-        out.push(Action::AddBox);
-    }
-    if button(id("remove"), remove_r, &remove).clicked {
-        out.push(Action::RemoveBox);
-    }
-    panel.bottom()
-}
-
-const NUMBER_W: f32 = 48.0 + 12.0 + 84.0 + 12.0 + 48.0;
-
-/// Minus, the number (which can be typed) and plus. Holding minus or plus repeats.
-fn number_row(state: &mut ViewState, n: u8, editable: bool, row: Rect, out: &mut Vec<Action>) {
-    let frame = input::input();
-    let minus = Rect::new(row.x, row.y, 48.0, 48.0);
-    let field = Rect::new(minus.right() + space::S12, row.y, 84.0, 48.0);
-    let plus = Rect::new(field.right() + space::S12, row.y, 48.0, 48.0);
-    if !frame.primary_down {
-        state.hold = None;
-    }
-    for (name, r, icon, by) in [
-        ("Lower", minus, Icon::Minus, -1),
-        ("Higher", plus, Icon::Plus, 1),
-    ] {
-        let res = icon_button(id(name), r, icon, name, ButtonKind::Secondary, editable);
-        if !editable {
-            continue;
-        }
-        if frame.primary_pressed && pointer_over(r) {
-            out.push(Action::StepNumber(by));
-            state.hold = Some((by, frame.now + 0.4));
-        } else if let Some((held, next)) = state.hold
-            && held == by
-            && pointer_over(r)
-            && frame.now >= next
-        {
-            out.push(Action::StepNumber(by));
-            state.hold = Some((by, frame.now + 0.08));
-        } else if res.clicked && !frame.primary_released {
-            // Enter or Space.
-            out.push(Action::StepNumber(by));
-        }
-    }
-
-    let field_id = id("number");
-    let typed_in = state
-        .number
-        .get_or_insert_with(|| TextInput::new(3, "0").allowing(|c| c.is_ascii_digit()));
-    if focus::is_focused(field_id) {
-        if state.number_fresh && (!frame.typed.is_empty() || frame.backspaces > 0) {
-            typed_in.text.clear();
-            state.number_fresh = false;
-        }
-    } else {
-        typed_in.text = n.to_string();
-        state.number_fresh = true;
-    }
-    let before = typed_in.text.clone();
-    text_field(field_id, field, typed_in, None, editable);
-    if typed_in.text != before
-        && let Ok(v) = typed_in.text.parse::<u32>()
-    {
-        let v = v.min(255);
-        typed_in.text = v.to_string();
-        out.push(Action::SetNumber(v as u8));
-    }
-}
-
-fn dark_panel(
-    state: &mut ViewState,
-    p: &Props,
-    x: f32,
-    y: f32,
-    w: f32,
-    out: &mut Vec<Action>,
-) -> f32 {
-    let pal = theme();
-    let editor = p.editor;
-    let medium = |label: &'static str| ButtonProps {
-        label,
-        kind: ButtonKind::Secondary,
-        ..Default::default()
-    };
-    let editing = editor.message() == Message::Dark;
-    let change = ButtonProps {
-        enabled: !editor.read_only,
-        ..medium("Change")
-    };
-    let other = editor
-        .dark_is_own()
-        .then(|| medium(if editing { "Lit keys" } else { "Dark boxes" }));
-    let change_w = button_width(&change);
-    let other_w = other.map_or(0.0, |b| button_width(&b) + space::S12);
-    const TITLE: &str = "When the key goes dark";
-    let beside = w - 40.0 - change_w - other_w - space::S16;
-    // Buttons that leave no room for the title go under the text.
-    let below = beside < text_width(TITLE, TextStyle::BodyStrong);
-    let text_w = if below { w - 40.0 } else { beside };
-    let detail = editor.dark_text();
-    let lines = gfx::wrap_lines(&detail, TextStyle::Small, text_w, Some(2));
-    let small = line_h(TextStyle::Small);
-    let words = 28.0 + lines.len().max(1) as f32 * small;
-    let h = if below {
-        14.0 + words + space::S12 + 48.0 + 14.0
-    } else {
-        (14.0 + words + 14.0).max(80.0)
-    };
-    let r = Rect::new(x, y, w, h);
-    card(r, PANEL_R);
+    let lx = x + text_width("Try it", style) + space::S16;
     draw_styled_ellipsized(
-        TITLE,
-        x + 20.0,
-        y + 14.0,
-        text_w,
-        TextStyle::BodyStrong,
-        c(pal.text),
+        &p.practice.line(),
+        lx,
+        y + 3.0,
+        right - lx,
+        TextStyle::Body,
+        c(pal.text_muted),
     );
-    for (i, line) in lines.iter().enumerate() {
-        text(
-            line,
-            x + 20.0,
-            y + 14.0 + 28.0 + i as f32 * small,
-            TextStyle::Small,
-            pal.text_muted,
-        );
-    }
-    let buttons_y = if below {
-        r.bottom() - 14.0 - 48.0
-    } else {
-        r.y + (r.h - 48.0) / 2.0
-    };
-    let change_r = Rect::new(r.right() - 20.0 - change_w, buttons_y, change_w, 48.0);
-    let owner = id("dark-change");
-    if button(owner, change_r, &change).clicked {
-        let own = editor.dark_is_own();
-        state.overlays.open_owned_menu(
-            owner,
-            MenuSpec {
-                anchor: change_r,
-                items: vec![
-                    MenuItem::new("The same boxes, with no colour").checked(!own),
-                    MenuItem::new("Its own message").checked(own),
-                ],
-            },
-            usize::from(own),
-        );
-    }
-    if let Some(other) = other {
-        let width = button_width(&other);
-        let br = Rect::new(change_r.x - space::S12 - width, change_r.y, width, 48.0);
-        if button(id("dark-boxes"), br, &other).clicked {
-            out.push(Action::EditMessage(if editing {
-                Message::Light
-            } else {
-                Message::Dark
-            }));
-        }
-    }
-    r.bottom()
-}
-
-const WORDS: [(&str, &str); 4] = [
-    ("send([\u{2026}])", "Send a message to the keyboard"),
-    ("nearest(colour, list)", "The closest colour in a list"),
-    ("colour.red .green .blue", "From 0 to 255"),
-    ("fn start() \u{b7} fn stop()", "Before and after a song"),
-];
-
-fn words_panel(x: f32, y: f32, w: f32) -> f32 {
-    let pal = theme();
-    let word_w = WORDS
-        .iter()
-        .map(|(word, _)| code_line_xs(word, 18.0).last().copied().unwrap_or(0.0))
-        .fold(0.0, f32::max)
-        + space::S16;
-    let desc_w = w - 40.0 - word_w;
-    let row = 28.0;
-    let h = 18.0 + 28.0 + WORDS.len() as f32 * (row + 12.0) + 18.0;
-    card(Rect::new(x, y, w, h), PANEL_R);
-    text(
-        "Words you can use",
-        x + 20.0,
-        y + 18.0,
-        TextStyle::BodyStrong,
-        pal.text,
-    );
-    for (i, (word, what)) in WORDS.iter().enumerate() {
-        let ry = y + 18.0 + 28.0 + 12.0 + i as f32 * (row + 12.0);
-        draw_code_line(&[(word, c(pal.info))], x + 20.0, ry, row, 18.0);
-        draw_styled_ellipsized(
-            what,
-            x + 20.0 + word_w,
-            ry + 2.0,
-            desc_w,
-            TextStyle::Small,
-            c(pal.text_muted),
-        );
-    }
-    y + h
-}
-
-fn right_column(state: &mut ViewState, p: &Props, col: Rect, out: &mut Vec<Action>) {
-    let mut y = col.y;
-    match p.editor.mode() {
-        Mode::Blocks => {
-            y = box_panel(state, p, col.x, y, col.w, out) + GAP;
-            y = dark_panel(state, p, col.x, y, col.w, out) + GAP;
-        }
-        Mode::Code => y = words_panel(col.x, y, col.w) + GAP,
-    }
-    test_card(state, p, Rect::new(col.x, y, col.w, col.bottom() - y), out);
-}
-
-fn test_card(state: &mut ViewState, p: &Props, r: Rect, out: &mut Vec<Action>) {
-    let pal = theme();
-    card(r, radius::CARD);
-    let x = r.x + CARD_PAD;
-    let y = r.y + CARD_PAD;
-    let w = r.w - 2.0 * CARD_PAD;
-    text("Test", x, y + 8.0, TextStyle::H2, pal.text);
-    let play = ButtonProps {
-        label: if p.playing.is_some() {
-            "Stop"
-        } else {
-            "Play a test"
-        },
-        ..Default::default()
-    };
-    let play_w = button_width(&play);
-    let play_r = Rect::new(x + w - play_w, y, play_w, 48.0);
-    if button(id("play"), play_r, &play).clicked {
-        out.push(Action::TogglePlay);
-    }
-    let find = ButtonProps {
-        label: "Find the colours",
-        kind: ButtonKind::Secondary,
-        enabled: !p.editor.read_only && !p.editor.code_edited(),
-        ..Default::default()
-    };
-    let find_w = button_width(&find);
-    let find_r = Rect::new(play_r.x - space::S12 - find_w, y, find_w, 48.0);
-    if button(id("find"), find_r, &find).clicked {
-        out.push(Action::FindColours);
-    }
-    let hint_y = y + 48.0 + space::S12;
-    let lines = gfx::wrap_lines(p.hint, TextStyle::Small, w, Some(2));
-    let small = line_h(TextStyle::Small);
-    for (i, line) in lines.iter().enumerate() {
-        let ly = hint_y + i as f32 * small;
-        text(line, x, ly, TextStyle::Small, pal.text_muted);
-    }
-    let kb_y = hint_y + lines.len() as f32 * small + space::S12;
-    let kb_h = (r.bottom() - CARD_PAD - kb_y).min(260.0);
-    if kb_h > 60.0 {
-        keyboard(state, Rect::new(x, kb_y, w, kb_h), p, out);
-    }
+    let r = Rect::new(x, y + TRY_H + space::S12, cw, KEYS_H);
+    keyboard(state, r, p.practice.keys.window(), &applied.lit, out);
 }
 
 /// Room under the keys for the names of the Cs.
 const NAMES_H: f32 = 28.0;
 
-/// The two octaves from `base`: where each key is, the white ones first.
-fn key_rects(r: Rect, base: u8) -> Vec<(u8, Rect)> {
-    let kw = (r.w - 20.0) / 14.0;
+/// The five octaves from `base`: where each key is, the white ones first.
+pub fn key_rects(r: Rect, base: u8) -> Vec<(u8, Rect)> {
+    let kw = (r.w - 20.0) / 36.0;
     let keys_h = r.h - 10.0 - NAMES_H;
     let mut out = Vec::new();
     for black in [false, true] {
@@ -1234,30 +1006,32 @@ fn key_rects(r: Rect, base: u8) -> Vec<(u8, Rect)> {
     out
 }
 
-/// Two octaves, the pressed keys or the test's key lit; a click plays one. Dark in every theme
-/// but high contrast, as a keyboard is.
-fn keyboard(state: &mut ViewState, r: Rect, p: &Props, out: &mut Vec<Action>) {
-    let test = p
-        .playing
-        .filter(|_| p.editor.mode() == Mode::Code || p.editor.slots().contains(&Slot::Key));
-    let held = p.live.lit();
-    let keys = key_rects(r, p.live.window());
+/// The keyboard with `lit` keys; a click plays one. Dark in every theme but high contrast, as
+/// a keyboard is.
+pub(super) fn keyboard(
+    state: &mut ViewState,
+    r: Rect,
+    base: u8,
+    lit: &[Option<Rgb>; 128],
+    out: &mut Vec<Action>,
+) {
+    let keys = key_rects(r, base);
     state.keyboard_rect = r;
     if input::input().primary_pressed
+        && state.screen_down.is_none()
+        && !state.overlays.is_open()
         && let Some(&(key, _)) = keys.iter().rev().find(|(_, k)| pointer_over(*k))
     {
-        state.screen_down = true;
+        state.screen_down = Some(key);
         out.push(Action::PressScreen(key));
     }
     with_theme(stage_theme(theme_kind()), || {
         let pal = theme();
-        let white = crate::ui::kit::button::lerp(c(pal.border), c(pal.text_muted), 0.15);
+        let white = lerp(c(pal.border), c(pal.text_muted), 0.15);
         fill(r, radius::CONTROL, c(pal.bg));
         for &(key, key_rect) in &keys {
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
-            let lit =
-                held[usize::from(key)].or_else(|| test.filter(|n| n.key == key).map(|n| n.colour));
-            let colour = match lit {
+            let colour = match lit[usize::from(key)] {
                 Some(lit) => rgb(lit),
                 None if black => c(pal.surface),
                 None => white,
@@ -1283,203 +1057,21 @@ fn keyboard(state: &mut ViewState, r: Rect, p: &Props, out: &mut Vec<Action>) {
     });
 }
 
-/// "Find the colours", over the whole editor.
-pub fn draw_colours(
-    state: &mut ViewState,
-    colours: &FindColours,
-    keyboard_connected: bool,
-) -> Vec<Action> {
-    let mut out = Vec::new();
-    let (w, _) = gfx::virtual_size();
-    state.overlays.handle_escape();
-    let pal = theme();
-    gfx::draw_rectangle(0.0, 0.0, w, gfx::VIRTUAL_H, c(pal.bg));
-    let cw = 736.0;
-    let x = (w - cw) / 2.0;
-    let back = Rect::new(x, PAD_Y, HEADER_H, HEADER_H);
-    if icon_button(
-        id("colours-back"),
-        back,
-        Icon::Back,
-        "Back",
-        ButtonKind::Secondary,
-        true,
-    )
-    .clicked
-    {
-        out.push(Action::CloseColours);
-    }
-    text(
-        "Find the colours",
-        back.right() + space::S16,
-        PAD_Y + 6.0,
-        TextStyle::H1,
-        pal.text,
-    );
-
-    let top = PAD_Y + HEADER_H + GAP;
-    let ask = Rect::new(x, top, cw, 520.0);
-    card(ask, radius::CARD);
-    let ix = x + CARD_PAD;
-    let iw = cw - 2.0 * CARD_PAD;
-    let tile = Rect::new(ix, top + CARD_PAD, 88.0, 88.0);
-    fill(tile, radius::CARD, c(pal.accent_soft));
-    let number = colours.number().to_string();
-    centred(
-        &number,
-        tile,
-        tile.y + (tile.h - line_h(TextStyle::H1)) / 2.0,
-        TextStyle::H1,
-        c(pal.accent_text),
-    );
-    let tx = tile.right() + 20.0;
-    text(
-        "Which colour do you see?",
-        tx,
-        tile.y + 14.0,
-        TextStyle::H2,
-        pal.text,
-    );
-    let subtitle = if colours.finished() {
-        "Every number has been tried.".to_string()
-    } else if keyboard_connected {
-        format!("Your keyboard is now showing number {number}.")
-    } else {
-        "No keyboard is connected. Fill it in from the manual.".to_string()
-    };
-    text(
-        &subtitle,
-        tx,
-        tile.y + 50.0,
-        TextStyle::Small,
-        pal.text_muted,
-    );
-
-    let grid_y = tile.bottom() + 22.0;
-    let cell_w = (iw - 24.0) / 3.0;
-    for (i, (name, colour)) in COLOURS.iter().enumerate() {
-        let r = Rect::new(
-            ix + (i % 3) as f32 * (cell_w + 12.0),
-            grid_y + (i / 3) as f32 * 96.0,
-            cell_w,
-            84.0,
-        );
-        let res = interact(id("colour").with(*name), r, !colours.finished(), true);
-        fill(
-            r,
-            PANEL_R,
-            crate::ui::kit::button::lerp(
-                c(pal.surface_raised),
-                c(pal.surface_hover),
-                res.visual.hover,
-            ),
-        );
-        outline(r, PANEL_R, 1.0, c(pal.border));
-        let swatch = Rect::new(r.x + 18.0, r.y + 22.0, 40.0, 40.0);
-        fill(swatch, 10.0, rgb(*colour));
-        if theme_kind() != ThemeKind::Dark {
-            outline(swatch, 10.0, 1.0, c(pal.border));
-        }
-        text(
-            name,
-            swatch.right() + 14.0,
-            r.y + 28.0,
-            TextStyle::BodyStrong,
-            pal.text,
-        );
-        if res.visual.focused {
-            paint_focus_ring(r, PANEL_R, c(pal.surface));
-        }
-        if res.clicked {
-            out.push(Action::Answer(Some(*colour)));
-        }
-    }
-    let by = grid_y + 3.0 * 96.0 - 12.0 + 22.0;
-    let secondary = |label: &'static str, enabled: bool| ButtonProps {
-        label,
-        kind: ButtonKind::Secondary,
-        size: ButtonSize::Large,
-        enabled,
-        ..Default::default()
-    };
-    let none = secondary("No light", !colours.finished());
-    let none_r = Rect::new(ix, by, button_width(&none), 56.0);
-    if button(id("no-light"), none_r, &none).clicked {
-        out.push(Action::Answer(None));
-    }
-    let undo = secondary("Go back", colours.can_go_back());
-    let undo_r = Rect::new(none_r.right() + space::S12, by, button_width(&undo), 56.0);
-    if button(id("go-back"), undo_r, &undo).clicked {
-        out.push(Action::AnswerBack);
-    }
-
-    let found = colours.found();
-    let so_far = Rect::new(x, ask.bottom() + GAP, cw, 232.0);
-    card(so_far, radius::CARD);
-    text(
-        "Found so far",
-        ix,
-        so_far.y + CARD_PAD,
-        TextStyle::H2,
-        pal.text,
-    );
-    let chip_w = 104.0;
-    let fits = ((iw + 12.0) / (chip_w + 12.0)) as usize;
-    let chips_y = so_far.y + CARD_PAD + 32.0 + 16.0;
-    for (i, entry) in found[found.len().saturating_sub(fits)..].iter().enumerate() {
-        let r = Rect::new(ix + i as f32 * (chip_w + 12.0), chips_y, chip_w, 56.0);
-        fill(r, radius::CONTROL, c(pal.surface_raised));
-        let swatch = Rect::new(r.x + 10.0, r.y + 10.0, 36.0, 36.0);
-        fill(swatch, 9.0, rgb(entry.colour));
-        if theme_kind() != ThemeKind::Dark {
-            outline(swatch, 9.0, 1.0, c(pal.border));
-        }
-        text(
-            &entry.number.to_string(),
-            swatch.right() + 10.0,
-            r.y + 14.0,
-            TextStyle::BodyStrong,
-            pal.text,
-        );
-    }
-    if found.is_empty() {
-        text(
-            "Nothing yet",
-            ix,
-            chips_y + 14.0,
-            TextStyle::Body,
-            pal.text_muted,
-        );
-    }
-    let use_props = ButtonProps {
-        label: "Use these colours",
-        size: ButtonSize::Large,
-        enabled: !found.is_empty(),
-        ..Default::default()
-    };
-    let use_r = Rect::new(ix, chips_y + 56.0 + 16.0, button_width(&use_props), 56.0);
-    if button(id("use-colours"), use_r, &use_props).clicked {
-        out.push(Action::UseColours);
-    }
-    confirm(state, &mut out);
-    focus_lost(&mut out);
-    if focus::consume_unclaimed(KeyCode::Escape) {
-        out.push(Action::CloseColours);
-    }
-    out
-}
-
 #[cfg(test)]
 impl ViewState {
-    pub fn type_name(&mut self, name: &str) {
-        self.title = Some(TextInput::new(60, "Name").with_text(name));
-    }
-
     pub fn asking(&self) -> Option<Ask> {
         self.asking
+    }
+
+    pub fn picking(&self) -> Option<(usize, Part)> {
+        self.picking
+    }
+
+    pub fn type_name(&mut self, name: &str) {
+        self.title = Some(TextInput::new(60, "Name").with_text(name));
     }
 }
 
 #[cfg(test)]
 #[path = "tests.rs"]
-pub(crate) mod tests;
+mod tests;
