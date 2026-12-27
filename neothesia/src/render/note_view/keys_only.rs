@@ -282,6 +282,10 @@ pub(super) fn render(frame: &ViewFrame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coach::bars::BarMap;
+    use crate::render::ply::PlyWaterfallRenderer;
+    use crate::render::ply::piano_keyboard::PianoKeyboardRenderer;
+    use neothesia_core::config::Config;
 
     fn v(start: f32, secs: f32, pitch: u8, x: f32, strength: f32) -> VNote {
         VNote {
@@ -292,6 +296,109 @@ mod tests {
             strength,
             colour: [pitch, 0, 0],
         }
+    }
+
+    /// One track of notes `(pitch, start tick, length)`, 480 ticks to a quarter of 0.5 s.
+    fn renderer(notes: &[(u8, u32, u32)]) -> PlyWaterfallRenderer {
+        let mut events: Vec<(u32, bool, u8)> = Vec::new();
+        for &(pitch, start, len) in notes {
+            events.push((start, true, pitch));
+            events.push((start + len, false, pitch));
+        }
+        events.sort_by_key(|e| (e.0, e.1));
+        let mut t = Vec::new();
+        let mut at = 0;
+        for (tick, on, pitch) in events {
+            let mut v = tick - at;
+            let mut delta = vec![(v & 0x7F) as u8];
+            while v > 0x7F {
+                v >>= 7;
+                delta.insert(0, (v & 0x7F) as u8 | 0x80);
+            }
+            t.extend(delta);
+            t.extend([if on { 0x90 } else { 0x80 }, pitch, 80]);
+            at = tick;
+        }
+        t.extend([0, 0xFF, 0x2F, 0]);
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 1, 0x01, 0xE0]);
+        bytes.extend(b"MTrk");
+        bytes.extend((t.len() as u32).to_be_bytes());
+        bytes.extend(t);
+        let file = midi_file::MidiFile::from_bytes("Keys", &bytes).unwrap();
+        let config = Config::for_tests();
+        let mut song = PlyWaterfallRenderer::new();
+        song.initialize(&file.tracks, &[], &[], &config, &layout());
+        song
+    }
+
+    fn layout() -> piano_layout::KeyboardLayout {
+        piano_layout::KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(Config::for_tests().piano_range()),
+        )
+    }
+
+    fn fills_at(
+        song: &mut PlyWaterfallRenderer,
+        time: f32,
+        wait_mode: bool,
+        waiting: &[u8],
+    ) -> KeyFills {
+        song.update(time);
+        fills(&ViewFrame {
+            song,
+            canvas: (1920.0, 1080.0),
+            keyboard: Rect::new(48.0, 671.0, 1824.0, 389.0),
+            keys: &[],
+            bars: &BarMap::from_file(&midi_file::MidiFile::from_bytes("e", EMPTY).unwrap()),
+            sheet: None,
+            reduce_motion: false,
+            range: None,
+            large: true,
+            waiting,
+            wait_mode,
+            wobble_secs: time,
+        })
+    }
+
+    const EMPTY: &[u8] = b"MThd\0\0\0\x06\0\x01\0\x01\x01\xE0MTrk\0\0\0\x04\0\xFF\x2F\0";
+
+    #[test]
+    fn a_key_stays_full_until_the_player_presses_it() {
+        // The player's C from 2 s to 3 s, and the game's E at the same time.
+        let mut song = renderer(&[(60, 1920, 960), (64, 1920, 960)]);
+        song.set_dimmed_notes(Some(Box::new(|n: &MidiNote| n.note == 64)));
+        let mut keys = PianoKeyboardRenderer::new(layout(), &Config::for_tests());
+
+        // Coming: partly full, the key at rest.
+        let coming = fills_at(&mut song, 1.4, false, &[])[60];
+        let (anim, fill) = keys.key_look(60, coming);
+        assert_eq!(anim, 0.0);
+        assert!(fill.is_some_and(|f| (f.amount - 0.5).abs() < 0.01));
+
+        // Sounding, the game playing both, not pressed: the player's stays full, the
+        // accompaniment is pressed.
+        keys.handle_song_note(60, 80);
+        keys.handle_song_note(64, 80);
+        let now = fills_at(&mut song, 2.5, false, &[]);
+        let (anim, fill) = keys.key_look(60, now[60]);
+        assert_eq!(anim, 0.0);
+        assert_eq!(fill.map(|f| f.amount), Some(1.0));
+        assert_eq!(now[64], None);
+        assert_eq!(keys.key_look(64, now[64]), (1.0, None));
+
+        // Awaited, in Wait mode with both hands: the same.
+        let waited = fills_at(&mut song, 2.001, true, &[60]);
+        let (anim, fill) = keys.key_look(60, waited[60]);
+        assert_eq!((anim, fill.map(|f| f.amount)), (0.0, Some(1.0)));
+
+        // Pressed by the player, on MIDI: the key looks pressed.
+        keys.handle_note_event(60, 90);
+        assert_eq!(keys.key_look(60, now[60]), (1.0, None));
+        // The game letting go does not lift the player's key.
+        keys.handle_song_note(60, 0);
+        assert_eq!(keys.key_look(60, None), (1.0, None));
     }
 
     #[test]

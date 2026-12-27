@@ -155,6 +155,12 @@ fn choose_note_names(config: &mut Config, naming: Option<NoteNaming>) {
     }
 }
 
+/// Whether a new press may play a key: no card or popover was up when it came, none is up
+/// after it, and the HUD did not use it.
+fn press_reaches_keys(before: Modal, after: Modal, hud_took: bool) -> bool {
+    before == Modal::None && after == Modal::None && !hud_took
+}
+
 /// The HUD subtitle: the parts that are present, joined with " \u{b7} ".
 pub(crate) fn play_subtitle(
     composer: Option<&str>,
@@ -814,7 +820,7 @@ impl PlyPlayingScene {
     ) {
         use midi_file::midly::{MidiMessage, num::u7};
         for note in logic::release_game_notes(active) {
-            keyboard.handle_note_event(note, 0);
+            keyboard.handle_song_note(note, 0);
             ctx.output_manager.connection().midi_event(
                 0u8.into(),
                 MidiMessage::NoteOff {
@@ -1147,6 +1153,8 @@ impl PlyPlayingScene {
 
         // ── Keyboard shortcuts and HUD actions ──
         let mut hud = std::mem::take(&mut self.hud);
+        // As the press found it: the actions below may close what it was aimed at.
+        let modal_before = self.modal;
         let actions = hud.update(dt, &self.hud_view());
         self.hud = hud;
         for action in actions {
@@ -1219,7 +1227,7 @@ impl PlyPlayingScene {
                 for (note, velocity) in &active_notes {
                     current_notes.insert(*note);
                     if !self.active_waterfall_notes.contains(note) {
-                        self.piano_keyboard.handle_note_event(*note, *velocity);
+                        self.piano_keyboard.handle_song_note(*note, *velocity);
                         let message = MidiMessage::NoteOn {
                             key: u7::new(*note),
                             vel: u7::new(*velocity),
@@ -1232,7 +1240,7 @@ impl PlyPlayingScene {
 
                 for note in self.active_waterfall_notes.drain() {
                     if !current_notes.contains(&note) {
-                        self.piano_keyboard.handle_note_event(note, 0);
+                        self.piano_keyboard.handle_song_note(note, 0);
                         let message = MidiMessage::NoteOff {
                             key: u7::new(note),
                             vel: u7::new(0),
@@ -1269,8 +1277,10 @@ impl PlyPlayingScene {
         self.piano_keyboard.update(dt);
 
         // ── Piano keyboard mouse input ──
-        // An open popover lies over the taller keyboards: its clicks are its own.
-        let is_over_keyboard = self.modal == Modal::None && self.is_over_keyboard(mouse_x, mouse_y);
+        // A card or popover lies over the taller keyboards: its clicks are its own, also
+        // the one that closes it.
+        let is_over_keyboard = press_reaches_keys(modal_before, self.modal, self.hud.took_press())
+            && self.is_over_keyboard(mouse_x, mouse_y);
 
         // Only a press has to be on the keys: a drag or a release that leaves them still
         // lets go of them.
@@ -1507,6 +1517,23 @@ fn wrap_loop(time: f32, active: bool, start: f32, end: f32) -> f32 {
 /// Opacity of the milestone tint; reduce motion keeps 40 % of it.
 fn flash_alpha(a: f32, reduce: bool) -> f32 {
     if reduce { a * 0.3 * 0.4 } else { a * 0.3 }
+}
+
+#[cfg(test)]
+mod press_tests {
+    use super::*;
+
+    #[test]
+    fn the_press_that_closes_a_card_plays_no_key() {
+        use Modal::{None as Clear, Pause, Settings, Volume};
+        assert!(press_reaches_keys(Clear, Clear, false));
+        // Resume, Restart, and a press outside a popover.
+        for up in [Pause, Volume, Settings] {
+            assert!(!press_reaches_keys(up, Clear, false), "{up:?}");
+            assert!(!press_reaches_keys(Clear, up, false), "{up:?}");
+        }
+        assert!(!press_reaches_keys(Clear, Clear, true));
+    }
 }
 
 #[cfg(test)]

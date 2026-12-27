@@ -55,6 +55,8 @@ pub enum InputSource {
     Keyboard,
     Midi,
     Gamepad,
+    /// The game playing a note: the key moves, but the player is not holding it.
+    Song,
 }
 
 /// Color configuration for a single note
@@ -1412,6 +1414,15 @@ impl PianoKeyboardRenderer {
 
     /// Handle keyboard MIDI note events
     pub fn handle_note_event(&mut self, note: u8, velocity: u8) {
+        self.note_event(note, velocity, InputSource::Midi);
+    }
+
+    /// A note the game plays (velocity 0 ends it).
+    pub fn handle_song_note(&mut self, note: u8, velocity: u8) {
+        self.note_event(note, velocity, InputSource::Song);
+    }
+
+    fn note_event(&mut self, note: u8, velocity: u8, source: InputSource) {
         let pressed = velocity > 0;
         let key_range_start = self.keys.first().map(|k| k.note).unwrap_or(255);
         let key_range_end = self.keys.last().map(|k| k.note).unwrap_or(0);
@@ -1428,16 +1439,18 @@ impl PianoKeyboardRenderer {
 
         if pressed {
             self.keyboard_pressed_notes.insert(note, true);
-            self.add_input_source(note, InputSource::Midi);
+            self.add_input_source(note, source);
         } else {
             self.keyboard_pressed_notes.remove(&note);
-            self.remove_input_source(note, InputSource::Midi);
+            self.remove_input_source(note, source);
         }
 
+        // The other one of the player and the game may still hold it.
+        let held = self.is_key_pressed(note);
         if let Some(key) = self.get_render_key_mut(note) {
             if pressed {
                 key.animation.press();
-            } else {
+            } else if !held {
                 key.animation.release();
             }
         }
@@ -1477,6 +1490,21 @@ impl PianoKeyboardRenderer {
     /// Check if a key is pressed by any input source
     fn is_key_pressed(&self, note: u8) -> bool {
         self.pressed_keys_sources.contains_key(&note)
+    }
+
+    /// What a key shows: how far down it looks and the fill on it. A fill shows until the
+    /// player holds the key, also while the game plays its note.
+    pub(crate) fn key_look(&self, note: u8, fill: Option<KeyFill>) -> (f32, Option<KeyFill>) {
+        let player = self
+            .pressed_keys_sources
+            .get(&note)
+            .is_some_and(|s| s.iter().any(|s| *s != InputSource::Song));
+        let fill = fill.filter(|f| f.amount > 0.0 && !player);
+        let anim = match self.get_render_key(note) {
+            Some(key) if fill.is_none() => key.animation.value,
+            _ => 0.0,
+        };
+        (anim, fill)
     }
 
     /// Update animations
@@ -1704,7 +1732,7 @@ impl PianoKeyboardRenderer {
         let base_color = Color::from_rgba(base_rgb.0, base_rgb.1, base_rgb.2, 255);
         let pressed_color = Color::from_rgba(pressed_rgb.0, pressed_rgb.1, pressed_rgb.2, 255);
 
-        let anim = key.animation.value;
+        let (anim, fill) = self.key_look(key.note, fill);
 
         // Enhanced color interpolation for more prominent pressed state
         // When pressed (anim > 0.5), use more aggressive interpolation
@@ -1747,8 +1775,7 @@ impl PianoKeyboardRenderer {
         // Draw main key
         draw_rectangle(key.x, key.y, key.width, key.height, color);
 
-        // What is due, filling the key from its bottom. A key held down looks pressed.
-        let fill = fill.filter(|f| f.amount > 0.0 && anim <= 0.5 && !self.is_key_pressed(key.note));
+        // What is due, filling the key from its bottom. A key the player holds looks pressed.
         if let Some(f) = fill {
             let h = key.height * f.amount.min(1.0);
             let y = key.y + key.height - h;

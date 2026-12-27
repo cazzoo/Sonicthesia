@@ -150,6 +150,8 @@ pub struct Hud {
     popovers: Popovers,
     /// Seconds since the HUD was created (drives the Wait cue's pulse).
     clock: f32,
+    /// The last update used the pointer's press.
+    took_press: bool,
 }
 
 /// Hover time before a tooltip shows.
@@ -162,9 +164,18 @@ impl Hud {
 
     /// Read this frame's input and return what the player asked for.
     pub fn update(&mut self, dt: f32, view: &HudView) -> Vec<HudAction> {
+        self.update_with(dt, view, Pointer::now())
+    }
+
+    /// The press of the last update belongs to the HUD: it did something with it, or a card
+    /// or popover was up. Such a press must not reach the keys.
+    pub fn took_press(&self) -> bool {
+        self.took_press
+    }
+
+    fn update_with(&mut self, dt: f32, view: &HudView, p: Pointer) -> Vec<HudAction> {
         let mut actions = Vec::new();
         self.clock += dt;
-        let p = Pointer::now();
         let layout = hud_layout(vw(), vh(), view.keyboard_top, text_scale());
 
         // Fade: any pointer movement or press wakes the HUD; pause, countdown and popovers
@@ -202,6 +213,9 @@ impl Hud {
             }
         }
 
+        // What the shortcuts asked for; anything after this came from the pointer.
+        let from_keys = actions.len();
+
         if view.modal == Modal::Pause && p.just_pressed {
             let pause = pause_layout(vw(), vh());
             actions.extend(pause_action_at(&pause, p.x, p.y));
@@ -236,6 +250,8 @@ impl Hud {
             .update(&layout.timeline_track, view, &p, &mut actions);
         self.popovers
             .update(&layout, view, canvas, &p, &mut actions);
+        self.took_press =
+            p.just_pressed && (view.modal != Modal::None || actions.len() > from_keys);
         actions
     }
 
@@ -312,6 +328,37 @@ mod tests {
         (0..11)
             .map(|i| Duration::from_secs_f32(i as f32 * 2.0))
             .collect()
+    }
+
+    #[test]
+    fn a_press_the_hud_uses_is_marked() {
+        let press = |x, y| Pointer {
+            x,
+            y,
+            down: true,
+            just_pressed: true,
+        };
+        let took = |view: &HudView, p| {
+            let mut hud = Hud::new();
+            hud.update_with(0.016, view, p);
+            hud.took_press()
+        };
+        let playing = HudView {
+            keyboard_top: 844.0,
+            ..Default::default()
+        };
+        let layout = hud_layout(vw(), vh(), 844.0, text_scale());
+        let (x, y) = layout.play.center();
+        assert!(took(&playing, press(x, y)), "a control of the pill");
+        assert!(!took(&playing, press(900.0, 1000.0)), "a key");
+        for modal in [Modal::Pause, Modal::Volume, Modal::Settings] {
+            let view = HudView {
+                modal,
+                keyboard_top: 844.0,
+                ..Default::default()
+            };
+            assert!(took(&view, press(900.0, 1000.0)), "{modal:?}");
+        }
     }
 
     #[test]

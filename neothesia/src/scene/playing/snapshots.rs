@@ -570,7 +570,7 @@ fn render_shot(shot: &Shot) -> image::RgbaImage {
             if let Some((now, playing)) = playing {
                 scene.playback_time = now;
                 for (note, velocity) in playing {
-                    scene.piano_keyboard.handle_note_event(note, velocity);
+                    scene.piano_keyboard.handle_song_note(note, velocity);
                 }
                 scene.piano_keyboard.update(1.0);
             }
