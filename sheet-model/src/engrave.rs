@@ -33,9 +33,11 @@ const TREBLE_CROSSES: i32 = 25;
 /// and a bass chord wholly over this one on the treble staff (above F4).
 const BASS_CROSSES: i32 = 31;
 
-/// Least distance between two columns, and the distance per tick of a long one.
+/// Least distance between two columns: that of a sixteenth note. Longer notes take more, by
+/// the usual power of their length.
 const MIN_GAP: f32 = 2.5;
-const PER_TICK: f32 = 0.21;
+const SIXTEENTH: f32 = 12.0;
+const SPACING_POWER: f32 = 0.57;
 const AFTER_BAR: f32 = 1.5;
 
 /// Width of a black or half head, and of a whole one.
@@ -1057,6 +1059,11 @@ fn staff_distance(items: &[Item], columns: &[(f32, f32)]) -> f32 {
     found.unwrap_or(0.0).clamp(BASS_NEAR, BASS_FAR)
 }
 
+/// The room after a column that lasts `ticks`, before what its neighbour needs.
+fn spacing(ticks: u64) -> f32 {
+    MIN_GAP * (ticks as f32 / SIXTEENTH).powf(SPACING_POWER)
+}
+
 /// Place every sign of `sheet`.
 pub fn engrave(sheet: &Sheet) -> Engraving {
     // The chords of each hand, in order, with stems and room.
@@ -1135,7 +1142,7 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
             let ticks = bar_start + u64::from(tick) - last_column;
             last_column += ticks;
             let apart = (MIN_GAP + left)
-                .max(PER_TICK * ticks as f32)
+                .max(spacing(ticks))
                 .max(reach_right + left + 0.4);
             if columns.is_empty() {
                 x = 1.0 + left;
@@ -1169,7 +1176,7 @@ pub fn engrave(sheet: &Sheet) -> Engraving {
     let mut width = 0.0;
     if let (Some(bar), Some(last)) = (sheet.bars.last(), columns.last().copied()) {
         let apart = MIN_GAP
-            .max(PER_TICK * (bar_start - last_column) as f32)
+            .max(spacing(bar_start - last_column))
             .max(reach_right + 0.4);
         let end = last.1 + apart;
         items.push(bar_line(end));

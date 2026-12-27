@@ -266,9 +266,7 @@ fn draw_staff(frame: &ViewFrame, sheet: &SheetLayout, area: Rect) {
     // Under the header and its fade the lines are drawn last, over what goes under them.
     let faded_to = p.header_right + FADE * space;
     push_clip(area.x, area.y, area.w, area.h);
-    draw_staff_lines(&p, engraving.bass_top, faded_to, area.right());
-
-    // The band the heads cross.
+    // The band the heads cross, under the staff lines.
     let band_top = p.y(TREBLE_TOP - 2.0);
     draw_rounded_rectangle(
         p.play_x + (HEAD_W - BAND_W) / 2.0 * space,
@@ -278,6 +276,7 @@ fn draw_staff(frame: &ViewFrame, sheet: &SheetLayout, area: Rect) {
         space * 0.5,
         c(theme().accent_soft),
     );
+    draw_staff_lines(&p, engraving.bass_top, faded_to, area.right());
 
     let items = engraving.items_between(
         p.engraved(area.x, now_x) - 2.0,
