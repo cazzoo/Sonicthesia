@@ -695,6 +695,55 @@ pub fn take_copied() -> Option<String> {
     COPIED.with_borrow_mut(Option::take)
 }
 
+/// A filled convex polygon, anti-aliased. Points run clockwise on screen.
+pub fn draw_convex(points: &[Vec2], color: Color) {
+    if points.len() < 3 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        s.push(Shape::convex_polygon(
+            points.iter().map(|p| t.apply(p.x, p.y)).collect(),
+            color.to_egui(),
+            Stroke::NONE,
+        ))
+    });
+}
+
+/// Triangles sharing edges, with no anti-aliasing so no seam shows between them. For a
+/// concave shape; smooth its outline with lines of the same colour.
+pub fn draw_triangles(points: &[Vec2], triangles: &[[u32; 3]], color: Color) {
+    if color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        let fill = color.to_egui();
+        let mut mesh = egui::Mesh::default();
+        for p in points {
+            mesh.colored_vertex(t.apply(p.x, p.y), fill);
+        }
+        for &[a, b, c] in triangles {
+            mesh.add_triangle(a, b, c);
+        }
+        s.push(Shape::mesh(mesh));
+    });
+}
+
+/// A soft coloured glow around a rounded rectangle.
+pub fn draw_glow([x, y, w, h]: [f32; 4], radius: f32, blur: f32, spread: f32, color: Color) {
+    if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, shapes| {
+        let glow = egui::epaint::Shadow {
+            offset: [0, 0],
+            blur: (blur * t.scale).round().clamp(0.0, 255.0) as u8,
+            spread: (spread * t.scale).round().clamp(0.0, 255.0) as u8,
+            color: color.to_egui(),
+        };
+        shapes.push(glow.as_shape(rect(t, x, y, w, h), corner(t, radius)).into());
+    });
+}
+
 /// Seconds since the app started.
 pub fn get_time() -> f64 {
     start_instant().elapsed().as_secs_f64()

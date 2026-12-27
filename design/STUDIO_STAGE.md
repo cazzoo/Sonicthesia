@@ -602,3 +602,38 @@ Free Play
 Snapshots
 
 - `PLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_play_pngs -- --ignored` and `FREEPLAY_PNG_DIR=$PWD/design/studio-stage/6 cargo test -p neothesia write_free_play_pngs -- --ignored`. Free Play files are named `free-play-<theme>[-<w>].png`. Look at every PNG before committing it.
+
+## Kids mode
+
+A world without text for a child, from age 3. Mockups: `design/studio-stage/kids/Main.dc.html` and `Learn.dc.html` (the learning path). The code is `neothesia/src/scene/kids/`: `logic.rs` (rules, no drawing), `learn.rs` (one stone of the path, no drawing), `art.rs` (the note characters and pictures), `view.rs` (layout and drawing), `mod.rs` (the scene) and `snapshots.rs`.
+
+Who is a child
+
+- A `kids-mode` file in the player's data folder; its text is the play time in minutes (`0` for no limit, `10` or `20`). Default can never be a child.
+- Set it with "For a child, from age 3" in the New player form, or with the "Kids mode" toggle in Settings, Local profiles (not for Default or the player playing).
+- A child's first start writes their own settings: volume 0.7, the computer keyboard on, and first-run setup still to run if kids mode is later turned off. MIDI keyboards and the built-in synth need no setup.
+
+In and out
+
+- A child opens straight into kids mode: no setup and no song from the command line. No progression event and no library toast.
+- Leaving (hold the padlock or Escape for 3 s, then "Leave kids mode") shuts the app down and shows "Who's playing?".
+- In lists of players a child has no level. Their picker card is night blue, with a note character picked from their name.
+
+The game
+
+- Stage layout, always dark. Four doors: free play, wake the notes, first song, the learning path. Keys match by pitch class, and a C is the tall or the small character by the octave the child plays in (the first C asked for may be any octave); a wrong key only makes its character sway, and nothing is scored.
+- With play time over, the characters fall asleep and the sound is muted until a grown-up chooses "Back to the game".
+- Reduce motion keeps the characters still.
+
+The learning path
+
+- The fourth door (brown) leads to six stones on a dotted path: low and high sounds, do, do-ré-mi, the two phrases of Au clair de la lune, then its start whole. A stone opens when the one before has a mark; closed stones are grey; a star marks a stone played alone. The blue character stands beside the next one.
+- A lesson goes listen (ear), play with the light (bulb), play without it (star). In the last part the key lights only after a wrong key or 4 s of waiting. The ear mark is a button that plays it again. The dots under the marks are coloured while the notes may be shown, grey until played after that.
+- The first stone asks who sang, the tall or the small one: the other characters sleep, no key lights, and nothing moves while the note sounds. A C below the C above middle C is the tall one.
+- Characters jump lower in a lesson, so that they never cover the dots.
+- While the grown-ups' panel is open the lesson is held; closing it starts the listening again, or the wait.
+- Marks are saved as soon as a stone ends, in `kids-learning` in the player's folder, and shown under "Learning" in the grown-ups' panel. A mark never goes down.
+
+Snapshots
+
+- `KIDS_PNG_DIR=$PWD/design/studio-stage/kids cargo test -p neothesia write_kids_pngs -- --ignored`. The picker's child card and the switcher are written by `write_profile_picker_pngs`, the Local profiles page by `write_settings_pngs`.

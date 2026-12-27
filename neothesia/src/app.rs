@@ -42,6 +42,10 @@ struct Sonicthesia {
     system_theme: Option<egui::Theme>,
     /// The sidebar's player popover and New player form.
     switcher: crate::ui::shell::switcher::Switcher,
+    /// The player is a child: the app is kids mode, and shows no grown-up notices.
+    kids: bool,
+    /// The song file given on the command line has been opened.
+    opened_song: bool,
 }
 
 /// Where a navigation event leads: `Some(Some(page))` opens a page, `Some(None)` a screen
@@ -75,6 +79,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::Back
         | E::ResumeFromSettings
         | E::FinishFirstRun
+        | E::LeaveKids
         | E::ShowFirstRun
         | E::MidiInput { .. } => return None,
     })
@@ -98,11 +103,22 @@ enum FirstScreen {
     FirstRun,
     /// The page of the song file given on the command line.
     Song,
+    /// Kids mode.
+    Kids,
 }
 
-/// A song file skips setup on a launch straight into the app (the documented CLI-song first
-/// launch). A player chosen on the picker who still needs setup gets it instead of the song.
-fn first_screen(has_song: bool, needs_first_run: bool, through_picker: bool) -> FirstScreen {
+/// A child always starts in kids mode. Otherwise a song file skips setup on a launch straight
+/// into the app (the documented CLI-song first launch). A player chosen on the picker who still
+/// needs setup gets it instead of the song.
+fn first_screen(
+    is_kids: bool,
+    has_song: bool,
+    needs_first_run: bool,
+    through_picker: bool,
+) -> FirstScreen {
+    if is_kids {
+        return FirstScreen::Kids;
+    }
     match (has_song, needs_first_run) {
         (true, true) if through_picker => FirstScreen::FirstRun,
         (true, _) => FirstScreen::Song,
@@ -110,6 +126,25 @@ fn first_screen(has_song: bool, needs_first_run: bool, through_picker: bool) -> 
         (false, false) => FirstScreen::Home,
     }
 }
+
+/// The play time of the player whose data is in `dir` when they are a child. The Default
+/// player, whose folder is `root`, never is.
+fn child_minutes(dir: &std::path::Path, root: &std::path::Path) -> Option<u32> {
+    (dir != root)
+        .then(|| crate::profiles::kids_minutes(dir))
+        .flatten()
+}
+
+/// What a child's own settings start with: a softer volume, the computer keyboard as a
+/// piano (there is no setup to turn it on in), and setup still to run should a grown-up
+/// turn kids mode off.
+fn child_defaults(config: &mut neothesia_core::config::Config) {
+    config.set_audio_gain(CHILD_GAIN);
+    config.set_use_computer_keyboard(true);
+    config.restart_setup();
+}
+
+const CHILD_GAIN: f32 = 0.7;
 
 /// Shown once after the player list had to be rebuilt.
 const REGISTRY_REPAIRED: &str =
@@ -121,7 +156,9 @@ const SWITCH_FAILED: &str = "Could not switch player. Check that the profile fol
 /// short message (the full error goes to the log).
 fn switch_error_message(request: &ProfileRequest, error: &str) -> String {
     match request {
-        ProfileRequest::Create(name) if crate::profiles::validate_name(name.trim()).is_err() => {
+        ProfileRequest::Create { name, .. }
+            if crate::profiles::validate_name(name.trim()).is_err() =>
+        {
             format!("Could not switch player: {error}")
         }
         _ => SWITCH_FAILED.to_string(),
@@ -263,10 +300,19 @@ impl Sonicthesia {
     fn new(launch: Launch) -> Self {
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
+        let own_settings_existed =
+            neothesia_core::utils::resources::settings_ron().is_some_and(|p| p.exists());
+        let child = neothesia_core::utils::resources::user_config_dir()
+            .zip(installation_data_dir())
+            .and_then(|(dir, root)| child_minutes(&dir, &root));
         let mut context = Context::new();
+        if child.is_some() && !own_settings_existed {
+            child_defaults(&mut context.config);
+            context.config.save();
+        }
         // A song file given on the command line opens its page (Back leads Home);
         // otherwise the app starts on Home.
-        let song = if launch != Launch::Switch && std::env::args().len() > 1 {
+        let song = if child.is_none() && launch != Launch::Switch && std::env::args().len() > 1 {
             Song::from_env(&context)
         } else {
             None
@@ -285,6 +331,8 @@ impl Sonicthesia {
             scene_changed: false,
             system_theme: None,
             switcher: Default::default(),
+            kids: child.is_some(),
+            opened_song: false,
         };
         if dev_kit() {
             // Dev only: start on the Kit gallery instead of the Library or a song page.
@@ -293,10 +341,21 @@ impl Sonicthesia {
         }
         let needs_first_run = app.context.config.needs_first_run(settings_file_existed);
         match (
-            first_screen(song.is_some(), needs_first_run, launch == Launch::Picker),
+            first_screen(
+                child.is_some(),
+                song.is_some(),
+                needs_first_run,
+                launch == Launch::Picker,
+            ),
             song,
         ) {
+            (FirstScreen::Kids, _) => {
+                let scene =
+                    crate::scene::kids::KidsScene::new(&mut app.context, child.unwrap_or_default());
+                app.set_scene(Box::new(scene));
+            }
             (FirstScreen::Song, Some(song)) => {
+                app.opened_song = true;
                 app.history.leave(Some(Route::Home), None);
                 app.open(Route::Song(Box::new(song)));
             }
@@ -378,7 +437,9 @@ impl Sonicthesia {
             Some(Ok(n)) => {
                 self.context.library_scan = None;
                 self.current_scene.on_library_updated(&mut self.context);
-                self.context.toast.show(format!("Library: {n} songs"));
+                if !self.kids {
+                    self.context.toast.show(format!("Library: {n} songs"));
+                }
             }
             Some(Err(e)) => {
                 self.context.library_scan = None;
@@ -701,7 +762,10 @@ impl Sonicthesia {
             crate::ui::shell::transition::Direction::Forward
         };
         self.sync_lumi_lifecycle(&event);
-        if !matches!(event, NeothesiaEvent::MidiInput { .. }) {
+        if !matches!(
+            event,
+            NeothesiaEvent::MidiInput { .. } | NeothesiaEvent::LeaveKids
+        ) {
             // Day rollover: streak evaluation and new daily challenges.
             self.context.progress_touch();
         }
@@ -747,6 +811,8 @@ impl Sonicthesia {
                 }
             }
             NeothesiaEvent::ShowHome => self.open(Route::Home),
+            // The app is replaced by the picker between two frames.
+            NeothesiaEvent::LeaveKids => self.context.leave_kids = true,
             NeothesiaEvent::FinishFirstRun => {
                 self.context.config.set_setup_completed(true);
                 self.context.config.save();
@@ -994,8 +1060,8 @@ impl Sonicthesia {
                 Some(SwitcherAction::Switch(id)) => {
                     self.context.profile_request = Some(ProfileRequest::Switch(id));
                 }
-                Some(SwitcherAction::Create(name)) => {
-                    self.context.profile_request = Some(ProfileRequest::Create(name));
+                Some(SwitcherAction::Create { name, kids }) => {
+                    self.context.profile_request = Some(ProfileRequest::Create { name, kids });
                 }
                 Some(SwitcherAction::Manage) => {
                     self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
@@ -1075,6 +1141,8 @@ struct EguiApp {
     last_log: f64,
     last_frame: std::time::Instant,
     shut_down: bool,
+    /// Some app of this run opened the command-line song.
+    song_opened: bool,
 }
 
 impl EguiApp {
@@ -1157,24 +1225,47 @@ impl EguiApp {
             }
         };
         log::info!("Switching to profile {}", target.id);
-        // A song given on the command line opens once, after the choice at launch.
-        let at_launch = matches!(self.app, Stage::Picking(_));
-        self.shutdown();
-        // Dropped before the next one is built: MIDI ports, audio and the microphone are
-        // exclusive, and the old settings and draft are saved to the old folder.
-        self.app = Stage::Swapping;
+        // A song given on the command line opens once, after a choice on the picker.
+        let at_launch = matches!(self.app, Stage::Picking(_)) && !self.song_opened;
+        self.drop_app();
         set_active_profile_dir(Some(target.data_dir));
-        crate::mic_filter::clear_output();
-        crate::ui::kit::reset();
-        crate::ui::shell::set_nav_locked(false);
         let launch = if at_launch {
             Launch::Picker
         } else {
             Launch::Switch
         };
-        self.app = Stage::Running(Box::new(Sonicthesia::new(launch)));
+        let app = Sonicthesia::new(launch);
+        self.song_opened |= app.opened_song;
+        self.app = Stage::Running(Box::new(app));
         self.shut_down = false;
         self.last_frame = std::time::Instant::now();
+    }
+
+    /// Shut the running app down and drop it, leaving [`Stage::Swapping`]. It is dropped
+    /// before anything else is built: MIDI ports, audio and the microphone are exclusive,
+    /// and the old settings and draft are saved to the old folder.
+    fn drop_app(&mut self) {
+        self.shutdown();
+        self.app = Stage::Swapping;
+        crate::mic_filter::clear_output();
+        crate::ui::kit::reset();
+        crate::ui::shell::set_nav_locked(false);
+    }
+
+    /// After a grown-up closed kids mode: back to "Who's playing?", between two frames. The
+    /// child's folder stays the active one, as at a launch where they played last.
+    fn leave_kids_if_requested(&mut self) {
+        if !matches!(&self.app, Stage::Running(app) if app.context.leave_kids) {
+            return;
+        }
+        self.drop_app();
+        // Unreadable players still give the picker, with "New player" alone.
+        let players = installation_data_dir()
+            .map(|root| Players::read(&root))
+            .unwrap_or_default();
+        self.app = Stage::Picking(Box::new(Picker::new(&players)));
+        // The next app must be shut down too.
+        self.shut_down = false;
     }
 
     /// Leave LUMI API mode once, however the app ends.
@@ -1206,6 +1297,7 @@ impl eframe::App for EguiApp {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.shutdown();
         } else {
+            self.leave_kids_if_requested();
             self.switch_profile_if_requested();
         }
         // The game animates every frame; vsync paces it.
@@ -1250,8 +1342,11 @@ pub fn main() {
         Box::new(|cc| {
             cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
             activate_selected_profile();
+            let app = launch_stage();
+            let song_opened = matches!(&app, Stage::Running(app) if app.opened_song);
             Ok(Box::new(EguiApp {
-                app: launch_stage(),
+                app,
+                song_opened,
                 stats: crate::frame_stats::FrameStats::default(),
                 log_every: crate::frame_stats::log_interval_from_env(),
                 last_log: get_time(),
@@ -1279,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_song_file_skips_setup_only_without_the_picker() {
-        use super::FirstScreen::{FirstRun, Home, Song};
+        use super::FirstScreen::{FirstRun, Home, Kids, Song};
         for (has_song, needs_setup, through_picker, screen) in [
             (false, false, false, Home),
             (false, false, true, Home),
@@ -1291,11 +1386,37 @@ mod tests {
             (true, true, true, FirstRun),
         ] {
             assert_eq!(
-                super::first_screen(has_song, needs_setup, through_picker),
+                super::first_screen(false, has_song, needs_setup, through_picker),
                 screen,
                 "song {has_song}, setup {needs_setup}, picker {through_picker}"
             );
+            assert_eq!(
+                super::first_screen(true, has_song, needs_setup, through_picker),
+                Kids,
+                "a child: song {has_song}, setup {needs_setup}, picker {through_picker}"
+            );
         }
+    }
+
+    #[test]
+    fn a_child_is_read_from_their_folder_and_default_never_is_one() {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        std::fs::create_dir(&child).unwrap();
+        assert_eq!(super::child_minutes(&child, root.path()), None);
+        crate::profiles::save_kids_minutes(&child, 20).unwrap();
+        crate::profiles::save_kids_minutes(root.path(), 10).unwrap();
+        assert_eq!(super::child_minutes(&child, root.path()), Some(20));
+        assert_eq!(super::child_minutes(root.path(), root.path()), None);
+    }
+
+    #[test]
+    fn a_child_starts_softer_with_the_computer_keyboard_and_setup_still_to_run() {
+        let mut config = neothesia_core::config::Config::for_tests();
+        super::child_defaults(&mut config);
+        assert_eq!(config.audio_gain(), 0.7);
+        assert!(config.use_computer_keyboard());
+        assert!(config.needs_first_run(true));
     }
 
     #[test]
@@ -1304,9 +1425,15 @@ mod tests {
         let io = "cannot open the profile database: disk I/O error";
         let switch = ProfileRequest::Switch("nova".into());
         assert_eq!(switch_error_message(&switch, io), SWITCH_FAILED);
-        let create = ProfileRequest::Create("Nova".into());
+        let create = ProfileRequest::Create {
+            name: "Nova".into(),
+            kids: false,
+        };
         assert_eq!(switch_error_message(&create, io), SWITCH_FAILED);
-        let blank = ProfileRequest::Create("  ".into());
+        let blank = ProfileRequest::Create {
+            name: "  ".into(),
+            kids: false,
+        };
         let name = "profile name must contain 1 to 40 characters";
         assert!(switch_error_message(&blank, name).ends_with(name));
     }

@@ -139,6 +139,8 @@ pub enum NeothesiaEvent {
     Back,
     /// Open the Home start page.
     ShowHome,
+    /// A grown-up closed kids mode: back to choosing a player.
+    LeaveKids,
     /// First-run finished or skipped: mark setup done, clear the history, open Home.
     FinishFirstRun,
     /// "Run setup again" in Settings: mark setup unfinished and open first-run.

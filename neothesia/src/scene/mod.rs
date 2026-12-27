@@ -5,6 +5,7 @@ pub mod create;
 pub mod first_run;
 pub mod free_play;
 pub mod home;
+pub mod kids;
 pub mod kit_gallery;
 pub mod leaderboard_panel;
 pub mod learn;

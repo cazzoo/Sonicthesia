@@ -59,7 +59,10 @@ pub const OWNED_KEYS: [KeyCode; 12] = [
 #[derive(Debug, PartialEq, Eq)]
 pub enum SwitcherAction {
     Switch(String),
-    Create(String),
+    Create {
+        name: String,
+        kids: bool,
+    },
     /// Open Settings on Local profiles.
     Manage,
 }
@@ -233,9 +236,9 @@ impl Switcher {
         focus::note_text_active();
         if let Some(dialog) = self.dialog.as_mut() {
             return match dialog.draw() {
-                Some(NewPlayerAction::Create(name)) => {
+                Some(NewPlayerAction::Create { name, kids }) => {
                     self.dialog = None;
-                    Some(SwitcherAction::Create(name))
+                    Some(SwitcherAction::Create { name, kids })
                 }
                 Some(NewPlayerAction::Cancel) => {
                     self.dialog = None;
@@ -443,7 +446,12 @@ fn player_row(rect: Rect, player: &PlayerCard, playing: bool, hover: f32) {
         TextStyle::BodyStrong,
         c(p.text),
     );
-    let level = player.level.map_or("New".into(), |l| format!("Level {l}"));
+    // A child has no level to show.
+    let level = match player.level {
+        _ if player.kids => "Kids mode".into(),
+        Some(level) => format!("Level {level}"),
+        None => "New".into(),
+    };
     draw_styled(&level, x, top + name_h, TextStyle::Caption, c(p.text_muted));
 }
 
@@ -469,6 +477,7 @@ pub(crate) mod tests {
                     id: format!("p{i}"),
                     name: n.to_string(),
                     level: Some([3, 7, 12][i % 3]),
+                    kids: false,
                 })
                 .collect(),
             active: format!("p{active}"),
@@ -564,7 +573,13 @@ pub(crate) mod tests {
             );
             let (page, action) = run(&mut s, &p, keys(&[KeyCode::Enter]));
             assert!(!page);
-            assert_eq!(action, Some(SwitcherAction::Create("Nova".into())));
+            assert_eq!(
+                action,
+                Some(SwitcherAction::Create {
+                    name: "Nova".into(),
+                    kids: false
+                })
+            );
             assert!(!s.is_open());
         });
     }
@@ -731,6 +746,12 @@ pub(crate) mod tests {
             );
         }
         let dark = ThemeKind::Dark;
+        let mut with_child = three();
+        with_child.list[2].kids = true;
+        save(
+            "switcher-child-dark.png",
+            render_png(dark, 1920.0, &with_child),
+        );
         save("switcher-rail-dark.png", render_png(dark, 1440.0, &p));
         let mut many = vec![
             "Default", "Alex", "Noa", "Sam", "Charlie", "Robin", "Camille",

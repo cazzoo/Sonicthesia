@@ -517,6 +517,7 @@ mod tests {
                     id: format!("p{i}"),
                     name: name.to_string(),
                     level: None,
+                    kids: false,
                 })
                 .collect(),
             active: format!("p{}", n.saturating_sub(1).min(1)),
