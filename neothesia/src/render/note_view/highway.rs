@@ -8,8 +8,8 @@ use neothesia_core::design::studio::TextStyle;
 
 use super::{KeySpan, ViewFrame};
 use crate::gfx::{
-    Color, Vec2, draw_convex, draw_gradient_rect, draw_line, draw_note_name,
-    draw_rounded_rectangle, note_name_width, with_opacity,
+    Color, Vec2, draw_convex, draw_convex_ring, draw_convex_soft, draw_gradient_rect, draw_line,
+    draw_note_name, draw_rounded_rectangle, note_name_width, with_opacity,
 };
 use crate::note_style::{NoteLook, NoteName};
 use crate::ui::kit::button::with_alpha;
@@ -196,20 +196,16 @@ fn shade(fill: [u8; 3], keep: f32) -> Color {
 fn draw_box(b: &NoteBox, look: &NoteLook, scale: f32) {
     // A side seen almost edge on would only leave spikes of anti-aliasing at its corners.
     if (b.side[1].x - b.side[0].x).abs() >= MIN_SIDE_W {
-        draw_convex(&b.side, shade(look.fill, SIDE_SHADE));
+        draw_convex_soft(&b.side, shade(look.fill, SIDE_SHADE));
     }
-    draw_convex(&b.front, shade(look.fill, FRONT_SHADE));
+    draw_convex_soft(&b.front, shade(look.fill, FRONT_SHADE));
     let fill = shade(look.fill, 1.0);
     if look.hollow {
-        draw_convex(&b.top, c(theme().bg));
-        draw_convex(&b.top, with_alpha(fill, 0.25));
-        let width = (HOLLOW_BORDER * scale).max(1.5);
-        for i in 0..4 {
-            let (p, q) = (b.top[i], b.top[(i + 1) % 4]);
-            draw_line(p.x, p.y, q.x, q.y, width, fill);
-        }
+        draw_convex_soft(&b.top, c(theme().bg));
+        draw_convex_soft(&b.top, with_alpha(fill, 0.25));
+        draw_convex_ring(&b.top, (HOLLOW_BORDER * scale).max(1.5), fill);
     } else {
-        draw_convex(&b.top, fill);
+        draw_convex_soft(&b.top, fill);
     }
 }
 
