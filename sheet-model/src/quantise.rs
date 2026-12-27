@@ -114,10 +114,12 @@ fn choose(windows: &[Window], notes: &[Source]) -> Vec<Option<u32>> {
     let none = HashMap::new();
     for (w, window) in windows.iter().enumerate() {
         let found: Vec<(f64, u8)> = offsets(window, notes).collect();
-        if !found.iter().any(|o| o.0 > ON_BEAT) {
+        // Onsets on the beat fit every grid alike: counting them would only water the
+        // others down.
+        let at: Vec<f64> = found.iter().map(|o| o.0).filter(|&o| o > ON_BEAT).collect();
+        if at.is_empty() {
             continue;
         }
-        let at: Vec<f64> = found.iter().map(|o| o.0).collect();
         let mut best = [(f64::INFINITY, window.len); 2];
         for (step, penalty) in window.grids() {
             let merges = place(&found, step, window.len, &none).is_none();

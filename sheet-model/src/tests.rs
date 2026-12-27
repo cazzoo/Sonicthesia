@@ -825,6 +825,27 @@ fn a_triplet_beat_between_sixteenths_is_exact() {
     assert_eq!(ticks, [0, 12, 24, 36, 48, 64, 80, 96, 108, 120, 132]);
 }
 
+#[test]
+fn a_chord_on_the_beat_does_not_hide_a_triplet() {
+    let t = Q / 3;
+    let mut song = right(&[
+        (S, 2 * S, 65),
+        (Q, Q, 67),
+        (Q, Q, 69),
+        (2 * Q + S, 2 * S, 67),
+    ]);
+    song.left = line(0, &[(Q, 36), (t, 48), (t, 50), (t, 52)]);
+    let bass = &song.sheet().bars[0].staves[1];
+    assert_eq!(
+        shape(bass)[1..4],
+        [
+            (48, triplet(Base::Eighth), 1),
+            (64, triplet(Base::Eighth), 1),
+            (80, triplet(Base::Eighth), 1),
+        ]
+    );
+}
+
 // ---------------------------------------------------------------- quarter-note triplets
 
 #[test]
