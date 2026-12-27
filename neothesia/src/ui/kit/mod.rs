@@ -157,6 +157,7 @@ pub(crate) mod testing {
     /// that opens a dialog). These are whole strings, not cuts.
     const COPY_WITH_ELLIPSIS: &[&str] = &[
         "Search songs, lessons\u{2026}",
+        "C D E \u{2026} H",
         "Starting the microphone\u{2026}",
         "Looking for songs\u{2026}",
         "Scanning your folders\u{2026}",

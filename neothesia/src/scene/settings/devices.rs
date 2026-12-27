@@ -3,7 +3,7 @@
 
 use neothesia_core::config::{
     ComputerKeyboardChoice, ComputerKeyboardLayout, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY,
-    LUMI_UI_SENSITIVITY, LumiSettingsV1, MicSettingsV1,
+    LUMI_UI_SENSITIVITY, LumiSettingsV1, LumiSongColours, MicSettingsV1,
 };
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
@@ -32,7 +32,7 @@ use crate::ui::kit::display::{
 };
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::interact::{interact, paint_focus_ring};
-use crate::ui::kit::segmented::{segmented_fit_pick, segmented_fit_width};
+use crate::ui::kit::segmented::{segmented_fit, segmented_fit_pick, segmented_fit_width};
 use crate::ui::kit::settings::{
     SettingRow, setting_row, setting_row_control, setting_row_extra, setting_row_height,
     settings_card, settings_card_content, settings_card_content_w, settings_card_height,
@@ -554,6 +554,8 @@ const LUMI_SELECT_W: f32 = 320.0;
 pub(super) enum LumiField {
     Octave,
     Colours,
+    SongColours,
+    SoftKeys,
     Brightness,
     HintLead,
     Strike,
@@ -562,10 +564,20 @@ pub(super) enum LumiField {
     Velocity,
 }
 
+const SONG_COLOUR_LABELS: [&str; 3] = ["Same as screen", "By hand", "One per note"];
+const SONG_COLOURS: [LumiSongColours; 3] = [
+    LumiSongColours::SameAsScreen,
+    LumiSongColours::ByHand,
+    LumiSongColours::PerNote,
+];
+const SOFT_KEY_LABELS: [&str; 2] = ["Off", "Softly lit"];
+
 fn lumi_fields(settings: &LumiSettingsV1) -> Vec<LumiField> {
     let mut fields = vec![
         LumiField::Octave,
         LumiField::Colours,
+        LumiField::SongColours,
+        LumiField::SoftKeys,
         LumiField::Brightness,
         LumiField::HintLead,
         LumiField::Strike,
@@ -582,6 +594,14 @@ fn lumi_row(field: LumiField, first: bool) -> SettingRow<'static> {
     let (title, control_w) = match field {
         LumiField::Octave => ("Octave", LUMI_SELECT_W),
         LumiField::Colours => ("Light colours", LUMI_SELECT_W),
+        LumiField::SongColours => (
+            "Song colours",
+            segmented_fit_width(&SONG_COLOUR_LABELS, false),
+        ),
+        LumiField::SoftKeys => (
+            "Keys you do not play now",
+            segmented_fit_width(&SOFT_KEY_LABELS, false),
+        ),
         LumiField::Brightness => ("Brightness", SLIDER_W),
         LumiField::HintLead => ("Hint lead time", SLIDER_W),
         LumiField::Strike => ("Strike sensitivity", SLIDER_W),
@@ -1093,6 +1113,27 @@ fn draw_lumi(ui: &mut SettingsUi, lumi: &LumiView, l: &LumiLayout, out: &mut Out
                     colour_index(s.menu_colour_mode),
                 ) {
                     next.menu_colour_mode = colour_from_index(k);
+                    changed = true;
+                }
+            }
+            LumiField::SongColours => {
+                let mut selected = SONG_COLOURS
+                    .iter()
+                    .position(|v| *v == s.song_colours)
+                    .unwrap_or(0);
+                let control = setting_row(key, *row, &props);
+                let labels = &SONG_COLOUR_LABELS;
+                if segmented_fit(key, control, labels, &mut selected, false, true).clicked {
+                    next.song_colours = SONG_COLOURS[selected];
+                    changed = true;
+                }
+            }
+            LumiField::SoftKeys => {
+                let mut selected = usize::from(s.soft_keys);
+                let control = setting_row(key, *row, &props);
+                let labels = &SOFT_KEY_LABELS;
+                if segmented_fit(key, control, labels, &mut selected, false, true).clicked {
+                    next.soft_keys = selected == 1;
                     changed = true;
                 }
             }

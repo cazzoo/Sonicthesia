@@ -853,8 +853,37 @@ impl PianoKeyboardRenderer {
 
         let keys = Self::build_visual_keys(&layout, x, y, width, height);
 
-        // Load theme from config
-        let theme_name = config.piano_theme_name();
+        Self::with_look(
+            (x, y, width, height),
+            keys,
+            layout,
+            config.piano_theme_name(),
+            NoteStyle::from_config(config),
+            config.key_names(),
+        )
+    }
+
+    /// A keyboard drawn at `x, y, w, h` with the given piano theme and names, for a preview
+    /// outside the play view.
+    pub fn preview(
+        layout: KeyboardLayout,
+        (x, y, w, h): (f32, f32, f32, f32),
+        theme_name: &str,
+        style: NoteStyle,
+        key_names: KeyNames,
+    ) -> Self {
+        let keys = Self::build_visual_keys(&layout, x, y, w, h);
+        Self::with_look((x, y, w, h), keys, layout, theme_name, style, key_names)
+    }
+
+    fn with_look(
+        (x, y, width, height): (f32, f32, f32, f32),
+        keys: Vec<VisualKey>,
+        layout: KeyboardLayout,
+        theme_name: &str,
+        style: NoteStyle,
+        key_names: KeyNames,
+    ) -> Self {
         let theme = KeyboardTheme::get_theme(theme_name).unwrap_or_else(|| {
             log::warn!(
                 "Unknown theme name '{}', falling back to Modern",
@@ -869,15 +898,15 @@ impl PianoKeyboardRenderer {
             theme,
             position: (x, y),
             size: (width, height),
-            window_width,
-            window_height,
+            window_width: vw(),
+            window_height: vh(),
             mouse_pressed_keys: HashMap::new(),
             mouse_is_down: false,
             keyboard_pressed_notes: HashMap::new(),
             pressed_keys_sources: HashMap::new(),
             pressure_sensitive: false,
-            style: NoteStyle::from_config(config),
-            key_names: config.key_names(),
+            style,
+            key_names,
             key_hands: std::array::from_fn(|p| Some(hand_or_split(None, p as u8))),
         }
     }
@@ -1295,6 +1324,14 @@ impl PianoKeyboardRenderer {
     /// Highlight a key visually without triggering audio (for learn mode)
     pub fn highlight_key(&mut self, note: u8, highlight: bool) {
         self.set_key_pressed(note, highlight);
+    }
+
+    /// Where a key is drawn: its left edge and width.
+    pub fn key_span(&self, note: u8) -> Option<(f32, f32)> {
+        self.keys
+            .iter()
+            .find(|k| k.note == note)
+            .map(|k| (k.x, k.width))
     }
 
     /// Add an input source for a pressed key

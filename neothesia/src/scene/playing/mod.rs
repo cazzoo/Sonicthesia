@@ -19,7 +19,7 @@ use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
 use crate::virtual_resolution::{vh, vmouse, vw};
-use neothesia_core::config::Config;
+use neothesia_core::config::{Config, KeyNames, NoteNaming};
 use piano_layout::KeyboardLayout;
 
 mod score;
@@ -39,6 +39,8 @@ pub struct PlyPlayingScene {
     mouse_was_pressed: bool,
     /// How notes are named and coloured.
     note_style: NoteStyle,
+    /// Names are shown on the keyboard or on the falling notes.
+    names_on: bool,
     waterfall: Option<crate::render::ply::waterfall::PlyWaterfallRenderer>,
     playback_time: f32,
 
@@ -113,6 +115,29 @@ pub struct PlyPlayingScene {
     title: String,
     /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
     subtitle: String,
+}
+
+/// Whether names are written anywhere in the play view.
+fn names_on(config: &Config) -> bool {
+    config.key_names() != KeyNames::Off || config.note_labels()
+}
+
+/// Picking a naming turns names on in both places when they were off everywhere, and otherwise
+/// only changes the naming; `None` turns both off.
+fn choose_note_names(config: &mut Config, naming: Option<NoteNaming>) {
+    match naming {
+        None => {
+            config.set_key_names(KeyNames::Off);
+            config.set_note_labels(false);
+        }
+        Some(naming) => {
+            if !names_on(config) {
+                config.set_key_names(KeyNames::All);
+                config.set_note_labels(true);
+            }
+            config.set_note_naming(naming);
+        }
+    }
 }
 
 /// The HUD subtitle: the parts that are present, joined with " \u{b7} ".
@@ -195,6 +220,7 @@ impl PlyPlayingScene {
             piano_keyboard,
             mouse_was_pressed: false,
             note_style: NoteStyle::from_config(config),
+            names_on: names_on(config),
             waterfall: None,
             playback_time: -lead_in,
             speed_multiplier: logic::clamp_speed(playback.speed),
@@ -390,6 +416,7 @@ impl PlyPlayingScene {
     /// The note settings changed: names and colours follow at once.
     pub fn apply_note_style(&mut self, config: &Config) {
         self.note_style = NoteStyle::from_config(config);
+        self.names_on = names_on(config);
         self.piano_keyboard
             .set_note_style(self.note_style, config.key_names());
         if let Some(waterfall) = &mut self.waterfall {
@@ -591,6 +618,7 @@ impl PlyPlayingScene {
             keyboard_top: self.keyboard_top(),
             map: Some(self.map_source()),
             note_style: self.note_style,
+            names_on: self.names_on,
         }
     }
 
@@ -742,6 +770,16 @@ impl PlyPlayingScene {
                 if let Some(waterfall) = &mut self.waterfall {
                     waterfall.set_animation_speed(v);
                 }
+            }
+            HudAction::SetNoteNames(naming) => {
+                choose_note_names(&mut ctx.config, naming);
+                self.settings_dirty = true;
+                self.apply_note_style(&ctx.config);
+            }
+            HudAction::SetNoteColours(colours) => {
+                ctx.config.set_note_colours(colours);
+                self.settings_dirty = true;
+                self.apply_note_style(&ctx.config);
             }
             HudAction::ToggleMute => {
                 self.muted = !self.muted;
@@ -1761,6 +1799,22 @@ mod behaviour_tests {
 
     fn scene(session: &SessionConfig) -> PlyPlayingScene {
         PlyPlayingScene::with_config(two_hand_song(), session, &Config::for_tests())
+    }
+
+    #[test]
+    fn picking_a_naming_turns_names_on_and_off_turns_both_off() {
+        let mut config = Config::for_tests();
+        assert!(!names_on(&config));
+        choose_note_names(&mut config, Some(NoteNaming::Solfege));
+        assert_eq!(config.key_names(), KeyNames::All);
+        assert!(config.note_labels());
+        // With names on somewhere, only the naming changes.
+        config.set_key_names(KeyNames::Off);
+        choose_note_names(&mut config, Some(NoteNaming::German));
+        assert_eq!(config.key_names(), KeyNames::Off);
+        assert_eq!(config.note_naming(), NoteNaming::German);
+        choose_note_names(&mut config, None);
+        assert!(!names_on(&config));
     }
 
     /// The scene with its waterfall built from the test config, as the first frame does.

@@ -14,6 +14,7 @@ pub mod popovers;
 pub mod timeline;
 
 use crate::note_style::NoteStyle;
+use neothesia_core::config::{NoteColours, NoteNaming};
 use std::time::Duration;
 
 use crate::common::HandSelection;
@@ -69,8 +70,10 @@ pub struct HudView<'a> {
     pub keyboard_top: f32,
     /// The notes the timeline's map shows; `None` draws no map.
     pub map: Option<note_map::MapSource<'a>>,
-    /// The naming of the notes the HUD mentions.
+    /// The naming of the notes the HUD mentions, and their colouring.
     pub note_style: NoteStyle,
+    /// Names are shown on the keyboard or on the falling notes.
+    pub names_on: bool,
 }
 
 /// What the player asked for; the scene applies it.
@@ -83,6 +86,9 @@ pub enum HudAction {
     SpeedSteps(i32),
     SetGain(f32),
     SetFallSpeed(f32),
+    /// Note names in this naming, or (`None`) none.
+    SetNoteNames(Option<NoteNaming>),
+    SetNoteColours(NoteColours),
     ToggleMute,
     ToggleWait,
     ToggleLoop,

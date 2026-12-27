@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
 use neothesia_core::config::{
-    ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, LumiSettingsV1,
-    MicSettingsV1, OctaveModeV1, ToneV1,
+    ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, KeyNames, LumiSettingsV1,
+    MicSettingsV1, NoteColours, OctaveModeV1, ToneV1,
 };
 use neothesia_core::design::studio::ThemeKind;
 
@@ -719,8 +719,12 @@ pub struct Values {
     pub follow_system: bool,
     /// The stored piano theme name.
     pub piano_theme: String,
-    /// How notes are named.
+    /// How notes are named and coloured.
     pub note_style: NoteStyle,
+    /// Which keys carry their name.
+    pub key_names: KeyNames,
+    /// Whether names are written on the falling notes.
+    pub note_labels: bool,
     pub reduce_motion: bool,
     pub text_scale: u16,
     pub glance: Vec<GlanceRow>,
@@ -795,6 +799,8 @@ impl Values {
             follow_system: config.follow_system_theme(),
             piano_theme: config.piano_theme_name().to_string(),
             note_style: NoteStyle::from_config(config),
+            key_names: config.key_names(),
+            note_labels: config.note_labels(),
             reduce_motion: config.reduce_motion(),
             text_scale: config.text_scale(),
             glance,
@@ -867,7 +873,16 @@ pub fn apply(
         SettingsInteraction::FollowSystemTheme(on) => config.set_follow_system_theme(*on),
         SettingsInteraction::ReduceMotion(on) => config.set_reduce_motion(*on),
         SettingsInteraction::TextScale(pct) => config.set_text_scale(*pct),
-        SettingsInteraction::PianoThemeSelected(name) => config.set_piano_theme_name(name.clone()),
+        SettingsInteraction::PianoThemeSelected(name) => {
+            config.set_piano_theme_name(name.clone());
+            // Otherwise the pick would seem to do nothing while notes are coloured by hand.
+            config.set_note_colours(NoteColours::PianoTheme);
+        }
+        SettingsInteraction::NoteNamingSelected(naming) => config.set_note_naming(*naming),
+        SettingsInteraction::AccidentalsSelected(a) => config.set_accidentals(*a),
+        SettingsInteraction::KeyNamesSelected(names) => config.set_key_names(*names),
+        SettingsInteraction::FallingNoteNames(on) => config.set_note_labels(*on),
+        SettingsInteraction::NoteColoursSelected(colours) => config.set_note_colours(*colours),
         SettingsInteraction::PianoRangeChanged(lo, hi) => {
             config.set_piano_range_start(*lo);
             config.set_piano_range_end(*hi);
@@ -902,6 +917,15 @@ mod tests {
     use ::devices::Capabilities;
 
     use super::*;
+
+    #[test]
+    fn picking_a_piano_theme_colours_the_notes_with_it() {
+        let mut config = Config::for_tests();
+        config.set_note_colours(NoteColours::PerNote);
+        let picked = SettingsInteraction::PianoThemeSelected("Modern".into());
+        assert!(apply(&mut config, &mut None, &picked));
+        assert_eq!(config.note_colours(), NoteColours::PianoTheme);
+    }
 
     #[test]
     fn the_list_has_eleven_sections_in_the_spec_order() {
