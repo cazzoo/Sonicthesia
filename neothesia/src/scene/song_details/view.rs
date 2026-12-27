@@ -22,7 +22,7 @@ use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
 };
-use crate::ui::kit::containers::scroll_area;
+use crate::ui::kit::containers::{BAR_GUTTER, scroll_area_on};
 use crate::ui::kit::display::{
     CHIP_H, ChipTone, avatar, card_shadow, chip, chip_width, initials, nickname_avatar, paint_card,
     star_rating,
@@ -325,10 +325,11 @@ const MORE_H: f32 = 20.0;
 /// it takes less.
 const BOARD_MIN_H: f32 = 300.0;
 
-/// The room kept under the Tracks card: more with larger text, so the Progress tab still fits.
-fn board_min_h() -> f32 {
+/// The room kept under the Tracks card: more with larger text on the narrow layout, so the
+/// Progress tab still fits there.
+fn board_min_h(rail: bool) -> f32 {
     let larger = (TextStyle::BodyStrong.spec().line_height - 28.0).max(0.0);
-    BOARD_MIN_H + 6.0 * larger
+    BOARD_MIN_H + if rail { 6.0 * larger } else { 0.0 }
 }
 const BOARD_ROW_H: f32 = 48.0;
 const BOARD_ROW_GAP: f32 = 8.0;
@@ -360,7 +361,7 @@ pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
     let gap = if rail { 22.0 } else { space::CARD_GAP };
     let head_h = TextStyle::H2.spec().line_height;
     let fixed = 2.0 * space::CARD_PAD + head_h + CARD_HEAD_GAP;
-    let room = (col.h - gap - board_min_h() - fixed).max(0.0);
+    let room = (col.h - gap - board_min_h(rail) - fixed).max(0.0);
     let height_of = |k: usize, more: bool| {
         let rows = if k == 0 {
             0.0
@@ -499,7 +500,7 @@ pub fn draw(
     how_youll_play(ui, plan, section, &weak, &l);
     let heights = track_heights(l.right_col, &side.tracks.rows);
     let sl = side_layout_with(l.right_col, rail, &heights);
-    out.hands = tracks_card(&sl, &heights, ui, plan, &mut side.tracks);
+    out.hands = tracks_card(&sl, ui, plan, &mut side.tracks);
     side_card(sl.board_card, ui, side, &mut out);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
         out.overflow = overflow.get(i).copied();
@@ -787,7 +788,7 @@ fn how_youll_play(
 /// Left of a row's text.
 const TRACK_PAD: f32 = 14.0;
 const TRACK_EYE_GAP: f32 = 8.0;
-/// Between the text, the hand button and the eye.
+/// Between the text, the eye and the hand button.
 const TRACK_COL_GAP: f32 = 8.0;
 /// The hand button's width at the normal text size.
 const ROLE_W: f32 = 186.0;
@@ -833,9 +834,32 @@ fn role_w() -> f32 {
     ROLE_W.max(2.0 * ROLE_PAD + ROLE_DOT + 2.0 * ROLE_GAP + ROLE_CHEVRON + widest)
 }
 
-/// The width of a row's first line beside the hand button and the eye.
-fn track_text_w(w: f32) -> f32 {
-    (w - TRACK_PAD - 2.0 * TRACK_COL_GAP - role_w() - size::HIT_MIN - TRACK_EYE_GAP).max(0.0)
+/// The width of a row's first line beside the hand button, and beside the eye too on a row
+/// that has one. The hand buttons line up at the right edge.
+fn track_text_w(w: f32, eye: bool) -> f32 {
+    let eye = if eye {
+        size::HIT_MIN + TRACK_COL_GAP
+    } else {
+        0.0
+    };
+    (w - TRACK_PAD - TRACK_COL_GAP - eye - role_w() - TRACK_EYE_GAP).max(0.0)
+}
+
+/// Where a row's hand button and eye go, `y` being their top.
+fn track_controls(rect: Rect, y: f32) -> (Rect, Rect) {
+    let button = Rect::new(
+        rect.right() - TRACK_EYE_GAP - role_w(),
+        y,
+        role_w(),
+        size::HIT_MIN,
+    );
+    let eye = Rect::new(
+        button.x - TRACK_COL_GAP - size::HIT_MIN,
+        y,
+        size::HIT_MIN,
+        size::HIT_MIN,
+    );
+    (button, eye)
 }
 
 /// The width of a line that runs under the button.
@@ -843,10 +867,10 @@ fn track_full_w(w: f32) -> f32 {
     (w - 2.0 * TRACK_PAD).max(0.0)
 }
 
-/// Whether a row `w` wide shows its name and subtitle whole beside the button. When it does
-/// not, the subtitle and the strip run across the row, under the button.
+/// Whether a row `w` wide shows its name and subtitle whole beside the button and the eye
+/// (so the choice does not change with the hands). When it does not, the subtitle and the strip run across the row, under the button.
 fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
-    let beside = track_text_w(w);
+    let beside = track_text_w(w, true);
     text_width(&row.name, TextStyle::BodyStrong) > beside
         || text_width(&row.subtitle(), TextStyle::Caption) > beside
 }
@@ -981,20 +1005,9 @@ fn track_row(
     } else {
         rect.y + (rect.h - size::HIT_MIN) / 2.0
     };
-    let eye = Rect::new(
-        rect.right() - TRACK_EYE_GAP - size::HIT_MIN,
-        control_y,
-        size::HIT_MIN,
-        size::HIT_MIN,
-    );
-    let button = Rect::new(
-        eye.x - TRACK_COL_GAP - role_w(),
-        control_y,
-        role_w(),
-        size::HIT_MIN,
-    );
+    let (button, eye) = track_controls(rect, control_y);
     let text_x = rect.x + TRACK_PAD;
-    let name_w = track_text_w(rect.w);
+    let name_w = track_text_w(rect.w, !you_play);
     let (name_y, sub_y, line_w) = if stacked {
         (
             rect.y + 1.0 + (head_h - name_h) / 2.0,
@@ -1084,17 +1097,8 @@ fn track_row(
     } else {
         (Icon::EyeOff, format!("Show {}", row.name))
     };
-    // Only a track that plays for you can be hidden: on a "You play" row the eye is disabled.
-    if icon_button(
-        wid.with("eye"),
-        eye,
-        icon,
-        &tip,
-        ButtonKind::Ghost,
-        !you_play,
-    )
-    .clicked
-    {
+    // Only a track that plays for you can be hidden: a "You play" row has no eye.
+    if !you_play && icon_button(wid.with("eye"), eye, icon, &tip, ButtonKind::Ghost, true).clicked {
         row.visible = !row.visible;
     }
     chosen
@@ -1145,7 +1149,6 @@ fn hands_note(heading: Rect, changed: bool) -> bool {
 
 fn tracks_card(
     sl: &SideLayout,
-    heights: &[f32],
     ui: &mut DetailsUi,
     plan: &PlanState,
     tracks: &mut TracksData,
@@ -1191,10 +1194,14 @@ fn tracks_card(
         }
         return change;
     };
-    // Too many to fit: the rows scroll.
+    // Too many to fit: the rows scroll. No edge fade, which would wash out a whole row in a
+    // viewport this short; the line under them says there are more.
     let view = Rect::new(first.x, first.y, first.w, more.y - TRACK_GAP - first.y);
+    let narrow = Rect::new(0.0, 0.0, view.w - BAR_GUTTER + 2.0 * space::CARD_PAD, 0.0);
+    let heights = track_heights(narrow, &tracks.rows);
     let content_h = heights.iter().sum::<f32>() + (heights.len() - 1) as f32 * TRACK_GAP;
-    scroll_area(id("tracks-scroll"), view, content_h, |content| {
+    let no_fade = p.surface.alpha(0);
+    scroll_area_on(id("tracks-scroll"), view, content_h, no_fade, |content| {
         let mut y = content.y;
         for (i, height) in heights.iter().enumerate() {
             let rect = Rect::new(content.x, y, content.w, *height);
@@ -2345,7 +2352,7 @@ pub(super) mod tests {
                         let avail = if stacked {
                             track_full_w(row_w)
                         } else {
-                            track_text_w(row_w)
+                            track_text_w(row_w, true)
                         };
                         for line in &lines {
                             if text_width(line, TextStyle::Caption) > avail {
@@ -2660,12 +2667,7 @@ pub(super) mod tests {
 
     fn eye_rect(sl: &SideLayout, i: usize) -> Rect {
         let r = sl.rows[i];
-        Rect::new(
-            r.right() - 8.0 - size::HIT_MIN,
-            r.y + (r.h - size::HIT_MIN) / 2.0,
-            size::HIT_MIN,
-            size::HIT_MIN,
-        )
+        track_controls(r, r.y + (r.h - size::HIT_MIN) / 2.0).1
     }
 
     /// Frames with one persistent side, for tests that click in the cards.
@@ -2721,13 +2723,8 @@ pub(super) mod tests {
 
     /// The hand button of row `i`.
     fn role_rect(sl: &SideLayout, i: usize) -> Rect {
-        let eye = eye_rect(sl, i);
-        Rect::new(
-            eye.x - TRACK_COL_GAP - role_w(),
-            eye.y,
-            role_w(),
-            size::HIT_MIN,
-        )
+        let r = sl.rows[i];
+        track_controls(r, r.y + (r.h - size::HIT_MIN) / 2.0).0
     }
 
     #[test]
@@ -2774,6 +2771,61 @@ pub(super) mod tests {
             let link = text_at(&mut side, &mut ui, w, "Reset");
             let outs = ui_frames(&click_at(link), &mut ui, &mut side, &mut plan, w);
             assert!(outs.iter().any(|o| o.hands == Some(HandChange::Reset)));
+        }
+    }
+
+    #[test]
+    fn a_track_that_does_not_fit_is_reached_by_scrolling() {
+        use crate::scene::song_details::data::TrackRow;
+        for w in [1440.0, 1920.0] {
+            let mut side = side_of(true, BoardMode::Ranked);
+            let row = side.tracks.rows[1].clone();
+            side.tracks.rows.extend((2..6).map(|track_id| TrackRow {
+                track_id,
+                name: format!("Track {}", track_id + 1),
+                ..row.clone()
+            }));
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let l = layout(shell_layout(w).content, w < 1600.0, false, true);
+            let heights = track_heights(l.right_col, &side.tracks.rows);
+            let sl = side_layout_with(l.right_col, w < 1600.0, &heights);
+            assert!(sl.more.is_some() && sl.rows.len() < 6, "at {w}");
+            let over = centre(sl.rows[0]);
+            let wheel = FrameInput {
+                wheel: (0.0, -100.0),
+                ..at(over.0, over.1)
+            };
+            let mut images = ImageCache::new(4);
+            let shell = shell_layout(w);
+            let drawn = crate::ui::theme::with_reduce_motion(true, || {
+                kit::reset();
+                let drawn = [at(over.0, over.1), wheel, at(0.0, 0.0)].map(|input| {
+                    crate::gfx::record::capture(|| {
+                        frame(input, || {
+                            draw(
+                                &mut ui,
+                                &data(false, true),
+                                &mut plan,
+                                &section_of(),
+                                "",
+                                "Library",
+                                &[],
+                                &mut images,
+                                shell.content,
+                                shell.rail,
+                                &mut side,
+                            );
+                        });
+                    })
+                });
+                kit::reset();
+                drawn
+            });
+            let last = &side.tracks.rows[5].name;
+            let shows = |i: usize| drawn[i].iter().any(|t| &t.text == last);
+            assert!(!shows(0), "out of sight at first, at {w}");
+            assert!(shows(2), "scrolled into sight at {w}");
         }
     }
 
@@ -3586,11 +3638,21 @@ pub(crate) mod snapshot {
         mode: BoardMode,
         progress: Option<ProgressView>,
     ) -> image::RgbaImage {
-        kit::reset();
         let mut side = side_of(true, mode);
         if let Some(progress) = progress {
             side.progress = progress;
         }
+        render_side_png(d, plan, kind, w, &mut side)
+    }
+
+    fn render_side_png(
+        d: &SongDetailsData,
+        plan: &mut PlanState,
+        kind: ThemeKind,
+        w: f32,
+        side: &mut SideData,
+    ) -> image::RgbaImage {
+        kit::reset();
         let layout = shell_layout(w);
         let mut images = ImageCache::new(8);
         let mut ui = DetailsUi::default();
@@ -3626,7 +3688,7 @@ pub(crate) mod snapshot {
                         &mut images,
                         layout.content,
                         layout.rail,
-                        &mut side,
+                        side,
                     );
                     kit::end_frame();
                     gfx::end_frame();
@@ -3636,6 +3698,58 @@ pub(crate) mod snapshot {
         });
         kit::reset();
         image
+    }
+
+    /// A piece for piano with violins that come in late, and drums: the page's Tracks card.
+    fn orchestra() -> (SongDetailsData, SideData) {
+        const BEAT: u32 = 480;
+        let track = |name: &str, channel: u8, program: u8, from: u32, to: u32, pitch: u8| {
+            let mut t = vec![0, 0xFF, 0x03, name.len() as u8];
+            t.extend(name.as_bytes());
+            t.extend([0, 0xC0 | channel, program]);
+            let mut at = 0;
+            // A note every other beat, with a rest of eight beats now and then.
+            for beat in (from..to).step_by(2).filter(|b| (b / 8) % 7 != 4) {
+                let mut delta = Vec::new();
+                let mut v = beat * BEAT - at;
+                delta.push((v & 0x7F) as u8);
+                while v > 0x7F {
+                    v >>= 7;
+                    delta.insert(0, (v & 0x7F) as u8 | 0x80);
+                }
+                t.extend(delta);
+                t.extend([0x90 | channel, pitch + (beat % 5) as u8, 80]);
+                t.extend([0x83, 0x60, 0x80 | channel, pitch + (beat % 5) as u8, 0]);
+                at = beat * BEAT + 480;
+            }
+            t.extend([0, 0xFF, 0x2F, 0]);
+            t
+        };
+        let tracks = [
+            track("Piano, upper staff", 0, 0, 2, 280, 72),
+            track("Piano, lower staff", 1, 0, 8, 280, 43),
+            track("Violins", 2, 48, 124, 270, 64),
+            track("Drums", 9, 0, 88, 260, 38),
+        ];
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, tracks.len() as u8, 0x01, 0xE0]);
+        for t in tracks {
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        let file = midi_file::MidiFile::from_bytes("Ode to Joy", &bytes).unwrap();
+        let mut song = crate::song::Song::new(file);
+        song.path = Some("/music/Ode to Joy.mid".into());
+        let mut entry = crate::scene::song_details::data::tests::entry();
+        entry.name = "Ode to Joy".into();
+        entry.composer = Some("Ludwig van Beethoven".into());
+        entry.track_count = 4;
+        entry.duration_secs = 140;
+        let d = SongDetailsData::build(&entry, &song, None, &mockup_section().bars);
+        let mut side = side_of(true, BoardMode::Ranked);
+        side.tracks = TracksData::new(&song);
+        (d, side)
     }
 
     /// `cargo test -p neothesia write_song_details_pngs -- --ignored`; set `DETAILS_PNG_DIR`
@@ -3714,6 +3828,17 @@ pub(crate) mod snapshot {
             .save(out.join(format!("song-details-progress-{name}-dark.png")))
             .unwrap();
         }
+        // Several instruments: each track's hand, where it plays and when it starts.
+        let (d, mut side) = orchestra();
+        render_side_png(
+            &d,
+            &mut PlanState::new(PlayMode::Learn),
+            ThemeKind::Dark,
+            1920.0,
+            &mut side,
+        )
+        .save(out.join("song-details-orchestra-dark.png"))
+        .unwrap();
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.

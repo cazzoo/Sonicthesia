@@ -155,6 +155,8 @@ enum State {
     Volume,
     Settings,
     Idle,
+    /// The right hand alone, chosen with the Hands control.
+    RightHand,
 }
 
 impl State {
@@ -167,6 +169,7 @@ impl State {
             State::Volume => "volume",
             State::Settings => "settings",
             State::Idle => "idle",
+            State::RightHand => "right-hand",
         }
     }
 }
@@ -235,6 +238,12 @@ fn shots() -> Vec<Shot> {
         width: 1920.0,
         pct: 130,
     });
+    out.push(Shot {
+        state: State::RightHand,
+        kind: ThemeKind::Dark,
+        width: 1920.0,
+        pct: 100,
+    });
     out
 }
 
@@ -266,7 +275,7 @@ fn scene_for(state: State) -> PlyPlayingScene {
             &config,
         );
         // Practice shows a right-hand choice: the map and the notes of the left are faint.
-        scene.set_hands(if state == State::Practice {
+        scene.set_hands(if matches!(state, State::Practice | State::RightHand) {
             HandSelection::Right
         } else {
             HandSelection::Both
@@ -286,7 +295,7 @@ fn pose(view: &mut HudView, state: State) {
     view.accuracy = 96.4;
     view.gain = 0.8;
     match state {
-        State::Play | State::Idle => {}
+        State::Play | State::Idle | State::RightHand => {}
         State::Paused => {
             view.paused = true;
             view.modal = Modal::Pause;
