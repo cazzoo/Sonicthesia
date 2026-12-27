@@ -320,7 +320,7 @@ Tracks card
 - Menu: Right hand, Left hand, Both hands (the track is split note by note), Plays for you. Dot colours: right amber, left blue, both `success`, plays for you `text_muted`. "Plays for you" is disabled on the only track left with a hand.
 - The title row says "Hands found automatically", or "Changed by you" with a Reset link.
 - A change rebuilds `Song::hands` at once and is saved per song and per player in `track_roles` (`song_library/hand_roles.rs`), keyed by the file path, one letter per file track. Saved roles are ignored when the file's track count has changed. Every place that loads a song applies them, coach drills included.
-- Rows that do not fit scroll, so the card below keeps its room; a caption counts the hidden tracks.
+- Rows that do not fit scroll, so the card below keeps its room; a caption counts the hidden tracks. When that card is too low for its chart anyway, it first gives up the empty room (`page_side_layout`): down to its Progress content without the chart, or what its board tab needs if more (one ranking row over the player count, the whole signed-out group, or every local run).
 
 Progress and board card
 

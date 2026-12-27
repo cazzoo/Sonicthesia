@@ -357,11 +357,64 @@ pub fn side_layout(col: Rect, rail: bool, tracks: usize) -> SideLayout {
 
 /// `side_layout` with each track row's own height.
 pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
+    split_side(col, rail, row_hs, board_min_h(rail))
+}
+
+/// The page's right column. As [`side_layout_with`], but when the track rows do not all fit
+/// and the card under them is too low for the Progress chart anyway, that card gives up the
+/// room down to what its tabs need without the chart.
+pub fn page_side_layout(col: Rect, rail: bool, side: &SideData) -> SideLayout {
+    let row_hs = track_heights(col, &side.tracks.rows);
+    let sl = side_layout_with(col, rail, &row_hs);
+    if sl.more.is_none() {
+        return sl;
+    }
+    let body = board_parts(sl.board_card).1;
+    let progress = progress_card::heights(&side.progress, body.w);
+    if progress.with_chart.is_some_and(|h| h <= body.h) {
+        return sl;
+    }
+    let least = card_h_for(progress.content).max(board_need_h(side, col.w));
+    split_side(col, rail, &row_hs, least.min(board_min_h(rail)))
+}
+
+/// The height of the card under Tracks whose body is `body_h` high.
+fn card_h_for(body_h: f32) -> f32 {
+    2.0 * space::CARD_PAD + BOARD_HEAD_H + 14.0 + body_h
+}
+
+/// The height the card under Tracks, `w` wide, needs for its second tab to be usable: one
+/// ranking row (the player's own, when ranked) over the player count, the whole signed-out
+/// group, or every local run.
+fn board_need_h(side: &SideData, w: f32) -> f32 {
+    let probe = Rect::new(0.0, 0.0, w, 0.0);
+    let body_w = board_parts(probe).1.w;
+    match side.board_mode {
+        BoardMode::Ranked => {
+            let tall = Rect::new(0.0, 0.0, w, 1000.0);
+            let (_, list) = scope_parts(tall, side.board_mode.title());
+            let footer = TextStyle::Caption.spec().line_height;
+            list.y + BOARD_ROW_H + space::S8 + footer + space::CARD_PAD
+        }
+        BoardMode::SignedOut => card_h_for(signed_out_h(body_w, best_line(&side.runs).is_some())),
+        BoardMode::Local => {
+            let runs = side.runs.len() as f32;
+            card_h_for(if side.runs.is_empty() {
+                TextStyle::Body.spec().line_height
+            } else {
+                runs * BOARD_ROW_H + (runs - 1.0) * BOARD_ROW_GAP
+            })
+        }
+    }
+}
+
+/// Split the column, keeping at least `board_min` for the card under Tracks.
+fn split_side(col: Rect, rail: bool, row_hs: &[f32], board_min: f32) -> SideLayout {
     let tracks = row_hs.len();
     let gap = if rail { 22.0 } else { space::CARD_GAP };
     let head_h = TextStyle::H2.spec().line_height;
     let fixed = 2.0 * space::CARD_PAD + head_h + CARD_HEAD_GAP;
-    let room = (col.h - gap - board_min_h(rail) - fixed).max(0.0);
+    let room = (col.h - gap - board_min - fixed).max(0.0);
     let height_of = |k: usize, more: bool| {
         let rows = if k == 0 {
             0.0
@@ -498,8 +551,7 @@ pub fn draw(
         .map(|p| (p.section.first_bar, p.section.last_bar))
         .collect();
     how_youll_play(ui, plan, section, &weak, &l);
-    let heights = track_heights(l.right_col, &side.tracks.rows);
-    let sl = side_layout_with(l.right_col, rail, &heights);
+    let sl = page_side_layout(l.right_col, rail, side);
     out.hands = tracks_card(&sl, ui, plan, &mut side.tracks);
     side_card(sl.board_card, ui, side, &mut out);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
@@ -1354,18 +1406,37 @@ fn scope_parts(card: Rect, board_title: &str) -> (Rect, Rect) {
     (scope, Rect::new(body.x, y, body.w, (bottom - y).max(0.0)))
 }
 
-/// The signed-out group's pieces: trophy centre y, title y, best-line y, the Sign in button.
-fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
-    let icon = 40.0;
-    let title_h = wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, body.w, None).len() as f32
-        * TextStyle::BodyStrong.spec().line_height;
-    let best_h = if has_best {
+const SIGN_IN_ICON: f32 = 40.0;
+
+fn sign_in_title_h(w: f32) -> f32 {
+    wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, w, None).len() as f32
+        * TextStyle::BodyStrong.spec().line_height
+}
+
+fn best_line_h(has_best: bool) -> f32 {
+    if has_best {
         6.0 + TextStyle::Small.spec().line_height
     } else {
         0.0
-    };
-    let total = icon + 12.0 + title_h + best_h + 16.0 + ButtonSize::Medium.height();
-    let top = body.y + ((body.h - total) / 2.0).max(0.0);
+    }
+}
+
+/// The height of the signed-out group in a body `w` wide.
+fn signed_out_h(w: f32, has_best: bool) -> f32 {
+    SIGN_IN_ICON
+        + 12.0
+        + sign_in_title_h(w)
+        + best_line_h(has_best)
+        + 16.0
+        + ButtonSize::Medium.height()
+}
+
+/// The signed-out group's pieces: trophy centre y, title y, best-line y, the Sign in button.
+fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
+    let icon = SIGN_IN_ICON;
+    let title_h = sign_in_title_h(body.w);
+    let best_h = best_line_h(has_best);
+    let top = body.y + ((body.h - signed_out_h(body.w, has_best)) / 2.0).max(0.0);
     let title_y = top + icon + 12.0;
     let best_y = title_y + title_h + 6.0;
     let button_y = title_y + title_h + best_h + 16.0;
@@ -2238,11 +2309,7 @@ pub(super) mod tests {
                             plan.speed_locked(),
                             side.tracks.show_hands(),
                         );
-                        let sl = side_layout_with(
-                            l.right_col,
-                            shell.rail,
-                            &track_heights(l.right_col, &side.tracks.rows),
-                        );
+                        let sl = page_side_layout(l.right_col, shell.rail, &side);
                         boxes = vec![
                             ("learn card", l.modes[0]),
                             ("practice card", l.modes[1]),
@@ -2736,8 +2803,7 @@ pub(super) mod tests {
             let mut plan = PlanState::new(PlayMode::Learn);
             let mut ui = DetailsUi::default();
             let l = layout(shell_layout(w).content, rail, false, true);
-            let heights = track_heights(l.right_col, &side.tracks.rows);
-            let sl = side_layout_with(l.right_col, rail, &heights);
+            let sl = page_side_layout(l.right_col, rail, &side);
             // A tall row has its controls at the top.
             let mut button = role_rect(&sl, 1);
             if track_stacked(sl.rows[1].w, &side.tracks.rows[1]) {
@@ -2788,8 +2854,7 @@ pub(super) mod tests {
             let mut plan = PlanState::new(PlayMode::Learn);
             let mut ui = DetailsUi::default();
             let l = layout(shell_layout(w).content, w < 1600.0, false, true);
-            let heights = track_heights(l.right_col, &side.tracks.rows);
-            let sl = side_layout_with(l.right_col, w < 1600.0, &heights);
+            let sl = page_side_layout(l.right_col, w < 1600.0, &side);
             assert!(sl.more.is_some() && sl.rows.len() < 6, "at {w}");
             let over = centre(sl.rows[0]);
             let wheel = FrameInput {
@@ -2915,11 +2980,7 @@ pub(super) mod tests {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1920.0).content, false, false, true);
-        let sl = side_layout_with(
-            l.right_col,
-            false,
-            &track_heights(l.right_col, &side.tracks.rows),
-        );
+        let sl = page_side_layout(l.right_col, false, &side);
         let (seg, _) = scope_parts(sl.board_card, side.board_mode.title());
         let (x, y) = (seg.x + seg.w * 0.85, seg.y + seg.h / 2.0);
         let outs = ui_frames(
@@ -2940,11 +3001,7 @@ pub(super) mod tests {
         let mut side = side_of(true, BoardMode::SignedOut);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1440.0).content, true, false, true);
-        let sl = side_layout_with(
-            l.right_col,
-            true,
-            &track_heights(l.right_col, &side.tracks.rows),
-        );
+        let sl = page_side_layout(l.right_col, true, &side);
         let (_, body) = board_parts(sl.board_card);
         let (_, _, _, button) = signed_out_parts(body, true);
         assert!(button.h >= size::HIT_MIN && button.w >= size::HIT_MIN);
@@ -2993,12 +3050,7 @@ pub(super) mod tests {
     fn board_of(side: &SideData, w: f32) -> Rect {
         let rail = w < 1600.0;
         let l = layout(shell_layout(w).content, rail, false, true);
-        side_layout_with(
-            l.right_col,
-            rail,
-            &track_heights(l.right_col, &side.tracks.rows),
-        )
-        .board_card
+        page_side_layout(l.right_col, rail, side).board_card
     }
 
     fn click_at(at_: (f32, f32)) -> [FrameInput; 3] {
@@ -3163,6 +3215,144 @@ pub(super) mod tests {
             }
         }
         assert_no_problems("Progress card", problems);
+    }
+
+    /// A song with more tracks than fit: the card under Tracks gives up the room of a chart it
+    /// could not draw anyway, and everything in both cards stays whole, apart and on the page.
+    #[test]
+    fn a_long_track_list_takes_the_room_of_a_chart_that_does_not_fit() {
+        let many = |mode: BoardMode, tracks: usize, view: &ProgressView| {
+            let mut side = side_of(true, mode);
+            side.progress = view.clone();
+            let row = side.tracks.rows[0].clone();
+            side.tracks.rows = vec![row; tracks];
+            side
+        };
+        let views = [
+            tricky(3),
+            tricky(1),
+            ProgressView::Locked { runs: 1 },
+            ProgressView::Clean {
+                points: vec![
+                    crate::coach::analysis::RunPoint {
+                        error_rate: 0.2,
+                        speed: 1.0,
+                    };
+                    3
+                ],
+            },
+        ];
+        let mut problems = Vec::new();
+        for pct in [100, 130] {
+            for w in [1920.0, 1440.0] {
+                for tracks in [2, 4, 8] {
+                    for view in &views {
+                        for mode in [BoardMode::Ranked, BoardMode::SignedOut, BoardMode::Local] {
+                            for tab in [CardTab::Progress, CardTab::Board] {
+                                let mut side = many(mode, tracks, view);
+                                let mut ui = DetailsUi {
+                                    tab,
+                                    ..DetailsUi::default()
+                                };
+                                let mut plan = PlanState::new(PlayMode::Learn);
+                                let mut images = ImageCache::new(4);
+                                let shell = shell_layout(w);
+                                let mut cards = None;
+                                let texts = drawn_at_scale(pct, || {
+                                    let l = layout(shell.content, shell.rail, false, true);
+                                    cards = Some(page_side_layout(l.right_col, shell.rail, &side));
+                                    let summary = plan.summary();
+                                    draw(
+                                        &mut ui,
+                                        &data(false, true),
+                                        &mut plan,
+                                        &super::snapshot::mockup_section(),
+                                        &summary,
+                                        "Library",
+                                        &[],
+                                        &mut images,
+                                        shell.content,
+                                        shell.rail,
+                                        &mut side,
+                                    );
+                                });
+                                let sl = cards.unwrap();
+                                let at = format!(
+                                    "{view:?} {mode:?} {tab:?} {tracks} tracks at {pct}% and {w}"
+                                );
+                                let page = shell.content;
+                                assert!(
+                                    sl.board_card.bottom() <= page.bottom() + 0.01
+                                        && sl.tracks_card.bottom() < sl.board_card.y,
+                                    "{at}: {sl:?}"
+                                );
+                                let inner = sl.board_card.inset(space::CARD_PAD - 1.0);
+                                let under: Vec<_> = texts
+                                    .iter()
+                                    .filter(|t| t.x >= sl.board_card.x && t.y >= sl.board_card.y)
+                                    .cloned()
+                                    .collect();
+                                let allowed = [
+                                    "Melody",
+                                    "tempo_quill",
+                                    "ArpeggioRay",
+                                    "PianoFox",
+                                    "MeloMouse",
+                                ];
+                                for p in texts_crossing(&under, &[("card", inner)])
+                                    .into_iter()
+                                    .chain(texts_cut(&under, &allowed))
+                                    .chain(texts_overlapping(&under))
+                                    .chain(
+                                        under
+                                            .iter()
+                                            .filter(|t| t.y + t.h > inner.bottom())
+                                            .map(|t| format!("{:?} is under the card", t.text)),
+                                    )
+                                    .chain(
+                                        texts
+                                            .iter()
+                                            .filter(|t| t.y + t.h > page.bottom())
+                                            .map(|t| format!("{:?} is off the page", t.text)),
+                                    )
+                                {
+                                    problems.push(format!("{at}: {p}"));
+                                }
+                                if tab == CardTab::Board && mode == BoardMode::Ranked {
+                                    assert!(
+                                        under.iter().any(|t| t.text == "14"),
+                                        "{at}: the player's own row"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Long track list", problems);
+
+        // At 1920 the ranked page shows three rows of four instead of two.
+        let col = layout(shell_layout(1920.0).content, false, false, true).right_col;
+        let side = many(BoardMode::Ranked, 4, &tricky(3));
+        let before = side_layout_with(col, false, &track_heights(col, &side.tracks.rows));
+        let after = page_side_layout(col, false, &side);
+        assert_eq!((before.rows.len(), after.rows.len()), (2, 3));
+        assert!(after.board_card.h < before.board_card.h);
+        // All the rows fit: nothing changes.
+        let side = many(BoardMode::Ranked, 2, &tricky(3));
+        assert_eq!(
+            page_side_layout(col, false, &side),
+            side_layout_with(col, false, &track_heights(col, &side.tracks.rows))
+        );
+        // The chart fits under the rows: nothing changes.
+        let tall = Rect::new(col.x, col.y, col.w, col.h + 300.0);
+        let side = many(BoardMode::Ranked, 16, &tricky(3));
+        let kept = side_layout_with(tall, false, &track_heights(tall, &side.tracks.rows));
+        let body = board_parts(kept.board_card).1;
+        let chart = progress_card::heights(&side.progress, body.w).with_chart;
+        assert!(kept.more.is_some() && chart.unwrap() <= body.h, "{body:?}");
+        assert_eq!(page_side_layout(tall, false, &side), kept);
     }
 
     #[test]
