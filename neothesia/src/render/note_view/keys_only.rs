@@ -1,0 +1,383 @@
+//! Nothing moves over the keys: each fills up before its note, and is played when full. On
+//! a large window the keyboard is lower and a visualiser stands over it.
+//!
+//! The visualiser is driven by the notes, never by the sound: the same moment always gives
+//! the same picture.
+
+use midi_file::MidiNote;
+
+use super::ViewFrame;
+use crate::gfx::{Color, draw_circle, draw_gradient_rect, draw_rounded_rectangle_corners};
+use crate::render::ply::piano_keyboard::{KeyFill, KeyFills};
+use crate::ui::layout::Rect;
+use crate::ui::theme::{c, theme};
+
+/// How long before its note a key starts to fill.
+pub(super) const FILL_SECS: f32 = 1.2;
+/// The opacity of a fill, from empty to full.
+const FILL_ALPHA: (f32, f32) = (0.35, 0.85);
+
+/// The visualiser's bars.
+const BARS: usize = 84;
+/// Its time unit, a sixteenth at a fixed tempo.
+const SIXTEENTH: f32 = 0.15;
+/// How long a note is still looked at, in units.
+const MEMORY: f32 = 14.0;
+/// The top of the visualiser: under the control pill.
+const TOP: f32 = 184.0;
+/// What the notes the player does not play count for.
+const OTHERS: f32 = 0.4;
+const SPARKS: usize = 5;
+/// The least height of a bar, as a share of the area.
+const FLOOR: f32 = 0.012;
+/// Under this level a bar is left in the plain colour.
+const SILENT: f32 = 0.01;
+/// The opacity of a bar's foot, as a share of its top's.
+const FOOT_ALPHA: f32 = 0.35;
+
+/// How full the key of a note starting at `start` is at `now`, after a note on the same key
+/// that ended at `prev_end`: from empty to full over the last [`FILL_SECS`], or over what
+/// is left of them once the key is free. `None` while nothing shows.
+pub(super) fn fill_amount(now: f32, start: f32, prev_end: f32) -> Option<f32> {
+    let from = prev_end.max(start - FILL_SECS).min(start);
+    if now >= start || now <= from {
+        return None;
+    }
+    Some(((now - from) / (start - from)).clamp(0.0, 1.0))
+}
+
+fn alpha(amount: f32) -> f32 {
+    FILL_ALPHA.0 + (FILL_ALPHA.1 - FILL_ALPHA.0) * amount
+}
+
+/// What each key shows. A key with a note sounding stays full while it is the player's to
+/// press (in Wait mode: while the song waits for it) and shows nothing of the next one.
+pub(super) fn fills(frame: &ViewFrame) -> KeyFills {
+    let (song, now) = (frame.song, frame.time());
+    let mut sounding: [Option<&MidiNote>; 128] = [None; 128];
+    let mut next: [Option<&MidiNote>; 128] = [None; 128];
+    let mut ended = [f32::MIN; 128];
+    for note in song.drawn_notes() {
+        let key = usize::from(note.note.min(127));
+        let start = note.start.as_secs_f32();
+        let end = start + note.duration.as_secs_f32();
+        if end <= now {
+            ended[key] = ended[key].max(end);
+        } else if start <= now {
+            // Of two sounding at once, the player's.
+            if sounding[key].is_none_or(|_| song.is_bright(note)) {
+                sounding[key] = Some(note);
+            }
+        } else if start < now + FILL_SECS && next[key].is_none_or(|n| note.start < n.start) {
+            next[key] = Some(note);
+        }
+    }
+
+    let fill = |note: &MidiNote, amount: f32| {
+        let look = song.look_of(note);
+        KeyFill {
+            amount,
+            alpha: alpha(amount) * song.opacity_of(note),
+            colour: look.fill,
+            outline: look.hollow,
+        }
+    };
+    std::array::from_fn(|key| {
+        let waited = frame.waiting.contains(&(key as u8));
+        match (sounding[key], next[key]) {
+            (Some(note), _) if waited || (!frame.wait_mode && song.is_bright(note)) => {
+                Some(fill(note, 1.0))
+            }
+            (Some(_), _) => None,
+            (None, Some(note)) => {
+                fill_amount(now, note.start.as_secs_f32(), ended[key]).map(|a| fill(note, a))
+            }
+            (None, None) => None,
+        }
+    })
+}
+
+/// A note as the visualiser takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VNote {
+    start: f32,
+    secs: f32,
+    pitch: u8,
+    /// The middle of its key, from the left of the keyboard.
+    x: f32,
+    strength: f32,
+    colour: [u8; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bar {
+    /// Shares of the area's height.
+    height: f32,
+    alpha: f32,
+    /// The colour of the note that weighs most here; `None` when nothing does.
+    colour: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spark {
+    /// From the left of the keyboard.
+    x: f32,
+    /// A share of the area's height from its top.
+    y: f32,
+    r: f32,
+    alpha: f32,
+    colour: [u8; 3],
+}
+
+/// A number from 0 to 1 that only depends on the note and the spark.
+fn hash(start: f32, pitch: u8, spark: usize) -> f32 {
+    let r =
+        (start / SIXTEENTH * 12.9 + f32::from(pitch) * 7.7 + spark as f32 * 41.3).sin() * 43758.5;
+    r - r.floor()
+}
+
+/// The bars and sparks at `now`, over a keyboard `width` wide with white keys `key_w` wide.
+/// `wobble` is the clock of the bars' trembling; without one (reduced motion) the bars hold
+/// still and there are no sparks.
+fn visualise(
+    notes: impl Iterator<Item = VNote>,
+    now: f32,
+    wobble: Option<f32>,
+    width: f32,
+    key_w: f32,
+) -> (Vec<Bar>, Vec<Spark>) {
+    let bar_w = width / BARS as f32;
+    let key_w = key_w.max(1.0);
+    let mut sum = [0.0f32; BARS];
+    let mut most = [(0.0f32, [0u8; 3]); BARS];
+    let mut sparks = Vec::new();
+    for n in notes {
+        // Seconds into units: since the note started, and its length.
+        let since = (now - n.start) / SIXTEENTH;
+        let length = n.secs / SIXTEENTH;
+        if since <= 0.0 || since >= length + MEMORY {
+            continue;
+        }
+        let held = since.min(length);
+        let age = (since - length).max(0.0);
+        let a = (held * 5.0).min(1.0) * (-age * 0.34).exp() * n.strength;
+        for (i, (sum, most)) in sum.iter_mut().zip(&mut most).enumerate() {
+            let d = ((i as f32 + 0.5) * bar_w - n.x) / key_w;
+            let e = a * ((-d * d / 1.1).exp() + 0.3 * (-d * d / 16.0).exp());
+            *sum += e;
+            if e > most.0 {
+                *most = (e, n.colour);
+            }
+        }
+        if wobble.is_none() {
+            continue;
+        }
+        for j in 0..SPARKS {
+            let u = hash(n.start, n.pitch, j);
+            let life = since / (4.0 + u * 9.0 + j as f32);
+            if life > 0.0 && life < 1.0 {
+                sparks.push(Spark {
+                    x: n.x
+                        + (u - 0.5) * key_w * 3.0 * life
+                        + (life * 5.0 + j as f32).sin() * key_w * 0.3,
+                    y: 1.0 - life * (0.5 + u * 0.5),
+                    r: (key_w * 0.07).max(1.1) * (1.0 + u),
+                    alpha: (1.0 - life) * 0.9 * n.strength,
+                    colour: n.colour,
+                });
+            }
+        }
+    }
+    let t = wobble.map(|secs| secs / SIXTEENTH);
+    let bars = (0..BARS)
+        .map(|i| {
+            let both = sum[i];
+            let v = 1.0 - (-both * 1.05).exp();
+            let k = i as f32;
+            let (wob, idle) = t.map_or((0.82, 0.02), |t| {
+                (
+                    0.82 + 0.18 * (t * 2.6 + k * 1.7).sin() * (t * 1.1 + k * 0.6).cos(),
+                    0.02 + 0.014 * (t * 0.9 + k * 0.35).sin(),
+                )
+            });
+            Bar {
+                height: (idle + v * 0.84 * wob).clamp(FLOOR, 1.0),
+                alpha: 0.3 + 0.7 * (v * 1.5).min(1.0),
+                colour: (both >= SILENT).then_some(most[i].1),
+            }
+        })
+        .collect();
+    (bars, sparks)
+}
+
+/// The width of a white key of the keyboard.
+fn white_width(frame: &ViewFrame) -> f32 {
+    frame
+        .keys
+        .iter()
+        .find(|k| !k.sharp)
+        .map_or(frame.keyboard.w / 52.0, |k| k.w)
+}
+
+fn draw_visualiser(frame: &ViewFrame) {
+    let (kb, song, now) = (frame.keyboard, frame.song, frame.time());
+    let area = Rect::new(kb.x, TOP, kb.w, (kb.y - TOP).max(0.0));
+    let notes = song.drawn_notes().filter_map(|n| {
+        let key = frame.key(n.note)?;
+        let own = song.is_bright(n) && song.hand_of(n).is_some();
+        Some(VNote {
+            start: n.start.as_secs_f32(),
+            secs: n.duration.as_secs_f32(),
+            pitch: n.note,
+            x: key.x + key.w / 2.0 - kb.x,
+            strength: if own { 1.0 } else { OTHERS },
+            colour: song.look_of(n).fill,
+        })
+    });
+    let wobble = (!frame.reduce_motion).then_some(frame.wobble_secs);
+    let (bars, sparks) = visualise(notes, now, wobble, kb.w, white_width(frame));
+
+    let bar_w = kb.w / BARS as f32;
+    let plain = c(theme().border);
+    let colour_of = |[r, g, b]: [u8; 3]| Color::from_rgba(r, g, b, 255);
+    for (i, bar) in bars.iter().enumerate() {
+        let h = area.h * bar.height;
+        let (x, w) = (area.x + i as f32 * bar_w + bar_w * 0.16, bar_w * 0.68);
+        let top = area.bottom() - h;
+        let colour = bar.colour.map_or(plain, colour_of);
+        // Brighter towards the top of the area, wherever the bar ends.
+        let at = |y: f32| {
+            let down = ((y - (area.y + area.h * 0.12)) / (area.h * 0.88).max(1.0)).clamp(0.0, 1.0);
+            let shade = bar.colour.map_or(1.0, |_| 1.0 - (1.0 - FOOT_ALPHA) * down);
+            Color {
+                a: bar.alpha * shade,
+                ..colour
+            }
+        };
+        let cap = (w / 2.0).min(h);
+        let (body, bottom) = (top + cap, area.bottom() - 1.0);
+        draw_rounded_rectangle_corners(x, top, w, cap, [cap, cap, 0.0, 0.0], at(top));
+        draw_gradient_rect(Rect::new(x, body, w, bottom - body), at(body), at(bottom));
+    }
+    for s in sparks {
+        let colour = colour_of(s.colour);
+        draw_circle(
+            area.x + s.x,
+            area.y + area.h * s.y,
+            s.r,
+            Color {
+                a: s.alpha,
+                ..colour
+            },
+        );
+    }
+}
+
+pub(super) fn render(frame: &ViewFrame) {
+    if frame.large {
+        draw_visualiser(frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(start: f32, secs: f32, pitch: u8, x: f32, strength: f32) -> VNote {
+        VNote {
+            start,
+            secs,
+            pitch,
+            x,
+            strength,
+            colour: [pitch, 0, 0],
+        }
+    }
+
+    #[test]
+    fn a_key_fills_over_the_last_second_and_a_bit() {
+        let none = f32::MIN;
+        assert_eq!(fill_amount(0.0, 5.0, none), None);
+        assert_eq!(fill_amount(3.8, 5.0, none), None, "not yet");
+        assert!((fill_amount(4.4, 5.0, none).unwrap() - 0.5).abs() < 1e-5);
+        assert!(fill_amount(4.999, 5.0, none).unwrap() > 0.99);
+        assert_eq!(fill_amount(5.0, 5.0, none), None, "it sounds");
+        assert_eq!(alpha(0.0), 0.35);
+        assert_eq!(alpha(1.0), 0.85);
+    }
+
+    #[test]
+    fn a_repeated_note_empties_and_fills_again() {
+        // The note before ended 0.2 s ahead of this one.
+        assert_eq!(fill_amount(4.8, 5.0, 4.8), None);
+        assert!((fill_amount(4.9, 5.0, 4.8).unwrap() - 0.5).abs() < 1e-4);
+        // Long before, it changes nothing.
+        assert_eq!(fill_amount(4.4, 5.0, 1.0), fill_amount(4.4, 5.0, f32::MIN));
+        // Touching or overlapping notes never give a strange amount.
+        assert_eq!(fill_amount(4.9, 5.0, 5.0), None);
+        assert_eq!(fill_amount(4.9, 5.0, 6.0), None);
+    }
+
+    fn song() -> [VNote; 3] {
+        [
+            v(0.0, 0.5, 60, 700.0, 1.0),
+            v(0.3, 2.0, 40, 250.0, 0.4),
+            v(9.0, 1.0, 72, 1100.0, 1.0),
+        ]
+    }
+
+    #[test]
+    fn the_same_moment_gives_the_same_picture() {
+        let at = |now, wobble| visualise(song().into_iter(), now, wobble, 1824.0, 35.0);
+        assert_eq!(at(0.6, Some(0.6)), at(0.6, Some(0.6)));
+        assert_ne!(at(0.6, Some(0.6)).0, at(0.6, Some(1.6)).0, "it wobbles");
+        // Held time: the levels stay, only the wobble goes on.
+        assert_eq!(at(0.6, Some(1.6)).1, at(0.6, Some(0.6)).1);
+    }
+
+    #[test]
+    fn bars_and_sparks_stay_in_bounds() {
+        for now in [-3.0, 0.0, 0.01, 0.6, 2.0, 5.0, 9.4, 1.0e5] {
+            for wobble in [None, Some(now), Some(now + 12.3)] {
+                let (bars, sparks) = visualise(song().into_iter(), now, wobble, 1824.0, 35.0);
+                assert_eq!(bars.len(), BARS);
+                for b in &bars {
+                    assert!((FLOOR..=1.0).contains(&b.height), "{now}: {}", b.height);
+                    assert!((0.3..=1.0).contains(&b.alpha), "{now}: {}", b.alpha);
+                }
+                assert!(sparks.len() <= SPARKS * 3);
+                for s in &sparks {
+                    assert!((0.0..=1.0).contains(&s.y), "{now}: {}", s.y);
+                    assert!((0.0..=1.0).contains(&s.alpha) && s.r > 0.0 && s.x.is_finite());
+                }
+                if wobble.is_none() {
+                    assert!(sparks.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_takes_the_colour_of_the_strongest_note_and_the_players_weigh_more() {
+        let notes = [v(0.0, 2.0, 60, 500.0, 1.0), v(0.0, 2.0, 62, 1300.0, 0.4)];
+        let (bars, _) = visualise(notes.into_iter(), 1.0, None, 1824.0, 35.0);
+        let at = |x: f32| bars[(x / (1824.0 / BARS as f32)) as usize];
+        assert_eq!(at(500.0).colour, Some([60, 0, 0]));
+        assert_eq!(at(1300.0).colour, Some([62, 0, 0]));
+        assert!(at(500.0).height > at(1300.0).height);
+        assert_eq!(at(1800.0).colour, None);
+    }
+
+    #[test]
+    fn no_notes_and_one_note_draw_nothing_odd() {
+        let (bars, sparks) = visualise(std::iter::empty(), 0.0, Some(0.0), 0.0, 0.0);
+        assert_eq!((bars.len(), sparks.len()), (BARS, 0));
+        assert!(
+            bars.iter()
+                .all(|b| b.height.is_finite() && b.colour.is_none())
+        );
+        let one = [v(0.0, 0.0, 60, 0.0, 1.0)];
+        let (bars, _) = visualise(one.into_iter(), 0.05, Some(0.05), 0.0, 0.0);
+        assert!(bars.iter().all(|b| b.height.is_finite()));
+    }
+}

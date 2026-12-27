@@ -997,19 +997,11 @@ mod tests {
     }
 
     #[test]
-    fn a_view_that_is_not_built_draws_as_falling() {
-        assert_eq!(
-            NoteView::BUILT,
-            [
-                NoteView::Falling,
-                NoteView::Highway,
-                NoteView::Sheet,
-                NoteView::SheetFalling
-            ]
-        );
-        assert_eq!(NoteView::Highway.shown(), NoteView::Highway);
-        assert_eq!(NoteView::Sheet.shown(), NoteView::Sheet);
-        assert_eq!(NoteView::SideScroll.shown(), NoteView::Falling);
+    fn every_view_is_built_and_draws_as_itself() {
+        assert_eq!(NoteView::BUILT, NoteView::ALL);
+        for view in NoteView::ALL {
+            assert_eq!(view.shown(), view);
+        }
     }
 
     #[test]

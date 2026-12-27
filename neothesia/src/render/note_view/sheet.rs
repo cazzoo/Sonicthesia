@@ -399,9 +399,12 @@ mod tests {
     use super::super::sheet_layout::tests::file;
     use super::*;
     use crate::coach::bars::BarMap;
+    use crate::render::note_view::{self, key_fills, keyboard_frame, side_range};
+    use crate::render::ply::piano_keyboard::PianoKeyboardRenderer;
     use crate::render::ply::waterfall::PlyWaterfallRenderer;
     use midi_file::HandMap;
     use neothesia_core::config::Config;
+    use neothesia_core::config::NoteView;
     use std::time::{Duration, Instant};
 
     fn layout() -> SheetLayout {
@@ -517,16 +520,22 @@ mod tests {
         }
     }
 
-    /// Draw the sheet of `file` at each of `times`, without a GPU; what one frame takes.
-    fn draw_at(file: &midi_file::MidiFile, sheet: &SheetLayout, times: &[f32]) -> Duration {
+    /// Draw `view` of `file` with its keyboard at each of `times`, without a GPU; what one
+    /// frame takes.
+    fn draw_at(
+        view: NoteView,
+        file: &midi_file::MidiFile,
+        sheet: &SheetLayout,
+        times: &[f32],
+    ) -> Duration {
         let mut config = Config::for_tests();
         config.set_note_labels(true);
-        let keyboard = piano_layout::KeyboardLayout::from_range(
+        let layout = piano_layout::KeyboardLayout::from_range(
             piano_layout::Sizing::new(40.0, 120.0),
             piano_layout::KeyboardRange::new(config.piano_range()),
         );
         let mut song = PlyWaterfallRenderer::new();
-        song.initialize(&file.tracks, &[], &[], &config, &keyboard);
+        song.initialize(&file.tracks, &[], &[], &config, &layout);
         let bars = BarMap::from_file(file);
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::gfx::font_definitions());
@@ -537,18 +546,27 @@ mod tests {
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 crate::gfx::begin_frame(ui.ctx());
                 crate::gfx::set_virtual_camera(1920.0);
+                let mut keyboard = PianoKeyboardRenderer::new(layout.clone(), &config);
+                let range = side_range(song.drawn_notes().map(|n| n.note));
+                keyboard.set_frame(keyboard_frame(view, (1920.0, 1080.0), 1080.0, 1.0, range));
+                let keys = keyboard.key_spans();
+                let started = Instant::now();
                 let frame = ViewFrame {
                     song: &song,
                     canvas: (1920.0, 1080.0),
-                    keyboard: Rect::new(48.0, 844.0, 1824.0, 216.0),
-                    keys: &[],
+                    keyboard: keyboard.rect(),
+                    keys: &keys,
                     bars: &bars,
                     sheet: Some(sheet),
                     reduce_motion: false,
+                    range: matches!(view, NoteView::SideScroll).then_some(range),
+                    large: true,
+                    waiting: &[],
+                    wait_mode: false,
+                    wobble_secs: time,
                 };
-                let started = Instant::now();
-                render(&frame, sheet);
-                render_duo(&frame, sheet);
+                note_view::render(view, &frame);
+                keyboard.render_filled(key_fills(view, &frame).as_ref());
                 spent += started.elapsed();
                 crate::gfx::end_frame();
             })
@@ -559,10 +577,14 @@ mod tests {
     }
 
     #[test]
-    fn one_note_draws_before_during_and_long_after_it() {
-        let file = file(&[(0, 1, 72)], 0);
-        let sheet = SheetLayout::build(&file, &HandMap::detect(&file), &[]).expect("a sheet");
-        draw_at(&file, &sheet, &[-3.0, 0.0, 0.25, 1.0e4]);
+    fn every_view_draws_an_empty_and_a_one_note_song() {
+        let one = file(&[(0, 1, 72)], 0);
+        let sheet = SheetLayout::build(&one, &HandMap::detect(&one), &[]).expect("a sheet");
+        for song in [file(&[], 0), one] {
+            for view in NoteView::ALL {
+                draw_at(view, &song, &sheet, &[-3.0, 0.0, 0.25, 1.0e4]);
+            }
+        }
     }
 
     /// `cargo test --release -p neothesia time_a_long_sheet -- --ignored --nocapture`
@@ -579,9 +601,12 @@ mod tests {
         println!("build: {:?}, {} items", started.elapsed(), sheet.info.len());
 
         let times: Vec<f32> = (0..200).map(|i| 10.0 + i as f32 * 7.0).collect();
-        println!(
-            "sheet and duo: {:?} a frame",
-            draw_at(&file, &sheet, &times)
-        );
+        for view in NoteView::ALL {
+            println!(
+                "{}: {:?} a frame",
+                view.label(),
+                draw_at(view, &file, &sheet, &times)
+            );
+        }
     }
 }

@@ -14,7 +14,9 @@ use crate::gfx::prelude::*;
 use crate::note_style::NoteStyle;
 use crate::render::note_view::{self, KeySpan, SheetLoader, ViewFrame};
 use crate::render::ply::PianoKeyboardRenderer;
+use crate::render::ply::piano_keyboard::KeyboardFrame;
 use crate::scene::play_hud::feedback::Feedback;
+use crate::scene::play_hud::layout::hud_layout;
 use crate::scene::play_hud::logic::{self, Modal};
 use crate::scene::play_hud::note_map::MapSource;
 use crate::scene::play_hud::{Hud, HudAction, HudView};
@@ -22,6 +24,7 @@ use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
 use crate::virtual_resolution::{vh, vmouse, vw};
 use neothesia_core::config::{Config, KeyNames, NoteNaming, NoteView};
+use neothesia_core::design::studio::text_scale;
 use piano_layout::KeyboardLayout;
 
 mod score;
@@ -123,6 +126,8 @@ pub struct PlyPlayingScene {
     counted_from: f32,
     /// The HUD's title: the song's name without the composer.
     title: String,
+    /// Seconds spent waiting for notes, for the effects that go on meanwhile.
+    waited: f32,
     /// The HUD's subtitle: composer, mode and hands. A lesson shows its own label instead.
     subtitle: String,
 }
@@ -276,6 +281,7 @@ impl PlyPlayingScene {
             counted_from: 0.0,
             title: String::new(),
             subtitle: String::new(),
+            waited: 0.0,
         };
         scene.refresh_subtitle();
         scene
@@ -689,6 +695,14 @@ impl PlyPlayingScene {
             bars: &self.bars,
             sheet: self.sheet.ready(),
             reduce_motion: reduce_motion(),
+            range: match self.piano_keyboard.frame() {
+                Some(KeyboardFrame::Upright { low, high, .. }) => Some((low, high)),
+                _ => None,
+            },
+            large: note_view::is_large(crate::gfx::screen_height()),
+            waiting: &[],
+            wait_mode: self.wait_mode,
+            wobble_secs: self.playback_time + self.waited,
         })
     }
 
@@ -711,6 +725,24 @@ impl PlyPlayingScene {
         self.sheet.poll();
     }
 
+    /// Put the keyboard where the note view wants it.
+    fn place_keyboard(&mut self) {
+        let range = self
+            .waterfall
+            .as_ref()
+            .filter(|_| self.note_view == NoteView::SideScroll)
+            .map(|w| note_view::side_range(w.drawn_notes().map(|n| n.note)))
+            .unwrap_or_else(|| note_view::side_range(std::iter::empty()));
+        let frame = note_view::keyboard_frame(
+            self.note_view,
+            (vw(), vh()),
+            crate::gfx::screen_height(),
+            text_scale(),
+            range,
+        );
+        self.piano_keyboard.set_frame(frame);
+    }
+
     /// The seconds of the song the note view shows, behind and ahead.
     fn window_secs(&self) -> (f32, f32) {
         self.view_frame(&[])
@@ -721,6 +753,7 @@ impl PlyPlayingScene {
     fn set_note_view(&mut self, config: &mut Config, view: NoteView) {
         config.set_note_view(view);
         self.note_view = view;
+        self.place_keyboard();
         self.settings_dirty = true;
     }
 
@@ -751,13 +784,26 @@ impl PlyPlayingScene {
         }
     }
 
-    /// The top edge of the on-screen keyboard, as drawn.
+    /// Where the HUD's lower parts end: at the top of the keyboard, or at its bottom when
+    /// the keys leave the note map its place beside them.
     fn keyboard_top(&self) -> f32 {
-        self.piano_keyboard.position().1
+        let keys = self.piano_keyboard.rect();
+        let map = hud_layout(vw(), vh(), vh(), text_scale()).timeline_track;
+        if self.piano_keyboard.frame().is_some() && keys.x >= map.right() {
+            keys.bottom()
+        } else {
+            keys.y
+        }
     }
 
-    fn is_over_keyboard(&self, y: f32) -> bool {
-        y >= self.keyboard_top()
+    /// Whether a press at this point goes to the keys.
+    fn is_over_keyboard(&self, x: f32, y: f32) -> bool {
+        let keys = self.piano_keyboard.rect();
+        match self.piano_keyboard.frame() {
+            Some(KeyboardFrame::Upright { .. }) => keys.contains(x, y),
+            Some(KeyboardFrame::Horizontal { .. }) => y >= keys.y && x >= keys.x,
+            None => y >= keys.y,
+        }
     }
 
     /// NoteOff for every note the game is playing (never the keys the player holds).
@@ -805,6 +851,7 @@ impl PlyPlayingScene {
         self.modal = Modal::None;
         self.looper_active = false;
         self.counted_from = 0.0;
+        self.waited = 0.0;
         self.live_score = LiveScoreTracker::new().with_total_notes(self.counted_total());
         self.presses.clear();
         self.consumed_notes.clear();
@@ -1096,6 +1143,7 @@ impl PlyPlayingScene {
             // output at (a mute from the previous song, a corrupt config volume).
             self.apply_gain(ctx);
         }
+        self.place_keyboard();
 
         // ── Keyboard shortcuts and HUD actions ──
         let mut hud = std::mem::take(&mut self.hud);
@@ -1139,9 +1187,11 @@ impl PlyPlayingScene {
                 false
             };
 
+            let effective_dt = dt * speed;
             if !blocked_by_wait {
-                let effective_dt = dt * speed;
                 self.playback_time += effective_dt;
+            } else {
+                self.waited += effective_dt;
             }
 
             // Looper: wrap around
@@ -1195,8 +1245,12 @@ impl PlyPlayingScene {
 
                 self.active_waterfall_notes = current_notes;
 
-                // Learn mode: highlight upcoming notes
-                let upcoming_notes = waterfall.get_upcoming_notes(KEY_HINT_SECS);
+                // Learn mode: highlight upcoming notes. Keys that fill up say it
+                // themselves.
+                let upcoming_notes = match self.note_view {
+                    NoteView::KeysOnly => Vec::new(),
+                    _ => waterfall.get_upcoming_notes(KEY_HINT_SECS),
+                };
                 for note in upcoming_notes {
                     self.piano_keyboard.highlight_key(note, true);
                 }
@@ -1215,53 +1269,54 @@ impl PlyPlayingScene {
         self.piano_keyboard.update(dt);
 
         // ── Piano keyboard mouse input ──
-        let is_over_keyboard = self.is_over_keyboard(mouse_y);
+        // An open popover lies over the taller keyboards: its clicks are its own.
+        let is_over_keyboard = self.modal == Modal::None && self.is_over_keyboard(mouse_x, mouse_y);
 
-        if is_over_keyboard {
-            if mouse_down && !self.mouse_was_pressed {
-                if let Some(notes) = self.piano_keyboard.handle_mouse_input(
-                    Vec2::new(mouse_x, mouse_y),
-                    MouseButton::Left,
-                    true,
-                ) {
-                    for note in notes {
-                        self.process_note_hit(note, 0.0);
-                        let message = MidiMessage::NoteOn {
-                            key: u7::new(note),
-                            vel: u7::new(100),
-                        };
-                        ctx.output_manager
-                            .play_player_note(ctx.config.touch(), 0, message);
-                    }
+        // Only a press has to be on the keys: a drag or a release that leaves them still
+        // lets go of them.
+        if mouse_down && !self.mouse_was_pressed && is_over_keyboard {
+            if let Some(notes) = self.piano_keyboard.handle_mouse_input(
+                Vec2::new(mouse_x, mouse_y),
+                MouseButton::Left,
+                true,
+            ) {
+                for note in notes {
+                    self.process_note_hit(note, 0.0);
+                    let message = MidiMessage::NoteOn {
+                        key: u7::new(note),
+                        vel: u7::new(100),
+                    };
+                    ctx.output_manager
+                        .play_player_note(ctx.config.touch(), 0, message);
                 }
-            } else if !mouse_down && self.mouse_was_pressed {
-                if let Some(notes) = self.piano_keyboard.handle_mouse_input(
-                    Vec2::new(mouse_x, mouse_y),
-                    MouseButton::Left,
-                    false,
-                ) {
-                    for note in notes {
-                        let message = MidiMessage::NoteOff {
-                            key: u7::new(note),
-                            vel: u7::new(0),
-                        };
-                        ctx.output_manager
-                            .play_player_note(ctx.config.touch(), 0, message);
-                    }
+            }
+        } else if !mouse_down && self.mouse_was_pressed {
+            if let Some(notes) = self.piano_keyboard.handle_mouse_input(
+                Vec2::new(mouse_x, mouse_y),
+                MouseButton::Left,
+                false,
+            ) {
+                for note in notes {
+                    let message = MidiMessage::NoteOff {
+                        key: u7::new(note),
+                        vel: u7::new(0),
+                    };
+                    ctx.output_manager
+                        .play_player_note(ctx.config.touch(), 0, message);
                 }
-            } else if mouse_down && self.mouse_was_pressed {
-                if let Some(notes) = self
-                    .piano_keyboard
-                    .handle_mouse_drag(Vec2::new(mouse_x, mouse_y))
-                {
-                    for note in notes {
-                        let message = MidiMessage::NoteOn {
-                            key: u7::new(note),
-                            vel: u7::new(100),
-                        };
-                        ctx.output_manager
-                            .play_player_note(ctx.config.touch(), 0, message);
-                    }
+            }
+        } else if mouse_down && self.mouse_was_pressed {
+            if let Some(notes) = self
+                .piano_keyboard
+                .handle_mouse_drag(Vec2::new(mouse_x, mouse_y))
+            {
+                for note in notes {
+                    let message = MidiMessage::NoteOn {
+                        key: u7::new(note),
+                        vel: u7::new(100),
+                    };
+                    ctx.output_manager
+                        .play_player_note(ctx.config.touch(), 0, message);
                 }
             }
         }
@@ -1391,10 +1446,13 @@ impl PlyPlayingScene {
         crate::gfx::set_shake(shake_x * 5.0, shake_y * 5.0);
 
         let keys = self.piano_keyboard.key_spans();
-        if let Some(frame) = self.view_frame(&keys) {
+        let mut fills = None;
+        if let Some(mut frame) = self.view_frame(&keys) {
+            frame.waiting = &view.waiting_notes;
             note_view::render(self.note_view, &frame);
+            fills = note_view::key_fills(self.note_view, &frame);
         }
-        self.piano_keyboard.render();
+        self.piano_keyboard.render_filled(fills.as_ref());
         let (range, shift, hint) = self.lumi_overlay;
         self.piano_keyboard.render_lumi_range(range, shift, hint);
         self.feedback.render();
@@ -2149,9 +2207,39 @@ mod behaviour_tests {
         let (behind, ahead) = scene.window_secs();
         assert_eq!(behind, 0.0);
         assert!(ahead > scene.keyboard_top() / speed, "the road shows more");
-        // A view that is not built yet draws as Falling.
         scene.set_note_view(&mut config, NoteView::SideScroll);
+        let lanes = vw() - scene.piano_keyboard.rect().right();
+        assert_eq!(scene.window_secs(), (0.0, lanes / speed));
+        scene.set_note_view(&mut config, NoteView::KeysOnly);
+        assert_eq!(scene.window_secs(), (0.0, 1.2));
+        scene.set_note_view(&mut config, NoteView::Falling);
         assert_eq!(scene.window_secs(), (0.0, scene.keyboard_top() / speed));
+    }
+
+    #[test]
+    fn the_keyboard_is_back_to_normal_after_switching_views() {
+        let mut config = Config::for_tests();
+        let mut scene = scene_with_notes();
+        scene.playback_time = 0.05;
+        scene.process_note_hit(72, 0.0);
+        let spans = scene.piano_keyboard.key_spans();
+        let rect = scene.piano_keyboard.rect();
+        let score = scene.live_score.score();
+        for view in NoteView::ALL {
+            scene.set_note_view(&mut config, view);
+            scene.set_note_view(&mut config, NoteView::Falling);
+            assert_eq!(scene.piano_keyboard.key_spans(), spans, "{view:?}");
+            assert_eq!(scene.piano_keyboard.rect(), rect, "{view:?}");
+            assert_eq!(scene.keyboard_top(), rect.y);
+        }
+        assert_eq!(scene.live_score.score(), score);
+        // The upright keyboard is pressed where it stands, not under it.
+        scene.set_note_view(&mut config, NoteView::SideScroll);
+        let keys = scene.piano_keyboard.rect();
+        assert_eq!(scene.keyboard_top(), keys.bottom());
+        assert!(scene.is_over_keyboard(keys.x + 10.0, keys.y + 10.0));
+        assert!(!scene.is_over_keyboard(keys.right() + 10.0, keys.y + 10.0));
+        scene.feed_key_hands();
     }
 
     #[test]
@@ -2210,8 +2298,8 @@ mod behaviour_tests {
         assert_eq!(vh() - 20.0 - scene.keyboard_top(), 216.0);
         assert_eq!(scene.hud_view().keyboard_top, 844.0);
         // The pointer hits the keys from the keyboard's top, not a fixed 150 px band.
-        assert!(!scene.is_over_keyboard(843.9));
-        assert!(scene.is_over_keyboard(844.0));
+        assert!(!scene.is_over_keyboard(960.0, 843.9));
+        assert!(scene.is_over_keyboard(960.0, 844.0));
     }
 
     #[test]

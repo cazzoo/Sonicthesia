@@ -264,6 +264,8 @@ impl NoteView {
         Self::Highway,
         Self::Sheet,
         Self::SheetFalling,
+        Self::SideScroll,
+        Self::KeysOnly,
     ];
 
     /// The view drawn for this choice: itself once built, else `Falling`.
