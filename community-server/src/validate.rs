@@ -99,6 +99,7 @@ pub fn check_course(bytes: &[u8], l: &Limits) -> ApiResult<CourseFile> {
     Ok(CourseFile { course, song_ids })
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 /// Parse a light plug-in and run it once in the sandbox. CPU bound: call off the async workers.
 pub fn check_light_plugin(bytes: &[u8], l: &Limits) -> ApiResult<LightPlugin> {
     if bytes.len() > l.max_light_plugin_bytes {

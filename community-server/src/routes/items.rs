@@ -130,6 +130,7 @@ pub async fn list_courses(
     list(&s, ItemKind::Course, q)
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn list_light_plugins(
     State(s): State<AppState>,
     Query(q): Query<ListQuery>,
@@ -150,6 +151,7 @@ fn light_plugin_path_id(nick: &str, plugin: &str) -> String {
     course_server_id(&nick.to_ascii_lowercase(), plugin)
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn get_light_plugin(
     State(s): State<AppState>,
     Path((nick, plugin)): Path<(String, String)>,
@@ -239,6 +241,7 @@ pub async fn course_file(
     .await
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn light_plugin_file(
     State(s): State<AppState>,
     parts: Parts,
@@ -562,6 +565,7 @@ pub async fn share_course(State(state): State<AppState>, s: Signed) -> ApiResult
     share(state, ItemKind::Course, s).await
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn share_light_plugin(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::LightPlugin, s).await
 }
@@ -610,6 +614,7 @@ pub async fn delete_course(
     )
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn delete_light_plugin(
     State(state): State<AppState>,
     Path((nick, plugin)): Path<(String, String)>,

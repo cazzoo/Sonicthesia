@@ -1,3 +1,4 @@
+#![allow(clippy::result_large_err)] // `ApiFail`, as in the server itself
 mod common;
 use axum::http::StatusCode;
 use common::*;
