@@ -144,7 +144,10 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(SCHEMA)?;
     // Databases from before `owner_deleted` existed; the error is "duplicate column" on new ones.
-    let _ = c.execute("ALTER TABLE items ADD COLUMN owner_deleted INTEGER NOT NULL DEFAULT 0", []);
+    let _ = c.execute(
+        "ALTER TABLE items ADD COLUMN owner_deleted INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     Ok(())
 }
 

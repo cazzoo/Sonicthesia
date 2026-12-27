@@ -88,7 +88,11 @@ fn hand_track<'a>(
 
 /// Format 1 file: tempo track, right hand (channel 0), left hand (channel 1); 480 ticks per quarter.
 pub fn render_smf(notes: &[LessonNote], bpm: f32, beats_per_bar: u8) -> Vec<u8> {
-    let bpm = if bpm.is_finite() && bpm > 0.0 { bpm } else { 60.0 };
+    let bpm = if bpm.is_finite() && bpm > 0.0 {
+        bpm
+    } else {
+        60.0
+    };
     let micros_per_quarter = (60_000_000.0 / bpm).round() as u32;
 
     let tempo = vec![
@@ -100,12 +104,7 @@ pub fn render_smf(notes: &[LessonNote], bpm: f32, beats_per_bar: u8) -> Vec<u8> 
         },
         TrackEvent {
             delta: u28::new(0),
-            kind: TrackEventKind::Meta(MetaMessage::TimeSignature(
-                beats_per_bar.max(1),
-                2,
-                24,
-                8,
-            )),
+            kind: TrackEventKind::Meta(MetaMessage::TimeSignature(beats_per_bar.max(1), 2, 24, 8)),
         },
         TrackEvent {
             delta: u28::new(0),
@@ -145,7 +144,11 @@ pub struct SmfMeta {
 /// Format 1 file, two tracks: right hand (channel 0) then left hand (channel 1). Track 0 also
 /// carries the tempo, the time signature, the title (track name) and the artist (text).
 pub fn render_smf_with(notes: &[LessonNote], meta: &SmfMeta) -> Vec<u8> {
-    let bpm = if meta.bpm.is_finite() && meta.bpm > 0.0 { meta.bpm } else { 60.0 };
+    let bpm = if meta.bpm.is_finite() && meta.bpm > 0.0 {
+        meta.bpm
+    } else {
+        60.0
+    };
     let micros_per_quarter = ((60_000_000.0 / bpm).round() as u32).min(0xff_ffff);
     let denominator = if meta.denominator == 8 { 8u8 } else { 4 };
     let power = denominator.trailing_zeros() as u8;
@@ -242,9 +245,7 @@ pub fn read_smf(bytes: &[u8]) -> Result<(Vec<LessonNote>, SmfMeta), String> {
                         }
                         MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
                             let k = key.as_int();
-                            if let Some(i) =
-                                open.iter().position(|o| o.0 == channel && o.1 == k)
-                            {
+                            if let Some(i) = open.iter().position(|o| o.0 == channel && o.1 == k) {
                                 let (_, _, start, vel) = open.remove(i);
                                 done.push((start, tick, k, vel));
                             }
@@ -372,7 +373,13 @@ mod tests {
 
     #[test]
     fn read_single_track_splits_at_middle_c() {
-        let meta = SmfMeta { bpm: 120.0, numerator: 4, denominator: 4, title: None, artist: None };
+        let meta = SmfMeta {
+            bpm: 120.0,
+            numerator: 4,
+            denominator: 4,
+            title: None,
+            artist: None,
+        };
         let one_hand: Vec<LessonNote> = fixture()
             .into_iter()
             .map(|mut n| {

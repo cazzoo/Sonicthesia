@@ -13,16 +13,25 @@ use rusqlite::params;
 pub const RESERVE_SECS: i64 = 30 * DAY;
 
 pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
-    Json(ServerInfo { takedown_contact: state.config.takedown_contact.clone() })
+    Json(ServerInfo {
+        takedown_contact: state.config.takedown_contact.clone(),
+    })
 }
 
 fn to_account(a: &AccountRow) -> Account {
-    Account { nickname: a.nickname.clone(), public_key: a.public_key.clone() }
+    Account {
+        nickname: a.nickname.clone(),
+        public_key: a.public_key.clone(),
+    }
 }
 
 pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<Account>> {
-    let req: CreateAccount = serde_json::from_slice(&s.body)
-        .map_err(|_| ApiFail::new(ApiErrorCode::NicknameInvalid, "expected {\"nickname\": ...}"))?;
+    let req: CreateAccount = serde_json::from_slice(&s.body).map_err(|_| {
+        ApiFail::new(
+            ApiErrorCode::NicknameInvalid,
+            "expected {\"nickname\": ...}",
+        )
+    })?;
     let nick = validate_nickname(&req.nickname)
         .map_err(|c| ApiFail::new(c, "nickname must be 3-20 letters, digits, _ or -"))?;
     let now = state.now();
@@ -39,7 +48,10 @@ pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
         return Ok(Json(to_account(&a)));
     }
     if !state.limiter().account_allowed(&s.ip, now, max_accounts) {
-        return Err(ApiFail::new(ApiErrorCode::RateLimited, "too many accounts created today"));
+        return Err(ApiFail::new(
+            ApiErrorCode::RateLimited,
+            "too many accounts created today",
+        ));
     }
     state.with_db(|c| {
         let tx = c.unchecked_transaction()?;
@@ -52,7 +64,12 @@ pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
                         params![format!("deleted:{}", holder.public_key), holder.public_key],
                     )?;
                 }
-                _ => return Err(ApiFail::new(ApiErrorCode::NicknameTaken, "nickname is taken")),
+                _ => {
+                    return Err(ApiFail::new(
+                        ApiErrorCode::NicknameTaken,
+                        "nickname is taken",
+                    ));
+                }
             }
         }
         tx.execute(
@@ -64,7 +81,10 @@ pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
     })?;
     // Only a created account counts against the per-IP quota.
     state.limiter().count_account(&s.ip, now);
-    Ok(Json(Account { nickname: nick, public_key: s.key }))
+    Ok(Json(Account {
+        nickname: nick,
+        public_key: s.key,
+    }))
 }
 
 pub async fn by_key(

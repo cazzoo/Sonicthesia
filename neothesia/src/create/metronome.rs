@@ -70,10 +70,19 @@ mod tests {
         let start = Instant::now() + Duration::from_secs(10);
         let ms = Duration::from_millis;
         // 120 BPM 4/4: a click every 500 ms; the count-in bar is 4 clicks before `start`.
-        let c = clicks_between(start, 120.0, Metre::FourFour, start - ms(2000), start + ms(2000));
+        let c = clicks_between(
+            start,
+            120.0,
+            Metre::FourFour,
+            start - ms(2000),
+            start + ms(2000),
+        );
         assert_eq!(c.len(), 8);
         let accents: Vec<bool> = c.iter().map(|x| x.1).collect();
-        assert_eq!(accents, [true, false, false, false, true, false, false, false]);
+        assert_eq!(
+            accents,
+            [true, false, false, false, true, false, false, false]
+        );
         assert_eq!(c[4].0, start);
         // Nothing before the count-in bar.
         let c = clicks_between(start, 120.0, Metre::FourFour, start - ms(5000), start);

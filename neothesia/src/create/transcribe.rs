@@ -65,7 +65,11 @@ pub fn audio_to_upload(samples: &[f32], rate: u32) -> Result<Vec<u8>, String> {
     if samples.len() as f64 / rate as f64 > MAX_SECS as f64 {
         return Err(TOO_LONG.to_string());
     }
-    Ok(wav::encode_16k_mono(&resample_linear(samples, rate, wav::SAMPLE_RATE)))
+    Ok(wav::encode_16k_mono(&resample_linear(
+        samples,
+        rate,
+        wav::SAMPLE_RATE,
+    )))
 }
 
 fn resample_linear(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -97,7 +101,11 @@ pub fn notes_to_take(notes: &[TranscribedNote]) -> Vec<LessonNote> {
     notes
         .iter()
         .map(|n| LessonNote {
-            hand: if n.pitch < SPLIT_PITCH { Hand::Left } else { Hand::Right },
+            hand: if n.pitch < SPLIT_PITCH {
+                Hand::Left
+            } else {
+                Hand::Right
+            },
             pitch: n.pitch,
             start_beats: n.start_secs * beats,
             len_beats: ((n.end_secs - n.start_secs) * beats).max(0.0),
@@ -124,7 +132,9 @@ impl JobFile {
     }
 
     pub fn save(&self, dir: &Path) {
-        let Ok(text) = ron::ser::to_string(self) else { return };
+        let Ok(text) = ron::ser::to_string(self) else {
+            return;
+        };
         let _ = std::fs::create_dir_all(dir);
         let _ = super::store::write_atomic(&Self::path(dir), text.as_bytes());
     }
@@ -150,7 +160,10 @@ pub enum TranscribeState {
     Recording,
     /// Resampling and encoding on a thread.
     Preparing,
-    Ready { secs: f32, wav: Vec<u8> },
+    Ready {
+        secs: f32,
+        wav: Vec<u8>,
+    },
     Uploading,
     Queued(u32),
     Running(u8),
@@ -165,7 +178,10 @@ impl TranscribeState {
     }
 
     pub fn start_recording(&mut self) {
-        if matches!(self, Self::Idle | Self::Ready { .. } | Self::Failed(_) | Self::Done) {
+        if matches!(
+            self,
+            Self::Idle | Self::Ready { .. } | Self::Failed(_) | Self::Done
+        ) {
             *self = Self::Recording;
         }
     }
@@ -202,7 +218,11 @@ impl TranscribeState {
     /// The server took the job. The answer is to our own upload, so it counts whatever the page
     /// showed meanwhile (a job we paid for is never ignored).
     pub fn created(&mut self, position: u32) {
-        *self = if position == 0 { Self::Running(0) } else { Self::Queued(position) };
+        *self = if position == 0 {
+            Self::Running(0)
+        } else {
+            Self::Queued(position)
+        };
     }
 
     /// A poll answer. Returns true when the notes are ready (the caller opens them).
@@ -235,8 +255,16 @@ impl TranscribeState {
 }
 
 fn failure_text(reason: &str, refunded: bool) -> String {
-    let reason = if reason == "cancelled" { "Cancelled" } else { reason };
-    if refunded { format!("{reason}. {REFUNDED}") } else { reason.to_string() }
+    let reason = if reason == "cancelled" {
+        "Cancelled"
+    } else {
+        reason
+    };
+    if refunded {
+        format!("{reason}. {REFUNDED}")
+    } else {
+        reason.to_string()
+    }
 }
 
 /// "Needs 4 min, you have 2. Buy minutes first".
@@ -261,7 +289,12 @@ mod tests {
     use super::*;
 
     fn note(pitch: u8, a: f32, b: f32) -> TranscribedNote {
-        TranscribedNote { pitch, start_secs: a, end_secs: b, velocity: 77 }
+        TranscribedNote {
+            pitch,
+            start_secs: a,
+            end_secs: b,
+            velocity: 77,
+        }
     }
 
     #[test]
@@ -275,7 +308,10 @@ mod tests {
         let ramp: Vec<f32> = (0..480).map(|i| i as f32 / 480.0).collect();
         let out = wav::decode_16k_mono(&audio_to_upload(&ramp, 48_000).unwrap()).unwrap();
         assert!(out.windows(2).all(|w| w[1] >= w[0]));
-        assert_eq!(audio_to_upload(&vec![0.0; 16_000 * 601], 16_000), Err(TOO_LONG.to_string()));
+        assert_eq!(
+            audio_to_upload(&vec![0.0; 16_000 * 601], 16_000),
+            Err(TOO_LONG.to_string())
+        );
         assert!(audio_to_upload(&vec![0.0; 16_000 * 600], 16_000).is_ok());
     }
 
@@ -320,7 +356,10 @@ mod tests {
         assert_eq!(s, TranscribeState::Done);
 
         let mut f = TranscribeState::Queued(1);
-        f.job_state(&JobState::Failed { reason: "cancelled".into(), refunded: true });
+        f.job_state(&JobState::Failed {
+            reason: "cancelled".into(),
+            refunded: true,
+        });
         assert_eq!(f, TranscribeState::Failed(format!("Cancelled. {REFUNDED}")));
         f.reset();
         assert_eq!(f, TranscribeState::Idle);
@@ -342,7 +381,10 @@ mod tests {
         assert_eq!(rec.len(), max_samples(rate));
         assert!(prepare_audio(&rec, rate).is_ok());
         // without the cut it would have been refused
-        assert_eq!(prepare_audio(&vec![0.1f32; max_samples(rate) + 1234], rate), Err(TOO_LONG.to_string()));
+        assert_eq!(
+            prepare_audio(&vec![0.1f32; max_samples(rate) + 1234], rate),
+            Err(TOO_LONG.to_string())
+        );
     }
 
     #[test]
@@ -360,7 +402,13 @@ mod tests {
     fn only_unanswered_or_busy_uploads_retry() {
         use crate::community::client::ClientError;
         use community_proto::api::{ApiError, ApiErrorCode as C};
-        let api = |code| ClientError::Api(ApiError { code, message: String::new(), existing: None });
+        let api = |code| {
+            ClientError::Api(ApiError {
+                code,
+                message: String::new(),
+                existing: None,
+            })
+        };
         assert!(start_retryable(&ClientError::Unreachable));
         assert!(start_retryable(&api(C::RateLimited)));
         assert!(!start_retryable(&api(C::InsufficientCredits)));
@@ -384,7 +432,11 @@ mod tests {
     fn job_file_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(JobFile::load(dir.path()), None);
-        let j = JobFile { id: "abc".into(), upload_id: "u1".into(), started_at: 5 };
+        let j = JobFile {
+            id: "abc".into(),
+            upload_id: "u1".into(),
+            started_at: 5,
+        };
         j.save(dir.path());
         assert_eq!(JobFile::load(dir.path()), Some(j));
         std::fs::write(JobFile::audio_path(dir.path()), b"x").unwrap();

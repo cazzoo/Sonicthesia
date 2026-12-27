@@ -5,14 +5,15 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::button::{lerp, with_alpha};
 use super::display::{CHIP_H, ChipTone, card_shadow, chip, chip_width, skeleton_alpha};
-use super::id::WidgetId;
 use super::icon::{Icon, draw_icon};
+use super::id::WidgetId;
 use super::images::{CoverState, paint_generated_cover_corners};
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    WHITE, draw_circle, draw_image_cover_corners, draw_styled, draw_rounded_rectangle, draw_rounded_rectangle_corners,
-    draw_shadow, draw_styled_ellipsized, ellipsize, pop_clip, push_clip, text_width, wrap_whole,
+    WHITE, draw_circle, draw_image_cover_corners, draw_rounded_rectangle,
+    draw_rounded_rectangle_corners, draw_shadow, draw_styled, draw_styled_ellipsized, ellipsize,
+    pop_clip, push_clip, text_width, wrap_whole,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme, theme_kind};
@@ -77,8 +78,9 @@ fn title_lines(w: f32, props: &MediaCardProps) -> Vec<String> {
     if text_width(props.title, TextStyle::BodyStrong) <= inner_w {
         return vec![props.title.to_string()];
     }
-    wrap_whole(props.title, TextStyle::BodyStrong, inner_w, 2)
-        .unwrap_or_else(|| vec![ellipsize(props.title, TextStyle::BodyStrong, inner_w).into_owned()])
+    wrap_whole(props.title, TextStyle::BodyStrong, inner_w, 2).unwrap_or_else(|| {
+        vec![ellipsize(props.title, TextStyle::BodyStrong, inner_w).into_owned()]
+    })
 }
 
 /// The card height for a card `w` wide: the image, then the text rows `props` has.
@@ -144,12 +146,24 @@ fn paint_cover_overlays(img: Rect, hover: f32, props: &MediaCardProps) {
         let h = 28.0;
         let (x, y) = (img.right() - space::S12 - w, img.y + space::S12);
         draw_rounded_rectangle(x, y, w, h, radius::CHIP, with_alpha(c(p.bg), 0.72));
-        draw_styled(text, x + space::S12, y + (h - TextStyle::Caption.spec().line_height) / 2.0, TextStyle::Caption, c(p.text));
+        draw_styled(
+            text,
+            x + space::S12,
+            y + (h - TextStyle::Caption.spec().line_height) / 2.0,
+            TextStyle::Caption,
+            c(p.text),
+        );
     }
     if props.hover_play && hover > 0.01 {
         let (cx, cy, d) = (img.x + img.w / 2.0, img.y + img.h / 2.0, 64.0);
         draw_circle(cx, cy, d / 2.0, with_alpha(c(p.accent), hover));
-        draw_icon(Icon::Play, cx + d * 0.04, cy, d * 0.4, with_alpha(c(p.on_accent), hover));
+        draw_icon(
+            Icon::Play,
+            cx + d * 0.04,
+            cy,
+            d * 0.4,
+            with_alpha(c(p.on_accent), hover),
+        );
     }
 }
 
@@ -170,7 +184,12 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
         radius::CARD,
         lerp(c(p.surface), c(p.surface_hover), hover),
     );
-    let img = Rect::new(rect.x, rect.y, rect.w, image_height(rect.w, props).min(rect.h));
+    let img = Rect::new(
+        rect.x,
+        rect.y,
+        rect.w,
+        image_height(rect.w, props).min(rect.h),
+    );
     paint_cover(img, props);
     paint_cover_overlays(img, hover, props);
 
@@ -193,7 +212,11 @@ pub fn paint_media_card(rect: Rect, visual: Visual, props: &MediaCardProps) {
             .map_or(0.0, |t| text_width(t, TextStyle::Small).min(inner_w / 2.0));
         let gap = if trailing_w > 0.0 { CHIP_GAP } else { 0.0 };
         // The star sits left of the trailing text: its room is not the chips'.
-        let star_w = if props.trailing_star && trailing_w > 0.0 { space::S4 + 16.0 } else { 0.0 };
+        let star_w = if props.trailing_star && trailing_w > 0.0 {
+            space::S4 + 16.0
+        } else {
+            0.0
+        };
         let n = visible_meta(props, (inner_w - trailing_w - star_w - gap).max(0.0));
         let mut x = inner_x;
         for (label, tone) in &props.meta[..n] {
@@ -258,7 +281,10 @@ mod tests {
 
     #[test]
     fn height_grows_with_the_rows_present() {
-        let bare = MediaCardProps { title: "Clair de Lune", ..Default::default() };
+        let bare = MediaCardProps {
+            title: "Clair de Lune",
+            ..Default::default()
+        };
         let full = MediaCardProps {
             subtitle: Some("Debussy"),
             meta: &META,
@@ -273,12 +299,18 @@ mod tests {
     }
 
     fn bare_clone<'a>(p: &MediaCardProps<'a>) -> MediaCardProps<'a> {
-        MediaCardProps { title: p.title, ..Default::default() }
+        MediaCardProps {
+            title: p.title,
+            ..Default::default()
+        }
     }
 
     #[test]
     fn meta_chips_that_do_not_fit_are_dropped_from_the_end() {
-        let props = MediaCardProps { meta: &META, ..Default::default() };
+        let props = MediaCardProps {
+            meta: &META,
+            ..Default::default()
+        };
         let two = chip_width("Easy", false) + CHIP_GAP + chip_width("Piano", false);
         assert_eq!(visible_meta(&props, 1000.0), 3);
         assert_eq!(visible_meta(&props, two + 1.0), 2);
@@ -300,12 +332,18 @@ mod tests {
         };
         let rect = Rect::new(0.0, 0.0, 280.0, 340.0);
         let texts = drawn_at_scale(130, || paint_media_card(rect, Visual::default(), &props));
-        let trailing = texts.iter().find(|t| t.text == "91%").expect("the score is drawn");
+        let trailing = texts
+            .iter()
+            .find(|t| t.text == "91%")
+            .expect("the score is drawn");
         let star_left = trailing.x - space::S4 - 16.0;
         for (label, _) in &meta {
             if let Some(t) = texts.iter().find(|t| t.text == *label) {
                 let chip_right = t.x + t.w + (chip_width(label, false) - t.w) / 2.0;
-                assert!(chip_right <= star_left + 0.5, "{label} chip ends at {chip_right}, the star starts at {star_left}");
+                assert!(
+                    chip_right <= star_left + 0.5,
+                    "{label} chip ends at {chip_right}, the star starts at {star_left}"
+                );
             }
         }
     }
@@ -324,14 +362,21 @@ mod tests {
         };
         let ctx = egui::Context::default();
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1920.0, 1080.0),
+            )),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
             gfx::begin_frame(ui.ctx());
             gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
             gfx::push_clip(outer.x, outer.y, outer.w, outer.h);
-            paint_media_card(Rect::new(20.0, 20.0, 400.0, 360.0), Visual::default(), &props);
+            paint_media_card(
+                Rect::new(20.0, 20.0, 400.0, 360.0),
+                Visual::default(),
+                &props,
+            );
             // Anything drawn now must still be inside the outer clip.
             gfx::draw_rectangle(0.0, 0.0, 2000.0, 2000.0, WHITE);
             gfx::pop_clip();
@@ -343,19 +388,32 @@ mod tests {
         for s in &out.shapes {
             // A fully clipped-out strip has an empty (inverted) rect, which draws nothing.
             let empty = s.clip_rect.width() <= 0.0 || s.clip_rect.height() <= 0.0;
-            assert!(empty || outer_e.contains_rect(s.clip_rect), "{:?}", s.clip_rect);
+            assert!(
+                empty || outer_e.contains_rect(s.clip_rect),
+                "{:?}",
+                s.clip_rect
+            );
         }
     }
 
     #[test]
     fn clicking_the_card_reports_a_click() {
         let rect = Rect::new(100.0, 100.0, 400.0, 360.0);
-        let props = MediaCardProps { title: "The Entertainer", ..Default::default() };
+        let props = MediaCardProps {
+            title: "The Entertainer",
+            ..Default::default()
+        };
         let id = WidgetId::new("card");
         let mut clicked = false;
-        frame(at(150.0, 150.0), || { media_card(id, rect, &props); });
-        frame(press(150.0, 150.0), || { media_card(id, rect, &props); });
-        frame(release(150.0, 150.0), || clicked = media_card(id, rect, &props).clicked);
+        frame(at(150.0, 150.0), || {
+            media_card(id, rect, &props);
+        });
+        frame(press(150.0, 150.0), || {
+            media_card(id, rect, &props);
+        });
+        frame(release(150.0, 150.0), || {
+            clicked = media_card(id, rect, &props).clicked
+        });
         assert!(clicked);
     }
 }

@@ -3,11 +3,11 @@
 //! Layout and slider maths are pure; [`Popovers`] turns presses into actions and draws.
 
 use crate::gfx::{draw_rounded_rectangle, draw_styled, text_width};
+use crate::ui::kit::Visual;
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::segmented::paint_slider;
 use crate::ui::kit::stage::paint_popover_panel;
-use crate::ui::kit::Visual;
 use crate::ui::theme::{c, theme};
 use neothesia_core::design::studio::{TextStyle, radius};
 
@@ -29,9 +29,16 @@ const GAP: f32 = 12.0;
 /// Where a popover of `w` by `h` goes for the button at `anchor`: centred under it (above it
 /// near the bottom edge), always fully on the canvas.
 pub fn popover_rect(anchor: Rect, w: f32, h: f32, canvas_w: f32, canvas_h: f32) -> Rect {
-    let x = (anchor.center().0 - w / 2.0).clamp(MARGIN.min(canvas_w - w).max(0.0), (canvas_w - w - MARGIN).max(0.0));
+    let x = (anchor.center().0 - w / 2.0).clamp(
+        MARGIN.min(canvas_w - w).max(0.0),
+        (canvas_w - w - MARGIN).max(0.0),
+    );
     let below = anchor.bottom() + GAP;
-    let y = if below + h > canvas_h - MARGIN { anchor.y - GAP - h } else { below };
+    let y = if below + h > canvas_h - MARGIN {
+        anchor.y - GAP - h
+    } else {
+        below
+    };
     Rect::new(x, y.clamp(0.0, (canvas_h - h).max(0.0)), w, h)
 }
 
@@ -76,7 +83,13 @@ const ROW_GAP: f32 = 12.0;
 const KNOB: f32 = 24.0;
 const PANEL_W: (f32, f32) = (300.0, 320.0);
 
-pub fn pop_layout(modal: Modal, l: &HudLayout, locked: bool, canvas_w: f32, canvas_h: f32) -> Option<PopLayout> {
+pub fn pop_layout(
+    modal: Modal,
+    l: &HudLayout,
+    locked: bool,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Option<PopLayout> {
     let anchor = match modal {
         Modal::Volume => l.popover_anchor_volume,
         Modal::Settings => l.popover_anchor_settings,
@@ -88,13 +101,37 @@ pub fn pop_layout(modal: Modal, l: &HudLayout, locked: bool, canvas_w: f32, canv
     let captions = TextStyle::Caption.spec().line_height;
     let has_row = modal == Modal::Volume || !locked;
     let h = PAD + header + ROW_H + captions + PAD + if has_row { ROW_GAP + ROW_H } else { 0.0 };
-    let w = if modal == Modal::Volume { PANEL_W.0 } else { PANEL_W.1 };
+    let w = if modal == Modal::Volume {
+        PANEL_W.0
+    } else {
+        PANEL_W.1
+    };
     let panel = popover_rect(anchor, w, h, canvas_w, canvas_h);
-    let slider = Rect::new(panel.x + PAD + KNOB / 2.0, panel.y + PAD + header, panel.w - 2.0 * PAD - KNOB, ROW_H);
-    let row = Rect::new(panel.x + PAD, slider.bottom() + captions + ROW_GAP, panel.w - 2.0 * PAD, ROW_H);
+    let slider = Rect::new(
+        panel.x + PAD + KNOB / 2.0,
+        panel.y + PAD + header,
+        panel.w - 2.0 * PAD - KNOB,
+        ROW_H,
+    );
+    let row = Rect::new(
+        panel.x + PAD,
+        slider.bottom() + captions + ROW_GAP,
+        panel.w - 2.0 * PAD,
+        ROW_H,
+    );
     Some(match modal {
-        Modal::Volume => PopLayout { panel, slider, mute: Some(row), all_settings: None },
-        _ => PopLayout { panel, slider, mute: None, all_settings: has_row.then_some(row) },
+        Modal::Volume => PopLayout {
+            panel,
+            slider,
+            mute: Some(row),
+            all_settings: None,
+        },
+        _ => PopLayout {
+            panel,
+            slider,
+            mute: None,
+            all_settings: has_row.then_some(row),
+        },
     })
 }
 
@@ -105,7 +142,14 @@ pub struct Popovers {
 }
 
 impl Popovers {
-    pub fn update(&mut self, l: &HudLayout, view: &HudView, canvas: (f32, f32), p: &Pointer, actions: &mut Vec<HudAction>) {
+    pub fn update(
+        &mut self,
+        l: &HudLayout,
+        view: &HudView,
+        canvas: (f32, f32),
+        p: &Pointer,
+        actions: &mut Vec<HudAction>,
+    ) {
         let Some(pl) = pop_layout(view.modal, l, view.locked, canvas.0, canvas.1) else {
             self.dragging = false;
             return;
@@ -141,21 +185,43 @@ impl Popovers {
 
         let (overline, value, fraction, low, high) = match view.modal {
             Modal::Volume => {
-                let value = if view.muted { "Muted".to_string() } else { format!("{}%", (view.gain * 100.0).round()) };
+                let value = if view.muted {
+                    "Muted".to_string()
+                } else {
+                    format!("{}%", (view.gain * 100.0).round())
+                };
                 let shown = if view.muted { 0.0 } else { view.gain };
                 ("Volume", value, shown / GAIN_MAX, "0%", "200%")
             }
             _ => {
                 let pct = (view.fall_speed.abs() / FALL_DEFAULT * 100.0).round();
-                ("Fall speed", format!("{pct}%"), unit_from_fall(view.fall_speed), "Slower", "Faster")
+                (
+                    "Fall speed",
+                    format!("{pct}%"),
+                    unit_from_fall(view.fall_speed),
+                    "Slower",
+                    "Faster",
+                )
             }
         };
         let header = TextStyle::BodyStrong.spec().line_height;
         let top = r.y + PAD;
         let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
-        draw_styled(overline, r.x + PAD, overline_top, TextStyle::Overline, c(pal.text_muted));
+        draw_styled(
+            overline,
+            r.x + PAD,
+            overline_top,
+            TextStyle::Overline,
+            c(pal.text_muted),
+        );
         let value_w = text_width(&value, TextStyle::BodyStrong);
-        draw_styled(&value, r.right() - PAD - value_w, top, TextStyle::BodyStrong, c(pal.text));
+        draw_styled(
+            &value,
+            r.right() - PAD - value_w,
+            top,
+            TextStyle::BodyStrong,
+            c(pal.text),
+        );
 
         let track = pl.slider;
         let paint = Rect::new(track.x - KNOB / 2.0, track.y, track.w + KNOB, track.h);
@@ -164,22 +230,54 @@ impl Popovers {
         paint_slider(
             paint.kit(),
             fraction,
-            Visual { hover: if over || held { 1.0 } else { 0.0 }, pressed: held, ..Visual::default() },
+            Visual {
+                hover: if over || held { 1.0 } else { 0.0 },
+                pressed: held,
+                ..Visual::default()
+            },
         );
         let captions_top = track.bottom();
-        draw_styled(low, r.x + PAD, captions_top, TextStyle::Caption, c(pal.text_muted));
+        draw_styled(
+            low,
+            r.x + PAD,
+            captions_top,
+            TextStyle::Caption,
+            c(pal.text_muted),
+        );
         let high_w = text_width(high, TextStyle::Caption);
-        draw_styled(high, r.right() - PAD - high_w, captions_top, TextStyle::Caption, c(pal.text_muted));
+        draw_styled(
+            high,
+            r.right() - PAD - high_w,
+            captions_top,
+            TextStyle::Caption,
+            c(pal.text_muted),
+        );
 
         if let Some(m) = pl.mute {
             let hover = interact(m, p, true);
             paint_row(m, hover.hovered, true);
-            let icon = if view.muted { Icon::Speaker } else { Icon::SpeakerOff };
+            let icon = if view.muted {
+                Icon::Speaker
+            } else {
+                Icon::SpeakerOff
+            };
             draw_icon(icon, m.x + 24.0, m.center().1, 20.0, c(pal.text));
             let text = if view.muted { "Unmute" } else { "Mute" };
             let style = TextStyle::BodyStrong;
-            draw_styled(text, m.x + 44.0, m.center().1 - style.spec().line_height / 2.0, style, c(pal.text));
-            kbd((m.right() - 12.0 - kbd_width("M"), m.center().1 - KBD_H / 2.0), "M");
+            draw_styled(
+                text,
+                m.x + 44.0,
+                m.center().1 - style.spec().line_height / 2.0,
+                style,
+                c(pal.text),
+            );
+            kbd(
+                (
+                    m.right() - 12.0 - kbd_width("M"),
+                    m.center().1 - KBD_H / 2.0,
+                ),
+                "M",
+            );
         }
         if let Some(a) = pl.all_settings {
             let hover = interact(a, p, true);
@@ -187,7 +285,13 @@ impl Popovers {
             let style = TextStyle::BodyStrong;
             let link = c(pal.accent_text);
             let x = a.x + 12.0;
-            let w = draw_styled("All settings", x, a.center().1 - style.spec().line_height / 2.0, style, link);
+            let w = draw_styled(
+                "All settings",
+                x,
+                a.center().1 - style.spec().line_height / 2.0,
+                style,
+                link,
+            );
             draw_icon(Icon::ChevronRight, x + w + 14.0, a.center().1, 18.0, link);
         }
     }
@@ -196,7 +300,11 @@ impl Popovers {
 /// A row inside the popover: on `surface` when it is a `filled` row, with a hover fill.
 fn paint_row(r: Rect, hovered: bool, filled: bool) {
     let pal = theme();
-    let fill = if hovered { pal.surface_hover } else { pal.surface };
+    let fill = if hovered {
+        pal.surface_hover
+    } else {
+        pal.surface
+    };
     if filled || hovered {
         draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, c(fill));
     }
@@ -251,10 +359,22 @@ mod tests {
 
     #[test]
     fn popover_text_stays_inside_its_panel_and_rows_at_every_text_scale() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping,
+        };
         for pct in [100u16, 115, 130] {
-            for (modal, locked) in [(Modal::Volume, false), (Modal::Settings, false), (Modal::Settings, true)] {
-                let view = HudView { modal, locked, gain: 1.25, fall_speed: 1000.0, ..Default::default() };
+            for (modal, locked) in [
+                (Modal::Volume, false),
+                (Modal::Settings, false),
+                (Modal::Settings, true),
+            ] {
+                let view = HudView {
+                    modal,
+                    locked,
+                    gain: 1.25,
+                    fall_speed: 1000.0,
+                    ..Default::default()
+                };
                 let mut areas = Vec::new();
                 let drawn = drawn_at_scale(pct, || {
                     let l = hud_layout(1920.0, 1080.0, 844.0, pct as f32 / 100.0);
@@ -282,6 +402,9 @@ mod tests {
             assert!(inside(&pl.panel, 1920.0, 1080.0));
         }
         let lesson = pop_layout(Modal::Settings, &l, true, 1920.0, 1080.0).unwrap();
-        assert!(lesson.all_settings.is_none(), "a lesson hides the link to all settings");
+        assert!(
+            lesson.all_settings.is_none(),
+            "a lesson hides the link to all settings"
+        );
     }
 }

@@ -87,7 +87,11 @@ fn song_selected(song: crate::Song) -> NeothesiaEvent {
 
 /// Put the hand and mode the record was saved with back into the session, so a resumed song
 /// plays the way it was left. Unknown text changes nothing.
-pub(crate) fn apply_saved_session(session: &mut SessionConfig, hand: Option<&str>, mode: Option<&str>) {
+pub(crate) fn apply_saved_session(
+    session: &mut SessionConfig,
+    hand: Option<&str>,
+    mode: Option<&str>,
+) {
     match hand.and_then(|h| h.split_whitespace().next()) {
         Some("Left") => session.hand_selection = HandSelection::Left,
         Some("Right") => session.hand_selection = HandSelection::Right,

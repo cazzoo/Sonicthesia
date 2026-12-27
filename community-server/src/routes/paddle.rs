@@ -32,13 +32,19 @@ pub fn verify(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
         }
     }
     let Some(ts_raw) = ts_raw else { return false };
-    let Ok(ts) = ts_raw.parse::<i64>() else { return false };
+    let Ok(ts) = ts_raw.parse::<i64>() else {
+        return false;
+    };
     if (now - ts).abs() > TOLERANCE_SECS {
         return false;
     }
     hashes.iter().any(|h| {
-        let Ok(expected) = data_encoding::HEXLOWER.decode(h.as_bytes()) else { return false };
-        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else { return false };
+        let Ok(expected) = data_encoding::HEXLOWER.decode(h.as_bytes()) else {
+            return false;
+        };
+        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+            return false;
+        };
         mac.update(ts_raw.as_bytes());
         mac.update(b":");
         mac.update(body);
@@ -47,12 +53,16 @@ pub fn verify(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
 }
 
 fn valid_key(k: &str) -> bool {
-    k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    k.len() == 64
+        && k.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 /// Paddle sends amounts as strings of minor units.
 fn amount(v: &serde_json::Value) -> Option<i64> {
-    v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_i64())
+    v.as_str()
+        .and_then(|s| s.parse().ok())
+        .or_else(|| v.as_i64())
 }
 
 /// Whether one of the paid items is the pack's own configured price.
@@ -69,8 +79,15 @@ pub async fn webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<StatusCode> {
-    let secret = state.config.paddle_webhook_secret.as_ref().ok_or_else(bad)?;
-    let sig = headers.get("paddle-signature").and_then(|v| v.to_str().ok()).ok_or_else(bad)?;
+    let secret = state
+        .config
+        .paddle_webhook_secret
+        .as_ref()
+        .ok_or_else(bad)?;
+    let sig = headers
+        .get("paddle-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(bad)?;
     if !verify(&secret.0, sig, &body, state.now()) {
         return Err(bad());
     }

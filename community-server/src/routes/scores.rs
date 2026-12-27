@@ -20,7 +20,10 @@ pub const BOARD_TOP: usize = 10;
 pub const VISIBLE_PLAYER: &str = "a.deleted_at IS NULL AND a.banned = 0";
 
 fn valid_song_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Keys of the live players `key` follows, plus `key` itself. `None` when they follow no one.
@@ -29,8 +32,9 @@ pub fn following_scope(c: &Connection, key: &str) -> rusqlite::Result<Option<Vec
         "SELECT f.followee_key FROM follows f JOIN accounts a ON a.public_key = f.followee_key
          WHERE f.follower_key = ?1 AND a.deleted_at IS NULL AND a.banned = 0",
     )?;
-    let mut keys: Vec<String> =
-        st.query_map(params![key], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut keys: Vec<String> = st
+        .query_map(params![key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     if keys.is_empty() {
         return Ok(None);
     }
@@ -67,7 +71,11 @@ pub fn rank_of(
     Ok(n as u32 + 1)
 }
 
-fn total_players(c: &Connection, song_id: &str, scope_keys: Option<&[String]>) -> rusqlite::Result<u32> {
+fn total_players(
+    c: &Connection,
+    song_id: &str,
+    scope_keys: Option<&[String]>,
+) -> rusqlite::Result<u32> {
     let sql = format!(
         "SELECT count(*) FROM scores s JOIN accounts a ON a.public_key = s.player_key
          WHERE s.song_id = ?1 AND {VISIBLE_PLAYER}{}",
@@ -82,7 +90,10 @@ fn total_players(c: &Connection, song_id: &str, scope_keys: Option<&[String]>) -
 pub(crate) fn live_account(c: &Connection, key: &str) -> ApiResult<()> {
     match db::account_by_key(c, key)? {
         Some(a) if a.deleted_at.is_none() && !a.banned => Ok(()),
-        _ => Err(ApiFail::new(ApiErrorCode::NotFound, "create an account first")),
+        _ => Err(ApiFail::new(
+            ApiErrorCode::NotFound,
+            "create an account first",
+        )),
     }
 }
 
@@ -96,7 +107,10 @@ pub async fn submit(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
     check_plausible(&req, now).map_err(|c| ApiFail::new(c, "implausible score"))?;
     state.with_db(|c| live_account(c, &s.key))?;
     if !state.limiter().allow_score(&s.key, now, SCORES_PER_HOUR) {
-        return Err(ApiFail::new(ApiErrorCode::RateLimited, "too many scores this hour"));
+        return Err(ApiFail::new(
+            ApiErrorCode::RateLimited,
+            "too many scores this hour",
+        ));
     }
     state.with_db(|c| {
         let tx = c.unchecked_transaction()?;
@@ -108,7 +122,11 @@ pub async fn submit(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
             )
             .optional()?;
         let improved = prev.is_none_or(|p| req.score as i64 > p);
-        let best = if improved { req.score } else { prev.unwrap_or(0) as u64 };
+        let best = if improved {
+            req.score
+        } else {
+            prev.unwrap_or(0) as u64
+        };
         let rank = rank_of(&tx, &req.song_id, best, None)?;
         if improved {
             tx.execute(
@@ -137,7 +155,12 @@ pub async fn submit(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
             None => None,
         };
         tx.commit()?;
-        Ok(Json(ScoreAck { improved, rank, total_players: total, following_rank }))
+        Ok(Json(ScoreAck {
+            improved,
+            rank,
+            total_players: total,
+            following_rank,
+        }))
     })
 }
 
@@ -201,7 +224,10 @@ pub async fn board(
     }
     let key = signed.map(|s| s.key);
     if q.scope == Scope::Following && key.is_none() {
-        return Err(ApiFail::new(ApiErrorCode::BadSignature, "sign in to see the following board"));
+        return Err(ApiFail::new(
+            ApiErrorCode::BadSignature,
+            "sign in to see the following board",
+        ));
     }
     state.with_db(|c| {
         let keys = match (q.scope, &key) {
@@ -233,7 +259,11 @@ pub async fn board(
             None => None,
         };
         let total = total_players(c, &song_id, scope)?;
-        Ok(Json(Board { top: top.into_iter().map(|r| r.entry).collect(), me, total_players: total }))
+        Ok(Json(Board {
+            top: top.into_iter().map(|r| r.entry).collect(),
+            me,
+            total_players: total,
+        }))
     })
 }
 

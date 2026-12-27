@@ -3,16 +3,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod model;
 
-pub use model::{
-    ComputerKeyboardChoice, ComputerKeyboardLayout, resolve_selection, BankSelectionV1, RoomV1, SoundConfigV1, ToneV1, TouchV1,
-    ColorSchemaV1, ColourModeV1, KnownDeviceV1, LumiSettingsV1, MicSettingsV1, OctaveModeV1, LUMI_UI_BRIGHTNESS,
-    LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY,
-};
 use model::{
     AppearanceConfig, AppearanceConfigV1, DevicesConfig, DevicesConfigV1, FilterState, History,
-    HistoryV1, LayoutConfig, LayoutConfigV1, Model, PianoThemeConfig, PlaybackConfig, PlaybackConfigV1,
-    SortPreference, SongLibraryConfig, SynthConfig, SynthConfigV2, WaterfallConfig,
-    WaterfallConfigV1,
+    HistoryV1, LayoutConfig, LayoutConfigV1, Model, PianoThemeConfig, PlaybackConfig,
+    PlaybackConfigV1, SongLibraryConfig, SortPreference, SynthConfig, SynthConfigV2,
+    WaterfallConfig, WaterfallConfigV1,
+};
+pub use model::{
+    BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout,
+    KnownDeviceV1, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY, LUMI_UI_SENSITIVITY, LumiSettingsV1,
+    MicSettingsV1, OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
 };
 
 pub use model::default_playback_gain;
@@ -23,7 +23,8 @@ fn ron_options() -> ron::Options {
 }
 
 impl Model {
-    fn load() -> Self {
+    /// Read the active settings; `backup` as in [`Self::load_from`].
+    fn load(backup: bool) -> Self {
         let Some(path) = crate::utils::resources::settings_ron() else {
             log::error!("settings: no settings path available, using defaults");
             return Self::default();
@@ -35,7 +36,7 @@ impl Model {
             // Read-only legacy file: never back it up (its directory is the app bundle).
             return Self::load_from(&legacy, false);
         }
-        Self::load_from(&path, true)
+        Self::load_from(&path, backup)
     }
 
     /// Reads settings from `path`. A missing file gives defaults. An unreadable or
@@ -207,9 +208,15 @@ impl Default for Config {
 
 impl Config {
     pub fn new() -> Self {
-        let mut config = Model::load().build();
+        let mut config = Model::load(true).build();
         config.save_path = crate::utils::resources::settings_ron();
         config
+    }
+
+    /// The saved settings, for reading only: `save` does nothing and an unreadable file is
+    /// not backed up, so nothing is written.
+    pub fn read_only() -> Self {
+        Model::load(false).build()
     }
 
     /// The default settings. Never reads or writes `settings.ron` (`save` does nothing),
@@ -301,7 +308,9 @@ impl Config {
 
     /// The layout learned from key presses, if any (an unknown stored value reads as none).
     pub fn detected_keyboard_layout(&self) -> Option<ComputerKeyboardLayout> {
-        self.detected_keyboard_layout.as_deref().and_then(ComputerKeyboardLayout::from_id)
+        self.detected_keyboard_layout
+            .as_deref()
+            .and_then(ComputerKeyboardLayout::from_id)
     }
 
     /// Remember the detected layout; true when it is not the one already stored, so the caller
@@ -317,7 +326,8 @@ impl Config {
     /// The layout whose letters are shown: the manual choice, else the detected layout, else
     /// QWERTY.
     pub fn computer_keyboard_layout(&self) -> ComputerKeyboardLayout {
-        self.computer_keyboard_choice().resolve(self.detected_keyboard_layout())
+        self.computer_keyboard_choice()
+            .resolve(self.detected_keyboard_layout())
     }
 
     /// Whether ranked scores are sent to the community server (default on).
@@ -591,10 +601,18 @@ impl Config {
             }
             SynthConfig::V2(v2) => v2.velocity_enabled = enabled,
         }
-        self.sound.default_touch = if enabled { TouchV1::Normal } else { TouchV1::Fixed };
+        self.sound.default_touch = if enabled {
+            TouchV1::Normal
+        } else {
+            TouchV1::Fixed
+        };
         if let Some(path) = self.sound.selection.as_ref().map(|s| s.path.clone()) {
             let mut tone = self.tone_for(&path);
-            tone.touch = if enabled { TouchV1::Normal } else { TouchV1::Fixed };
+            tone.touch = if enabled {
+                TouchV1::Normal
+            } else {
+                TouchV1::Fixed
+            };
             self.set_tone_for(&path, tone);
         }
     }
@@ -890,9 +908,7 @@ mod tests {
             },
         ];
         cfg.set_known_devices(v.clone());
-        let s = ron_options()
-            .to_string(&Model::from_config(cfg))
-            .unwrap();
+        let s = ron_options().to_string(&Model::from_config(cfg)).unwrap();
         let back = parse(&s);
         assert_eq!(back.known_devices(), v.as_slice());
     }
@@ -909,7 +925,14 @@ mod tests {
         assert_eq!(d.octave_mode, OctaveModeV1::Auto);
         assert_eq!((d.light_brightness, d.hint_lead_ms), (None, 1500));
         assert_eq!(d.menu_colour_mode, None);
-        assert_eq!((d.strike_sensitivity, d.pressure_sensitivity, d.fixed_velocity), (None, None, None));
+        assert_eq!(
+            (
+                d.strike_sensitivity,
+                d.pressure_sensitivity,
+                d.fixed_velocity
+            ),
+            (None, None, None)
+        );
         // A partial `lumi` struct fills the rest with defaults.
         let cfg = parse(
             r#"(devices: V1(output: None, input: None, separate_channels: false, known_devices: [(id: "L", enabled: true, game_sound: true, lumi: Some(strike_sensitivity: 5))]))"#,
@@ -926,7 +949,10 @@ mod tests {
         assert_eq!(s.octave_mode, OctaveModeV1::Manual);
         assert_eq!(s.light_brightness, Some(55));
         assert_eq!(s.menu_colour_mode, Some(ColourModeV1::Night));
-        assert_eq!((s.strike_sensitivity, s.pressure_sensitivity), (Some(30), Some(40)));
+        assert_eq!(
+            (s.strike_sensitivity, s.pressure_sensitivity),
+            (Some(30), Some(40))
+        );
         assert_eq!(s.fixed_velocity, None);
         // Old `fixed_velocity: Some(90)` and new `Some(..)` forms both load.
         let cfg = parse(
@@ -988,16 +1014,23 @@ mod tests {
         assert!(!cfg.sound().show_all_instruments);
         let t = cfg.tone_for(Path::new("/x/a.sf2"));
         assert_eq!(t, ToneV1::default());
-        assert_eq!((t.room, t.touch, t.a4_hz, t.trim_db), (RoomV1::SmallRoom, TouchV1::Normal, 440.0, 0.0));
+        assert_eq!(
+            (t.room, t.touch, t.a4_hz, t.trim_db),
+            (RoomV1::SmallRoom, TouchV1::Normal, 440.0, 0.0)
+        );
         assert_eq!(cfg.touch(), TouchV1::Normal);
     }
 
     #[test]
     fn migrate_velocity_flag() {
-        let off = parse(r#"(synth: V2(soundfont_folders: [], velocity_enabled: false, soundfont_path: Some("/a/x.sf2")))"#);
+        let off = parse(
+            r#"(synth: V2(soundfont_folders: [], velocity_enabled: false, soundfont_path: Some("/a/x.sf2")))"#,
+        );
         assert_eq!(off.touch(), TouchV1::Fixed);
         assert!(!off.velocity_enabled());
-        let on = parse(r#"(synth: V2(soundfont_folders: [], velocity_enabled: true, soundfont_path: Some("/a/x.sf2")))"#);
+        let on = parse(
+            r#"(synth: V2(soundfont_folders: [], velocity_enabled: true, soundfont_path: Some("/a/x.sf2")))"#,
+        );
         assert_eq!(on.touch(), TouchV1::Normal);
         assert!(on.velocity_enabled());
         // No soundfont: the legacy flag still decides.
@@ -1009,7 +1042,11 @@ mod tests {
     fn legacy_fixed_touch_survives_first_bank_pick() {
         let mut cfg = parse(r#"(synth: V2(soundfont_folders: [], velocity_enabled: false))"#);
         assert_eq!(cfg.touch(), TouchV1::Fixed);
-        cfg.set_bank_selection(BankSelectionV1 { path: PathBuf::from("/a/x.sf2"), bank: 0, program: 0 });
+        cfg.set_bank_selection(BankSelectionV1 {
+            path: PathBuf::from("/a/x.sf2"),
+            bank: 0,
+            program: 0,
+        });
         assert_eq!(cfg.touch(), TouchV1::Fixed);
         assert_eq!(cfg.tone_for(Path::new("/a/x.sf2")).touch, TouchV1::Fixed);
     }
@@ -1026,7 +1063,11 @@ mod tests {
     #[test]
     fn sound_section_roundtrips_and_wins_over_migration() {
         let mut cfg = Config::from_model_default();
-        cfg.set_bank_selection(BankSelectionV1 { path: "/b/y.sf2".into(), bank: 8, program: 1 });
+        cfg.set_bank_selection(BankSelectionV1 {
+            path: "/b/y.sf2".into(),
+            bank: 8,
+            program: 1,
+        });
         let ron = ron_options().to_string(&Model::from_config(cfg)).unwrap();
         let back = parse(&ron);
         assert_eq!(back.bank_selection().unwrap().program, 1);
@@ -1036,10 +1077,30 @@ mod tests {
     fn tone_clamps() {
         let mut cfg = Config::from_model_default();
         let p = Path::new("/a/x.sf2");
-        cfg.set_tone_for(p, ToneV1 { a4_hz: 500.0, trim_db: -40.0, ..ToneV1::default() });
-        assert_eq!((cfg.tone_for(p).a4_hz, cfg.tone_for(p).trim_db), (450.0, -12.0));
-        cfg.set_tone_for(p, ToneV1 { a4_hz: 400.0, trim_db: 20.0, ..ToneV1::default() });
-        assert_eq!((cfg.tone_for(p).a4_hz, cfg.tone_for(p).trim_db), (430.0, 6.0));
+        cfg.set_tone_for(
+            p,
+            ToneV1 {
+                a4_hz: 500.0,
+                trim_db: -40.0,
+                ..ToneV1::default()
+            },
+        );
+        assert_eq!(
+            (cfg.tone_for(p).a4_hz, cfg.tone_for(p).trim_db),
+            (450.0, -12.0)
+        );
+        cfg.set_tone_for(
+            p,
+            ToneV1 {
+                a4_hz: 400.0,
+                trim_db: 20.0,
+                ..ToneV1::default()
+            },
+        );
+        assert_eq!(
+            (cfg.tone_for(p).a4_hz, cfg.tone_for(p).trim_db),
+            (430.0, 6.0)
+        );
     }
 
     #[test]
@@ -1047,14 +1108,24 @@ mod tests {
         let mut cfg = Config::from_model_default();
         let a = Path::new("/one/piano.sf2");
         let b = Path::new("/two/piano.sf2");
-        cfg.set_tone_for(a, ToneV1 { room: RoomV1::Hall, ..ToneV1::default() });
+        cfg.set_tone_for(
+            a,
+            ToneV1 {
+                room: RoomV1::Hall,
+                ..ToneV1::default()
+            },
+        );
         assert_eq!(cfg.tone_for(a).room, RoomV1::Hall);
         assert_eq!(cfg.tone_for(b).room, RoomV1::SmallRoom);
     }
 
     #[test]
     fn resolve_missing_falls_back() {
-        let sel = BankSelectionV1 { path: "/gone/old.sf2".into(), bank: 0, program: 0 };
+        let sel = BankSelectionV1 {
+            path: "/gone/old.sf2".into(),
+            bank: 0,
+            program: 0,
+        };
         let bundled = Some(PathBuf::from("/app/default.sf2"));
         let (load, missing) = resolve_selection(Some(&sel), |_| false, bundled.clone());
         assert_eq!(load, bundled);
@@ -1104,7 +1175,10 @@ mod tests {
 
     #[test]
     fn config_round_trips_ui_theme() {
-        assert_eq!(parse("(waterfall: V1(animation_speed: 400.0))").ui_theme(), "dark");
+        assert_eq!(
+            parse("(waterfall: V1(animation_speed: 400.0))").ui_theme(),
+            "dark"
+        );
         let mut cfg = Config::from_model_default();
         cfg.set_ui_theme("light".into());
         assert_eq!(parse("(ui_theme: \"light\")").ui_theme(), "light");
@@ -1148,7 +1222,12 @@ mod tests {
         assert_eq!(cfg.mic_settings("Microphone"), None);
         let d = MicSettingsV1::default();
         assert_eq!(
-            (d.input_device, d.latency_ms, d.noise_floor_db, d.sensitivity_db),
+            (
+                d.input_device,
+                d.latency_ms,
+                d.noise_floor_db,
+                d.sensitivity_db
+            ),
             (None, 0.0, -60.0, 0.0)
         );
         // A partial `mic` struct fills the rest with defaults.
@@ -1171,11 +1250,16 @@ mod tests {
         let dir = temp_dir("rt");
         let path = dir.join("nested").join("settings.ron");
         let mut cfg = Config::from_model_default();
-        cfg.song_library.add_song_directory(PathBuf::from("/songs/public-domain"));
-        cfg.synth_config.add_soundfont_folder(PathBuf::from("/fonts/free"));
+        cfg.song_library
+            .add_song_directory(PathBuf::from("/songs/public-domain"));
+        cfg.synth_config
+            .add_soundfont_folder(PathBuf::from("/fonts/free"));
         cfg.save_to(&path).unwrap();
         let back = Model::load_from(&path, true).build();
-        assert_eq!(back.song_directories(), vec![PathBuf::from("/songs/public-domain")]);
+        assert_eq!(
+            back.song_directories(),
+            vec![PathBuf::from("/songs/public-domain")]
+        );
         assert_eq!(
             back.synth_config.soundfont_folders(),
             &vec![PathBuf::from("/fonts/free")]
@@ -1223,36 +1307,86 @@ mod tests {
     fn the_keyboard_layout_choice_defaults_to_match_and_unknown_ids_read_as_match() {
         use ComputerKeyboardChoice::{Manual, Match};
         // An old file without the setting, a fresh install and a stored "auto" all match.
-        assert_eq!(parse("(share_scores: true)").computer_keyboard_choice(), Match);
+        assert_eq!(
+            parse("(share_scores: true)").computer_keyboard_choice(),
+            Match
+        );
         assert_eq!(Config::for_tests().computer_keyboard_choice(), Match);
-        assert_eq!(parse("(computer_keyboard_layout: \"auto\")").computer_keyboard_choice(), Match);
-        assert_eq!(parse("(computer_keyboard_layout: \"azerty\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Azerty));
-        assert_eq!(parse("(computer_keyboard_layout: \"qwertz\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Qwertz));
-        assert_eq!(parse("(computer_keyboard_layout: \"qwerty\")").computer_keyboard_choice(), Manual(ComputerKeyboardLayout::Qwerty));
-        assert_eq!(parse("(computer_keyboard_layout: \"dvorak\")").computer_keyboard_choice(), Match);
-        assert_eq!(parse("(computer_keyboard_layout: \"\")").computer_keyboard_choice(), Match);
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"auto\")").computer_keyboard_choice(),
+            Match
+        );
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"azerty\")").computer_keyboard_choice(),
+            Manual(ComputerKeyboardLayout::Azerty)
+        );
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"qwertz\")").computer_keyboard_choice(),
+            Manual(ComputerKeyboardLayout::Qwertz)
+        );
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"qwerty\")").computer_keyboard_choice(),
+            Manual(ComputerKeyboardLayout::Qwerty)
+        );
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"dvorak\")").computer_keyboard_choice(),
+            Match
+        );
+        assert_eq!(
+            parse("(computer_keyboard_layout: \"\")").computer_keyboard_choice(),
+            Match
+        );
     }
 
     #[test]
     fn the_detected_layout_defaults_to_none_and_an_unknown_one_reads_as_none() {
-        assert_eq!(parse("(share_scores: true)").detected_keyboard_layout(), None);
+        assert_eq!(
+            parse("(share_scores: true)").detected_keyboard_layout(),
+            None
+        );
         assert_eq!(Config::for_tests().detected_keyboard_layout(), None);
-        assert_eq!(parse("(detected_keyboard_layout: Some(\"qwertz\"))").detected_keyboard_layout(), Some(ComputerKeyboardLayout::Qwertz));
-        assert_eq!(parse("(detected_keyboard_layout: Some(\"dvorak\"))").detected_keyboard_layout(), None);
+        assert_eq!(
+            parse("(detected_keyboard_layout: Some(\"qwertz\"))").detected_keyboard_layout(),
+            Some(ComputerKeyboardLayout::Qwertz)
+        );
+        assert_eq!(
+            parse("(detected_keyboard_layout: Some(\"dvorak\"))").detected_keyboard_layout(),
+            None
+        );
     }
 
     #[test]
     fn the_letters_shown_are_the_manual_choice_else_the_detected_layout_else_qwerty() {
         use ComputerKeyboardChoice::{Manual, Match};
         let mut cfg = Config::for_tests();
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwerty, "nothing detected yet");
-        assert!(cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz), "a new layout is a change");
-        assert!(!cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz), "the same one is not");
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
+        assert_eq!(
+            cfg.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Qwerty,
+            "nothing detected yet"
+        );
+        assert!(
+            cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz),
+            "a new layout is a change"
+        );
+        assert!(
+            !cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz),
+            "the same one is not"
+        );
+        assert_eq!(
+            cfg.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Qwertz
+        );
         cfg.set_computer_keyboard_choice(Manual(ComputerKeyboardLayout::Azerty));
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty, "a manual choice wins");
+        assert_eq!(
+            cfg.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Azerty,
+            "a manual choice wins"
+        );
         cfg.set_computer_keyboard_choice(Match);
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Qwertz);
+        assert_eq!(
+            cfg.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Qwertz
+        );
     }
 
     #[test]
@@ -1260,15 +1394,23 @@ mod tests {
         let dir = temp_dir("kb_layout");
         let path = dir.join("settings.ron");
         let mut cfg = Config::for_tests();
-        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
+        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(
+            ComputerKeyboardLayout::Azerty,
+        ));
         cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Qwertz);
         cfg.save_to(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("computer_keyboard_layout: \"azerty\""));
         assert!(text.contains("detected_keyboard_layout: Some(\"qwertz\")"));
         let back = Model::load_from(&path, true).build();
-        assert_eq!(back.computer_keyboard_choice(), ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty));
-        assert_eq!(back.detected_keyboard_layout(), Some(ComputerKeyboardLayout::Qwertz));
+        assert_eq!(
+            back.computer_keyboard_choice(),
+            ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Azerty)
+        );
+        assert_eq!(
+            back.detected_keyboard_layout(),
+            Some(ComputerKeyboardLayout::Qwertz)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1305,8 +1447,10 @@ mod tests {
     #[test]
     fn reset_settings_keeps_folders_devices_and_flags() {
         let mut cfg = Config::for_tests();
-        cfg.song_library.add_song_directory(PathBuf::from("/songs/public-domain"));
-        cfg.synth_config.add_soundfont_folder(PathBuf::from("/fonts/free"));
+        cfg.song_library
+            .add_song_directory(PathBuf::from("/songs/public-domain"));
+        cfg.synth_config
+            .add_soundfont_folder(PathBuf::from("/fonts/free"));
         cfg.set_known_devices(vec![KnownDeviceV1 {
             id: "Microphone".into(),
             enabled: true,
@@ -1327,7 +1471,9 @@ mod tests {
         cfg.set_reduce_motion(true);
         cfg.set_follow_system_theme(true);
         cfg.set_use_computer_keyboard(true);
-        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Qwertz));
+        cfg.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(
+            ComputerKeyboardLayout::Qwertz,
+        ));
         cfg.set_detected_keyboard_layout(ComputerKeyboardLayout::Azerty);
         cfg.set_audio_gain(2.5);
         cfg.set_piano_range_start(30);
@@ -1336,7 +1482,10 @@ mod tests {
 
         cfg.reset_settings();
 
-        assert_eq!(cfg.song_directories(), vec![PathBuf::from("/songs/public-domain")]);
+        assert_eq!(
+            cfg.song_directories(),
+            vec![PathBuf::from("/songs/public-domain")]
+        );
         assert_eq!(
             cfg.synth_config.soundfont_folders(),
             &vec![PathBuf::from("/fonts/free")]
@@ -1345,7 +1494,10 @@ mod tests {
         assert_eq!(cfg.mic_settings("Microphone").unwrap().latency_ms, 90.0);
         assert!(!cfg.share_scores());
         assert!(!cfg.needs_first_run(true));
-        assert_eq!(cfg.community_server.as_deref(), Some("https://example.invalid"));
+        assert_eq!(
+            cfg.community_server.as_deref(),
+            Some("https://example.invalid")
+        );
         assert_eq!(
             cfg.history.last_opened_song,
             Some(PathBuf::from("/songs/public-domain/a.mid"))
@@ -1359,9 +1511,18 @@ mod tests {
         assert!(!cfg.use_computer_keyboard());
         // The choice is a preference and resets; the detected layout is a fact about the
         // hardware and stays.
-        assert_eq!(cfg.computer_keyboard_choice(), ComputerKeyboardChoice::Match);
-        assert_eq!(cfg.detected_keyboard_layout(), Some(ComputerKeyboardLayout::Azerty));
-        assert_eq!(cfg.computer_keyboard_layout(), ComputerKeyboardLayout::Azerty);
+        assert_eq!(
+            cfg.computer_keyboard_choice(),
+            ComputerKeyboardChoice::Match
+        );
+        assert_eq!(
+            cfg.detected_keyboard_layout(),
+            Some(ComputerKeyboardLayout::Azerty)
+        );
+        assert_eq!(
+            cfg.computer_keyboard_layout(),
+            ComputerKeyboardLayout::Azerty
+        );
         assert_eq!(cfg.audio_gain(), defaults.audio_gain());
         assert_eq!(cfg.piano_range(), defaults.piano_range());
         assert_eq!(cfg.output(), defaults.output());
@@ -1398,7 +1559,9 @@ mod tests {
             t.join().unwrap();
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        ron_options().from_str::<Model>(&text).expect("settings file must parse");
+        ron_options()
+            .from_str::<Model>(&text)
+            .expect("settings file must parse");
         let leftovers = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(leftovers, 1, "no temp file may be left behind");
         let _ = std::fs::remove_dir_all(dir);

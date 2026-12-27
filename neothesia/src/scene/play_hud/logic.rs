@@ -59,7 +59,9 @@ pub fn snap_to_bar(measures: &[Duration], t: f32) -> f32 {
 
 /// Length of the bar that contains `at`, when the song has bar data.
 fn bar_len(measures: &[Duration], at: f32) -> Option<f32> {
-    let i = measures.partition_point(|m| secs(m) <= at).saturating_sub(1);
+    let i = measures
+        .partition_point(|m| secs(m) <= at)
+        .saturating_sub(1);
     let len = match (measures.get(i), measures.get(i + 1)) {
         (Some(a), Some(b)) => secs(b) - secs(a),
         (Some(a), None) if i > 0 => secs(a) - secs(&measures[i - 1]),
@@ -121,7 +123,9 @@ pub fn default_loop(measures: &[Duration], now: f32, song_len: f32) -> (f32, f32
         let s = now.clamp(0.0, song_len);
         (s, (s + 4.0).min(song_len))
     } else {
-        let i = measures.partition_point(|m| secs(m) <= now).saturating_sub(1);
+        let i = measures
+            .partition_point(|m| secs(m) <= now)
+            .saturating_sub(1);
         let s = measures.get(i).map_or(0.0, secs).clamp(0.0, song_len);
         let e = measures.get(i + 4).map_or(song_len, secs).min(song_len);
         (s, e)
@@ -151,10 +155,15 @@ pub fn drag_loop_handle(
 ) -> (f32, f32) {
     let snapped = snap_to_bar(measures, t).clamp(0.0, song_len.max(0.0));
     let (start, end) = region;
-    let min_span = bar_len(measures, start).unwrap_or(1.0).min(song_len.max(0.0));
+    let min_span = bar_len(measures, start)
+        .unwrap_or(1.0)
+        .min(song_len.max(0.0));
     match handle {
         LoopHandle::Start => ((snapped.min(end - min_span)).max(0.0), end),
-        LoopHandle::End => (start, (snapped.max(start + min_span)).min(song_len.max(0.0))),
+        LoopHandle::End => (
+            start,
+            (snapped.max(start + min_span)).min(song_len.max(0.0)),
+        ),
     }
 }
 
@@ -165,12 +174,17 @@ pub fn seek_target(measures: &[Duration], now: f32, bars: i32, song_len: f32) ->
     if measures.is_empty() {
         return (now + bars as f32 * 2.0).clamp(0.0, song_len);
     }
-    let i = measures.partition_point(|m| secs(m) <= now).saturating_sub(1) as i32;
+    let i = measures
+        .partition_point(|m| secs(m) <= now)
+        .saturating_sub(1) as i32;
     let target = i + bars;
     if target < 0 {
         0.0
     } else {
-        measures.get(target as usize).map_or(song_len, secs).min(song_len)
+        measures
+            .get(target as usize)
+            .map_or(song_len, secs)
+            .min(song_len)
     }
 }
 
@@ -198,7 +212,10 @@ impl Default for HudFade {
 
 impl HudFade {
     pub fn new() -> Self {
-        Self { alpha: 1.0, idle: 0.0 }
+        Self {
+            alpha: 1.0,
+            idle: 0.0,
+        }
     }
 
     /// `awake`: the pointer moved, a button is down or something is being dragged.
@@ -324,11 +341,7 @@ pub fn wait_note_hit(waiting: &mut HashMap<u8, u64>, satisfied: &mut HashMap<u8,
 /// The volume actually sent to the synth: silent while muted, otherwise the stored volume on
 /// the 5 % grid inside 0–200 % (NaN becomes 100 %).
 pub fn output_gain(muted: bool, gain: f32) -> f32 {
-    if muted {
-        0.0
-    } else {
-        step_gain(gain, 0)
-    }
+    if muted { 0.0 } else { step_gain(gain, 0) }
 }
 
 /// Tooltip opacity for a HUD at `fade_alpha`: none once the HUD is dimmed, so a pointer left
@@ -396,14 +409,23 @@ mod tests {
     #[test]
     fn wait_releases_once_the_notes_are_hit() {
         let (mut waiting, mut satisfied) = wait_sets();
-        assert!(wait_blocked(&mut waiting, &mut satisfied, &[(60, 100)]), "a note is due");
+        assert!(
+            wait_blocked(&mut waiting, &mut satisfied, &[(60, 100)]),
+            "a note is due"
+        );
         wait_note_hit(&mut waiting, &mut satisfied, 60);
         assert!(
             !wait_blocked(&mut waiting, &mut satisfied, &[(60, 100)]),
             "the hit note is still sounding but must not hold the song again"
         );
-        assert!(!wait_blocked(&mut waiting, &mut satisfied, &[]), "note over");
-        assert!(wait_blocked(&mut waiting, &mut satisfied, &[(60, 900)]), "the next note on that key waits again");
+        assert!(
+            !wait_blocked(&mut waiting, &mut satisfied, &[]),
+            "note over"
+        );
+        assert!(
+            wait_blocked(&mut waiting, &mut satisfied, &[(60, 900)]),
+            "the next note on that key waits again"
+        );
     }
 
     #[test]
@@ -412,7 +434,10 @@ mod tests {
         let chord = [(60, 100), (64, 100)];
         assert!(wait_blocked(&mut waiting, &mut satisfied, &chord));
         wait_note_hit(&mut waiting, &mut satisfied, 60);
-        assert!(wait_blocked(&mut waiting, &mut satisfied, &chord), "64 is still due");
+        assert!(
+            wait_blocked(&mut waiting, &mut satisfied, &chord),
+            "64 is still due"
+        );
         wait_note_hit(&mut waiting, &mut satisfied, 64);
         assert!(!wait_blocked(&mut waiting, &mut satisfied, &chord));
     }
@@ -421,7 +446,10 @@ mod tests {
     fn wait_forgets_notes_that_are_gone_after_a_seek() {
         let (mut waiting, mut satisfied) = wait_sets();
         assert!(wait_blocked(&mut waiting, &mut satisfied, &[(60, 100)]));
-        assert!(!wait_blocked(&mut waiting, &mut satisfied, &[]), "nothing is due at the new position");
+        assert!(
+            !wait_blocked(&mut waiting, &mut satisfied, &[]),
+            "nothing is due at the new position"
+        );
         assert!(waiting.is_empty());
     }
 
@@ -451,7 +479,11 @@ mod tests {
     fn output_gain_is_silent_when_muted_and_always_in_range() {
         assert_eq!(output_gain(true, 1.0), 0.0);
         assert_eq!(output_gain(false, 1.0), 1.0);
-        assert_eq!(output_gain(false, f32::NAN), 1.0, "a corrupt config volume is 100 %");
+        assert_eq!(
+            output_gain(false, f32::NAN),
+            1.0,
+            "a corrupt config volume is 100 %"
+        );
         assert_eq!(output_gain(false, 7.0), GAIN_MAX);
         assert_eq!(output_gain(false, -1.0), 0.0);
     }
@@ -459,7 +491,11 @@ mod tests {
     #[test]
     fn tooltip_alpha_fades_out_with_the_hud() {
         assert_eq!(tooltip_alpha(1.0), 1.0);
-        assert_eq!(tooltip_alpha(FADE_FLOOR), 0.0, "a dimmed HUD shows no tooltip");
+        assert_eq!(
+            tooltip_alpha(FADE_FLOOR),
+            0.0,
+            "a dimmed HUD shows no tooltip"
+        );
         let mid = tooltip_alpha((1.0 + FADE_FLOOR) / 2.0);
         assert!(mid > 0.4 && mid < 0.6, "{mid}");
     }
@@ -467,7 +503,9 @@ mod tests {
     use super::*;
 
     fn bars(n: usize, len: f32) -> Vec<Duration> {
-        (0..n).map(|i| Duration::from_secs_f32(i as f32 * len)).collect()
+        (0..n)
+            .map(|i| Duration::from_secs_f32(i as f32 * len))
+            .collect()
     }
 
     #[test]
@@ -561,7 +599,10 @@ mod tests {
         }
         assert_eq!(f.alpha(), FADE_FLOOR, "at the floor by 4.0 s idle");
         f.update(0.25, true, false, false);
-        assert!((f.alpha() - 1.0).abs() < 1e-4, "one wake-up step restores full opacity");
+        assert!(
+            (f.alpha() - 1.0).abs() < 1e-4,
+            "one wake-up step restores full opacity"
+        );
         // Forced full (paused, countdown, popover) never dims.
         let mut f = HudFade::new();
         for _ in 0..100 {
@@ -585,12 +626,18 @@ mod tests {
         use Modal::*;
         use Shortcut::*;
         assert_eq!(shortcut_for(KeyCode::Space, None, false), Some(TogglePause));
-        assert_eq!(shortcut_for(KeyCode::Space, Pause, false), Some(TogglePause));
+        assert_eq!(
+            shortcut_for(KeyCode::Space, Pause, false),
+            Some(TogglePause)
+        );
         assert_eq!(shortcut_for(KeyCode::Escape, None, false), Some(Escape));
         assert_eq!(shortcut_for(KeyCode::Left, None, false), Some(SeekBars(-1)));
         assert_eq!(shortcut_for(KeyCode::Right, None, false), Some(SeekBars(1)));
         assert_eq!(shortcut_for(KeyCode::Up, None, false), Some(SpeedSteps(1)));
-        assert_eq!(shortcut_for(KeyCode::Down, None, false), Some(SpeedSteps(-1)));
+        assert_eq!(
+            shortcut_for(KeyCode::Down, None, false),
+            Some(SpeedSteps(-1))
+        );
         assert_eq!(shortcut_for(KeyCode::L, None, false), Some(ToggleLoop));
         assert_eq!(shortcut_for(KeyCode::W, None, false), Some(ToggleWait));
         assert_eq!(shortcut_for(KeyCode::M, None, false), Some(ToggleMute));
@@ -600,21 +647,49 @@ mod tests {
     #[test]
     fn locked_lessons_keep_only_pause_escape_and_mute() {
         use Modal::None as NoModal;
-        for k in [KeyCode::L, KeyCode::W, KeyCode::Left, KeyCode::Right, KeyCode::Up, KeyCode::Down] {
+        for k in [
+            KeyCode::L,
+            KeyCode::W,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Up,
+            KeyCode::Down,
+        ] {
             assert_eq!(shortcut_for(k, NoModal, true), Option::None, "{k:?}");
         }
-        assert_eq!(shortcut_for(KeyCode::Space, NoModal, true), Some(Shortcut::TogglePause));
-        assert_eq!(shortcut_for(KeyCode::Escape, NoModal, true), Some(Shortcut::Escape));
-        assert_eq!(shortcut_for(KeyCode::M, NoModal, true), Some(Shortcut::ToggleMute));
+        assert_eq!(
+            shortcut_for(KeyCode::Space, NoModal, true),
+            Some(Shortcut::TogglePause)
+        );
+        assert_eq!(
+            shortcut_for(KeyCode::Escape, NoModal, true),
+            Some(Shortcut::Escape)
+        );
+        assert_eq!(
+            shortcut_for(KeyCode::M, NoModal, true),
+            Some(Shortcut::ToggleMute)
+        );
     }
 
     #[test]
     fn escape_closes_popover_before_pausing() {
         // The caller closes the open popover on Escape; no other key leaks through it.
-        assert_eq!(shortcut_for(KeyCode::Escape, Modal::Volume, false), Some(Shortcut::Escape));
-        assert_eq!(shortcut_for(KeyCode::Escape, Modal::Settings, false), Some(Shortcut::Escape));
-        assert_eq!(shortcut_for(KeyCode::Space, Modal::Volume, false), Option::None);
-        assert_eq!(shortcut_for(KeyCode::Left, Modal::Settings, false), Option::None);
+        assert_eq!(
+            shortcut_for(KeyCode::Escape, Modal::Volume, false),
+            Some(Shortcut::Escape)
+        );
+        assert_eq!(
+            shortcut_for(KeyCode::Escape, Modal::Settings, false),
+            Some(Shortcut::Escape)
+        );
+        assert_eq!(
+            shortcut_for(KeyCode::Space, Modal::Volume, false),
+            Option::None
+        );
+        assert_eq!(
+            shortcut_for(KeyCode::Left, Modal::Settings, false),
+            Option::None
+        );
     }
 
     #[test]
@@ -670,7 +745,11 @@ mod tests {
         assert_eq!(seek_target(&m, 5.0, -1, 40.0), 2.0);
         assert_eq!(seek_target(&m, 1.0, -1, 40.0), 0.0, "before the first bar");
         assert_eq!(seek_target(&m, -2.0, -1, 40.0), 0.0, "during the lead-in");
-        assert_eq!(seek_target(&m, 19.0, 5, 25.0), 25.0, "past the last bar is the end");
+        assert_eq!(
+            seek_target(&m, 19.0, 5, 25.0),
+            25.0,
+            "past the last bar is the end"
+        );
         assert_eq!(seek_target(&[], 10.0, 1, 100.0), 12.0);
         assert_eq!(seek_target(&[], 1.0, -1, 100.0), 0.0);
         assert_eq!(seek_target(&[], 99.0, 1, 100.0), 100.0);
@@ -697,10 +776,16 @@ mod resume_tests {
     #[test]
     fn resume_is_saved_only_away_from_both_ends() {
         assert!(!should_save_resume(-2.0, 100.0), "still in the lead-in");
-        assert!(!should_save_resume(5.0, 100.0), "exactly 5 s played is not more than 5 s");
+        assert!(
+            !should_save_resume(5.0, 100.0),
+            "exactly 5 s played is not more than 5 s"
+        );
         assert!(should_save_resume(5.1, 100.0));
         assert!(should_save_resume(94.9, 100.0));
-        assert!(!should_save_resume(95.0, 100.0), "exactly 5 s left is not more than 5 s");
+        assert!(
+            !should_save_resume(95.0, 100.0),
+            "exactly 5 s left is not more than 5 s"
+        );
         assert!(!should_save_resume(100.0, 100.0));
     }
 
@@ -719,13 +804,29 @@ mod resume_tests {
     fn resume_action_ignores_lessons_and_clears_finished_free_songs() {
         use ResumeAction::*;
         assert_eq!(resume_action(true, 50.0, 100.0, false), Keep);
-        assert_eq!(resume_action(true, 100.0, 100.0, true), Keep, "a finished rung keeps the record");
+        assert_eq!(
+            resume_action(true, 100.0, 100.0, true),
+            Keep,
+            "a finished rung keeps the record"
+        );
         assert_eq!(resume_action(false, 100.0, 100.0, true), Clear);
         assert_eq!(resume_action(false, 50.0, 100.0, false), Save);
         assert_eq!(resume_action(false, 2.0, 100.0, false), Keep);
-        assert_eq!(resume_action(false, 98.0, 100.0, false), Clear, "the last 5 s");
-        assert_eq!(resume_action(false, 3.0, 8.0, false), Keep, "the first 5 s of a short song");
-        assert_eq!(resume_action(false, 6.0, 8.0, false), Clear, "the last 5 s of a short song");
+        assert_eq!(
+            resume_action(false, 98.0, 100.0, false),
+            Clear,
+            "the last 5 s"
+        );
+        assert_eq!(
+            resume_action(false, 3.0, 8.0, false),
+            Keep,
+            "the first 5 s of a short song"
+        );
+        assert_eq!(
+            resume_action(false, 6.0, 8.0, false),
+            Clear,
+            "the last 5 s of a short song"
+        );
         assert_eq!(resume_action(true, 98.0, 100.0, false), Keep);
     }
 }

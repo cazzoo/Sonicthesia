@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use midi_file::midly::{num::u4, MidiMessage};
+use midi_file::midly::{MidiMessage, num::u4};
 
 use crate::sound::fallback::Reason;
 #[cfg(feature = "synth")]
@@ -228,7 +228,9 @@ impl SoundState {
 
     /// The bundled bank, unless it failed to load.
     fn usable_bundled(&self) -> Option<&Path> {
-        self.default_path.as_deref().filter(|_| !self.bundled_failed)
+        self.default_path
+            .as_deref()
+            .filter(|_| !self.bundled_failed)
     }
 
     /// Resets the per-sync state. A bundled-bank failure stays until the bundled bank is
@@ -247,7 +249,11 @@ impl SoundState {
         if self.usable_bundled().is_none() {
             BankStatus::NoBank
         } else if let Some((wanted, reason)) = &self.fallback_of {
-            BankStatus::Fallback { wanted: wanted.clone(), reason: *reason, playing: None }
+            BankStatus::Fallback {
+                wanted: wanted.clone(),
+                reason: *reason,
+                playing: None,
+            }
         } else {
             BankStatus::Idle
         }
@@ -561,7 +567,11 @@ impl OutputManager {
             Plan::Nothing => false,
         });
         let (path, preset, tone) = match (&plan, chosen, sel) {
-            (_, Some(sel), _) => (Some(sel.path.clone()), (sel.bank, sel.program), config.tone_for(&sel.path)),
+            (_, Some(sel), _) => (
+                Some(sel.path.clone()),
+                (sel.bank, sel.program),
+                config.tone_for(&sel.path),
+            ),
             (Plan::Load(p), _, _) => (Some(p.clone()), (0, 0), config.tone_for(p)),
             (_, _, Some(sel)) => (None, (0, 0), config.tone_for(&sel.path)),
             _ => (None, (0, 0), Default::default()),
@@ -570,7 +580,8 @@ impl OutputManager {
         match plan {
             Plan::Bundled => {
                 if let Some(wanted) = missing {
-                    let text = fallback::notice_text(&wanted, Reason::Missing, Some(Playing::Bundled));
+                    let text =
+                        fallback::notice_text(&wanted, Reason::Missing, Some(Playing::Bundled));
                     self.sound.notify(NoticeKind::Warning, text);
                 }
             }
@@ -649,7 +660,11 @@ impl OutputManager {
     #[cfg(feature = "synth")]
     pub fn apply_bank(&mut self, bank: crate::sound::loader::LoadedBank, preset: (u16, u16)) {
         self.stop_synth_notes();
-        let crate::sound::loader::LoadedBank { path, song, keyboard } = bank;
+        let crate::sound::loader::LoadedBank {
+            path,
+            song,
+            keyboard,
+        } = bank;
         if let Some(c) = self.output_connection.1.synth() {
             c.swap_bank(Some(song), preset);
         }
@@ -669,7 +684,11 @@ impl OutputManager {
         };
         let text = fallback::notice_text(&wanted, reason, Some(Playing::Bank(&path)));
         self.sound.notify(NoticeKind::Warning, text);
-        self.sound.status = BankStatus::Fallback { wanted, reason, playing: Some(path) };
+        self.sound.status = BankStatus::Fallback {
+            wanted,
+            reason,
+            playing: Some(path),
+        };
     }
 
     /// The bank that should play now could not be loaded: move on to the next candidate.
@@ -680,9 +699,11 @@ impl OutputManager {
         if let Some(p) = failed {
             self.sound.failed.push(p);
         }
-        let (wanted, reason) = self.sound.fallback_of.clone().unwrap_or_else(|| {
-            (wanted_path.unwrap_or_default(), Reason::Unreadable)
-        });
+        let (wanted, reason) = self
+            .sound
+            .fallback_of
+            .clone()
+            .unwrap_or_else(|| (wanted_path.unwrap_or_default(), Reason::Unreadable));
         log::warn!("Sound bank {wanted:?} unavailable ({e}), looking for another");
         self.sound.fallback_of = Some((wanted.clone(), reason));
         let plan = fallback::plan(
@@ -730,11 +751,20 @@ impl OutputManager {
     /// in the background and added to the synth for the preview only.
     #[cfg(feature = "synth")]
     pub fn preview(&mut self, path: PathBuf, preset: (u16, u16)) {
-        if self.keyboard_connection.as_ref().and_then(|c| c.synth()).is_none() {
+        if self
+            .keyboard_connection
+            .as_ref()
+            .and_then(|c| c.synth())
+            .is_none()
+        {
             return;
         }
         self.cancel_preview();
-        let active = self.sound.loaded.clone().or_else(|| self.sound.default_path.clone());
+        let active = self
+            .sound
+            .loaded
+            .clone()
+            .or_else(|| self.sound.default_path.clone());
         match crate::sound::engine::preview_target(&path, preset, active.as_deref()) {
             crate::sound::engine::PreviewTarget::Active(preset) => {
                 if let Some(c) = self.keyboard_connection.as_ref().and_then(|c| c.synth()) {
@@ -896,9 +926,15 @@ impl OutputManager {
         if let Some(conn) = self.keyboard_connection.as_ref() {
             for ev in due {
                 let msg = if ev.vel == 0 {
-                    MidiMessage::NoteOff { key: ev.key.into(), vel: 0.into() }
+                    MidiMessage::NoteOff {
+                        key: ev.key.into(),
+                        vel: 0.into(),
+                    }
                 } else {
-                    MidiMessage::NoteOn { key: ev.key.into(), vel: ev.vel.into() }
+                    MidiMessage::NoteOn {
+                        key: ev.key.into(),
+                        vel: ev.vel.into(),
+                    }
                 };
                 conn.midi_event_untracked(ev.channel.into(), msg);
             }
@@ -962,6 +998,12 @@ mod tests {
         s.notify(NoticeKind::Warning, "a".into());
         s.notify(NoticeKind::Error, "b".into());
         assert_eq!(s.notices.len(), 2);
-        assert_eq!(s.notices[1], Notice { kind: NoticeKind::Error, text: "b".into() });
+        assert_eq!(
+            s.notices[1],
+            Notice {
+                kind: NoticeKind::Error,
+                text: "b".into()
+            }
+        );
     }
 }

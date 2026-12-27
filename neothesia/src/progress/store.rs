@@ -72,8 +72,12 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
 }
 
 pub fn get_state(conn: &Connection, key: &str) -> Result<Option<i64>> {
-    conn.query_row("SELECT value FROM progress_state WHERE key = ?1", [key], |r| r.get(0))
-        .optional()
+    conn.query_row(
+        "SELECT value FROM progress_state WHERE key = ?1",
+        [key],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 pub fn set_state(conn: &Connection, key: &str, value: i64) -> Result<()> {
@@ -103,7 +107,14 @@ pub fn save_stats(conn: &Connection, stats: &Stats) -> Result<()> {
     Ok(())
 }
 
-pub fn add_xp_event(conn: &Connection, day: i64, kind: &str, key: &str, xp: u32, ts: i64) -> Result<()> {
+pub fn add_xp_event(
+    conn: &Connection,
+    day: i64,
+    kind: &str,
+    key: &str,
+    xp: u32,
+    ts: i64,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO xp_events (day, kind, key, xp, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![day, kind, key, xp as i64, ts],
@@ -111,7 +122,12 @@ pub fn add_xp_event(conn: &Connection, day: i64, kind: &str, key: &str, xp: u32,
     Ok(())
 }
 
-pub fn count_xp_events(conn: &Connection, day: Option<i64>, kind: &str, key: Option<&str>) -> Result<u32> {
+pub fn count_xp_events(
+    conn: &Connection,
+    day: Option<i64>,
+    kind: &str,
+    key: Option<&str>,
+) -> Result<u32> {
     conn.query_row(
         "SELECT COUNT(*) FROM xp_events WHERE kind = ?1
          AND (?2 IS NULL OR day = ?2) AND (?3 IS NULL OR key = ?3)",
@@ -122,8 +138,10 @@ pub fn count_xp_events(conn: &Connection, day: Option<i64>, kind: &str, key: Opt
 }
 
 pub fn total_xp(conn: &Connection) -> Result<u64> {
-    conn.query_row("SELECT COALESCE(SUM(xp), 0) FROM xp_events", [], |r| r.get::<_, i64>(0))
-        .map(|n| n.max(0) as u64)
+    conn.query_row("SELECT COALESCE(SUM(xp), 0) FROM xp_events", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map(|n| n.max(0) as u64)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -135,7 +153,8 @@ pub struct DayRow {
 }
 
 pub fn load_days(conn: &Connection) -> Result<BTreeMap<i64, DayRow>> {
-    let mut stmt = conn.prepare("SELECT day, active_secs, practice_done, lessons, new_stars FROM streak_days")?;
+    let mut stmt = conn
+        .prepare("SELECT day, active_secs, practice_done, lessons, new_stars FROM streak_days")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
@@ -157,7 +176,13 @@ pub fn save_day(conn: &Connection, day: i64, row: &DayRow) -> Result<()> {
          ON CONFLICT(day) DO UPDATE SET active_secs = excluded.active_secs,
             practice_done = excluded.practice_done, lessons = excluded.lessons,
             new_stars = excluded.new_stars",
-        params![day, row.active_secs as f64, row.practice_done as i64, row.lessons as i64, row.new_stars as i64],
+        params![
+            day,
+            row.active_secs as f64,
+            row.practice_done as i64,
+            row.lessons as i64,
+            row.new_stars as i64
+        ],
     )?;
     Ok(())
 }
@@ -210,7 +235,9 @@ pub fn load_resume(conn: &Connection) -> Option<ResumeRecord> {
                 duration_secs: r.get::<_, f64>(2)? as f32,
                 hand: r.get(3)?,
                 mode: r.get(4)?,
-                bar: cur.zip(total).map(|(c, t)| (c.max(0) as u32, t.max(0) as u32)),
+                bar: cur
+                    .zip(total)
+                    .map(|(c, t)| (c.max(0) as u32, t.max(0) as u32)),
             })
         },
     )
@@ -224,7 +251,10 @@ pub fn clear_resume(conn: &Connection) -> Result<()> {
 
 /// Forget the record only when it is for `song_path`: another song's "Continue" stays.
 pub fn clear_resume_for(conn: &Connection, song_path: &std::path::Path) -> Result<()> {
-    conn.execute("DELETE FROM resume_state WHERE song_path = ?1", params![song_path.to_string_lossy()])?;
+    conn.execute(
+        "DELETE FROM resume_state WHERE song_path = ?1",
+        params![song_path.to_string_lossy()],
+    )?;
     Ok(())
 }
 
@@ -268,7 +298,10 @@ pub fn decode_kind(s: &str) -> Option<ChallengeKind> {
 
 /// Replace all stored challenges of one kind (daily or weekly) with `set`.
 pub fn replace_challenges(conn: &Connection, weekly: bool, set: &[Challenge]) -> Result<()> {
-    conn.execute("DELETE FROM challenge_state WHERE weekly = ?1", [weekly as i64])?;
+    conn.execute(
+        "DELETE FROM challenge_state WHERE weekly = ?1",
+        [weekly as i64],
+    )?;
     for (i, c) in set.iter().enumerate() {
         save_challenge(conn, c, i)?;
     }
@@ -281,8 +314,16 @@ pub fn save_challenge(conn: &Connection, c: &Challenge, pos: usize) -> Result<()
          (id, kind, target, progress, reward, day, weekly, done, swapped, pos)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
-            c.id, encode_kind(&c.kind), c.target, c.progress, c.reward, c.day,
-            c.weekly as i64, c.done as i64, c.swapped as i64, pos as i64
+            c.id,
+            encode_kind(&c.kind),
+            c.target,
+            c.progress,
+            c.reward,
+            c.day,
+            c.weekly as i64,
+            c.done as i64,
+            c.swapped as i64,
+            pos as i64
         ],
     )?;
     Ok(())
@@ -309,7 +350,17 @@ pub fn load_challenges(conn: &Connection, weekly: bool) -> Result<Vec<Challenge>
     for row in rows {
         let (id, kind, target, progress, reward, day, done, swapped) = row?;
         if let Some(kind) = decode_kind(&kind) {
-            out.push(Challenge { id, kind, target, progress, reward, day, weekly, done, swapped });
+            out.push(Challenge {
+                id,
+                kind,
+                target,
+                progress,
+                reward,
+                day,
+                weekly,
+                done,
+                swapped,
+            });
         }
     }
     Ok(out)
@@ -330,7 +381,8 @@ pub fn save_unlocked(conn: &Connection, id: &str, ts: i64, silent: bool) -> Resu
 }
 
 pub fn load_weak_tags(conn: &Connection) -> Result<Vec<(String, u32)>> {
-    let mut stmt = conn.prepare("SELECT tag, notes FROM weak_tag_snapshots ORDER BY since DESC, tag")?;
+    let mut stmt =
+        conn.prepare("SELECT tag, notes FROM weak_tag_snapshots ORDER BY since DESC, tag")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?;
     rows.collect()
 }
@@ -345,7 +397,10 @@ pub fn set_weak_tag(conn: &Connection, tag: &str, since: i64, notes: u32) -> Res
 }
 
 pub fn set_weak_tag_notes(conn: &Connection, tag: &str, notes: u32) -> Result<()> {
-    conn.execute("UPDATE weak_tag_snapshots SET notes = ?2 WHERE tag = ?1", params![tag, notes])?;
+    conn.execute(
+        "UPDATE weak_tag_snapshots SET notes = ?2 WHERE tag = ?1",
+        params![tag, notes],
+    )?;
     Ok(())
 }
 
@@ -355,9 +410,11 @@ pub fn delete_weak_tag(conn: &Connection, tag: &str) -> Result<()> {
 }
 
 pub fn song_days(conn: &Connection, key: &str) -> Result<Option<(i64, i64)>> {
-    conn.query_row("SELECT day, last_day FROM song_first_play WHERE song_key = ?1", [key], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })
+    conn.query_row(
+        "SELECT day, last_day FROM song_first_play WHERE song_key = ?1",
+        [key],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
     .optional()
 }
 
@@ -371,10 +428,11 @@ pub fn touch_song(conn: &Connection, key: &str, day: i64) -> Result<()> {
 }
 
 pub fn songs_played(conn: &Connection) -> Result<u32> {
-    conn.query_row("SELECT COUNT(*) FROM song_first_play", [], |r| r.get::<_, i64>(0))
-        .map(|n| n as u32)
+    conn.query_row("SELECT COUNT(*) FROM song_first_play", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map(|n| n as u32)
 }
-
 
 #[cfg(test)]
 mod resume_tests {
@@ -397,9 +455,19 @@ mod resume_tests {
         ensure_schema(&conn).unwrap();
         save_resume(&conn, &rec()).unwrap();
         assert_eq!(load_resume(&conn), Some(rec()));
-        let second = ResumeRecord { song_path: PathBuf::from("/songs/Greensleeves.mid"), hand: None, mode: None, bar: None, ..rec() };
+        let second = ResumeRecord {
+            song_path: PathBuf::from("/songs/Greensleeves.mid"),
+            hand: None,
+            mode: None,
+            bar: None,
+            ..rec()
+        };
         save_resume(&conn, &second).unwrap();
-        assert_eq!(load_resume(&conn), Some(second), "single row: the second save replaces the first");
+        assert_eq!(
+            load_resume(&conn),
+            Some(second),
+            "single row: the second save replaces the first"
+        );
         clear_resume(&conn).unwrap();
         assert_eq!(load_resume(&conn), None);
     }
@@ -432,10 +500,20 @@ mod resume_tests {
     fn old_db_without_resume_table_migrates() {
         let conn = Connection::open_in_memory().unwrap();
         // A database created before the resume table existed: every older table, no resume_state.
-        let old = SCHEMA.split("CREATE TABLE IF NOT EXISTS resume_state").next().unwrap().to_string();
+        let old = SCHEMA
+            .split("CREATE TABLE IF NOT EXISTS resume_state")
+            .next()
+            .unwrap()
+            .to_string();
         conn.execute_batch(&old).unwrap();
         let has = |c: &Connection| {
-            c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'resume_state'", [], |r| r.get::<_, i64>(0)).unwrap() > 0
+            c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'resume_state'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+                > 0
         };
         assert!(!has(&conn));
         ensure_schema(&conn).unwrap();

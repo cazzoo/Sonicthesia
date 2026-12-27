@@ -24,7 +24,9 @@ pub struct SearchQuery {
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn is_followed(c: &Connection, me: Option<&str>, target: &str) -> rusqlite::Result<bool> {
@@ -57,20 +59,25 @@ pub async fn search(
              LIMIT ?3",
         )?;
         let rows: Vec<(String, String)> = st
-            .query_map(params![format!("%{esc}%"), format!("{esc}%"), SEARCH_LIMIT], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
+            .query_map(
+                params![format!("%{esc}%"), format!("{esc}%"), SEARCH_LIMIT],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
             .collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::with_capacity(rows.len());
         for (key, nickname) in rows {
-            out.push(PlayerSummary { followed: is_followed(c, me.as_deref(), &key)?, nickname });
+            out.push(PlayerSummary {
+                followed: is_followed(c, me.as_deref(), &key)?,
+                nickname,
+            });
         }
         Ok(Json(out))
     })
 }
 
 fn count(c: &Connection, sql: &str, key: &str) -> rusqlite::Result<u32> {
-    c.query_row(sql, params![key], |r| r.get::<_, i64>(0)).map(|n| n as u32)
+    c.query_row(sql, params![key], |r| r.get::<_, i64>(0))
+        .map(|n| n as u32)
 }
 
 fn song_title(c: &Connection, song_id: &str) -> rusqlite::Result<Option<String>> {
@@ -101,7 +108,13 @@ pub async fn profile(
             .query_row(
                 "SELECT level, current_streak, best_streak FROM player_stats WHERE player_key = ?1",
                 params![key],
-                |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, u32>(0)?,
+                        r.get::<_, u32>(1)?,
+                        r.get::<_, u32>(2)?,
+                    ))
+                },
             )
             .optional()?
             .unwrap_or((0, 0, 0));

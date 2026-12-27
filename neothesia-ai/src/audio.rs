@@ -22,7 +22,13 @@ pub fn decode_to_16k_mono(bytes: &[u8], ext_hint: Option<&str>) -> anyhow::Resul
     }
     let source = Box::new(Cursor::new(bytes.to_vec()));
     let audio = loader
-        .load_f32_from_source(source, Some(hint), Some(SAMPLE_RATE), ResampleQuality::High, None)
+        .load_f32_from_source(
+            source,
+            Some(hint),
+            Some(SAMPLE_RATE),
+            ResampleQuality::High,
+            None,
+        )
         .map_err(|e| anyhow::anyhow!("could not decode audio: {e}"))?;
 
     let channels = audio.data.len();

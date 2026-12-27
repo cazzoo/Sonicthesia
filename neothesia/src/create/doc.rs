@@ -44,7 +44,12 @@ pub enum Grid {
 }
 
 impl Grid {
-    pub const ALL: [Grid; 4] = [Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::TripletEighth];
+    pub const ALL: [Grid; 4] = [
+        Grid::Quarter,
+        Grid::Eighth,
+        Grid::Sixteenth,
+        Grid::TripletEighth,
+    ];
 
     pub fn beats(self) -> f32 {
         match self {
@@ -58,13 +63,23 @@ impl Grid {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Move { ids: Vec<usize>, d_beats: f32, d_pitch: i32 },
-    Stretch { ids: Vec<usize>, d_len: f32 },
+    Move {
+        ids: Vec<usize>,
+        d_beats: f32,
+        d_pitch: i32,
+    },
+    Stretch {
+        ids: Vec<usize>,
+        d_len: f32,
+    },
     Add(LessonNote),
     Delete(Vec<usize>),
     SetHand(Vec<usize>, Hand),
     /// An empty `ids` quantizes every note.
-    Quantize { ids: Vec<usize>, grid: Grid },
+    Quantize {
+        ids: Vec<usize>,
+        grid: Grid,
+    },
     SetMarkers(f32, Option<f32>),
     SetTempo(f32),
     SetMetre(Metre),
@@ -79,7 +94,11 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(doc: EditDoc) -> Self {
-        let mut e = Self { doc, undo: Vec::new(), redo: Vec::new() };
+        let mut e = Self {
+            doc,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
         e.doc.normalize();
         e
     }
@@ -131,7 +150,11 @@ fn quantize(value: f32, grid: f32) -> f32 {
 impl EditDoc {
     fn run(&mut self, command: Command) {
         match command {
-            Command::Move { ids, d_beats, d_pitch } => {
+            Command::Move {
+                ids,
+                d_beats,
+                d_pitch,
+            } => {
                 for i in ids {
                     if let Some(n) = self.notes.get_mut(i) {
                         n.start_beats = (n.start_beats + d_beats).max(0.0);
@@ -279,12 +302,22 @@ mod tests {
 
     fn every_command() -> Vec<Command> {
         vec![
-            Command::Move { ids: vec![0, 1], d_beats: 0.5, d_pitch: 2 },
-            Command::Stretch { ids: vec![2], d_len: 0.5 },
+            Command::Move {
+                ids: vec![0, 1],
+                d_beats: 0.5,
+                d_pitch: 2,
+            },
+            Command::Stretch {
+                ids: vec![2],
+                d_len: 0.5,
+            },
             Command::Add(note(72, 5.0, 1.0)),
             Command::Delete(vec![1]),
             Command::SetHand(vec![0], Hand::Left),
-            Command::Quantize { ids: vec![], grid: Grid::Quarter },
+            Command::Quantize {
+                ids: vec![],
+                grid: Grid::Quarter,
+            },
             Command::SetMarkers(1.0, Some(4.0)),
             Command::SetTempo(150.0),
             Command::SetMetre(Metre::SixEight),
@@ -294,9 +327,19 @@ mod tests {
     #[test]
     fn each_command_applies() {
         let mut e = editor();
-        e.apply(Command::Move { ids: vec![0], d_beats: 0.5, d_pitch: 2 });
-        assert_eq!((e.doc.notes[0].start_beats, e.doc.notes[0].pitch), (0.5, 62));
-        e.apply(Command::Stretch { ids: vec![0], d_len: 0.25 });
+        e.apply(Command::Move {
+            ids: vec![0],
+            d_beats: 0.5,
+            d_pitch: 2,
+        });
+        assert_eq!(
+            (e.doc.notes[0].start_beats, e.doc.notes[0].pitch),
+            (0.5, 62)
+        );
+        e.apply(Command::Stretch {
+            ids: vec![0],
+            d_len: 0.25,
+        });
         assert_eq!(e.doc.notes[0].len_beats, 1.25);
         e.apply(Command::Add(note(70, 9.0, 1.0)));
         assert_eq!(e.doc.notes.len(), 4);
@@ -310,7 +353,10 @@ mod tests {
         assert_eq!(e.doc.bpm, MAX_BPM);
         e.apply(Command::SetMetre(Metre::ThreeFour));
         assert_eq!(e.doc.metre, Metre::ThreeFour);
-        e.apply(Command::Quantize { ids: vec![], grid: Grid::Quarter });
+        e.apply(Command::Quantize {
+            ids: vec![],
+            grid: Grid::Quarter,
+        });
         assert!(e.doc.notes.iter().all(|n| n.start_beats.fract() == 0.0));
     }
 
@@ -340,7 +386,11 @@ mod tests {
         let mut e = editor();
         let start = e.doc.clone();
         for _ in 0..250 {
-            e.apply(Command::Move { ids: vec![0], d_beats: 0.25, d_pitch: 0 });
+            e.apply(Command::Move {
+                ids: vec![0],
+                d_beats: 0.25,
+                d_pitch: 0,
+            });
         }
         let mut n = 0;
         while e.undo() {
@@ -354,7 +404,10 @@ mod tests {
     #[test]
     fn quantize_grids() {
         let q = |grid, start: f32, len: f32| {
-            let mut e = Editor::new(EditDoc { notes: vec![note(60, start, len)], ..EditDoc::default() });
+            let mut e = Editor::new(EditDoc {
+                notes: vec![note(60, start, len)],
+                ..EditDoc::default()
+            });
             e.apply(Command::Quantize { ids: vec![], grid });
             (e.doc.notes[0].start_beats, e.doc.notes[0].len_beats)
         };
@@ -370,7 +423,10 @@ mod tests {
             notes: vec![note(60, 0.1, 1.0), note(62, 1.1, 1.0)],
             ..EditDoc::default()
         });
-        e.apply(Command::Quantize { ids: vec![1], grid: Grid::Quarter });
+        e.apply(Command::Quantize {
+            ids: vec![1],
+            grid: Grid::Quarter,
+        });
         assert_eq!(e.doc.notes[0].start_beats, 0.1);
         assert_eq!(e.doc.notes[1].start_beats, 1.0);
     }
@@ -383,9 +439,17 @@ mod tests {
         });
         assert_eq!(e.doc.notes[0].len_beats, 1.0);
         // Moving a note onto another of the same pitch shortens the earlier one.
-        e.apply(Command::Move { ids: vec![2], d_beats: 0.0, d_pitch: -2 });
+        e.apply(Command::Move {
+            ids: vec![2],
+            d_beats: 0.0,
+            d_pitch: -2,
+        });
         let sixties: Vec<_> = e.doc.notes.iter().filter(|n| n.pitch == 60).collect();
-        assert!(sixties.windows(2).all(|w| w[0].start_beats + w[0].len_beats <= w[1].start_beats));
+        assert!(
+            sixties
+                .windows(2)
+                .all(|w| w[0].start_beats + w[0].len_beats <= w[1].start_beats)
+        );
         // Identical starts leave one note.
         let e = Editor::new(EditDoc {
             notes: vec![note(60, 1.0, 1.0), note(60, 1.0, 2.0)],
@@ -410,7 +474,12 @@ mod tests {
     #[test]
     fn trimmed_notes_shift_to_zero() {
         let mut e = Editor::new(EditDoc {
-            notes: vec![note(60, 0.0, 1.0), note(62, 2.0, 1.0), note(64, 3.5, 2.0), note(65, 6.0, 1.0)],
+            notes: vec![
+                note(60, 0.0, 1.0),
+                note(62, 2.0, 1.0),
+                note(64, 3.5, 2.0),
+                note(65, 6.0, 1.0),
+            ],
             ..EditDoc::default()
         });
         e.apply(Command::SetMarkers(2.0, Some(5.0)));

@@ -2,12 +2,15 @@
 
 use super::generate::lesson_notes;
 use super::model::{Hands, Lesson, NoteSource};
-use super::smf::{render_smf, Hand, LessonNote};
+use super::smf::{Hand, LessonNote, render_smf};
 use crate::coach::bars::BarMap;
 
 /// A drill on one weak passage of a song. Hands: the weak hand alone when the errors are
 /// mostly one hand's, else both (the ladder splits them). 100 % speed is the song's own tempo.
-pub fn drill_lesson(song_path: &std::path::Path, section: &crate::coach::analysis::WeakSection) -> Lesson {
+pub fn drill_lesson(
+    song_path: &std::path::Path,
+    section: &crate::coach::analysis::WeakSection,
+) -> Lesson {
     let (bpm, beats_per_bar) = match midi_file::MidiFile::new(song_path) {
         Ok(file) => {
             let bars = BarMap::from_file(&file);
@@ -65,7 +68,13 @@ mod tests {
     use super::*;
 
     fn n(hand: Hand, pitch: u8, start: f32, len: f32) -> LessonNote {
-        LessonNote { hand, pitch, start_beats: start, len_beats: len, velocity: 80 }
+        LessonNote {
+            hand,
+            pitch,
+            start_beats: start,
+            len_beats: len,
+            velocity: 80,
+        }
     }
 
     fn sample() -> Vec<LessonNote> {
@@ -79,7 +88,13 @@ mod tests {
     }
 
     fn write_song(dir: &std::path::Path) -> std::path::PathBuf {
-        let n = |hand, pitch, start| LessonNote { hand, pitch, start_beats: start, len_beats: 1.0, velocity: 80 };
+        let n = |hand, pitch, start| LessonNote {
+            hand,
+            pitch,
+            start_beats: start,
+            len_beats: 1.0,
+            velocity: 80,
+        };
         let notes = [
             n(Hand::Right, 72, 0.0),
             n(Hand::Right, 74, 4.0),
@@ -113,21 +128,40 @@ mod tests {
         assert_eq!(both.tags, vec!["leap".to_string()]);
         assert!(matches!(
             both.source,
-            NoteSource::SongFile { start_bar: 2, end_bar: 3, .. }
+            NoteSource::SongFile {
+                start_bar: 2,
+                end_bar: 3,
+                ..
+            }
         ));
         assert!(both.title.contains("2\u{2013}3"));
-        assert_eq!(drill_lesson(&path, &section(2, 3, Some(Hand::Left))).hands, Hands::Left);
-        assert_eq!(drill_lesson(&path, &section(2, 3, Some(Hand::Right))).hands, Hands::Right);
+        assert_eq!(
+            drill_lesson(&path, &section(2, 3, Some(Hand::Left))).hands,
+            Hands::Left
+        );
+        assert_eq!(
+            drill_lesson(&path, &section(2, 3, Some(Hand::Right))).hands,
+            Hands::Right
+        );
         // Unreadable song: falls back to 120 BPM instead of panicking.
-        assert_eq!(drill_lesson(&dir.path().join("x.mid"), &section(1, 1, None)).bpm, 120.0);
+        assert_eq!(
+            drill_lesson(&dir.path().join("x.mid"), &section(1, 1, None)).bpm,
+            120.0
+        );
     }
 
     #[test]
     fn render_roundtrip() {
         let song = lesson_song("t", &sample(), 60.0, 4).unwrap();
         let tracks = &song.file.tracks;
-        let rh = tracks.iter().find(|t| t.notes.iter().any(|x| x.channel == 0)).unwrap();
-        let lh = tracks.iter().find(|t| t.notes.iter().any(|x| x.channel == 1)).unwrap();
+        let rh = tracks
+            .iter()
+            .find(|t| t.notes.iter().any(|x| x.channel == 0))
+            .unwrap();
+        let lh = tracks
+            .iter()
+            .find(|t| t.notes.iter().any(|x| x.channel == 1))
+            .unwrap();
         assert_eq!(rh.notes.len(), 3);
         assert_eq!(lh.notes.len(), 2);
         assert!(rh.notes.iter().all(|x| x.channel == 0));

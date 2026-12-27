@@ -26,7 +26,10 @@ fn write_text_scale_pngs() {
     std::fs::create_dir_all(&out).unwrap();
     let all = std::env::var_os("TEXT_SCALE_ALL").is_some();
     // 100 renders the same screens unscaled, to compare a defect against the baseline.
-    let pct = std::env::var("TEXT_SCALE_PCT").ok().and_then(|p| p.parse().ok()).unwrap_or(130);
+    let pct = std::env::var("TEXT_SCALE_PCT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(130);
     let screens: [fn() -> Vec<(&'static str, image::RgbaImage)>; 11] = [
         super::home::text_scale_shots,
         super::library::text_scale_shots,

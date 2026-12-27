@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
@@ -17,7 +17,20 @@ pub trait MidiParser: Send + Sync {
     ) -> Result<crate::song_library::models::SongMetadata, ParseError>;
 }
 
-pub struct MidiFileParser;
+pub struct MidiFileParser {
+    /// The player's recordings folder: files in it are titled from their own metadata.
+    pub recordings: Option<PathBuf>,
+}
+
+impl MidiFileParser {
+    /// For the player now playing. Call it on the thread that starts the work, never on a
+    /// worker: the active player can change while a worker runs.
+    pub fn for_current_player() -> Self {
+        Self {
+            recordings: crate::create::store::recordings_dir(),
+        }
+    }
+}
 
 impl MidiParser for MidiFileParser {
     fn parse_metadata(
@@ -26,8 +39,10 @@ impl MidiParser for MidiFileParser {
     ) -> Result<crate::song_library::models::SongMetadata, ParseError> {
         let midi = midi_file::MidiFile::new(path).map_err(ParseError::MidiError)?;
 
-        let recording = crate::create::store::recordings_dir()
-            .and_then(|dir| crate::create::store::library_title(path, &dir));
+        let recording = self
+            .recordings
+            .as_deref()
+            .and_then(|dir| crate::create::store::library_title(path, dir));
         let (name, composer) = match recording {
             Some(title) => (title, None),
             None => match path.file_stem().and_then(|s| s.to_str()) {

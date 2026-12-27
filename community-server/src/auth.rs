@@ -66,9 +66,15 @@ impl Signed {
     async fn extract(req: Request, state: &AppState, limit: usize) -> Result<Signed, ApiFail> {
         let (parts, body) = req.into_parts();
         let bad = || ApiFail::new(ApiErrorCode::BadSignature, "missing or invalid signature");
-        let key = header(&parts, "x-key").ok_or_else(bad)?.to_ascii_lowercase();
-        let sig = header(&parts, "x-sig").ok_or_else(bad)?.to_ascii_lowercase();
-        let time: i64 = header(&parts, "x-time").and_then(|t| t.parse().ok()).ok_or_else(bad)?;
+        let key = header(&parts, "x-key")
+            .ok_or_else(bad)?
+            .to_ascii_lowercase();
+        let sig = header(&parts, "x-sig")
+            .ok_or_else(bad)?
+            .to_ascii_lowercase();
+        let time: i64 = header(&parts, "x-time")
+            .and_then(|t| t.parse().ok())
+            .ok_or_else(bad)?;
 
         let now = state.now();
         if (now - time).abs() > SKEW_SECS {
@@ -80,24 +86,48 @@ impl Signed {
         let body = axum::body::to_bytes(body, limit)
             .await
             .map_err(|_| ApiFail::new(ApiErrorCode::TooLarge, "request body too large"))?;
-        verify_request(&key, time, &sig, parts.method.as_str(), parts.uri.path(), &body)
-            .map_err(|code| ApiFail::new(code, "signature does not match"))?;
+        verify_request(
+            &key,
+            time,
+            &sig,
+            parts.method.as_str(),
+            parts.uri.path(),
+            &body,
+        )
+        .map_err(|code| ApiFail::new(code, "signature does not match"))?;
 
         // Only a valid signature is remembered, so junk cannot fill the cache.
         if !state.replay().check_and_insert(&sig, time, now, SKEW_SECS) {
-            return Err(ApiFail::new(ApiErrorCode::Replay, "this request was already sent"));
+            return Err(ApiFail::new(
+                ApiErrorCode::Replay,
+                "this request was already sent",
+            ));
         }
-        if !state.limiter().allow_request(&key, now, state.config.limits.requests_per_key_per_min) {
-            return Err(ApiFail::new(ApiErrorCode::RateLimited, "too many requests, slow down"));
+        if !state
+            .limiter()
+            .allow_request(&key, now, state.config.limits.requests_per_key_per_min)
+        {
+            return Err(ApiFail::new(
+                ApiErrorCode::RateLimited,
+                "too many requests, slow down",
+            ));
         }
         let banned = state.with_db(|c| Ok(crate::db::account_by_key(c, &key)?))?;
         if banned.is_some_and(|a| a.banned) {
             return Err(ApiFail::new(ApiErrorCode::Banned, "this account is banned"));
         }
         let ip = client_ip_hash(state, &parts);
-        let content_type =
-            parts.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
-        Ok(Signed { key, body, content_type, ip })
+        let content_type = parts
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        Ok(Signed {
+            key,
+            body,
+            content_type,
+            ip,
+        })
     }
 }
 
@@ -112,6 +142,8 @@ impl FromRequest<AppState> for OptionalSigned {
         if req.headers().get("x-key").is_none() {
             return Ok(OptionalSigned(None));
         }
-        Signed::from_request(req, state).await.map(|s| OptionalSigned(Some(s)))
+        Signed::from_request(req, state)
+            .await
+            .map(|s| OptionalSigned(Some(s)))
     }
 }

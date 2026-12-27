@@ -17,7 +17,9 @@ use crate::{
     ui::shell::{SidebarItem, content_rect, shell_layout},
 };
 use data::{Catalog, Debounce, filter_source};
-use query::{LibraryQuery, LibrarySession, LibrarySort, LibraryView, SourceDirs, take_pending_source};
+use query::{
+    LibraryQuery, LibrarySession, LibrarySort, LibraryView, SourceDirs, take_pending_source,
+};
 use view::{Change, LibraryUi, PageInfo};
 
 /// The song's details event, or `None` when its file cannot be read (it may be gone since
@@ -28,7 +30,10 @@ pub(crate) fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
             let mut song = Song::new(midi_file);
             song.song_id = Some(entry.id);
             song.path = Some(entry.file_path.clone());
-            Some(NeothesiaEvent::ShowSongSelected { song, entry: entry.clone() })
+            Some(NeothesiaEvent::ShowSongSelected {
+                song,
+                entry: entry.clone(),
+            })
         }
         Err(e) => {
             log::warn!("Library: could not open {}: {e}", entry.file_path.display());
@@ -40,7 +45,13 @@ pub(crate) fn open_event(entry: &SongEntry) -> Option<NeothesiaEvent> {
 /// The scan state to show. Until the first progress report the folder walk is still going, so
 /// a running scan with no report yet shows an empty progress card rather than "empty library".
 fn shown_scan(progress: Option<ScanProgress>, running: bool) -> Option<ScanProgress> {
-    progress.or_else(|| running.then(|| ScanProgress { done: 0, total: 0, folder: String::new() }))
+    progress.or_else(|| {
+        running.then(|| ScanProgress {
+            done: 0,
+            total: 0,
+            folder: String::new(),
+        })
+    })
 }
 
 /// The entry a click opened, taken from the list as drawn. It is kept as a copy so a scan
@@ -92,7 +103,13 @@ impl PlySongLibraryScene {
         // Home's search wins; otherwise Back from a song restores this run's search, filters
         // and scroll.
         let (mut query, mut restore_scroll) = match (pending, ctx.library_session.as_ref()) {
-            (Some(q), _) => (LibraryQuery { search: q.trim().to_string(), ..base }, None),
+            (Some(q), _) => (
+                LibraryQuery {
+                    search: q.trim().to_string(),
+                    ..base
+                },
+                None,
+            ),
             (None, Some(session)) => (session.restore_into(base), Some(session.scroll)),
             (None, None) => (base, None),
         };
@@ -158,8 +175,10 @@ impl PlySongLibraryScene {
 
     /// Remember the view and sort for next time.
     fn save_preferences(&self, ctx: &mut Context) {
-        ctx.config.set_library_view(Some(self.query.view.id().to_string()));
-        ctx.config.set_library_sort(Some(self.query.sort.id().to_string()));
+        ctx.config
+            .set_library_view(Some(self.query.view.id().to_string()));
+        ctx.config
+            .set_library_sort(Some(self.query.sort.id().to_string()));
         ctx.config.save();
     }
 }
@@ -257,7 +276,10 @@ impl PlyScene for PlySongLibraryScene {
             &mut self.query,
             &self.catalog,
             &self.list,
-            &PageInfo { scan: self.scan.clone(), without_filters: self.without_filters },
+            &PageInfo {
+                scan: self.scan.clone(),
+                without_filters: self.without_filters,
+            },
             &mut ctx.images,
             content_rect(),
             rail,
@@ -302,13 +324,19 @@ mod tests {
 
     #[test]
     fn a_click_keeps_its_song_when_the_list_reorders() {
-        let mut list = vec![entry(1, "/a/Ode to Joy.mid"), entry(2, "/a/Greensleeves.mid")];
+        let mut list = vec![
+            entry(1, "/a/Ode to Joy.mid"),
+            entry(2, "/a/Greensleeves.mid"),
+        ];
         let clicked = request_open(&list, 1).unwrap();
         // A scan reorders the list before update runs.
         list.reverse();
         assert_eq!(clicked.id, 2);
         assert_eq!(list[1].id, 1, "the same index now names another song");
-        assert_eq!(clicked.file_path, std::path::PathBuf::from("/a/Greensleeves.mid"));
+        assert_eq!(
+            clicked.file_path,
+            std::path::PathBuf::from("/a/Greensleeves.mid")
+        );
         assert!(request_open(&list, 9).is_none());
     }
 
@@ -319,7 +347,11 @@ mod tests {
         assert!(shown.is_some());
         assert_eq!(library_state(shown.is_some(), 0, 0), LibraryState::Scanning);
         assert!(shown_scan(None, false).is_none());
-        let real = ScanProgress { done: 2, total: 9, folder: "Folk".into() };
+        let real = ScanProgress {
+            done: 2,
+            total: 9,
+            folder: "Folk".into(),
+        };
         assert_eq!(shown_scan(Some(real.clone()), true), Some(real));
     }
 

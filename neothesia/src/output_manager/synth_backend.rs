@@ -155,7 +155,9 @@ impl SynthOutputConnection {
     }
 
     pub fn set_default_bank(&self, bank: BankPayload) {
-        self.tx.send(SynthEvent::SetDefaultBank(Box::new(bank))).ok();
+        self.tx
+            .send(SynthEvent::SetDefaultBank(Box::new(bank)))
+            .ok();
     }
 
     pub fn swap_bank(&self, bank: Option<BankPayload>, preset: (u16, u16)) {
@@ -165,7 +167,9 @@ impl SynthOutputConnection {
     }
 
     pub fn select_preset(&self, preset: (u16, u16)) {
-        self.tx.send(SynthEvent::SelectPreset(preset.0, preset.1)).ok();
+        self.tx
+            .send(SynthEvent::SelectPreset(preset.0, preset.1))
+            .ok();
     }
 
     pub fn start_preview(&self, bank: Option<BankPayload>, preset: (u16, u16)) {
@@ -266,13 +270,13 @@ pub use oxi_engine::OxiEngine;
 #[cfg(all(feature = "oxi-synth", not(feature = "fluid-synth")))]
 mod oxi_engine {
     use std::collections::HashSet;
-    use std::sync::mpsc::{Receiver, Sender};
     use std::sync::Arc;
+    use std::sync::mpsc::{Receiver, Sender};
 
     use super::{SynthEvent, SynthSource};
-    use crate::sound::engine::{swap_sequence, SynthCmd};
+    use crate::sound::engine::{SynthCmd, swap_sequence};
     use crate::sound::loader::BankPayload;
-    use crate::sound::router::{resolve_preset, ChannelRouter, FontPick, ProgramTarget};
+    use crate::sound::router::{ChannelRouter, FontPick, ProgramTarget, resolve_preset};
     use crate::sound::tone::ReverbSetting;
 
     type Presets = Arc<HashSet<(u16, u16)>>;
@@ -380,7 +384,11 @@ mod oxi_engine {
             let Some((bank, program)) = resolve_preset(presets, bank, program) else {
                 return;
             };
-            if self.synth.select_program(channel, id, bank, program).is_err() {
+            if self
+                .synth
+                .select_program(channel, id, bank, program)
+                .is_err()
+            {
                 #[cfg(test)]
                 {
                     self.failed_selects += 1;
@@ -404,7 +412,11 @@ mod oxi_engine {
                 .or(self.default.as_ref())
                 .map(|c| c.1.clone())
                 .unwrap_or_default();
-            let default: Presets = self.default.as_ref().map(|d| d.1.clone()).unwrap_or_default();
+            let default: Presets = self
+                .default
+                .as_ref()
+                .map(|d| d.1.clone())
+                .unwrap_or_default();
             // Per-channel programs survive a swap; they resolve against the new font.
             self.router.reconfigure(
                 self.chosen_preset,
@@ -563,7 +575,13 @@ mod oxi_engine {
                 SynthEvent::PreviewStart(bank, preset) => self.start_preview(bank, preset),
                 SynthEvent::PreviewEnd => self.end_preview(),
                 SynthEvent::SetTone {
-                    reverb: ReverbSetting { roomsize, damp, width, level },
+                    reverb:
+                        ReverbSetting {
+                            roomsize,
+                            damp,
+                            width,
+                            level,
+                        },
                     tuning,
                     trim,
                 } => {
@@ -713,39 +731,54 @@ mod tests {
     fn swap_while_key_held_leaves_no_stuck_note() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut engine = OxiEngine::new(44100.0, 0.5, rx);
-        tx.send(SynthEvent::SetDefaultBank(Box::new(load_bank(&sin_wave()).unwrap().song)))
-            .unwrap();
+        tx.send(SynthEvent::SetDefaultBank(Box::new(
+            load_bank(&sin_wave()).unwrap().song,
+        )))
+        .unwrap();
         tx.send(SynthEvent::SetTone {
             reverb: crate::sound::tone::reverb_for(neothesia_core::config::RoomV1::Dry),
             tuning: Box::new(crate::sound::tone::tuning_table(440.0)),
             trim: 1.0,
         })
         .unwrap();
-        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn { channel: 0, key: 60, vel: 100 }))
-            .unwrap();
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn {
+            channel: 0,
+            key: 60,
+            vel: 100,
+        }))
+        .unwrap();
         engine.drain();
         assert!(energy(&mut engine, 2000) > 0.0, "note sounds");
 
         let bank = load_bank(&sin_wave()).unwrap().song;
-        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0))).unwrap();
+        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0)))
+            .unwrap();
         engine.drain();
         energy(&mut engine, 4000); // effect tails
-        assert!(energy(&mut engine, 4000) < 0.01, "held note released by the swap");
+        assert!(
+            energy(&mut engine, 4000) < 0.01,
+            "held note released by the swap"
+        );
     }
 
     #[test]
     fn missing_default_and_chosen_does_not_panic() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut engine = OxiEngine::new(44100.0, 0.5, rx);
-        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn { channel: 0, key: 60, vel: 100 }))
-            .unwrap();
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn {
+            channel: 0,
+            key: 60,
+            vel: 100,
+        }))
+        .unwrap();
         tx.send(SynthEvent::SwapBank(None, (0, 0))).unwrap();
         engine.drain();
         assert!(energy(&mut engine, 500) < 0.01);
     }
 
     fn sf3_fixture() -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sf3/test_piano.sf3")
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sf3/test_piano.sf3")
     }
 
     #[test]
@@ -753,7 +786,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut engine = OxiEngine::new(44100.0, 0.5, rx);
         let bank = load_bank(&sf3_fixture()).unwrap().song;
-        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0))).unwrap();
+        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0)))
+            .unwrap();
         for program in [0u8, 40, 127] {
             tx.send(SynthEvent::Midi(oxisynth::MidiEvent::ProgramChange {
                 channel: 9,
@@ -762,13 +796,18 @@ mod tests {
             .unwrap();
         }
         tx.send(SynthEvent::SelectPreset(0, 0)).unwrap();
-        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::SystemReset)).unwrap();
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::SystemReset))
+            .unwrap();
         engine.drain();
         assert_eq!(engine.failed_selects, 0);
 
         // The drum channel plays the chosen piano instead of failing.
-        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn { channel: 9, key: 60, vel: 100 }))
-            .unwrap();
+        tx.send(SynthEvent::Midi(oxisynth::MidiEvent::NoteOn {
+            channel: 9,
+            key: 60,
+            vel: 100,
+        }))
+        .unwrap();
         engine.drain();
         assert!(energy(&mut engine, 2000) > 0.0);
     }
@@ -777,10 +816,13 @@ mod tests {
     fn default_font_without_drums_does_not_fail_either() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut engine = OxiEngine::new(44100.0, 0.5, rx);
-        tx.send(SynthEvent::SetDefaultBank(Box::new(load_bank(&sin_wave()).unwrap().song)))
-            .unwrap();
+        tx.send(SynthEvent::SetDefaultBank(Box::new(
+            load_bank(&sin_wave()).unwrap().song,
+        )))
+        .unwrap();
         let bank = load_bank(&sf3_fixture()).unwrap().song;
-        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0))).unwrap();
+        tx.send(SynthEvent::SwapBank(Some(Box::new(bank)), (0, 0)))
+            .unwrap();
         // A violin neither font has.
         tx.send(SynthEvent::Midi(oxisynth::MidiEvent::ProgramChange {
             channel: 3,

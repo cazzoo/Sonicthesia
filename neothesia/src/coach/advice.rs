@@ -2,17 +2,17 @@
 //! of the player, and the progress trend of a song's last weak section.
 
 use crate::coach::analysis::{
-    section_trend, suggest_lessons, weak_sections_with, weak_tags, NoteTags, WeakSection, WeakTag,
+    NoteTags, WeakSection, WeakTag, section_trend, suggest_lessons, weak_sections_with, weak_tags,
 };
-use crate::coach::bars::{lesson_bar_map, BarMap};
-use crate::coach::recorder::{RunRecord, LESSON_PREFIX};
-use crate::course::smf::Hand;
+use crate::coach::bars::{BarMap, lesson_bar_map};
+use crate::coach::recorder::{LESSON_PREFIX, RunRecord};
 use crate::coach::tags::tag_notes;
+use crate::course::smf::Hand;
 use crate::course::{Course, LessonProgress};
 use crate::song_library::SongLibraryDatabase;
 use std::cell::RefCell;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
@@ -55,7 +55,12 @@ struct Tagger<'a> {
 
 impl<'a> Tagger<'a> {
     fn new(own: Option<(&'a str, &'a BarMap)>, courses: &'a [Course]) -> Self {
-        Self { own, courses, bars: RefCell::default(), tags: RefCell::default() }
+        Self {
+            own,
+            courses,
+            bars: RefCell::default(),
+            tags: RefCell::default(),
+        }
     }
 
     fn bars_for(&self, key: &str) -> Rc<BarMap> {
@@ -73,9 +78,9 @@ impl<'a> Tagger<'a> {
 
     fn load_bars(&self, key: &str) -> BarMap {
         if let Some(rest) = key.strip_prefix(LESSON_PREFIX) {
-            let lesson = rest.split_once('/').and_then(|(c, l)| {
-                self.courses.iter().find(|x| x.id == c)?.lesson(l)
-            });
+            let lesson = rest
+                .split_once('/')
+                .and_then(|(c, l)| self.courses.iter().find(|x| x.id == c)?.lesson(l));
             return match lesson {
                 Some(l) => lesson_bar_map(l.bpm, l.beats_per_bar),
                 None => BarMap::new(480, &[], &[]),
@@ -95,7 +100,11 @@ impl<'a> Tagger<'a> {
         if let Some(t) = self.tags.borrow().get(&id) {
             return t.clone();
         }
-        let input: Vec<_> = run.notes.iter().map(|n| (n.time_s, n.pitch, n.hand)).collect();
+        let input: Vec<_> = run
+            .notes
+            .iter()
+            .map(|n| (n.time_s, n.pitch, n.hand))
+            .collect();
         let tags: NoteTags = tag_notes(&input, &self.bars_for(&run.song_key)).into();
         self.tags.borrow_mut().insert(id, tags.clone());
         tags
@@ -129,7 +138,10 @@ pub fn player_weak_tags(
 
 /// Names of the weak techniques, weakest first, for Today's practice.
 pub fn weak_tag_names(db: &SongLibraryDatabase, courses: &[Course]) -> Vec<String> {
-    player_weak_tags(db, None, courses).into_iter().map(|t| t.tag.to_string()).collect()
+    player_weak_tags(db, None, courses)
+        .into_iter()
+        .map(|t| t.tag.to_string())
+        .collect()
 }
 
 /// Weak passages of the song with key `song_key` (its path), newest runs first.
@@ -175,7 +187,10 @@ pub fn song_advice(
             TechniqueAdvice { tag, lessons }
         })
         .collect();
-    Advice { sections, techniques }
+    Advice {
+        sections,
+        techniques,
+    }
 }
 
 #[cfg(test)]
@@ -185,7 +200,10 @@ mod tests {
     #[test]
     fn empty_advice_has_no_panel() {
         assert!(Advice::default().is_empty());
-        let a = Advice { sections: Vec::new(), techniques: Vec::new() };
+        let a = Advice {
+            sections: Vec::new(),
+            techniques: Vec::new(),
+        };
         assert!(a.is_empty());
     }
 }

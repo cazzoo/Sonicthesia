@@ -66,7 +66,11 @@ pub fn queue_best(db_path: &Path, path: &Path, s: PendingScore) {
     let Some(c) = open(db_path) else { return };
     let key = path.to_string_lossy().into_owned();
     let old: Option<PendingScore> = c
-        .query_row("SELECT json FROM pending_scores WHERE song_path = ?1", params![key], |r| r.get::<_, String>(0))
+        .query_row(
+            "SELECT json FROM pending_scores WHERE song_path = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
         .optional()
         .ok()
         .flatten()
@@ -86,8 +90,11 @@ pub fn queue_best(db_path: &Path, path: &Path, s: PendingScore) {
 }
 
 pub fn take_all(db_path: &Path) -> Vec<(PathBuf, PendingScore)> {
-    let Some(c) = open(db_path) else { return Vec::new() };
-    let Ok(mut st) = c.prepare("SELECT song_path, json FROM pending_scores ORDER BY song_path") else {
+    let Some(c) = open(db_path) else {
+        return Vec::new();
+    };
+    let Ok(mut st) = c.prepare("SELECT song_path, json FROM pending_scores ORDER BY song_path")
+    else {
         return Vec::new();
     };
     st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -101,7 +108,10 @@ pub fn take_all(db_path: &Path) -> Vec<(PathBuf, PendingScore)> {
 
 pub fn clear(db_path: &Path, path: &Path) {
     if let Some(c) = open(db_path) {
-        let _ = c.execute("DELETE FROM pending_scores WHERE song_path = ?1", params![path.to_string_lossy()]);
+        let _ = c.execute(
+            "DELETE FROM pending_scores WHERE song_path = ?1",
+            params![path.to_string_lossy()],
+        );
     }
 }
 
@@ -121,7 +131,10 @@ pub fn stats_due(
 }
 
 /// What the end of a run sends: the score when the run is ranked, else the reason.
-pub fn score_to_submit(input: &RankInput, mut score: PendingScore) -> Result<PendingScore, NotRanked> {
+pub fn score_to_submit(
+    input: &RankInput,
+    mut score: PendingScore,
+) -> Result<PendingScore, NotRanked> {
     ranked(input)?;
     score.notes_hit = input.notes_hit;
     Ok(score)
@@ -148,8 +161,15 @@ mod tests {
     #[test]
     fn stats_push_is_throttled_and_needs_a_change() {
         use community_proto::api::PlayerStats;
-        let a = PlayerStats { level: 2, current_streak: 1, best_streak: 3 };
-        let b = PlayerStats { level: 3, ..a.clone() };
+        let a = PlayerStats {
+            level: 2,
+            current_streak: 1,
+            best_streak: 3,
+        };
+        let b = PlayerStats {
+            level: 3,
+            ..a.clone()
+        };
         let t0 = std::time::Instant::now();
         assert!(stats_due(None, t0, &a));
         let soon = t0 + std::time::Duration::from_secs(60);
@@ -173,9 +193,15 @@ mod tests {
         };
         let ok = score_to_submit(&input(), p(5));
         assert_eq!(ok.unwrap().notes_hit, 5);
-        let slow = RankInput { speed: 0.5, ..input() };
+        let slow = RankInput {
+            speed: 0.5,
+            ..input()
+        };
         assert_eq!(score_to_submit(&slow, p(5)), Err(NotRanked::SlowedDown));
-        let none = RankInput { notes_hit: 0, ..input() };
+        let none = RankInput {
+            notes_hit: 0,
+            ..input()
+        };
         assert_eq!(score_to_submit(&none, p(0)), Err(NotRanked::NoHits));
     }
 }

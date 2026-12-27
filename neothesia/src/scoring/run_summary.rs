@@ -32,7 +32,8 @@ impl RunSummary {
                 NoteOutcome::Miss => None,
             })
             .collect();
-        let avg_offset_ms = (!hits.is_empty()).then(|| hits.iter().sum::<f32>() / hits.len() as f32);
+        let avg_offset_ms =
+            (!hits.is_empty()).then(|| hits.iter().sum::<f32>() / hits.len() as f32);
         Self {
             played_secs,
             song_secs,
@@ -117,11 +118,23 @@ mod tests {
     use crate::course::smf::Hand;
 
     fn note(time_s: f32, outcome: NoteOutcome) -> NoteRecord {
-        NoteRecord { time_s, pitch: 60, hand: Hand::Right, outcome, wrong_near: 0 }
+        NoteRecord {
+            time_s,
+            pitch: 60,
+            hand: Hand::Right,
+            outcome,
+            wrong_near: 0,
+        }
     }
 
     fn run(notes: Vec<NoteRecord>) -> RunRecord {
-        RunRecord { song_key: "k".into(), started_at: 0, speed: 1.0, timed: true, notes }
+        RunRecord {
+            song_key: "k".into(),
+            started_at: 0,
+            speed: 1.0,
+            timed: true,
+            notes,
+        }
     }
 
     #[test]
@@ -141,7 +154,12 @@ mod tests {
 
     #[test]
     fn no_hits_means_no_offset() {
-        let s = RunSummary::from_run(&run(vec![note(1.0, NoteOutcome::Miss)]), 2.0, 2.0, String::new());
+        let s = RunSummary::from_run(
+            &run(vec![note(1.0, NoteOutcome::Miss)]),
+            2.0,
+            2.0,
+            String::new(),
+        );
         assert_eq!(s.avg_offset_ms, None);
     }
 

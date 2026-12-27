@@ -55,7 +55,9 @@ pub fn new_job_id() -> String {
 
 /// True when the file exists and its sha256 equals `expected_hex`.
 pub fn model_file_ok(path: &Path, expected_hex: &str) -> bool {
-    let Ok(bytes) = std::fs::read(path) else { return false };
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
     let got = data_encoding::HEXLOWER.encode(&Sha256::digest(&bytes));
     got.eq_ignore_ascii_case(expected_hex.trim())
 }
@@ -87,9 +89,11 @@ pub fn load_model(_config: &crate::config::Config) -> Option<Arc<dyn Transcriber
 
 /// Jobs waiting in the queue (not running).
 pub fn queued_count(c: &Connection) -> rusqlite::Result<usize> {
-    c.query_row("SELECT count(*) FROM jobs WHERE state = 'queued'", [], |r| {
-        r.get::<_, i64>(0).map(|n| n as usize)
-    })
+    c.query_row(
+        "SELECT count(*) FROM jobs WHERE state = 'queued'",
+        [],
+        |r| r.get::<_, i64>(0).map(|n| n as usize),
+    )
 }
 
 /// 1 for the next job to run.
@@ -128,11 +132,23 @@ pub fn job_row(c: &Connection, id: &str) -> rusqlite::Result<Option<JobRow>> {
 }
 
 /// The public state of a job.
-pub fn job_state(c: &Connection, progress: &Progress, id: &str, row: &JobRow) -> rusqlite::Result<JobState> {
+pub fn job_state(
+    c: &Connection,
+    progress: &Progress,
+    id: &str,
+    row: &JobRow,
+) -> rusqlite::Result<JobState> {
     Ok(match row.state.as_str() {
-        "queued" => JobState::Queued { position: position(c, row.position_seq)? },
+        "queued" => JobState::Queued {
+            position: position(c, row.position_seq)?,
+        },
         "running" => JobState::Running {
-            percent: progress.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0),
+            percent: progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(id)
+                .copied()
+                .unwrap_or(0),
         },
         "done" => JobState::Done {
             notes: row
@@ -141,7 +157,10 @@ pub fn job_state(c: &Connection, progress: &Progress, id: &str, row: &JobRow) ->
                 .and_then(|j| serde_json::from_str(j).ok())
                 .unwrap_or_default(),
         },
-        "cancelled" => JobState::Failed { reason: "cancelled".into(), refunded: true },
+        "cancelled" => JobState::Failed {
+            reason: "cancelled".into(),
+            refunded: true,
+        },
         _ => JobState::Failed {
             reason: row.reason.clone().unwrap_or_else(|| "failed".into()),
             refunded: true,
@@ -173,7 +192,9 @@ pub fn fail_and_refund(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((key, state, cost, audio)) = row else { return Ok(false) };
+    let Some((key, state, cost, audio)) = row else {
+        return Ok(false);
+    };
     if !from.contains(&state.as_str()) {
         return Ok(false);
     }
@@ -191,11 +212,19 @@ pub fn fail_and_refund(
 pub fn recover_leftovers(c: &Connection, now: i64) -> rusqlite::Result<usize> {
     let ids: Vec<String> = {
         let mut st = c.prepare("SELECT id FROM jobs WHERE state IN ('queued', 'running')")?;
-        st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        st.query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
     };
     let mut n = 0;
     for id in ids {
-        if fail_and_refund(c, &id, "failed", "the server restarted", &["queued", "running"], now)? {
+        if fail_and_refund(
+            c,
+            &id,
+            "failed",
+            "the server restarted",
+            &["queued", "running"],
+            now,
+        )? {
             n += 1;
         }
     }
@@ -204,7 +233,10 @@ pub fn recover_leftovers(c: &Connection, now: i64) -> rusqlite::Result<usize> {
 
 /// Delete finished jobs (and with them their results) older than 24 hours.
 pub fn cleanup_expired(c: &Connection, now: i64) -> rusqlite::Result<usize> {
-    c.execute("DELETE FROM uploads WHERE created_at < ?1", params![now - RESULT_TTL_SECS])?;
+    c.execute(
+        "DELETE FROM uploads WHERE created_at < ?1",
+        params![now - RESULT_TTL_SECS],
+    )?;
     c.execute(
         "DELETE FROM jobs WHERE state IN ('done', 'failed', 'cancelled') AND finished_at < ?1",
         params![now - RESULT_TTL_SECS],
@@ -224,13 +256,15 @@ pub fn spawn_workers(state: AppState, transcriber: Arc<dyn Transcriber>, workers
     let rx: Arc<Mutex<Receiver<String>>> = Arc::new(Mutex::new(rx));
     for n in 0..workers.max(1) {
         let (state, transcriber, rx) = (state.clone(), transcriber.clone(), rx.clone());
-        let spawned = std::thread::Builder::new().name(format!("transcribe-{n}")).spawn(move || {
-            loop {
-                let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                let Ok(id) = next else { break };
-                run_job(&state, transcriber.as_ref(), &id);
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name(format!("transcribe-{n}"))
+            .spawn(move || {
+                loop {
+                    let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(id) = next else { break };
+                    run_job(&state, transcriber.as_ref(), &id);
+                }
+            });
         if let Err(e) = spawned {
             log::error!("could not start a transcription worker: {e}");
         }
@@ -249,23 +283,36 @@ fn run_job(state: &AppState, transcriber: &dyn Transcriber, id: &str) {
     let now = state.now();
     // Claim it; a job cancelled while waiting is no longer `queued` and is skipped.
     let claimed = db(state, |c| {
-        let n = c.execute("UPDATE jobs SET state = 'running' WHERE id = ?1 AND state = 'queued'", params![id])?;
+        let n = c.execute(
+            "UPDATE jobs SET state = 'running' WHERE id = ?1 AND state = 'queued'",
+            params![id],
+        )?;
         if n == 0 {
             return Ok(None);
         }
-        c.query_row("SELECT audio_path FROM jobs WHERE id = ?1", params![id], |r| r.get::<_, Option<String>>(0))
-            .map(Some)
+        c.query_row(
+            "SELECT audio_path FROM jobs WHERE id = ?1",
+            params![id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .map(Some)
     })
     .flatten();
     let Some(audio_path) = claimed else { return };
 
     let progress = state.progress();
-    progress.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), 0);
+    progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string(), 0);
 
     let outcome = transcribe_file(transcriber, audio_path.as_deref(), &progress, id);
     // Whatever happened, the audio goes.
     remove_audio(audio_path.as_deref());
-    progress.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
 
     let now = state.now().max(now);
     match outcome {
@@ -280,7 +327,9 @@ fn run_job(state: &AppState, transcriber: &dyn Transcriber, id: &str) {
             });
         }
         Err(reason) => {
-            db(state, |c| fail_and_refund(c, id, "failed", &reason, &["running"], now));
+            db(state, |c| {
+                fail_and_refund(c, id, "failed", &reason, &["running"], now)
+            });
         }
     }
 }
@@ -294,7 +343,8 @@ fn transcribe_file(
     let bytes = audio_path
         .and_then(|p| std::fs::read(p).ok())
         .ok_or_else(|| "the audio could not be read".to_string())?;
-    let samples = wav::decode_16k_mono(&bytes).map_err(|_| "the audio could not be read".to_string())?;
+    let samples =
+        wav::decode_16k_mono(&bytes).map_err(|_| "the audio could not be read".to_string())?;
     drop(bytes);
     let timeout = Duration::from_secs_f32(wav::duration_secs(&samples) * TIMEOUT_FACTOR);
     let start = Instant::now();
@@ -302,7 +352,10 @@ fn transcribe_file(
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         transcriber.transcribe(&samples, &mut |done, total| {
             let percent = (done * 100 / total.max(1)).min(100) as u8;
-            progress.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), percent);
+            progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.to_string(), percent);
             // Only between chunks, and never after the last one: finished work is kept.
             if done < total && start.elapsed() > timeout {
                 timed_out = true;
@@ -326,4 +379,3 @@ fn transcribe_file(
         }
     }
 }
-

@@ -39,7 +39,11 @@ pub struct Feedback {
 impl Default for Feedback {
     fn default() -> Self {
         // Start settled: no pulse until the streak actually grows.
-        Feedback { labels: VecDeque::new(), streak_since: f32::MAX, last_streak: 0 }
+        Feedback {
+            labels: VecDeque::new(),
+            streak_since: f32::MAX,
+            last_streak: 0,
+        }
     }
 }
 
@@ -49,7 +53,11 @@ impl Feedback {
         if self.labels.len() == MAX_LABELS {
             self.labels.pop_front();
         }
-        self.labels.push_back(Label { quality, anchor, age: 0.0 });
+        self.labels.push_back(Label {
+            quality,
+            anchor,
+            age: 0.0,
+        });
     }
 
     #[cfg(test)]
@@ -91,7 +99,13 @@ impl Feedback {
             let (x, bottom) = (l.anchor.0, l.anchor.1 - 28.0 - rise);
             let top = bottom - TextStyle::H2.spec().line_height;
             with_opacity(alpha, || {
-                draw_styled(text, x - text_width(text, TextStyle::H2) / 2.0, top, TextStyle::H2, c(color));
+                draw_styled(
+                    text,
+                    x - text_width(text, TextStyle::H2) / 2.0,
+                    top,
+                    TextStyle::H2,
+                    c(color),
+                );
             });
         }
     }
@@ -136,13 +150,19 @@ mod tests {
         assert_eq!(f.streak_scale(), 1.0, "same streak does not pulse again");
         f.note_streak(0);
         f.note_streak(1);
-        assert!(f.streak_scale() > 1.2, "a streak that broke and restarted pops");
+        assert!(
+            f.streak_scale() > 1.2,
+            "a streak that broke and restarted pops"
+        );
     }
 
     #[test]
     fn each_quality_has_its_own_word_and_colour() {
         let pal = theme();
-        assert_eq!(style_for(TimingQuality::Perfect), ("PERFECT", pal.accent_text));
+        assert_eq!(
+            style_for(TimingQuality::Perfect),
+            ("PERFECT", pal.accent_text)
+        );
         assert_eq!(style_for(TimingQuality::Good), ("GOOD", pal.info));
         assert_eq!(style_for(TimingQuality::Okay), ("OKAY", pal.text_muted));
         assert_eq!(style_for(TimingQuality::Miss), ("MISS", pal.danger));

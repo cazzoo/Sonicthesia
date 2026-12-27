@@ -1,7 +1,9 @@
 //! Progression engine: owns the state, applies events, persists, returns rewards for the UI.
 //! Takes time explicitly; the only I/O is its SQLite connection.
 
-use super::achievements::{AchGroup, AchievementDef, Stats, all_achievements, newly_unlocked, progress_of};
+use super::achievements::{
+    AchGroup, AchievementDef, Stats, all_achievements, newly_unlocked, progress_of,
+};
 use super::challenges::{self, Challenge, ChallengeContext, DayTotals};
 use super::events::{Feature, ProgressEvent};
 use super::store::{self, DayRow};
@@ -94,7 +96,10 @@ fn feature_stat(f: Feature) -> &'static str {
 }
 
 fn line(label: &str, xp: u32) -> XpLine {
-    XpLine { label: label.to_string(), xp }
+    XpLine {
+        label: label.to_string(),
+        xp,
+    }
 }
 
 impl Engine {
@@ -149,7 +154,8 @@ impl Engine {
 
     fn backfill(&mut self, now: i64) {
         let c = &self.conn;
-        let count = |sql: &str| -> u32 { c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u32 };
+        let count =
+            |sql: &str| -> u32 { c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u32 };
         let lessons = count("SELECT COUNT(*) FROM lesson_progress WHERE best_stars >= 1");
         let threes = count("SELECT COUNT(*) FROM lesson_progress WHERE best_stars >= 3");
         let _ = c.execute(
@@ -167,7 +173,10 @@ impl Engine {
         );
         self.stats.raise("lessons_finished", lessons);
         self.stats.raise("three_star_lessons", threes);
-        self.stats.raise("songs_played", db(store::songs_played(&self.conn)).unwrap_or(0));
+        self.stats.raise(
+            "songs_played",
+            db(store::songs_played(&self.conn)).unwrap_or(0),
+        );
         self.backfill_runs();
         for def in newly_unlocked(&self.stats, &HashSet::new()) {
             db(store::save_unlocked(&self.conn, def.id, now, true));
@@ -177,14 +186,20 @@ impl Engine {
     }
 
     fn backfill_runs(&mut self) {
-        let Ok(mut runs) = self.conn.prepare("SELECT id, song_key, speed FROM runs WHERE timed = 1") else {
+        let Ok(mut runs) = self
+            .conn
+            .prepare("SELECT id, song_key, speed FROM runs WHERE timed = 1")
+        else {
             return;
         };
         let heads: Vec<(i64, String, f64)> = runs
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default();
-        let Ok(mut notes) = self.conn.prepare("SELECT hit FROM run_notes WHERE run_id = ?1 ORDER BY idx") else {
+        let Ok(mut notes) = self
+            .conn
+            .prepare("SELECT hit FROM run_notes WHERE run_id = ?1 ORDER BY idx")
+        else {
             return;
         };
         let (mut perfect, mut best, mut full95) = (0u32, 0u32, 0u32);
@@ -237,10 +252,12 @@ impl Engine {
         let count = |sql: &str| -> i64 { self.conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
         ChallengeContext {
             level: xp::level_for(self.total_xp).0,
-            weak_tag: db(store::load_weak_tags(&self.conn)).and_then(|t| t.into_iter().next().map(|(tag, _)| tag)),
+            weak_tag: db(store::load_weak_tags(&self.conn))
+                .and_then(|t| t.into_iter().next().map(|(tag, _)| tag)),
             has_course_progress: self.stats.get("lessons_finished") > 0
                 || count("SELECT COUNT(*) FROM lesson_progress") > 0,
-            has_songs: self.stats.get("songs_played") > 0 || count("SELECT COUNT(*) FROM songs") > 0,
+            has_songs: self.stats.get("songs_played") > 0
+                || count("SELECT COUNT(*) FROM songs") > 0,
         }
     }
 
@@ -257,7 +274,11 @@ impl Engine {
         let ws = challenges::week_start(day);
         if self.weekly.as_ref().is_none_or(|w| ws != w.day) {
             let w = challenges::weekly(ws, &self.context(), CHALLENGE_SEED);
-            db(store::replace_challenges(&self.conn, true, std::slice::from_ref(&w)));
+            db(store::replace_challenges(
+                &self.conn,
+                true,
+                std::slice::from_ref(&w),
+            ));
             self.weekly = Some(w);
         }
         day
@@ -273,10 +294,22 @@ impl Engine {
 
     fn persist(&self) {
         let c = &self.conn;
-        db(store::set_state(c, "streak_current", self.streak.current as i64));
-        db(store::set_state(c, "streak_longest", self.streak.longest as i64));
+        db(store::set_state(
+            c,
+            "streak_current",
+            self.streak.current as i64,
+        ));
+        db(store::set_state(
+            c,
+            "streak_longest",
+            self.streak.longest as i64,
+        ));
         db(store::set_state(c, "freezes", self.streak.freezes as i64));
-        db(store::set_state(c, "earn_counter", self.streak.earn_counter as i64));
+        db(store::set_state(
+            c,
+            "earn_counter",
+            self.streak.earn_counter as i64,
+        ));
         if let Some(d) = self.streak.last_evaluated_day {
             db(store::set_state(c, "last_eval_day", d));
         }
@@ -287,7 +320,16 @@ impl Engine {
     // ---- awarding ----
 
     #[allow(clippy::too_many_arguments)]
-    fn award(&mut self, kind: &str, key: &str, lines: Vec<XpLine>, day: i64, now: i64, force: bool, rw: &mut Vec<Reward>) {
+    fn award(
+        &mut self,
+        kind: &str,
+        key: &str,
+        lines: Vec<XpLine>,
+        day: i64,
+        now: i64,
+        force: bool,
+        rw: &mut Vec<Reward>,
+    ) {
         let sum: u32 = lines.iter().map(|l| l.xp).sum();
         if sum > 0 || force {
             db(store::add_xp_event(&self.conn, day, kind, key, sum, now));
@@ -316,7 +358,15 @@ impl Engine {
                 self.unlocked.insert(def.id.to_string(), now);
                 db(store::save_unlocked(&self.conn, def.id, now, false));
                 rw.push(Reward::Achievement(def));
-                self.award("achievement", def.id, vec![line("Achievement", def.xp)], day, now, false, rw);
+                self.award(
+                    "achievement",
+                    def.id,
+                    vec![line("Achievement", def.xp)],
+                    day,
+                    now,
+                    false,
+                    rw,
+                );
             }
         }
     }
@@ -339,7 +389,14 @@ impl Engine {
         }
     }
 
-    fn apply_challenges(&mut self, ev: &ProgressEvent, day: i64, since: Option<u32>, now: i64, rw: &mut Vec<Reward>) {
+    fn apply_challenges(
+        &mut self,
+        ev: &ProgressEvent,
+        day: i64,
+        since: Option<u32>,
+        now: i64,
+        rw: &mut Vec<Reward>,
+    ) {
         // Run-based progress needs a real play (>= 30 s of active play).
         if let ProgressEvent::RunFinished { active_secs, .. } = ev
             && !xp::counts_as_play(*active_secs)
@@ -367,12 +424,24 @@ impl Engine {
             }
         }
         for (i, is_weekly) in done {
-            let ch = if is_weekly { weekly.as_ref() } else { daily.get(i) };
+            let ch = if is_weekly {
+                weekly.as_ref()
+            } else {
+                daily.get(i)
+            };
             let Some(ch) = ch.cloned() else { continue };
             db(store::save_challenge(&self.conn, &ch, i));
             self.stats.add("challenges_done", 1);
             rw.push(Reward::ChallengeDone(ch.clone()));
-            self.award("challenge", &ch.id, vec![line("Challenge complete", ch.reward)], day, now, false, rw);
+            self.award(
+                "challenge",
+                &ch.id,
+                vec![line("Challenge complete", ch.reward)],
+                day,
+                now,
+                false,
+                rw,
+            );
         }
         self.daily = daily;
         self.weekly = weekly;
@@ -386,16 +455,33 @@ impl Engine {
         let mut since: Option<u32> = None;
         match &ev {
             ProgressEvent::RunFinished {
-                song_key, timed, active_secs, notes_played, notes_hit, accuracy, max_streak, perfect,
-                at_full_speed, devices, ..
+                song_key,
+                timed,
+                active_secs,
+                notes_played,
+                notes_hit,
+                accuracy,
+                max_streak,
+                perfect,
+                at_full_speed,
+                devices,
+                ..
             } => {
                 let real = xp::counts_as_play(*active_secs);
                 let plays_before = if real {
-                    db(store::count_xp_events(&self.conn, Some(day), "play", Some(song_key))).unwrap_or(0)
+                    db(store::count_xp_events(
+                        &self.conn,
+                        Some(day),
+                        "play",
+                        Some(song_key),
+                    ))
+                    .unwrap_or(0)
                 } else {
                     0
                 };
-                let first = real && db(store::count_xp_events(&self.conn, Some(day), "play", None)).unwrap_or(0) == 0;
+                let first = real
+                    && db(store::count_xp_events(&self.conn, Some(day), "play", None)).unwrap_or(0)
+                        == 0;
                 let lines = xp::run_xp(
                     &RunXpInput {
                         song_key: song_key.clone(),
@@ -406,7 +492,15 @@ impl Engine {
                     plays_before,
                     first,
                 );
-                self.award(if real { "play" } else { "run" }, song_key, lines, day, now_unix, real, &mut rw);
+                self.award(
+                    if real { "play" } else { "run" },
+                    song_key,
+                    lines,
+                    day,
+                    now_unix,
+                    real,
+                    &mut rw,
+                );
                 let row = self.days.entry(day).or_default();
                 row.active_secs += active_secs.max(0.0);
                 db(store::save_day(&self.conn, day, row));
@@ -415,7 +509,12 @@ impl Engine {
                 if *perfect && *timed && *notes_played >= 50 {
                     self.stats.add("perfect_runs", 1);
                 }
-                if is_song_key(song_key) && *timed && *at_full_speed && *notes_played >= 200 && *accuracy >= 0.95 {
+                if is_song_key(song_key)
+                    && *timed
+                    && *at_full_speed
+                    && *notes_played >= 200
+                    && *accuracy >= 0.95
+                {
                     self.stats.raise("full_speed_95", 1);
                 }
                 for f in devices {
@@ -430,15 +529,33 @@ impl Engine {
                             .flatten()
                             .map(|(_, last)| (day - last).max(0) as u32);
                         db(store::touch_song(&self.conn, song_key, day));
-                        self.stats.raise("songs_played", db(store::songs_played(&self.conn)).unwrap_or(0));
+                        self.stats.raise(
+                            "songs_played",
+                            db(store::songs_played(&self.conn)).unwrap_or(0),
+                        );
                     }
                 }
             }
             ProgressEvent::LessonFinished {
-                course_id, lesson_id, stars, previous_best, is_review, tags, unit_completed, course_completed,
+                course_id,
+                lesson_id,
+                stars,
+                previous_best,
+                is_review,
+                tags,
+                unit_completed,
+                course_completed,
             } => {
                 let lines = xp::lesson_xp(*stars, *previous_best, *is_review);
-                self.award("lesson", &format!("{course_id}/{lesson_id}"), lines, day, now_unix, false, &mut rw);
+                self.award(
+                    "lesson",
+                    &format!("{course_id}/{lesson_id}"),
+                    lines,
+                    day,
+                    now_unix,
+                    false,
+                    &mut rw,
+                );
                 let row = self.days.entry(day).or_default();
                 if *previous_best == 0 && *stars >= 1 {
                     row.lessons += 1;
@@ -470,20 +587,45 @@ impl Engine {
                     row.practice_done = true;
                     db(store::save_day(&self.conn, day, row));
                     self.stats.add("practice_done", 1);
-                    self.award("practice", "today", vec![line("Today's practice", 50)], day, now_unix, false, &mut rw);
+                    self.award(
+                        "practice",
+                        "today",
+                        vec![line("Today's practice", 50)],
+                        day,
+                        now_unix,
+                        false,
+                        &mut rw,
+                    );
                 }
             }
             ProgressEvent::SectionImproved { song_key, section } => {
                 let key = format!("{song_key}#{}-{}", section.0, section.1);
-                if db(store::count_xp_events(&self.conn, None, "section", Some(&key))).unwrap_or(1) == 0 {
+                if db(store::count_xp_events(
+                    &self.conn,
+                    None,
+                    "section",
+                    Some(&key),
+                ))
+                .unwrap_or(1)
+                    == 0
+                {
                     self.stats.add("passages_improved", 1);
-                    self.award("section", &key, vec![line("Passage improved", 100)], day, now_unix, false, &mut rw);
+                    self.award(
+                        "section",
+                        &key,
+                        vec![line("Passage improved", 100)],
+                        day,
+                        now_unix,
+                        false,
+                        &mut rw,
+                    );
                 }
             }
             ProgressEvent::Used { feature, secs } => {
                 self.stats.raise(feature_stat(*feature), 1);
                 if *feature == Feature::Freeplay {
-                    self.stats.add("freeplay_secs", secs.max(0.0).round() as u32);
+                    self.stats
+                        .add("freeplay_secs", secs.max(0.0).round() as u32);
                 }
             }
             ProgressEvent::SongPlayedFirstTime { .. } => {}
@@ -519,7 +661,12 @@ impl Engine {
     /// Persist the latest weak-tag set. `notes_since` is how many notes were observed since
     /// the previous call. A tag that vanishes after `CLEARED_AFTER_NOTES` observed notes counts
     /// as cleared.
-    pub fn record_weak_tags(&mut self, tags: &[String], notes_since: u32, now_unix: i64) -> Vec<Reward> {
+    pub fn record_weak_tags(
+        &mut self,
+        tags: &[String],
+        notes_since: u32,
+        now_unix: i64,
+    ) -> Vec<Reward> {
         let mut rw = Vec::new();
         let day = self.eff_day(now_unix);
         let existing = db(store::load_weak_tags(&self.conn)).unwrap_or_default();
@@ -551,7 +698,11 @@ impl Engine {
     pub fn flag_section(&mut self, song_key: &str, section: (u32, u32), error_rate: f32) {
         let key = format!("flag:{song_key}#{}-{}", section.0, section.1);
         if db(store::get_state(&self.conn, &key)).flatten().is_none() {
-            db(store::set_state(&self.conn, &key, (error_rate * 1000.0).round() as i64));
+            db(store::set_state(
+                &self.conn,
+                &key,
+                (error_rate * 1000.0).round() as i64,
+            ));
         }
     }
 
@@ -559,7 +710,10 @@ impl Engine {
     /// they were first flagged at.
     pub fn flagged_sections(&self, song_key: &str) -> Vec<((u32, u32), f32)> {
         let prefix = format!("flag:{song_key}#");
-        let Some(mut stmt) = db(self.conn.prepare("SELECT key, value FROM progress_state WHERE key LIKE 'flag:%'")) else {
+        let Some(mut stmt) = db(self
+            .conn
+            .prepare("SELECT key, value FROM progress_state WHERE key LIKE 'flag:%'"))
+        else {
             return Vec::new();
         };
         let rows = db(stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))))
@@ -575,7 +729,9 @@ impl Engine {
 
     pub fn clear_flag(&mut self, song_key: &str, section: (u32, u32)) {
         let key = format!("flag:{song_key}#{}-{}", section.0, section.1);
-        db(self.conn.execute("DELETE FROM progress_state WHERE key = ?1", [key]));
+        db(self
+            .conn
+            .execute("DELETE FROM progress_state WHERE key = ?1", [key]));
     }
 
     // ---- read side ----
@@ -606,7 +762,8 @@ impl Engine {
             streak,
             daily: self.daily.clone(),
             weekly: self.weekly.clone(),
-            swap_available: !self.daily.iter().any(|c| c.swapped) && self.daily.iter().any(|c| !c.done),
+            swap_available: !self.daily.iter().any(|c| c.swapped)
+                && self.daily.iter().any(|c| !c.done),
             achievements: all_achievements()
                 .iter()
                 .map(|def| AchievementView {
@@ -631,7 +788,10 @@ impl Engine {
         let mut out = [0u32; 7];
         for (i, slot) in out.iter_mut().enumerate() {
             let day = today - 6 + i as i64;
-            *slot = self.days.get(&day).map_or(0, |r| r.active_secs.max(0.0).round() as u32);
+            *slot = self
+                .days
+                .get(&day)
+                .map_or(0, |r| r.active_secs.max(0.0).round() as u32);
         }
         out
     }
@@ -653,8 +813,13 @@ impl Engine {
         db(store::clear_resume_for(&self.conn, song_path));
     }
 
-    pub fn group_achievements(snap: &ProfileSnapshot, group: AchGroup) -> impl Iterator<Item = &AchievementView> {
-        snap.achievements.iter().filter(move |a| a.def.group == group)
+    pub fn group_achievements(
+        snap: &ProfileSnapshot,
+        group: AchGroup,
+    ) -> impl Iterator<Item = &AchievementView> {
+        snap.achievements
+            .iter()
+            .filter(move |a| a.def.group == group)
     }
 }
 
@@ -690,10 +855,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut e = open(&dir, T0);
         let today = local_day(T0, 0);
-        e.days.insert(today, DayRow { active_secs: 300.0, ..Default::default() });
-        e.days.insert(today - 2, DayRow { active_secs: 90.4, ..Default::default() });
-        e.days.insert(today - 6, DayRow { active_secs: 60.0, ..Default::default() });
-        e.days.insert(today - 7, DayRow { active_secs: 999.0, ..Default::default() });
+        e.days.insert(
+            today,
+            DayRow {
+                active_secs: 300.0,
+                ..Default::default()
+            },
+        );
+        e.days.insert(
+            today - 2,
+            DayRow {
+                active_secs: 90.4,
+                ..Default::default()
+            },
+        );
+        e.days.insert(
+            today - 6,
+            DayRow {
+                active_secs: 60.0,
+                ..Default::default()
+            },
+        );
+        e.days.insert(
+            today - 7,
+            DayRow {
+                active_secs: 999.0,
+                ..Default::default()
+            },
+        );
         assert_eq!(e.week_secs(today), [60, 0, 0, 0, 90, 0, 300]);
         assert_eq!(e.week_secs(today + 10), [0; 7]);
     }
@@ -718,7 +907,8 @@ mod tests {
     }
 
     fn has_line(rw: &[Reward], label: &str) -> bool {
-        rw.iter().any(|r| matches!(r, Reward::Xp(l) if l.label == label))
+        rw.iter()
+            .any(|r| matches!(r, Reward::Xp(l) if l.label == label))
     }
 
     #[test]
@@ -742,8 +932,14 @@ mod tests {
         e.touch(T0);
         let ids: Vec<_> = e.snapshot().daily.iter().map(|c| c.id.clone()).collect();
         assert_eq!(ids.len(), 3);
-        assert!(has_line(&e.handle(run("a.mid", 60.0, 40), T0), "First play of the day"));
-        assert!(!has_line(&e.handle(run("a.mid", 60.0, 40), T0 + 100), "First play of the day"));
+        assert!(has_line(
+            &e.handle(run("a.mid", 60.0, 40), T0),
+            "First play of the day"
+        ));
+        assert!(!has_line(
+            &e.handle(run("a.mid", 60.0, 40), T0 + 100),
+            "First play of the day"
+        ));
         // The clock moves back to the previous day: still no second bonus, no new challenges.
         let rw = e.handle(run("a.mid", 60.0, 40), T0 - DAY);
         assert!(!has_line(&rw, "First play of the day"));
@@ -802,16 +998,29 @@ mod tests {
             )
             .unwrap();
             for i in 0..12 {
-                c.execute("INSERT INTO songs (id, file_path) VALUES (?1, ?2)", rusqlite::params![i, format!("s{i}.mid")]).unwrap();
+                c.execute(
+                    "INSERT INTO songs (id, file_path) VALUES (?1, ?2)",
+                    rusqlite::params![i, format!("s{i}.mid")],
+                )
+                .unwrap();
                 c.execute("INSERT INTO song_stats (song_id, play_count, last_played_at) VALUES (?1, 2, 1000)", [i]).unwrap();
             }
             for i in 0..3 {
-                c.execute("INSERT INTO lesson_progress VALUES ('c', ?1, 3)", [format!("l{i}")]).unwrap();
+                c.execute(
+                    "INSERT INTO lesson_progress VALUES ('c', ?1, 3)",
+                    [format!("l{i}")],
+                )
+                .unwrap();
             }
         }
         let mut e = Engine::open(Connection::open(&path).unwrap(), T0, 0).unwrap();
         let snap = e.snapshot();
-        let unlocked: Vec<_> = snap.achievements.iter().filter(|a| a.unlocked).map(|a| a.def.id).collect();
+        let unlocked: Vec<_> = snap
+            .achievements
+            .iter()
+            .filter(|a| a.unlocked)
+            .map(|a| a.def.id)
+            .collect();
         assert!(unlocked.contains(&"first_lesson"));
         assert!(unlocked.contains(&"first_three_star"));
         assert!(unlocked.contains(&"songs_10"));
@@ -819,13 +1028,26 @@ mod tests {
         assert_eq!(snap.total_xp, 0);
         assert_eq!(snap.level, 1);
         let rw = e.touch(T0);
-        assert!(rw.iter().all(|r| !matches!(r, Reward::Achievement(_) | Reward::Xp(_) | Reward::LevelUp(_))));
+        assert!(rw.iter().all(|r| !matches!(
+            r,
+            Reward::Achievement(_) | Reward::Xp(_) | Reward::LevelUp(_)
+        )));
         let n = unlocked.len();
         drop(e);
         // Second open does nothing, even with new data in place.
-        Connection::open(&path).unwrap().execute("INSERT INTO lesson_progress VALUES ('c', 'x', 1)", []).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute("INSERT INTO lesson_progress VALUES ('c', 'x', 1)", [])
+            .unwrap();
         let e2 = Engine::open(Connection::open(&path).unwrap(), T0 + 10, 0).unwrap();
-        assert_eq!(e2.snapshot().achievements.iter().filter(|a| a.unlocked).count(), n);
+        assert_eq!(
+            e2.snapshot()
+                .achievements
+                .iter()
+                .filter(|a| a.unlocked)
+                .count(),
+            n
+        );
         assert_eq!(e2.snapshot().total_xp, 0);
     }
 
@@ -837,7 +1059,10 @@ mod tests {
         // Not enough notes observed yet.
         assert!(e.record_weak_tags(&[], 10, T0 + 1).is_empty());
         let rw = e.record_weak_tags(&[], 25, T0 + 2);
-        assert!(rw.iter().any(|r| matches!(r, Reward::Achievement(a) if a.id == "tag_cleared")));
+        assert!(
+            rw.iter()
+                .any(|r| matches!(r, Reward::Achievement(a) if a.id == "tag_cleared"))
+        );
     }
 
     #[test]
@@ -869,10 +1094,25 @@ mod tests {
         };
         let rw = e.handle(ev, T0);
         assert!(has_line(&rw, "New stars"));
-        let ids: Vec<_> = rw.iter().filter_map(|r| if let Reward::Achievement(a) = r { Some(a.id) } else { None }).collect();
+        let ids: Vec<_> = rw
+            .iter()
+            .filter_map(|r| {
+                if let Reward::Achievement(a) = r {
+                    Some(a.id)
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert!(ids.contains(&"first_lesson") && ids.contains(&"chord_star"));
-        assert!(has_line(&e.handle(ProgressEvent::TodayPracticeFinished, T0), "Today's practice"));
-        assert!(!has_line(&e.handle(ProgressEvent::TodayPracticeFinished, T0), "Today's practice"));
+        assert!(has_line(
+            &e.handle(ProgressEvent::TodayPracticeFinished, T0),
+            "Today's practice"
+        ));
+        assert!(!has_line(
+            &e.handle(ProgressEvent::TodayPracticeFinished, T0),
+            "Today's practice"
+        ));
     }
 
     #[test]
@@ -892,7 +1132,10 @@ mod tests {
         let mut e = open(&dir, T0);
         for i in 0..10 {
             let rw = e.handle(run("a.mid", 60.0, 100), T0 + i);
-            assert!(rw.iter().any(|r| matches!(r, Reward::Xp(l) if l.xp > 0)), "play {i}");
+            assert!(
+                rw.iter().any(|r| matches!(r, Reward::Xp(l) if l.xp > 0)),
+                "play {i}"
+            );
         }
     }
 
@@ -959,7 +1202,10 @@ mod tests {
         e.touch(T0);
         assert_eq!(e.max_day, local_day(T0, 0));
         assert_eq!(e.snapshot().daily[0].day, local_day(T0, 0));
-        assert_eq!(e.snapshot().weekly.unwrap().day, challenges::week_start(local_day(T0, 0)));
+        assert_eq!(
+            e.snapshot().weekly.unwrap().day,
+            challenges::week_start(local_day(T0, 0))
+        );
         // A small step back keeps the lock.
         drop(e);
         {

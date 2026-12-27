@@ -15,17 +15,18 @@ pub mod playing;
 pub mod ply_fonts;
 pub mod ply_scene;
 pub mod profile;
+pub mod profile_picker;
 pub mod score;
 pub mod settings;
 pub mod song_details;
 pub use free_play::PlyFreeplayScene;
-pub use ply_scene::PlyScene;
-pub use playing::PlyPlayingScene;
-pub use score::ScoreScene;
 pub use library::PlySongLibraryScene;
-pub use song_details::PlySongSelectedScene;
 pub use mic_calibration::MicCalibrationScene;
+pub use playing::PlyPlayingScene;
+pub use ply_scene::PlyScene;
 pub use profile::ProfileScene;
+pub use score::ScoreScene;
+pub use song_details::PlySongSelectedScene;
 
 #[cfg(test)]
 mod text_scale;

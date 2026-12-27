@@ -94,13 +94,21 @@ fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
                 println!("no open reports");
             }
             for r in reports {
-                println!("#{} {} {} [{}] {}", r.id, r.kind, r.item_id, r.reason, r.note);
+                println!(
+                    "#{} {} {} [{}] {}",
+                    r.id, r.kind, r.item_id, r.reason, r.note
+                );
             }
             Ok(())
         }
         Admin::Hide { kind, id } => admin::set_hidden(&c, kind.into(), &id, true),
         Admin::Unhide { kind, id } => admin::set_hidden(&c, kind.into(), &id, false),
-        Admin::Takedown { kind, id, reason, note } => {
+        Admin::Takedown {
+            kind,
+            id,
+            reason,
+            note,
+        } => {
             let reason = match reason {
                 ReasonArg::Copyright => TakedownReason::Copyright,
                 ReasonArg::Offensive => TakedownReason::Offensive,
@@ -125,7 +133,10 @@ fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
                 println!("no scores");
             }
             for r in rows {
-                println!("{} {} acc {:.3} at {}", r.song_id, r.score, r.accuracy, r.played_at);
+                println!(
+                    "{} {} acc {:.3} at {}",
+                    r.song_id, r.score, r.accuracy, r.played_at
+                );
             }
             Ok(())
         }
@@ -134,9 +145,18 @@ fn run_admin(config: &Config, cmd: Admin) -> Result<(), String> {
             println!("{} minutes ({secs} s)", secs as f64 / 60.0);
             Ok(())
         }
-        Admin::CreditsGrant { nickname, minutes, note } => {
-            let secs =
-                admin::credits_grant(&c, community_server::system_now(), &nickname, minutes, note.as_deref())?;
+        Admin::CreditsGrant {
+            nickname,
+            minutes,
+            note,
+        } => {
+            let secs = admin::credits_grant(
+                &c,
+                community_server::system_now(),
+                &nickname,
+                minutes,
+                note.as_deref(),
+            )?;
             println!("balance now {} minutes", secs as f64 / 60.0);
             Ok(())
         }

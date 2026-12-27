@@ -1,43 +1,44 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(clippy::collapsible_match, clippy::single_match)]
 
-mod computer_keyboard;
-mod device_routing;
-mod mic_filter;
-mod mic_calibration;
-mod midi_input;
 mod common;
+mod computer_keyboard;
 mod context;
+mod device_routing;
+mod lumi_driver;
+mod lumi_probe;
+mod mic_calibration;
+mod mic_filter;
+mod midi_input;
 mod output_manager;
-mod sound;
+mod profiles;
 mod scene;
+mod scoring_data;
 mod song;
 mod song_library;
-mod scoring_data;
+mod sound;
 mod utils;
-mod lumi_probe;
-mod lumi_driver;
 
+mod coach;
+mod community;
+mod course;
+mod create;
+mod effects;
 mod frame_stats;
 mod gfx;
 mod nav;
-mod virtual_resolution;
+mod progress;
 mod render;
 mod scoring;
-mod course;
-mod create;
-mod coach;
-mod community;
-mod progress;
-mod effects;
 mod settings;
 mod ui;
+mod virtual_resolution;
 
+pub use common::DifficultyLevel;
+pub use common::HandSelection;
 pub use common::NeothesiaEvent;
 pub use common::PlayMode;
 pub use common::SessionConfig;
-pub use common::HandSelection;
-pub use common::DifficultyLevel;
 pub use song::Song;
 
 // The app (egui)

@@ -11,7 +11,9 @@ pub struct ToastManager {
 #[allow(dead_code)] // the kinds and actions are used by later batches
 impl ToastManager {
     pub fn new() -> Self {
-        Self { toasts: Toasts::default() }
+        Self {
+            toasts: Toasts::default(),
+        }
     }
 
     /// An Info toast.
@@ -39,7 +41,8 @@ impl ToastManager {
         action_label: &'static str,
         action_key: &'static str,
     ) {
-        self.toasts.show_with_action(kind, message, action_label, action_key);
+        self.toasts
+            .show_with_action(kind, message, action_label, action_key);
     }
 
     /// The action keys pressed since the last call.
@@ -63,15 +66,24 @@ mod tests {
     fn existing_show_api_still_works() {
         let mut m = ToastManager::new();
         m.show("hello");
-        kit::begin_frame_with(FrameInput { now: 1.0, ..FrameInput::default() });
+        kit::begin_frame_with(FrameInput {
+            now: 1.0,
+            ..FrameInput::default()
+        });
         m.render();
         kit::end_frame();
         assert_eq!(m.toasts.len(), 1);
-        kit::begin_frame_with(FrameInput { now: 6.0, ..FrameInput::default() });
+        kit::begin_frame_with(FrameInput {
+            now: 6.0,
+            ..FrameInput::default()
+        });
         m.render();
         kit::end_frame();
         // Expiry fades out first (180 ms), then the toast is gone.
-        kit::begin_frame_with(FrameInput { now: 6.5, ..FrameInput::default() });
+        kit::begin_frame_with(FrameInput {
+            now: 6.5,
+            ..FrameInput::default()
+        });
         m.render();
         kit::end_frame();
         assert_eq!(m.toasts.len(), 0);

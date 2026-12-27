@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use neothesia_core::design::studio::ThemeKind;
 
+use crate::NeothesiaEvent;
 use crate::context::Context;
 use crate::gfx::{self, KeyCode};
 use crate::scene::PlyScene;
-use crate::ui::kit::gallery::{draw_gallery, GalleryPage};
+use crate::ui::kit::gallery::{GalleryPage, draw_gallery};
 use crate::ui::layout::Rect;
 use crate::ui::theme::theme_kind;
 use crate::virtual_resolution::{vh, vw};
-use crate::NeothesiaEvent;
 
 pub struct KitGalleryScene {
     page: usize,

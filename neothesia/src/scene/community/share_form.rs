@@ -1,7 +1,7 @@
 //! The Share form: what is uploaded, and the rights checkbox that gates it.
 
-use crate::community::share::{CourseShare, ShareItem};
 use crate::community::Request;
+use crate::community::share::{CourseShare, ShareItem};
 use crate::ui::kit::text_input::TextInput;
 use community_proto::api::{ItemKind, ShareMeta};
 
@@ -34,8 +34,15 @@ impl ShareForm {
         Self {
             kind,
             title: TextInput::new(80, "Title").with_text(title),
-            subtitle: TextInput::new(sub_max, if kind == ItemKind::Song { "Artist" } else { "Description" })
-                .with_text(subtitle),
+            subtitle: TextInput::new(
+                sub_max,
+                if kind == ItemKind::Song {
+                    "Artist"
+                } else {
+                    "Description"
+                },
+            )
+            .with_text(subtitle),
             tags: TextInput::new(120, "calm, waltz"),
             difficulty: 3,
             rights: false,
@@ -48,14 +55,26 @@ impl ShareForm {
     }
 
     pub fn for_song(bytes: Vec<u8>, meta: &ShareMeta) -> Self {
-        let mut f = Self::base(ItemKind::Song, &meta.title, &meta.subtitle, 80, Payload::Song(bytes));
+        let mut f = Self::base(
+            ItemKind::Song,
+            &meta.title,
+            &meta.subtitle,
+            80,
+            Payload::Song(bytes),
+        );
         f.difficulty = meta.difficulty.clamp(1, 5);
         f
     }
 
     pub fn for_course(title: &str, description: &str, share: CourseShare) -> Self {
         let n = share.songs.len();
-        let mut f = Self::base(ItemKind::Course, title, description, 200, Payload::Course(share));
+        let mut f = Self::base(
+            ItemKind::Course,
+            title,
+            description,
+            200,
+            Payload::Course(share),
+        );
         f.song_count = n;
         f
     }
@@ -94,18 +113,32 @@ impl ShareForm {
             Payload::Song(b) => ShareItem::Song(b.clone()),
             Payload::Course(c) => ShareItem::Course(c.clone()),
         };
-        Some(Request::Share { item, meta: self.meta() })
+        Some(Request::Share {
+            item,
+            meta: self.meta(),
+        })
     }
 
     pub fn info_line(&self) -> Option<String> {
         (self.kind == ItemKind::Course && self.song_count > 0).then(|| {
-            let s = if self.song_count == 1 { "song" } else { "songs" };
-            format!("This course uses {} {s}; they will be shared too", self.song_count)
+            let s = if self.song_count == 1 {
+                "song"
+            } else {
+                "songs"
+            };
+            format!(
+                "This course uses {} {s}; they will be shared too",
+                self.song_count
+            )
         })
     }
 
     pub fn heading(&self) -> &'static str {
-        if self.kind == ItemKind::Song { "Share a song" } else { "Share a course" }
+        if self.kind == ItemKind::Song {
+            "Share a song"
+        } else {
+            "Share a course"
+        }
     }
 }
 
@@ -158,9 +191,15 @@ mod tests {
 
     #[test]
     fn course_form_mentions_its_songs() {
-        let share = CourseShare { songs: vec![("a.mid".into(), "x".into()), ("b.mid".into(), "y".into())], ron: String::new() };
+        let share = CourseShare {
+            songs: vec![("a.mid".into(), "x".into()), ("b.mid".into(), "y".into())],
+            ron: String::new(),
+        };
         let f = ShareForm::for_course("T", "D", share);
-        assert_eq!(f.info_line().as_deref(), Some("This course uses 2 songs; they will be shared too"));
+        assert_eq!(
+            f.info_line().as_deref(),
+            Some("This course uses 2 songs; they will be shared too")
+        );
         assert!(form().info_line().is_none());
     }
 }

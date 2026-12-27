@@ -16,11 +16,15 @@ use crate::gfx::{draw_rounded_rectangle, draw_styled, ellipsize, text_width};
 use crate::scene::community::user_message;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
-use crate::ui::kit::display::{CHIP_H, ChipTone, NoticeLead, NoticeProps, chip, chip_width, empty_state, nickname_avatar, notice, notice_height, paint_card};
+use crate::ui::kit::display::{
+    CHIP_H, ChipTone, NoticeLead, NoticeProps, chip, chip_width, empty_state, nickname_avatar,
+    notice, notice_height, paint_card,
+};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::settings::{
-    LeadStyle, SettingRow, setting_row, setting_row_control, setting_row_extra, setting_row_height, setting_row_lead, settings_card,
-    settings_card_content, settings_card_content_w, settings_card_height,
+    LeadStyle, SettingRow, setting_row, setting_row_control, setting_row_extra, setting_row_height,
+    setting_row_lead, settings_card, settings_card_content, settings_card_content_w,
+    settings_card_height,
 };
 use crate::ui::kit::text_input::{TextInput, text_field};
 use crate::ui::layout::Rect;
@@ -41,7 +45,9 @@ pub struct CommunityUi {
 
 impl Default for CommunityUi {
     fn default() -> Self {
-        Self { restore: TextInput::new(CODE_MAX_CHARS, "Recovery code") }
+        Self {
+            restore: TextInput::new(CODE_MAX_CHARS, "Recovery code"),
+        }
     }
 }
 
@@ -86,10 +92,11 @@ impl CommunityPage {
                 self.balance_secs = Some(c.balance_secs);
                 None
             }
-            Response::Account { .. } => std::mem::take(&mut self.restoring).then(|| "Account restored".to_string()),
-            Response::NoAccount => {
-                std::mem::take(&mut self.restoring).then(|| "No account is registered for this code".to_string())
+            Response::Account { .. } => {
+                std::mem::take(&mut self.restoring).then(|| "Account restored".to_string())
             }
+            Response::NoAccount => std::mem::take(&mut self.restoring)
+                .then(|| "No account is registered for this code".to_string()),
             Response::AccountRemoved => {
                 self.code = None;
                 Some("Your account was deleted".to_string())
@@ -131,7 +138,9 @@ impl CommunityPage {
 }
 
 fn account_row(view: &AccountView) -> SettingRow<'_> {
-    let chip_w = view.minutes.map_or(0.0, |m| chip_width(&minutes_label(m), false));
+    let chip_w = view
+        .minutes
+        .map_or(0.0, |m| chip_width(&minutes_label(m), false));
     match &view.nickname {
         Some(nick) => SettingRow {
             title: nick,
@@ -192,7 +201,13 @@ fn code_row(view: &AccountView, extra_h: f32) -> SettingRow<'static> {
 }
 
 fn restore_button(enabled: bool) -> ButtonProps<'static> {
-    ButtonProps { label: "Restore", kind: ButtonKind::Secondary, size: ButtonSize::Medium, enabled, ..Default::default() }
+    ButtonProps {
+        label: "Restore",
+        kind: ButtonKind::Secondary,
+        size: ButtonSize::Medium,
+        enabled,
+        ..Default::default()
+    }
 }
 
 fn restore_row() -> SettingRow<'static> {
@@ -253,7 +268,12 @@ fn local_body(url: &str) -> String {
 }
 
 fn local_notice(body: &str) -> NoticeProps<'_> {
-    NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body }
+    NoticeProps {
+        tone: ChipTone::Info,
+        lead: NoticeLead::Icon(Icon::Info),
+        title: None,
+        body,
+    }
 }
 
 /// The recovery code on one line, or on two when it does not fit `w`.
@@ -271,9 +291,14 @@ fn code_box_h(view: &AccountView, inner: f32) -> f32 {
     let Some(code) = &view.code else {
         return 0.0;
     };
-    let base = SettingRow { extra_h: 1.0, ..code_row(view, 0.0) };
+    let base = SettingRow {
+        extra_h: 1.0,
+        ..code_row(view, 0.0)
+    };
     let w = setting_row_extra(Rect::new(0.0, 0.0, inner, 100.0), &base).w;
-    2.0 * BOX_PAD + code_lines(code, w - 2.0 * BOX_PAD).len() as f32 * TextStyle::BodyStrong.spec().line_height
+    2.0 * BOX_PAD
+        + code_lines(code, w - 2.0 * BOX_PAD).len() as f32
+            * TextStyle::BodyStrong.spec().line_height
 }
 
 /// A row of a card with the rect of its control.
@@ -284,11 +309,17 @@ pub(super) struct Placed {
 
 fn place(card: Rect, rows: &[SettingRow]) -> Vec<Placed> {
     let content = settings_card_content(card);
-    let heights: Vec<f32> = rows.iter().map(|r| setting_row_height(r, content.w)).collect();
+    let heights: Vec<f32> = rows
+        .iter()
+        .map(|r| setting_row_height(r, content.w))
+        .collect();
     stack_rows(content, &heights)
         .into_iter()
         .zip(rows)
-        .map(|(row, props)| Placed { row, control: setting_row_control(row, props) })
+        .map(|(row, props)| Placed {
+            row,
+            control: setting_row_control(row, props),
+        })
         .collect()
 }
 
@@ -317,19 +348,28 @@ pub(super) enum Layout {
 
 pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let CommunityView::Available(view) = &values.community else {
-        return Layout::Unavailable { card: Rect::new(rect.x, rect.y, rect.w, UNAVAILABLE_H) };
+        return Layout::Unavailable {
+            card: Rect::new(rect.x, rect.y, rect.w, UNAVAILABLE_H),
+        };
     };
     let inner = settings_card_content_w(rect.w);
     let box_h = code_box_h(view, inner);
     let local = view.local_server.as_deref().map(local_body);
-    let notice_h = local.as_deref().map(|b| notice_height(rect.w, &local_notice(b)));
+    let notice_h = local
+        .as_deref()
+        .map(|b| notice_height(rect.w, &local_notice(b)));
 
     let account = [account_row(view)];
     let sharing = [sharing_row()];
     let recovery = [code_row(view, box_h), restore_row()];
     let computer = [forget_row(view), delete_row(view)];
 
-    let mut stack = Cards::new(Rect::new(rect.x, rect.y + notice_h.map_or(0.0, |h| h + NOTICE_GAP), rect.w, 0.0));
+    let mut stack = Cards::new(Rect::new(
+        rect.x,
+        rect.y + notice_h.map_or(0.0, |h| h + NOTICE_GAP),
+        rect.w,
+        0.0,
+    ));
     let cards = [
         stack.next(card_h(&account, inner)),
         stack.next(card_h(&sharing, inner)),
@@ -372,17 +412,32 @@ fn right_in(slot: Rect, w: f32, h: f32) -> Rect {
 pub(super) fn restore_parts(slot: Rect) -> (Rect, Rect) {
     let h = ButtonSize::Medium.height();
     let button = right_in(slot, button_width(&restore_button(true)), h);
-    (Rect::new(slot.x, slot.y + (slot.h - h) / 2.0, FIELD_W, h), button)
+    (
+        Rect::new(slot.x, slot.y + (slot.h - h) / 2.0, FIELD_W, h),
+        button,
+    )
 }
 
 pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
     let CommunityView::Available(view) = &values.community else {
-        let Layout::Unavailable { card } = layout(values, rect) else { return };
+        let Layout::Unavailable { card } = layout(values, rect) else {
+            return;
+        };
         paint_card(card, true);
-        empty_state(id("unavailable"), card, Icon::Community, UNAVAILABLE, "", None, None);
+        empty_state(
+            id("unavailable"),
+            card,
+            Icon::Community,
+            UNAVAILABLE,
+            "",
+            None,
+            None,
+        );
         return;
     };
-    let Layout::Account(l) = layout(values, rect) else { return };
+    let Layout::Account(l) = layout(values, rect) else {
+        return;
+    };
     let pal = theme();
 
     if let (Some(r), Some(url)) = (l.notice, &view.local_server) {
@@ -394,16 +449,30 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
     setting_row(id("account"), l.account.row, &row);
     if let Some(nick) = &view.nickname {
         let lead = setting_row_lead(l.account.row);
-        nickname_avatar(lead.x + lead.w / 2.0, lead.y + lead.h / 2.0, lead.w, nick, None);
+        nickname_avatar(
+            lead.x + lead.w / 2.0,
+            lead.y + lead.h / 2.0,
+            lead.w,
+            nick,
+            None,
+        );
     }
     if let Some(m) = view.minutes {
         let label = minutes_label(m);
-        let at = (l.account.control.right() - chip_width(&label, false), l.account.control.y + (l.account.control.h - CHIP_H) / 2.0);
+        let at = (
+            l.account.control.right() - chip_width(&label, false),
+            l.account.control.y + (l.account.control.h - CHIP_H) / 2.0,
+        );
         chip(at, &label, ChipTone::Accent, false);
     }
 
     settings_card(l.cards[1], "Sharing");
-    if let Some(on) = toggle_row(id("share"), l.sharing.row, &sharing_row(), view.share_scores) {
+    if let Some(on) = toggle_row(
+        id("share"),
+        l.sharing.row,
+        &sharing_row(),
+        view.share_scores,
+    ) {
         out.interactions.push(SettingsInteraction::ShareScores(on));
     }
 
@@ -411,37 +480,65 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
     let box_h = l.code_box.map_or(0.0, |b| b.h);
     setting_row(id("code"), l.code.row, &code_row(view, box_h));
     let shown = view.code.is_some();
-    let rect = right_in(l.code.control, button_width(&code_button(shown, view.has_key)), ButtonSize::Medium.height());
+    let rect = right_in(
+        l.code.control,
+        button_width(&code_button(shown, view.has_key)),
+        ButtonSize::Medium.height(),
+    );
     if button(id("code_toggle"), rect, &code_button(shown, view.has_key)).clicked {
-        out.interactions.push(SettingsInteraction::ToggleRecoveryCode);
+        out.interactions
+            .push(SettingsInteraction::ToggleRecoveryCode);
     }
     if let (Some(b), Some(code)) = (l.code_box, &view.code) {
         draw_rounded_rectangle(b.x, b.y, b.w, b.h, radius::CONTROL, c(pal.surface_raised));
         let style = TextStyle::BodyStrong;
         for (i, line) in code_lines(code, b.w - 2.0 * BOX_PAD).iter().enumerate() {
             let line = ellipsize(line, style, b.w - 2.0 * BOX_PAD);
-            draw_styled(&line, b.x + BOX_PAD, b.y + BOX_PAD + i as f32 * style.spec().line_height, style, c(pal.text));
+            draw_styled(
+                &line,
+                b.x + BOX_PAD,
+                b.y + BOX_PAD + i as f32 * style.spec().line_height,
+                style,
+                c(pal.text),
+            );
         }
     }
     setting_row(id("restore"), l.restore.row, &restore_row());
     let (field, restore) = restore_parts(l.restore.control);
-    let entered = text_field(id("restore_field"), field, &mut ui.community.restore, None, true).clicked;
+    let entered = text_field(
+        id("restore_field"),
+        field,
+        &mut ui.community.restore,
+        None,
+        true,
+    )
+    .clicked;
     let typed = !ui.community.restore.text.trim().is_empty();
     let pressed = button(id("restore_button"), restore, &restore_button(typed)).clicked;
     if (entered || pressed) && typed {
-        out.interactions.push(SettingsInteraction::RestoreAccount(ui.community.restore.text.trim().to_string()));
+        out.interactions.push(SettingsInteraction::RestoreAccount(
+            ui.community.restore.text.trim().to_string(),
+        ));
         ui.community.restore.text.clear();
     }
 
     settings_card(l.cards[3], "On this computer");
     setting_row(id("forget"), l.forget.row, &forget_row(view));
-    let rect = right_in(l.forget.control, button_width(&forget_button(view.has_key)), ButtonSize::Medium.height());
+    let rect = right_in(
+        l.forget.control,
+        button_width(&forget_button(view.has_key)),
+        ButtonSize::Medium.height(),
+    );
     if button(id("forget_button"), rect, &forget_button(view.has_key)).clicked {
         ui.ask_forget();
     }
     setting_row(id("delete"), l.delete.row, &delete_row(view));
     let has_account = view.nickname.is_some();
-    let rect = right_in(l.delete.control, button_width(&delete_button(has_account)), ButtonSize::Medium.height());
+    let rect = right_in(
+        l.delete.control,
+        button_width(&delete_button(has_account)),
+        ButtonSize::Medium.height(),
+    );
     if button(id("delete_button"), rect, &delete_button(has_account)).clicked
         && let Some(nick) = &view.nickname
     {
@@ -456,7 +553,11 @@ mod tests {
     use crate::community::client::ClientError;
 
     fn credits(secs: i64) -> Response {
-        Response::Credits(community_proto::credits::Credits { balance_secs: secs, packs: Vec::new(), transcription_available: true })
+        Response::Credits(community_proto::credits::Credits {
+            balance_secs: secs,
+            packs: Vec::new(),
+            transcription_available: true,
+        })
     }
 
     #[test]
@@ -465,16 +566,28 @@ mod tests {
         assert_eq!(page.apply(&credits(2520)), None);
         assert_eq!(page.balance_secs, Some(2520));
         page.begin_restore();
-        assert_eq!(page.apply(&Response::NoAccount).as_deref(), Some("No account is registered for this code"));
-        let failed = Response::Failed { op: Op::Account, error: ClientError::Unreachable };
-        assert_eq!(page.apply(&failed), Some(user_message(&ClientError::Unreachable)));
+        assert_eq!(
+            page.apply(&Response::NoAccount).as_deref(),
+            Some("No account is registered for this code")
+        );
+        let failed = Response::Failed {
+            op: Op::Account,
+            error: ClientError::Unreachable,
+        };
+        assert_eq!(
+            page.apply(&failed),
+            Some(user_message(&ClientError::Unreachable))
+        );
         assert_eq!(page.apply(&Response::StatsPushed), None);
     }
 
     #[test]
     fn only_an_explicit_restore_says_restored_and_a_refresh_is_quiet() {
         let account = || Response::Account {
-            account: community_proto::api::Account { nickname: "moonlit_keys".into(), public_key: "00".into() },
+            account: community_proto::api::Account {
+                nickname: "moonlit_keys".into(),
+                public_key: "00".into(),
+            },
             recovery_code: None,
         };
         let mut page = CommunityPage::default();
@@ -487,7 +600,13 @@ mod tests {
         assert_eq!(page.apply(&account()), None);
         // A failed restore says why and does not leave the next refresh loud.
         page.begin_restore();
-        assert!(page.apply(&Response::Failed { op: Op::Account, error: ClientError::Unreachable }).is_some());
+        assert!(
+            page.apply(&Response::Failed {
+                op: Op::Account,
+                error: ClientError::Unreachable
+            })
+            .is_some()
+        );
         assert_eq!(page.apply(&account()), None);
     }
 

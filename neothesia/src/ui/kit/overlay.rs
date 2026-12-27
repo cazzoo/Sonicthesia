@@ -13,20 +13,21 @@ use neothesia_core::design::studio::shadow::Shadow;
 use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
-use super::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width, paint_button, with_alpha};
+use super::button::{
+    ButtonKind, ButtonProps, ButtonSize, button, button_width, paint_button, with_alpha,
+};
 use super::display::{KBD_H, kbd, kbd_width, popover_shadow};
 use super::focus;
 use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::input;
-use super::interact::{cancel_press, pointer_over, 
-    Layer, Visual, current_layer, interact, modal_rect, paint_focus_ring,
-    prev_modal_layer, with_layer,
+use super::interact::{
+    Layer, Visual, cancel_press, current_layer, interact, modal_rect, paint_focus_ring,
+    pointer_over, prev_modal_layer, with_layer,
 };
 use crate::gfx::{
-    KeyCode, draw_line, draw_rectangle, draw_rounded_rectangle,
-    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width,
-    wrap_lines,
+    KeyCode, draw_line, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines,
+    draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -166,7 +167,11 @@ fn dialog_text(spec: &DialogSpec) -> DialogText {
         h += body.len() as f32 * TextStyle::Body.spec().line_height + space::S16;
     }
     h += space::S8;
-    DialogText { title, body, height: h }
+    DialogText {
+        title,
+        body,
+        height: h,
+    }
 }
 
 /// The dialog panel, centred in `canvas`.
@@ -175,12 +180,21 @@ pub fn dialog_rect(canvas: Rect, spec: &DialogSpec) -> Rect {
 }
 
 fn dialog_kinds(spec: &DialogSpec) -> (ButtonKind, ButtonKind) {
-    let primary = if spec.danger { ButtonKind::Danger } else { ButtonKind::Primary };
+    let primary = if spec.danger {
+        ButtonKind::Danger
+    } else {
+        ButtonKind::Primary
+    };
     (primary, ButtonKind::Secondary)
 }
 
 fn dialog_button_props<'a>(label: &'a str, kind: ButtonKind) -> ButtonProps<'a> {
-    ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() }
+    ButtonProps {
+        label,
+        kind,
+        size: ButtonSize::Medium,
+        ..ButtonProps::default()
+    }
 }
 
 /// Button rects of a dialog: the primary one is rightmost, the secondary to its left.
@@ -191,7 +205,8 @@ pub fn dialog_buttons(panel: Rect, spec: &DialogSpec) -> (Rect, Option<Rect>) {
     let pw = button_width(&dialog_button_props(&spec.primary, pk)).min(inner_w);
     let prim = Rect::new(panel.right() - DIALOG_PAD - pw, y, pw, size::CONTROL);
     let sec = spec.secondary.as_ref().map(|label| {
-        let sw = button_width(&dialog_button_props(label, sk)).min((inner_w - pw - space::S12).max(0.0));
+        let sw =
+            button_width(&dialog_button_props(label, sk)).min((inner_w - pw - space::S12).max(0.0));
         Rect::new(prim.x - space::S12 - sw, y, sw, size::CONTROL)
     });
     (prim, sec)
@@ -200,16 +215,30 @@ pub fn dialog_buttons(panel: Rect, spec: &DialogSpec) -> (Rect, Option<Rect>) {
 /// The dialog panel (shadow, fill and hairline) filling `shell`, at opacity `t`.
 fn paint_panel(shell: Rect, t: f32) {
     let p = theme();
-    draw_shadow(
+    draw_shadow(shell.x, shell.y, shell.w, shell.h, radius::HERO, {
+        let s = popover_shadow();
+        Shadow {
+            alpha: s.alpha * t,
+            ..s
+        }
+    });
+    draw_rounded_rectangle(
         shell.x,
         shell.y,
         shell.w,
         shell.h,
         radius::HERO,
-        { let s = popover_shadow(); Shadow { alpha: s.alpha * t, ..s } },
+        with_alpha(c(p.surface_raised), t),
     );
-    draw_rounded_rectangle(shell.x, shell.y, shell.w, shell.h, radius::HERO, with_alpha(c(p.surface_raised), t));
-    draw_rounded_rectangle_lines(shell.x, shell.y, shell.w, shell.h, radius::HERO, 1.0, with_alpha(c(p.border), t));
+    draw_rounded_rectangle_lines(
+        shell.x,
+        shell.y,
+        shell.w,
+        shell.h,
+        radius::HERO,
+        1.0,
+        with_alpha(c(p.border), t),
+    );
 }
 
 /// The panel `open_dialog` draws around its content, at full opacity.
@@ -220,7 +249,13 @@ pub fn paint_dialog_panel(rect: Rect) {
 /// The scrim over the whole canvas at opacity `t`.
 fn paint_scrim_at(t: f32) {
     let area = canvas();
-    draw_rectangle(area.x, area.y, area.w, area.h, with_alpha(c(theme().scrim), t));
+    draw_rectangle(
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        with_alpha(c(theme().scrim), t),
+    );
 }
 
 /// The `scrim` over the whole canvas, behind a modal.
@@ -243,8 +278,21 @@ fn paint_dialog_body(panel: Rect, spec: &DialogSpec, t: f32, content: bool) {
     let mut y = panel.y + DIALOG_PAD;
     if let Some(icon) = spec.icon {
         let tone = if spec.danger { p.danger } else { p.accent };
-        draw_rounded_rectangle(x, y, ICON_TILE, ICON_TILE, radius::CONTROL, with_alpha(c(tone), 0.14 * t));
-        draw_icon(icon, x + ICON_TILE / 2.0, y + ICON_TILE / 2.0, 26.0, with_alpha(c(tone), t));
+        draw_rounded_rectangle(
+            x,
+            y,
+            ICON_TILE,
+            ICON_TILE,
+            radius::CONTROL,
+            with_alpha(c(tone), 0.14 * t),
+        );
+        draw_icon(
+            icon,
+            x + ICON_TILE / 2.0,
+            y + ICON_TILE / 2.0,
+            26.0,
+            with_alpha(c(tone), t),
+        );
         y += ICON_TILE + space::S16;
     }
     let lh = TextStyle::H2.spec().line_height;
@@ -275,7 +323,8 @@ pub fn paint_dialog(panel: Rect, spec: &DialogSpec, primary: Visual, secondary: 
 
 /// Label (ellipsized to fit a row of width `row_w`) and shortcut text of a menu item.
 pub(crate) fn menu_label_text(item: &MenuItem, row_w: f32) -> (String, Option<String>) {
-    let mut avail = row_w - 2.0 * MENU_ITEM_PAD - if item.checked.is_some() { CHECK_W } else { 0.0 };
+    let mut avail =
+        row_w - 2.0 * MENU_ITEM_PAD - if item.checked.is_some() { CHECK_W } else { 0.0 };
     let shortcut = item.shortcut.as_ref().map(|s| {
         let s = ellipsize(s, TextStyle::Caption, (avail / 3.0).max(0.0)).into_owned();
         avail -= text_width(&s, TextStyle::Caption) + space::S16;
@@ -289,10 +338,13 @@ fn menu_content_width(items: &[MenuItem]) -> f32 {
     let widest = items
         .iter()
         .map(|i| {
-            let sc = i.shortcut.as_ref().map_or(0.0, |s| {
-                text_width(s, TextStyle::Caption) + space::S16
-            });
-            text_width(&i.label, TextStyle::Small) + sc + if i.checked.is_some() { CHECK_W } else { 0.0 }
+            let sc = i
+                .shortcut
+                .as_ref()
+                .map_or(0.0, |s| text_width(s, TextStyle::Caption) + space::S16);
+            text_width(&i.label, TextStyle::Small)
+                + sc
+                + if i.checked.is_some() { CHECK_W } else { 0.0 }
         })
         .fold(0.0, f32::max);
     widest + 2.0 * MENU_ITEM_PAD + 2.0 * MENU_PAD
@@ -341,9 +393,31 @@ pub fn menu_item_rects(menu: Rect, items: &[MenuItem]) -> Vec<Rect> {
 /// An open menu with `active` highlighted.
 pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
     let p = theme();
-    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, popover_shadow());
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, c(p.surface_hover));
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.border));
+    draw_shadow(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        popover_shadow(),
+    );
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        c(p.surface_hover),
+    );
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        1.0,
+        c(p.border),
+    );
     for (i, (item, row)) in items.iter().zip(menu_item_rects(rect, items)).enumerate() {
         let a = if item.enabled { 1.0 } else { DISABLED_ALPHA };
         if item.separator_before {
@@ -356,14 +430,35 @@ pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
         let fg = if item.danger { p.danger } else { p.text };
         let (label, shortcut) = menu_label_text(item, row.w);
         let ty = row.y + (row.h - TextStyle::Small.spec().line_height) / 2.0;
-        draw_styled(&label, row.x + MENU_ITEM_PAD, ty, TextStyle::Small, with_alpha(c(fg), a));
+        draw_styled(
+            &label,
+            row.x + MENU_ITEM_PAD,
+            ty,
+            TextStyle::Small,
+            with_alpha(c(fg), a),
+        );
         if item.checked == Some(true) {
-            draw_icon(Icon::Check, row.right() - MENU_ITEM_PAD - 10.0, row.y + row.h / 2.0, 20.0, c(p.accent_text));
+            draw_icon(
+                Icon::Check,
+                row.right() - MENU_ITEM_PAD - 10.0,
+                row.y + row.h / 2.0,
+                20.0,
+                c(p.accent_text),
+            );
         }
         if let Some(s) = shortcut {
             let sw = text_width(&s, TextStyle::Caption);
             let sy = row.y + (row.h - TextStyle::Caption.spec().line_height) / 2.0;
-            draw_styled(&s, row.right() - MENU_ITEM_PAD - sw - if item.checked.is_some() { CHECK_W } else { 0.0 }, sy, TextStyle::Caption, with_alpha(c(p.text_muted), a));
+            draw_styled(
+                &s,
+                row.right()
+                    - MENU_ITEM_PAD
+                    - sw
+                    - if item.checked.is_some() { CHECK_W } else { 0.0 },
+                sy,
+                TextStyle::Caption,
+                with_alpha(c(p.text_muted), a),
+            );
         }
     }
 }
@@ -484,7 +579,12 @@ impl Overlays {
     fn open_menu_for(&mut self, owner: Option<WidgetId>, spec: MenuSpec, min_width: f32) {
         let active = first_enabled(&spec.items);
         self.push(
-            Kind::Menu { spec, min_width, active, last_ptr: input::pointer().pos },
+            Kind::Menu {
+                spec,
+                min_width,
+                active,
+                last_ptr: input::pointer().pos,
+            },
             owner,
         );
     }
@@ -534,16 +634,16 @@ impl Overlays {
                 if let Some(r) = r {
                     closed = true;
                     match (&open.owner, r) {
-                        (Some(owner), OverlayResult::MenuChose(k)) => self.chosen = Some((*owner, k)),
+                        (Some(owner), OverlayResult::MenuChose(k)) => {
+                            self.chosen = Some((*owner, k))
+                        }
                         (Some(_), _) => {}
                         (None, r) => result = Some(r),
                     }
                 }
             }
         });
-        if closed
-            && let Some(id) = stack.pop().and_then(|open| open.restore)
-        {
+        if closed && let Some(id) = stack.pop().and_then(|open| open.restore) {
             focus::focus(id);
         }
         self.stack = stack;
@@ -558,7 +658,9 @@ impl Overlays {
     #[cfg(test)]
     fn top_menu_rect(&self) -> Option<Rect> {
         match &self.stack.last()?.kind {
-            Kind::Menu { spec, min_width, .. } => Some(menu_rect(spec.anchor, &spec.items, *min_width)),
+            Kind::Menu {
+                spec, min_width, ..
+            } => Some(menu_rect(spec.anchor, &spec.items, *min_width)),
             Kind::Dialog(_) => None,
         }
     }
@@ -588,7 +690,8 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
         // double-click on the page's "Delete") must not confirm the dialog.
         let ptr = input::pointer();
         let mut result = None;
-        if interact(open.button_id(DialogButton::Primary), pr, true, true).clicked && !ptr.released {
+        if interact(open.button_id(DialogButton::Primary), pr, true, true).clicked && !ptr.released
+        {
             result = Some(OverlayResult::DialogPrimary);
         }
         if let Some(r) = sr
@@ -603,16 +706,32 @@ fn draw_dialog(open: &mut Open, top: bool) -> Option<OverlayResult> {
         }
         return result;
     }
-    if button(open.button_id(DialogButton::Primary), pr, &dialog_button_props(&spec.primary, pk)).clicked {
+    if button(
+        open.button_id(DialogButton::Primary),
+        pr,
+        &dialog_button_props(&spec.primary, pk),
+    )
+    .clicked
+    {
         result = Some(OverlayResult::DialogPrimary);
     }
     if let (Some(r), Some(label)) = (sr, spec.secondary.as_deref())
-        && button(open.button_id(DialogButton::Secondary), r, &dialog_button_props(label, sk)).clicked
+        && button(
+            open.button_id(DialogButton::Secondary),
+            r,
+            &dialog_button_props(label, sk),
+        )
+        .clicked
     {
         result = Some(OverlayResult::DialogSecondary);
     }
     let ptr = input::pointer();
-    if result.is_none() && !open.fresh && ptr.pressed && !panel.contains(ptr.pos.0, ptr.pos.1) && !spec.danger {
+    if result.is_none()
+        && !open.fresh
+        && ptr.pressed
+        && !panel.contains(ptr.pos.0, ptr.pos.1)
+        && !spec.danger
+    {
         result = Some(OverlayResult::DialogDismissed);
     }
     result
@@ -624,7 +743,13 @@ fn draw_menu(open: &mut Open, top: bool) -> Option<OverlayResult> {
         Kind::Menu { spec, .. } => (0..spec.items.len()).map(|i| open.item_id(i)).collect(),
         Kind::Dialog(_) => return None,
     };
-    let Kind::Menu { spec, min_width, active, last_ptr } = &mut open.kind else {
+    let Kind::Menu {
+        spec,
+        min_width,
+        active,
+        last_ptr,
+    } = &mut open.kind
+    else {
         return None;
     };
     // The full-canvas block keeps the page from seeing the click that dismisses the menu.
@@ -685,17 +810,42 @@ pub fn paint_select(rect: Rect, visual: Visual, label: &str, open: bool) {
     let p = theme();
     let a = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
     let bg = super::button::lerp(c(p.surface_raised), c(p.surface_hover), visual.hover);
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(bg, a));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        with_alpha(bg, a),
+    );
     let border = if open { c(p.accent) } else { c(p.border) };
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, with_alpha(border, a));
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        1.0,
+        with_alpha(border, a),
+    );
     if visual.focused && !visual.disabled {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
     }
     let pad = 20.0;
     let icon_w = 20.0;
-    let text = ellipsize(label, TextStyle::Body, (rect.w - 2.0 * pad - icon_w - space::S12).max(0.0));
+    let text = ellipsize(
+        label,
+        TextStyle::Body,
+        (rect.w - 2.0 * pad - icon_w - space::S12).max(0.0),
+    );
     let ty = rect.y + (rect.h - TextStyle::Body.spec().line_height) / 2.0;
-    draw_styled(&text, rect.x + pad, ty, TextStyle::Body, with_alpha(c(p.text), a));
+    draw_styled(
+        &text,
+        rect.x + pad,
+        ty,
+        TextStyle::Body,
+        with_alpha(c(p.text), a),
+    );
     draw_icon(
         Icon::ChevronDown,
         rect.right() - pad - icon_w / 2.0,
@@ -722,9 +872,20 @@ pub fn select(
     paint_select(rect, res.visual, label, open);
     if res.clicked && !open {
         let items = options.iter().map(|o| MenuItem::new(o)).collect();
-        overlays.open_menu_for(Some(id), MenuSpec { anchor: rect, items }, rect.w);
+        overlays.open_menu_for(
+            Some(id),
+            MenuSpec {
+                anchor: rect,
+                items,
+            },
+            rect.w,
+        );
         // Start on the current choice.
-        if let Some(Open { kind: Kind::Menu { active, .. }, .. }) = overlays.stack.last_mut() {
+        if let Some(Open {
+            kind: Kind::Menu { active, .. },
+            ..
+        }) = overlays.stack.last_mut()
+        {
             *active = selected.min(options.len().saturating_sub(1));
         }
         if let Some(last) = overlays.stack.last() {
@@ -769,21 +930,37 @@ pub enum FilterLook {
 
 impl FilterLook {
     fn pad(self) -> f32 {
-        if self == Self::Compact { FILTER_PAD_COMPACT } else { FILTER_PAD }
+        if self == Self::Compact {
+            FILTER_PAD_COMPACT
+        } else {
+            FILTER_PAD
+        }
     }
 }
 const FILTER_ICON: f32 = 18.0;
 
 /// The width of a filter select whose value text is the widest of `values`.
 pub fn filter_select_width(name: &str, values: &[&str], look: FilterLook) -> f32 {
-    let widest = values.iter().map(|v| text_width(v, TextStyle::Small)).fold(0.0, f32::max);
-    let value = if widest > 0.0 { space::S8 + widest } else { 0.0 };
+    let widest = values
+        .iter()
+        .map(|v| text_width(v, TextStyle::Small))
+        .fold(0.0, f32::max);
+    let value = if widest > 0.0 {
+        space::S8 + widest
+    } else {
+        0.0
+    };
     2.0 * look.pad() + text_width(name, TextStyle::Small) + value + space::S8 + FILTER_ICON
 }
 
 fn filter_clear_rect(rect: Rect) -> Rect {
     let w = size::HIT_MIN.min(rect.w);
-    Rect::new(rect.right() - w, rect.y + (rect.h - size::HIT_MIN) / 2.0, w, size::HIT_MIN)
+    Rect::new(
+        rect.right() - w,
+        rect.y + (rect.h - size::HIT_MIN) / 2.0,
+        w,
+        size::HIT_MIN,
+    )
 }
 
 /// A closed filter select: a muted `name`, then the `value`; accent-styled with a trailing x
@@ -799,28 +976,77 @@ pub fn paint_filter_select(
 ) {
     let p = theme();
     let a = if visual.disabled { DISABLED_ALPHA } else { 1.0 };
-    let base = if active { c(p.accent_soft) } else { c(p.surface_raised) };
-    let bg = super::button::lerp(base, c(p.surface_hover), visual.hover * if active { 0.4 } else { 1.0 });
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, with_alpha(bg, a));
-    let border = if active || open { c(p.accent_text) } else { c(p.border) };
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, with_alpha(border, a));
+    let base = if active {
+        c(p.accent_soft)
+    } else {
+        c(p.surface_raised)
+    };
+    let bg = super::button::lerp(
+        base,
+        c(p.surface_hover),
+        visual.hover * if active { 0.4 } else { 1.0 },
+    );
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        with_alpha(bg, a),
+    );
+    let border = if active || open {
+        c(p.accent_text)
+    } else {
+        c(p.border)
+    };
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        1.0,
+        with_alpha(border, a),
+    );
     if visual.focused && !visual.disabled {
         paint_focus_ring(rect, radius::CONTROL, c(p.surface));
     }
     if let FilterLook::Icon(icon) = look {
-        draw_icon(icon, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, 22.0, with_alpha(c(p.text_muted), a));
+        draw_icon(
+            icon,
+            rect.x + rect.w / 2.0,
+            rect.y + rect.h / 2.0,
+            22.0,
+            with_alpha(c(p.text_muted), a),
+        );
         return;
     }
     let ty = rect.y + (rect.h - TextStyle::Small.spec().line_height) / 2.0;
     let pad = look.pad();
     let name_w = text_width(name, TextStyle::Small);
-    draw_styled(name, rect.x + pad, ty, TextStyle::Small, with_alpha(c(p.text_muted), a));
+    draw_styled(
+        name,
+        rect.x + pad,
+        ty,
+        TextStyle::Small,
+        with_alpha(c(p.text_muted), a),
+    );
     if !value.is_empty() {
         let avail = (rect.w - 2.0 * pad - name_w - 2.0 * space::S8 - FILTER_ICON).max(0.0);
         let text = ellipsize(value, TextStyle::Small, avail);
-        draw_styled(&text, rect.x + pad + name_w + space::S8, ty, TextStyle::Small, with_alpha(c(p.text), a));
+        draw_styled(
+            &text,
+            rect.x + pad + name_w + space::S8,
+            ty,
+            TextStyle::Small,
+            with_alpha(c(p.text), a),
+        );
     }
-    let icon = if active { Icon::Close } else { Icon::ChevronDown };
+    let icon = if active {
+        Icon::Close
+    } else {
+        Icon::ChevronDown
+    };
     draw_icon(
         icon,
         rect.right() - pad - FILTER_ICON / 2.0,
@@ -849,7 +1075,9 @@ pub fn filter_select(
     enabled: bool,
 ) -> Option<FilterPick> {
     let res = interact(id, rect, enabled, true);
-    let clear = active && enabled && interact(id.with("clear"), filter_clear_rect(rect), true, false).clicked;
+    let clear = active
+        && enabled
+        && interact(id.with("clear"), filter_clear_rect(rect), true, false).clicked;
     let open = overlays.stack.iter().any(|o| o.owner == Some(id));
     paint_filter_select(rect, res.visual, name, value, open, active, look);
     if clear || (active && res.focused && !open && focus::consume(KeyCode::Delete)) {
@@ -877,15 +1105,33 @@ pub fn filter_select(
     }
 }
 
-fn open_filter_menu(overlays: &mut Overlays, id: WidgetId, rect: Rect, options: &[&str], marked: &[bool], active: usize) {
+fn open_filter_menu(
+    overlays: &mut Overlays,
+    id: WidgetId,
+    rect: Rect,
+    options: &[&str],
+    marked: &[bool],
+    active: usize,
+) {
     let items = options
         .iter()
         .enumerate()
         .map(|(i, o)| MenuItem::new(o).checked(marked.get(i).copied().unwrap_or(false)))
         .collect();
-    overlays.open_menu_for(Some(id), MenuSpec { anchor: rect, items }, rect.w);
+    overlays.open_menu_for(
+        Some(id),
+        MenuSpec {
+            anchor: rect,
+            items,
+        },
+        rect.w,
+    );
     let active = active.min(options.len().saturating_sub(1));
-    if let Some(Open { kind: Kind::Menu { active: a, .. }, .. }) = overlays.stack.last_mut() {
+    if let Some(Open {
+        kind: Kind::Menu { active: a, .. },
+        ..
+    }) = overlays.stack.last_mut()
+    {
         *a = active;
     }
     if let Some(last) = overlays.stack.last() {
@@ -934,8 +1180,16 @@ pub fn tooltip_rect_below(anchor: Rect, text: &str, key: Option<&str>) -> Rect {
 
 fn tooltip_rect_side(anchor: Rect, text: &str, key: Option<&str>, prefer_below: bool) -> Rect {
     let key_w = tooltip_key_w(key);
-    let lines = wrap_lines(text, TextStyle::Caption, TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X - key_w, Some(TOOLTIP_LINES));
-    let widest = lines.iter().map(|l| text_width(l, TextStyle::Caption)).fold(0.0, f32::max);
+    let lines = wrap_lines(
+        text,
+        TextStyle::Caption,
+        TOOLTIP_MAX_W - 2.0 * TOOLTIP_PAD_X - key_w,
+        Some(TOOLTIP_LINES),
+    );
+    let widest = lines
+        .iter()
+        .map(|l| text_width(l, TextStyle::Caption))
+        .fold(0.0, f32::max);
     let w = (widest + key_w + 2.0 * TOOLTIP_PAD_X).min(TOOLTIP_MAX_W);
     let h = lines.len() as f32 * TextStyle::Caption.spec().line_height + 2.0 * TOOLTIP_PAD_Y;
     let above = anchor.y - TOOLTIP_GAP - h;
@@ -957,9 +1211,24 @@ fn tooltip_rect_side(anchor: Rect, text: &str, key: Option<&str>, prefer_below: 
 pub fn paint_tooltip_at(rect: Rect, text: &str, key: Option<&str>) {
     let p = theme();
     let key_w = tooltip_key_w(key);
-    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CHIP, popover_shadow());
+    draw_shadow(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CHIP,
+        popover_shadow(),
+    );
     draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CHIP, c(p.text));
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CHIP, 1.0, c(p.border));
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CHIP,
+        1.0,
+        c(p.border),
+    );
     draw_wrapped(
         text,
         rect.x + TOOLTIP_PAD_X,
@@ -970,7 +1239,13 @@ pub fn paint_tooltip_at(rect: Rect, text: &str, key: Option<&str>) {
         Some(TOOLTIP_LINES),
     );
     if let Some(k) = key {
-        kbd((rect.right() - TOOLTIP_PAD_X - kbd_width(k), rect.y + (rect.h - KBD_H) / 2.0), k);
+        kbd(
+            (
+                rect.right() - TOOLTIP_PAD_X - kbd_width(k),
+                rect.y + (rect.h - KBD_H) / 2.0,
+            ),
+            k,
+        );
     }
 }
 
@@ -1039,7 +1314,10 @@ fn tooltip_due(id: WidgetId, anchor: Rect) -> bool {
             map.remove(&id);
             return false;
         }
-        let e = map.entry(id).or_insert(Hover { since: now, last: now });
+        let e = map.entry(id).or_insert(Hover {
+            since: now,
+            last: now,
+        });
         if now - e.last > TOOLTIP_STALE {
             e.since = now;
         }
@@ -1108,7 +1386,9 @@ mod tests {
     }
 
     fn items(n: usize) -> Vec<MenuItem> {
-        (0..n).map(|i| MenuItem::new(&format!("Item {i}"))).collect()
+        (0..n)
+            .map(|i| MenuItem::new(&format!("Item {i}")))
+            .collect()
     }
 
     #[test]
@@ -1324,7 +1604,19 @@ mod tests {
             let mut got = None;
             let mut step = |ov: &mut Overlays, input: FrameInput, marked: &mut Vec<bool>| {
                 frame(input, || {
-                    got = filter_select(id, field, "Difficulty", "Any", marked.iter().any(|m| *m), &opts, marked, true, FilterLook::Full, ov, true);
+                    got = filter_select(
+                        id,
+                        field,
+                        "Difficulty",
+                        "Any",
+                        marked.iter().any(|m| *m),
+                        &opts,
+                        marked,
+                        true,
+                        FilterLook::Full,
+                        ov,
+                        true,
+                    );
                     if let Some(FilterPick::Toggle(k)) = got {
                         marked[k] = !marked[k];
                     }
@@ -1346,7 +1638,10 @@ mod tests {
             assert_eq!(got, Some(FilterPick::Toggle(1)));
             assert_eq!(marked, vec![false, true, false]);
             step(&mut ov, FrameInput::default(), &mut marked);
-            assert!(ov.is_open(), "a multi-choice menu stays open while options are toggled");
+            assert!(
+                ov.is_open(),
+                "a multi-choice menu stays open while options are toggled"
+            );
         });
     }
 
@@ -1359,7 +1654,19 @@ mod tests {
             let mut got = None;
             let mut step = |ov: &mut Overlays, input: FrameInput, active: bool| {
                 frame(input, || {
-                    got = filter_select(id, field, "Length", "Over 5 min", active, &["Any", "Over 5 min"], &[false, true], false, FilterLook::Full, ov, true);
+                    got = filter_select(
+                        id,
+                        field,
+                        "Length",
+                        "Over 5 min",
+                        active,
+                        &["Any", "Over 5 min"],
+                        &[false, true],
+                        false,
+                        FilterLook::Full,
+                        ov,
+                        true,
+                    );
                     ov.draw();
                 });
                 got
@@ -1410,7 +1717,10 @@ mod tests {
         let drawn = crate::gfx::record::capture(|| {
             paint_tooltip(anchor, "Loop this section of the song", Some("Shift L"));
         });
-        assert!(drawn.iter().any(|d| d.text == "Shift L"), "the key cap is drawn");
+        assert!(
+            drawn.iter().any(|d| d.text == "Shift L"),
+            "the key cap is drawn"
+        );
         for d in &drawn {
             assert!(d.x >= 0.0 && d.x + d.w <= VIRTUAL_W, "{d:?}");
         }
@@ -1430,7 +1740,10 @@ mod tests {
                 });
             });
         }
-        let text = drawn.iter().find(|d| d.text == "Next sound").expect("shown after 500 ms");
+        let text = drawn
+            .iter()
+            .find(|d| d.text == "Next sound")
+            .expect("shown after 500 ms");
         assert!(text.y >= anchor.bottom(), "under the anchor: {text:?}");
     }
 
@@ -1439,12 +1752,17 @@ mod tests {
         let anchor = Rect::new(500.0, 100.0, 100.0, 44.0);
         let r = tooltip_rect_below(anchor, "Wait for my notes", Some("W"));
         assert!(r.y >= anchor.bottom(), "below the anchor: {r:?}");
-        let drawn = crate::gfx::record::capture(|| paint_tooltip_below(anchor, "Wait for my notes", Some("W")));
+        let drawn = crate::gfx::record::capture(|| {
+            paint_tooltip_below(anchor, "Wait for my notes", Some("W"))
+        });
         assert!(drawn.iter().any(|d| d.text == "W"), "the key cap is drawn");
         // No room below: it goes above, and an edge anchor is clamped into the canvas.
         let low = Rect::new(VIRTUAL_W - 48.0, VIRTUAL_H - 48.0, 48.0, 48.0);
         let r = tooltip_rect_below(low, "Settings", None);
-        assert!(r.bottom() <= low.y && r.right() <= VIRTUAL_W && r.x >= 0.0, "{r:?}");
+        assert!(
+            r.bottom() <= low.y && r.right() <= VIRTUAL_W && r.x >= 0.0,
+            "{r:?}"
+        );
     }
 
     #[test]
@@ -1477,7 +1795,8 @@ mod tests {
         let row = menu_item_rects(r, &list)[0];
         let (label, _) = menu_label_text(&item, row.w);
         assert!(label.ends_with('\u{2026}'), "{label}");
-        let avail = row.w - 2.0 * MENU_ITEM_PAD - text_width("Ctrl+Shift+K", TextStyle::Caption) - 16.0;
+        let avail =
+            row.w - 2.0 * MENU_ITEM_PAD - text_width("Ctrl+Shift+K", TextStyle::Caption) - 16.0;
         assert!(text_width(&label, TextStyle::Small) <= avail + 0.5);
     }
 
@@ -1525,10 +1844,7 @@ mod tests {
                 ..dialog(true)
             });
             run(&mut ov, FrameInput::default());
-            assert_eq!(
-                focused(),
-                Some(ov.top_button_id(DialogButton::Secondary))
-            );
+            assert_eq!(focused(), Some(ov.top_button_id(DialogButton::Secondary)));
         });
     }
 
@@ -1594,7 +1910,10 @@ mod tests {
             assert_eq!(res, None);
             run(&mut ov, timed(press(x, y), 300.03));
             let (_, res) = run(&mut ov, timed(release(x, y), 300.5));
-            assert_eq!(res, None, "a press from before the content showed does not click");
+            assert_eq!(
+                res, None,
+                "a press from before the content showed does not click"
+            );
             assert!(ov.is_open());
             // Once drawn, the pointer works.
             run(&mut ov, timed(press(x, y), 300.6));

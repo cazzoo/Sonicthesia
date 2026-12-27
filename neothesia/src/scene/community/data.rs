@@ -45,7 +45,11 @@ pub struct ItemRowView {
 const MAX_TAGS: usize = 2;
 
 fn downloads_label(n: u64) -> String {
-    format!("{} {}", group_thousands(n), if n == 1 { "download" } else { "downloads" })
+    format!(
+        "{} {}",
+        group_thousands(n),
+        if n == 1 { "download" } else { "downloads" }
+    )
 }
 
 pub fn item_rows(list: &ListState) -> Vec<ItemRowView> {
@@ -86,13 +90,20 @@ pub enum ListBody {
 
 /// What the list area shows. Offline replaces the list only when there is nothing to show;
 /// any other error, or one with rows already loaded, is a banner above the rows.
-pub fn list_body(server: bool, loaded: bool, items: usize, error: Option<&(String, bool)>) -> ListBody {
+pub fn list_body(
+    server: bool,
+    loaded: bool,
+    items: usize,
+    error: Option<&(String, bool)>,
+) -> ListBody {
     if !server {
         return ListBody::Unavailable;
     }
     match error {
         Some((_, true)) if items == 0 => ListBody::Offline,
-        Some((msg, _)) => ListBody::Rows { banner: Some(msg.clone()) },
+        Some((msg, _)) => ListBody::Rows {
+            banner: Some(msg.clone()),
+        },
         None if items > 0 => ListBody::Rows { banner: None },
         None if !loaded => ListBody::Loading,
         None => ListBody::Empty,
@@ -117,7 +128,11 @@ pub fn feed_rows(items: &[FeedItem], now: i64) -> Vec<FeedRowView> {
                 group_thousands(f.score),
                 f.song_title.as_deref().unwrap_or(UNKNOWN_SONG)
             ),
-            meta: format!("Rank #{} at the time \u{b7} {}", f.rank_at_time, relative_time(f.played_at, now)),
+            meta: format!(
+                "Rank #{} at the time \u{b7} {}",
+                f.rank_at_time,
+                relative_time(f.played_at, now)
+            ),
         })
         .collect()
 }
@@ -178,7 +193,11 @@ pub fn profile_view(p: &PlayerProfile) -> ProfileView {
     ProfileView {
         nickname: p.nickname.clone(),
         level: format!("Level {}", p.level),
-        streak: format!("Streak: {} \u{b7} best {}", days(p.current_streak), days(p.best_streak)),
+        streak: format!(
+            "Streak: {} \u{b7} best {}",
+            days(p.current_streak),
+            days(p.best_streak)
+        ),
         followers: group_thousands(p.followers.into()),
         following: group_thousands(p.following.into()),
         followed: p.followed,
@@ -241,7 +260,13 @@ mod tests {
 
     #[test]
     fn tags_are_trimmed_dropped_when_empty_and_capped_at_two() {
-        let l = list_with(vec![item("a", &[" romantic ", "", "  ", "piano", "slow"], 3, 5, 1)]);
+        let l = list_with(vec![item(
+            "a",
+            &[" romantic ", "", "  ", "piano", "slow"],
+            3,
+            5,
+            1,
+        )]);
         assert_eq!(item_rows(&l)[0].tags, vec!["romantic", "piano"]);
     }
 
@@ -254,26 +279,49 @@ mod tests {
             item("d", &[], 3, 0, 1),
         ]);
         let d: Vec<_> = item_rows(&l).into_iter().map(|r| r.downloads).collect();
-        assert_eq!(d, ["1 download", "964 downloads", "2,418 downloads", "0 downloads"]);
+        assert_eq!(
+            d,
+            [
+                "1 download",
+                "964 downloads",
+                "2,418 downloads",
+                "0 downloads"
+            ]
+        );
     }
 
     #[test]
     fn difficulty_is_clamped_to_one_to_five() {
-        let l = list_with(vec![item("a", &[], 0, 1, 1), item("b", &[], 3, 1, 1), item("c", &[], 9, 1, 1)]);
+        let l = list_with(vec![
+            item("a", &[], 0, 1, 1),
+            item("b", &[], 3, 1, 1),
+            item("c", &[], 9, 1, 1),
+        ]);
         let d: Vec<_> = item_rows(&l).into_iter().map(|r| r.difficulty).collect();
         assert_eq!(d, [1, 3, 5]);
     }
 
     #[test]
     fn row_action_follows_the_downloaded_version() {
-        let mut l = list_with(vec![item("a", &[], 3, 1, 2), item("b", &[], 3, 1, 1), item("c", &[], 3, 1, 1)]);
+        let mut l = list_with(vec![
+            item("a", &[], 3, 1, 2),
+            item("b", &[], 3, 1, 1),
+            item("c", &[], 3, 1, 1),
+        ]);
         l.mark_downloaded("a", 1);
         l.mark_downloaded("b", 1);
         let r = item_rows(&l);
         assert_eq!(r[0].action, RowAction::Update);
         assert_eq!(r[1].action, RowAction::Downloaded);
         assert_eq!(r[2].action, RowAction::Download);
-        assert_eq!((r[0].title.as_str(), r[0].subtitle.as_str(), r[0].uploader.as_str()), ("Clair de Lune", "Debussy", "velvetkeys"));
+        assert_eq!(
+            (
+                r[0].title.as_str(),
+                r[0].subtitle.as_str(),
+                r[0].uploader.as_str()
+            ),
+            ("Clair de Lune", "Debussy", "velvetkeys")
+        );
     }
 
     #[test]
@@ -281,22 +329,43 @@ mod tests {
         let unreachable = ("Can't reach the server".to_string(), true);
         let other = ("Something went wrong: x".to_string(), false);
         assert_eq!(list_body(false, true, 5, None), ListBody::Unavailable);
-        assert_eq!(list_body(false, false, 0, Some(&unreachable)), ListBody::Unavailable);
+        assert_eq!(
+            list_body(false, false, 0, Some(&unreachable)),
+            ListBody::Unavailable
+        );
         assert_eq!(list_body(true, false, 0, None), ListBody::Loading);
         assert_eq!(list_body(true, true, 0, None), ListBody::Empty);
-        assert_eq!(list_body(true, true, 3, None), ListBody::Rows { banner: None });
-        assert_eq!(list_body(true, false, 0, Some(&unreachable)), ListBody::Offline);
-        assert_eq!(list_body(true, true, 0, Some(&unreachable)), ListBody::Offline);
+        assert_eq!(
+            list_body(true, true, 3, None),
+            ListBody::Rows { banner: None }
+        );
+        assert_eq!(
+            list_body(true, false, 0, Some(&unreachable)),
+            ListBody::Offline
+        );
+        assert_eq!(
+            list_body(true, true, 0, Some(&unreachable)),
+            ListBody::Offline
+        );
         assert_eq!(
             list_body(true, true, 3, Some(&unreachable)),
-            ListBody::Rows { banner: Some("Can't reach the server".into()) }
+            ListBody::Rows {
+                banner: Some("Can't reach the server".into())
+            }
         );
         assert_eq!(
             list_body(true, true, 3, Some(&other)),
-            ListBody::Rows { banner: Some("Something went wrong: x".into()) }
+            ListBody::Rows {
+                banner: Some("Something went wrong: x".into())
+            }
         );
         // A non-retry error with no rows is an inline banner, not the offline state.
-        assert_eq!(list_body(true, true, 0, Some(&other)), ListBody::Rows { banner: Some("Something went wrong: x".into()) });
+        assert_eq!(
+            list_body(true, true, 0, Some(&other)),
+            ListBody::Rows {
+                banner: Some("Something went wrong: x".into())
+            }
+        );
     }
 
     #[test]
@@ -312,7 +381,11 @@ mod tests {
         assert_eq!(r(2 * 86_400 - 1), "yesterday");
         assert_eq!(r(2 * 86_400), "2 days ago");
         assert_eq!(r(6 * 86_400 + 86_399), "6 days ago");
-        assert_eq!(relative_time(NOW + 500, NOW), "just now", "a clock ahead of ours is not negative");
+        assert_eq!(
+            relative_time(NOW + 500, NOW),
+            "just now",
+            "a clock ahead of ours is not negative"
+        );
         assert_eq!(r(7 * 86_400), "Jan 8, 2027");
     }
 
@@ -340,7 +413,10 @@ mod tests {
         assert_eq!(rows[0].nickname, "velvetkeys");
         assert_eq!(rows[0].line, "velvetkeys scored 96,420 on Clair de Lune");
         assert_eq!(rows[0].meta, "Rank #1 at the time \u{b7} 2 h ago");
-        assert_eq!(rows[1].line, "noteowl scored 880 on A song not on Community");
+        assert_eq!(
+            rows[1].line,
+            "noteowl scored 880 on A song not on Community"
+        );
         assert_eq!(rows[1].meta, "Rank #4 at the time \u{b7} yesterday");
     }
 
@@ -374,8 +450,18 @@ mod tests {
         assert_eq!(v.nickname, "noteowl");
         assert_eq!(v.level, "Level 7");
         assert_eq!(v.streak, "Streak: 1 day \u{b7} best 1 day");
-        assert_eq!((v.followers.as_str(), v.following.as_str(), v.followed), ("12", "3", true));
-        assert_eq!(v.best[0], BestRowView { rank: "#1".into(), title: Some("Song 0".into()), score: "1,000".into() });
+        assert_eq!(
+            (v.followers.as_str(), v.following.as_str(), v.followed),
+            ("12", "3", true)
+        );
+        assert_eq!(
+            v.best[0],
+            BestRowView {
+                rank: "#1".into(),
+                title: Some("Song 0".into()),
+                score: "1,000".into()
+            }
+        );
         let v = profile_view(&profile(0, 5, vec![]));
         assert_eq!(v.streak, "Streak: 0 days \u{b7} best 5 days");
     }
@@ -399,13 +485,19 @@ mod tests {
         assert_eq!(players_count(6), "6 players");
         assert_eq!(players_count(1), "1 player");
         assert_eq!(players_count(0), "0 players");
-        assert_eq!(quoted_query(" pedal ").as_deref(), Some("\u{201c}pedal\u{201d}"));
+        assert_eq!(
+            quoted_query(" pedal ").as_deref(),
+            Some("\u{201c}pedal\u{201d}")
+        );
         assert_eq!(quoted_query("  "), None);
     }
 
     #[test]
     fn header_pill_reads_the_nickname_or_sign_in() {
-        let a = Account { nickname: "noteowl".into(), public_key: "k".into() };
+        let a = Account {
+            nickname: "noteowl".into(),
+            public_key: "k".into(),
+        };
         assert_eq!(header_pill(Some(&a)), ("noteowl".to_string(), true));
         assert_eq!(header_pill(None), ("Sign in".to_string(), false));
     }

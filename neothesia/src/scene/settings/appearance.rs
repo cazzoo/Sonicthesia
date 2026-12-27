@@ -3,17 +3,23 @@
 
 use neothesia_core::design::studio::{TextStyle, ThemeKind, radius, size, space, with_text_scale};
 
-use super::data::{PIANO_THEMES, TEXT_SCALES, Values, piano_theme_index, text_scale_index, theme_label};
+use super::data::{
+    PIANO_THEMES, TEXT_SCALES, Values, piano_theme_index, text_scale_index, theme_label,
+};
 use super::view::{Cards, Outcome, id};
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width, wrap_lines};
+use crate::gfx::{
+    draw_rounded_rectangle, draw_rounded_rectangle_corners, draw_rounded_rectangle_lines,
+    draw_styled, draw_wrapped, text_width, wrap_lines,
+};
 use crate::render::ply::piano_keyboard::KeyboardTheme;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::with_alpha;
-use crate::ui::kit::display::{kbd, kbd_width, KBD_H};
+use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::segmented::segmented;
 use crate::ui::kit::settings::{
-    SettingRow, choice_tile, choice_tile_height, setting_row, setting_row_control, setting_row_extra, setting_row_height, settings_card, settings_card_content,
+    SettingRow, choice_tile, choice_tile_height, setting_row, setting_row_control,
+    setting_row_extra, setting_row_height, settings_card, settings_card_content,
     settings_card_content_w, settings_card_height,
 };
 use crate::ui::kit::toggle::toggle;
@@ -38,7 +44,9 @@ const THEMES: [ThemeKind; 3] = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::Hi
 fn follow_row() -> SettingRow<'static> {
     SettingRow {
         title: "Match my computer",
-        help: Some("Switch between Dark and Light when your computer does. High contrast stays as you set it."),
+        help: Some(
+            "Switch between Dark and Light when your computer does. High contrast stays as you set it.",
+        ),
         control_w: TOGGLE_W,
         ..Default::default()
     }
@@ -55,13 +63,17 @@ fn motion_row(other: &'static str) -> SettingRow<'static> {
     }
 }
 
-const MOTION_HELP_APPEARANCE: &str = "Turn off slides, zooms and screen shake. The same switch is in Accessibility.";
-const MOTION_HELP_ACCESSIBILITY: &str = "Turn off slides, zooms and screen shake. The same switch is in Appearance.";
+const MOTION_HELP_APPEARANCE: &str =
+    "Turn off slides, zooms and screen shake. The same switch is in Accessibility.";
+const MOTION_HELP_ACCESSIBILITY: &str =
+    "Turn off slides, zooms and screen shake. The same switch is in Appearance.";
 
 fn contrast_row() -> SettingRow<'static> {
     SettingRow {
         title: "High contrast",
-        help: Some("Black background, white text and strong outlines. The same as the High contrast theme in Appearance."),
+        help: Some(
+            "Black background, white text and strong outlines. The same as the High contrast theme in Appearance.",
+        ),
         leading: Some(Icon::Contrast),
         control_w: TOGGLE_W,
         first: true,
@@ -73,7 +85,14 @@ const PREVIEW_DETAIL: &str = "Ludwig van Beethoven \u{b7} 2:55 \u{b7} Learn, bot
 
 /// The lines of detail in a preview `w` wide, at `pct` percent.
 fn text_preview_detail(pct: u16, w: f32) -> Vec<String> {
-    with_text_scale(pct, || wrap_lines(PREVIEW_DETAIL, TextStyle::Body, (w - 2.0 * PREVIEW_PAD_X).max(0.0), None))
+    with_text_scale(pct, || {
+        wrap_lines(
+            PREVIEW_DETAIL,
+            TextStyle::Body,
+            (w - 2.0 * PREVIEW_PAD_X).max(0.0),
+            None,
+        )
+    })
 }
 
 /// The preview of the text size, `w` wide: an overline, a title and the detail (wrapped), at `pct` percent.
@@ -99,7 +118,10 @@ fn text_size_row(pct: u16, inner: f32) -> SettingRow<'static> {
         ..Default::default()
     };
     let preview_w = setting_row_extra(Rect::new(0.0, 0.0, inner, 0.0), &row).w;
-    SettingRow { extra_h: text_preview_h(pct, preview_w), ..row }
+    SettingRow {
+        extra_h: text_preview_h(pct, preview_w),
+        ..row
+    }
 }
 
 // ---------------------------------------------------------------- previews
@@ -110,25 +132,78 @@ fn paint_app_preview(r: Rect, kind: ThemeKind) {
     let radius = radius::CONTROL;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius, c(pal.bg));
     let side_w = 46.0;
-    draw_rounded_rectangle_corners(r.x, r.y, side_w, r.h, [radius, 0.0, 0.0, radius], c(pal.sidebar));
+    draw_rounded_rectangle_corners(
+        r.x,
+        r.y,
+        side_w,
+        r.h,
+        [radius, 0.0, 0.0, radius],
+        c(pal.sidebar),
+    );
     draw_rounded_rectangle(r.x + side_w - 1.0, r.y, 1.0, r.h, 0.0, c(pal.border));
-    for (i, col) in [(0, c(pal.accent)), (1, with_alpha(c(pal.text), 0.5)), (2, with_alpha(c(pal.text), 0.5))] {
-        draw_rounded_rectangle(r.x + 8.0, r.y + 12.0 + i as f32 * 14.0, side_w - 16.0, 8.0, 3.0, col);
+    for (i, col) in [
+        (0, c(pal.accent)),
+        (1, with_alpha(c(pal.text), 0.5)),
+        (2, with_alpha(c(pal.text), 0.5)),
+    ] {
+        draw_rounded_rectangle(
+            r.x + 8.0,
+            r.y + 12.0 + i as f32 * 14.0,
+            side_w - 16.0,
+            8.0,
+            3.0,
+            col,
+        );
     }
-    let body = Rect::new(r.x + side_w + 12.0, r.y + 12.0, r.w - side_w - 24.0, r.h - 24.0);
+    let body = Rect::new(
+        r.x + side_w + 12.0,
+        r.y + 12.0,
+        r.w - side_w - 24.0,
+        r.h - 24.0,
+    );
     draw_rounded_rectangle(body.x, body.y, body.w * 0.6, 10.0, 3.0, c(pal.text));
     let cards = Rect::new(body.x, body.y + 18.0, body.w, body.h - 18.0);
     let half = (cards.w - 8.0) / 2.0;
     for i in 0..2 {
         let cr = Rect::new(cards.x + i as f32 * (half + 8.0), cards.y, half, cards.h);
         draw_rounded_rectangle(cr.x, cr.y, cr.w, cr.h, 8.0, c(pal.surface));
-        draw_rounded_rectangle_lines(cr.x + 0.5, cr.y + 0.5, cr.w - 1.0, cr.h - 1.0, 7.5, 1.0, c(pal.border));
+        draw_rounded_rectangle_lines(
+            cr.x + 0.5,
+            cr.y + 0.5,
+            cr.w - 1.0,
+            cr.h - 1.0,
+            7.5,
+            1.0,
+            c(pal.border),
+        );
         if i == 0 {
-            draw_rounded_rectangle(cr.x + 8.0, cr.y + 8.0, (cr.w - 16.0) * 0.7, 6.0, 3.0, with_alpha(c(pal.text), 0.6));
-            draw_rounded_rectangle(cr.x + 8.0, cr.y + 19.0, (cr.w - 16.0) * 0.5, 14.0, 4.0, c(pal.accent));
+            draw_rounded_rectangle(
+                cr.x + 8.0,
+                cr.y + 8.0,
+                (cr.w - 16.0) * 0.7,
+                6.0,
+                3.0,
+                with_alpha(c(pal.text), 0.6),
+            );
+            draw_rounded_rectangle(
+                cr.x + 8.0,
+                cr.y + 19.0,
+                (cr.w - 16.0) * 0.5,
+                14.0,
+                4.0,
+                c(pal.accent),
+            );
         }
     }
-    draw_rounded_rectangle_lines(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, radius - 0.5, 1.0, c(pal.border));
+    draw_rounded_rectangle_lines(
+        r.x + 0.5,
+        r.y + 0.5,
+        r.w - 1.0,
+        r.h - 1.0,
+        radius - 0.5,
+        1.0,
+        c(pal.border),
+    );
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> crate::gfx::Color {
@@ -154,10 +229,19 @@ fn paint_piano_preview(r: Rect, name: &str) {
     let stage = with_theme(ThemeKind::Dark, || c(theme().bg));
     let radius = radius::CONTROL - 2.0;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius, stage);
-    let Some(theme) = KeyboardTheme::get_theme(name) else { return };
+    let Some(theme) = KeyboardTheme::get_theme(name) else {
+        return;
+    };
     let notes = &theme.octave_theme.notes;
     for (left, top, w, h, note) in BARS {
-        draw_rounded_rectangle(r.x + left * r.w, r.y + top, w * r.w, h, 4.0, rgb(notes[note].pressed));
+        draw_rounded_rectangle(
+            r.x + left * r.w,
+            r.y + top,
+            w * r.w,
+            h,
+            4.0,
+            rgb(notes[note].pressed),
+        );
     }
     let keys = Rect::new(r.x, r.y + NOTES_H, r.w, r.h - NOTES_H);
     let key_w = keys.w / 10.0;
@@ -168,9 +252,23 @@ fn paint_piano_preview(r: Rect, name: &str) {
             9 => [0.0, 0.0, radius, 0.0],
             _ => [0.0; 4],
         };
-        draw_rounded_rectangle_corners(keys.x + i as f32 * key_w, keys.y, key_w, keys.h, radii, rgb(notes[note].normal));
+        draw_rounded_rectangle_corners(
+            keys.x + i as f32 * key_w,
+            keys.y,
+            key_w,
+            keys.h,
+            radii,
+            rgb(notes[note].normal),
+        );
         if i < 9 {
-            draw_rounded_rectangle(keys.x + (i + 1) as f32 * key_w - 1.0, keys.y, 1.0, keys.h, 0.0, crate::gfx::Color::new(0.0, 0.0, 0.0, 0.18));
+            draw_rounded_rectangle(
+                keys.x + (i + 1) as f32 * key_w - 1.0,
+                keys.y,
+                1.0,
+                keys.h,
+                0.0,
+                crate::gfx::Color::new(0.0, 0.0, 0.0, 0.18),
+            );
         }
     }
     for left in BLACK_LEFTS {
@@ -196,7 +294,8 @@ fn piano_tile_h() -> f32 {
 }
 
 fn piano_help_h(w: f32) -> f32 {
-    wrap_lines(PIANO_HELP, TextStyle::Small, w, None).len() as f32 * TextStyle::Small.spec().line_height
+    wrap_lines(PIANO_HELP, TextStyle::Small, w, None).len() as f32
+        * TextStyle::Small.spec().line_height
 }
 
 /// A toggle in the right of a row's control slot.
@@ -218,24 +317,48 @@ pub(super) struct Layout {
 pub(super) fn layout(rect: Rect) -> Layout {
     let inner = settings_card_content_w(rect.w);
     let (follow, motion) = (follow_row(), motion_row(MOTION_HELP_APPEARANCE));
-    let (follow_h, motion_h) = (setting_row_height(&follow, inner), setting_row_height(&motion, inner));
+    let (follow_h, motion_h) = (
+        setting_row_height(&follow, inner),
+        setting_row_height(&motion, inner),
+    );
     let mut stack = Cards::new(rect);
-    let theme_card = stack.next(settings_card_height(TILES_PAD_TOP + app_tile_h() + TILES_PAD_BOTTOM + follow_h));
-    let piano_card =
-        stack.next(settings_card_height(piano_help_h(inner) + TILES_PAD_TOP + piano_tile_h() + TILES_PAD_BOTTOM));
+    let theme_card = stack.next(settings_card_height(
+        TILES_PAD_TOP + app_tile_h() + TILES_PAD_BOTTOM + follow_h,
+    ));
+    let piano_card = stack.next(settings_card_height(
+        piano_help_h(inner) + TILES_PAD_TOP + piano_tile_h() + TILES_PAD_BOTTOM,
+    ));
     let motion_card = stack.next(settings_card_height(motion_h));
 
     let body = settings_card_content(theme_card);
     let tile_w = (body.w - 2.0 * APP_TILE_GAP) / 3.0;
     let tiles_y = body.y + TILES_PAD_TOP;
-    let app_tiles = [0, 1, 2].map(|i| Rect::new(body.x + i as f32 * (tile_w + APP_TILE_GAP), tiles_y, tile_w, app_tile_h()));
-    let follow_row = Rect::new(body.x, tiles_y + app_tile_h() + TILES_PAD_BOTTOM, body.w, follow_h);
+    let app_tiles = [0, 1, 2].map(|i| {
+        Rect::new(
+            body.x + i as f32 * (tile_w + APP_TILE_GAP),
+            tiles_y,
+            tile_w,
+            app_tile_h(),
+        )
+    });
+    let follow_row = Rect::new(
+        body.x,
+        tiles_y + app_tile_h() + TILES_PAD_BOTTOM,
+        body.w,
+        follow_h,
+    );
 
     let body = settings_card_content(piano_card);
     let tiles_y = body.y + piano_help_h(body.w) + TILES_PAD_TOP;
     let tile_w = (body.w - 4.0 * PIANO_TILE_GAP) / 5.0;
-    let piano_tiles =
-        [0, 1, 2, 3, 4].map(|i| Rect::new(body.x + i as f32 * (tile_w + PIANO_TILE_GAP), tiles_y, tile_w, piano_tile_h()));
+    let piano_tiles = [0, 1, 2, 3, 4].map(|i| {
+        Rect::new(
+            body.x + i as f32 * (tile_w + PIANO_TILE_GAP),
+            tiles_y,
+            tile_w,
+            piano_tile_h(),
+        )
+    });
 
     let body = settings_card_content(motion_card);
     let motion_row = Rect::new(body.x, body.y, body.w, motion_h);
@@ -258,7 +381,9 @@ pub fn height(_values: &Values, w: f32) -> f32 {
 /// A toggle at `rect`; `Some` with the new value when it flipped.
 fn flip(name: &str, rect: Rect, on: bool) -> Option<bool> {
     let mut value = on;
-    toggle(id(name), rect, &mut value, "", true).clicked.then_some(value)
+    toggle(id(name), rect, &mut value, "", true)
+        .clicked
+        .then_some(value)
 }
 
 pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
@@ -266,31 +391,60 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
 
     settings_card(l.cards[0], "App theme");
     for (kind, r) in THEMES.into_iter().zip(l.app_tiles) {
-        let res = choice_tile(id("app_theme").with(kind.id()), r, theme_label(kind), None, values.theme == kind, |p| {
-            paint_app_preview(p, kind);
-        });
+        let res = choice_tile(
+            id("app_theme").with(kind.id()),
+            r,
+            theme_label(kind),
+            None,
+            values.theme == kind,
+            |p| {
+                paint_app_preview(p, kind);
+            },
+        );
         if res.clicked {
-            out.interactions.push(SettingsInteraction::UiThemeSelected(kind));
+            out.interactions
+                .push(SettingsInteraction::UiThemeSelected(kind));
         }
     }
     setting_row(id("follow_row"), l.follow_row, &follow_row());
     if let Some(on) = flip("follow_system", l.follow_toggle, values.follow_system) {
-        out.interactions.push(SettingsInteraction::FollowSystemTheme(on));
+        out.interactions
+            .push(SettingsInteraction::FollowSystemTheme(on));
     }
 
     let body = settings_card(l.cards[1], "Piano theme");
-    draw_wrapped(PIANO_HELP, body.x, body.y, body.w, TextStyle::Small, c(theme().text_muted), None);
+    draw_wrapped(
+        PIANO_HELP,
+        body.x,
+        body.y,
+        body.w,
+        TextStyle::Small,
+        c(theme().text_muted),
+        None,
+    );
     let chosen = piano_theme_index(&values.piano_theme);
     for (i, (name, r)) in PIANO_THEMES.into_iter().zip(l.piano_tiles).enumerate() {
         let tag = (name == "Modern").then_some("Default");
-        let res = choice_tile(id("piano_theme").with(name), r, name, tag, chosen == Some(i), |p| paint_piano_preview(p, name));
+        let res = choice_tile(
+            id("piano_theme").with(name),
+            r,
+            name,
+            tag,
+            chosen == Some(i),
+            |p| paint_piano_preview(p, name),
+        );
         if res.clicked {
-            out.interactions.push(SettingsInteraction::PianoThemeSelected(name.to_string()));
+            out.interactions
+                .push(SettingsInteraction::PianoThemeSelected(name.to_string()));
         }
     }
 
     settings_card(l.cards[2], "Motion");
-    setting_row(id("motion_row"), l.motion_row, &motion_row(MOTION_HELP_APPEARANCE));
+    setting_row(
+        id("motion_row"),
+        l.motion_row,
+        &motion_row(MOTION_HELP_APPEARANCE),
+    );
     if let Some(on) = flip("reduce_motion", l.motion_toggle, values.reduce_motion) {
         out.interactions.push(SettingsInteraction::ReduceMotion(on));
     }
@@ -358,8 +512,14 @@ pub(super) struct AccessLayout {
 
 pub(super) fn access_layout(values: &Values, rect: Rect) -> AccessLayout {
     let inner = settings_card_content_w(rect.w);
-    let (contrast, size_row, motion) =
-        (contrast_row(), SettingRow { first: false, ..text_size_row(values.text_scale, inner) }, motion_row(MOTION_HELP_ACCESSIBILITY));
+    let (contrast, size_row, motion) = (
+        contrast_row(),
+        SettingRow {
+            first: false,
+            ..text_size_row(values.text_scale, inner)
+        },
+        motion_row(MOTION_HELP_ACCESSIBILITY),
+    );
     let (contrast_h, size_h, motion_h) = (
         setting_row_height(&contrast, inner),
         setting_row_height(&size_row, inner),
@@ -382,7 +542,12 @@ pub(super) fn access_layout(values: &Values, rect: Rect) -> AccessLayout {
         contrast_toggle: toggle_rect(setting_row_control(contrast_row, &contrast)),
         size_row: size_rect,
         preview: setting_row_extra(size_rect, &size_row),
-        segments: Rect::new(slot.x, slot.y + (slot.h - size::CONTROL) / 2.0, slot.w, size::CONTROL),
+        segments: Rect::new(
+            slot.x,
+            slot.y + (slot.h - size::CONTROL) / 2.0,
+            slot.w,
+            size::CONTROL,
+        ),
         motion_row: motion_rect,
         motion_toggle: toggle_rect(setting_row_control(motion_rect, &motion)),
         note: Rect::new(note_top.x, note_top.y, rect.w, note_flow(rect.w).1),
@@ -390,12 +555,21 @@ pub(super) fn access_layout(values: &Values, rect: Rect) -> AccessLayout {
 }
 
 pub fn accessibility_height(values: &Values, w: f32) -> f32 {
-    access_layout(values, Rect::new(0.0, 0.0, w, 0.0)).note.bottom()
+    access_layout(values, Rect::new(0.0, 0.0, w, 0.0))
+        .note
+        .bottom()
 }
 
 fn text_preview(rect: Rect, pct: u16) {
     let pal = theme();
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL + 2.0, c(pal.surface_raised));
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL + 2.0,
+        c(pal.surface_raised),
+    );
     let detail = text_preview_detail(pct, rect.w);
     with_text_scale(pct, || {
         let x = rect.x + PREVIEW_PAD_X;
@@ -416,20 +590,36 @@ pub fn draw_accessibility(values: &Values, rect: Rect, out: &mut Outcome) {
 
     settings_card(l.cards[0], "Seeing");
     setting_row(id("contrast_row"), l.contrast_row, &contrast_row());
-    if let Some(on) = flip("high_contrast", l.contrast_toggle, values.theme == ThemeKind::HighContrast) {
+    if let Some(on) = flip(
+        "high_contrast",
+        l.contrast_toggle,
+        values.theme == ThemeKind::HighContrast,
+    ) {
         out.interactions.push(SettingsInteraction::HighContrast(on));
     }
-    setting_row(id("text_size_row"), l.size_row, &SettingRow { first: false, ..text_size_row(values.text_scale, l.size_row.w) });
+    setting_row(
+        id("text_size_row"),
+        l.size_row,
+        &SettingRow {
+            first: false,
+            ..text_size_row(values.text_scale, l.size_row.w)
+        },
+    );
     text_preview(l.preview, values.text_scale);
     let mut selected = text_scale_index(values.text_scale);
     let options = TEXT_SCALES.map(|s| format!("{s}%"));
     let labels: Vec<&str> = options.iter().map(String::as_str).collect();
     if segmented(id("text_scale"), l.segments, &labels, &mut selected, true).clicked {
-        out.interactions.push(SettingsInteraction::TextScale(TEXT_SCALES[selected]));
+        out.interactions
+            .push(SettingsInteraction::TextScale(TEXT_SCALES[selected]));
     }
 
     settings_card(l.cards[1], "Motion");
-    setting_row(id("motion_row"), l.motion_row, &motion_row(MOTION_HELP_ACCESSIBILITY));
+    setting_row(
+        id("motion_row"),
+        l.motion_row,
+        &motion_row(MOTION_HELP_ACCESSIBILITY),
+    );
     if let Some(on) = flip("reduce_motion", l.motion_toggle, values.reduce_motion) {
         out.interactions.push(SettingsInteraction::ReduceMotion(on));
     }

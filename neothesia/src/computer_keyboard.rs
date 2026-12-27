@@ -37,15 +37,21 @@ pub fn key_note(key: Key, octave: i8) -> Option<u8> {
 pub fn key_labels(layout: ComputerKeyboardLayout) -> ([&'static str; 13], [&'static str; 2]) {
     match layout {
         ComputerKeyboardLayout::Qwerty => (
-            ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"],
+            [
+                "A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K",
+            ],
             ["Z", "X"],
         ),
         ComputerKeyboardLayout::Azerty => (
-            ["Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"],
+            [
+                "Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K",
+            ],
             ["W", "X"],
         ),
         ComputerKeyboardLayout::Qwertz => (
-            ["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"],
+            [
+                "A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K",
+            ],
             ["Y", "X"],
         ),
     }
@@ -81,7 +87,9 @@ impl LayoutDetector {
     pub fn observe(&mut self, physical: Key, logical: Key) -> Option<ComputerKeyboardLayout> {
         use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
         let direct = match (physical, logical) {
-            (Key::Q, Key::A) | (Key::A, Key::Q) | (Key::W, Key::Z) | (Key::Z, Key::W) => Some(Azerty),
+            (Key::Q, Key::A) | (Key::A, Key::Q) | (Key::W, Key::Z) | (Key::Z, Key::W) => {
+                Some(Azerty)
+            }
             (Key::Y, Key::Z) | (Key::Z, Key::Y) => Some(Qwertz),
             (Key::Z, Key::Z) => Some(Qwerty),
             (Key::Q, Key::Q) | (Key::A, Key::A) | (Key::W, Key::W) => {
@@ -210,27 +218,50 @@ mod tests {
         use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
         assert_eq!(
             key_labels(Qwerty),
-            (["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"], ["Z", "X"])
+            (
+                [
+                    "A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"
+                ],
+                ["Z", "X"]
+            )
         );
         assert_eq!(
             key_labels(Azerty),
-            (["Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"], ["W", "X"])
+            (
+                [
+                    "Q", "Z", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K"
+                ],
+                ["W", "X"]
+            )
         );
         assert_eq!(
             key_labels(Qwertz),
-            (["A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"], ["Y", "X"])
+            (
+                [
+                    "A", "W", "S", "E", "D", "F", "T", "G", "Z", "H", "U", "J", "K"
+                ],
+                ["Y", "X"]
+            )
         );
     }
 
     fn detected(pairs: &[(Key, Key)]) -> Vec<Option<ComputerKeyboardLayout>> {
         let mut d = LayoutDetector::default();
-        pairs.iter().map(|&(pos, typed)| d.observe(pos, typed)).collect()
+        pairs
+            .iter()
+            .map(|&(pos, typed)| d.observe(pos, typed))
+            .collect()
     }
 
     #[test]
     fn each_azerty_sign_decides_azerty() {
         use ComputerKeyboardLayout::Azerty;
-        for pair in [(Key::Q, Key::A), (Key::A, Key::Q), (Key::W, Key::Z), (Key::Z, Key::W)] {
+        for pair in [
+            (Key::Q, Key::A),
+            (Key::A, Key::Q),
+            (Key::W, Key::Z),
+            (Key::Z, Key::W),
+        ] {
             assert_eq!(detected(&[pair]), [Some(Azerty)], "{pair:?}");
         }
     }
@@ -245,14 +276,23 @@ mod tests {
 
     #[test]
     fn z_typing_z_decides_qwerty() {
-        assert_eq!(detected(&[(Key::Z, Key::Z)]), [Some(ComputerKeyboardLayout::Qwerty)]);
+        assert_eq!(
+            detected(&[(Key::Z, Key::Z)]),
+            [Some(ComputerKeyboardLayout::Qwerty)]
+        );
     }
 
     #[test]
     fn qwerty_needs_both_a_non_azerty_and_a_non_qwertz_sign_without_a_z() {
         // Q, A and W type the same on QWERTY and QWERTZ; Y types the same on QWERTY and AZERTY.
-        assert_eq!(detected(&[(Key::Q, Key::Q), (Key::A, Key::A), (Key::W, Key::W)]), [None, None, None]);
-        assert_eq!(detected(&[(Key::Y, Key::Y), (Key::Y, Key::Y)]), [None, None]);
+        assert_eq!(
+            detected(&[(Key::Q, Key::Q), (Key::A, Key::A), (Key::W, Key::W)]),
+            [None, None, None]
+        );
+        assert_eq!(
+            detected(&[(Key::Y, Key::Y), (Key::Y, Key::Y)]),
+            [None, None]
+        );
         assert_eq!(
             detected(&[(Key::Q, Key::Q), (Key::Y, Key::Y), (Key::A, Key::A)]),
             [None, Some(ComputerKeyboardLayout::Qwerty), None]
@@ -263,7 +303,13 @@ mod tests {
     fn only_a_new_layout_is_reported_and_other_keys_say_nothing() {
         use ComputerKeyboardLayout::{Azerty, Qwertz};
         assert_eq!(
-            detected(&[(Key::Q, Key::A), (Key::A, Key::Q), (Key::S, Key::S), (Key::Y, Key::Z), (Key::Y, Key::Z)]),
+            detected(&[
+                (Key::Q, Key::A),
+                (Key::A, Key::Q),
+                (Key::S, Key::S),
+                (Key::Y, Key::Z),
+                (Key::Y, Key::Z)
+            ]),
             [Some(Azerty), None, None, Some(Qwertz), None]
         );
     }
@@ -288,7 +334,10 @@ mod tests {
         assert_eq!(d.observe_press(None, Key::A, egui::Modifiers::NONE), None);
         // Shift only changes the case.
         let shift = held(|m| m.shift = true);
-        assert_eq!(d.observe_press(Some(Key::Q), Key::A, shift), Some(ComputerKeyboardLayout::Azerty));
+        assert_eq!(
+            d.observe_press(Some(Key::Q), Key::A, shift),
+            Some(ComputerKeyboardLayout::Azerty)
+        );
     }
 
     #[test]

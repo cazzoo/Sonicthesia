@@ -4,9 +4,7 @@ pub use neothesia_core::utils::*;
 
 /// `<config dir>/neothesia`, the folder every user file lives in; the test root while testing.
 pub fn config_root() -> Option<std::path::PathBuf> {
-    resources::test_root()
-        .map(std::path::Path::to_path_buf)
-        .or_else(|| dirs::config_dir().map(|d| d.join("neothesia")))
+    resources::user_config_dir().or_else(|| dirs::config_dir().map(|d| d.join("neothesia")))
 }
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -35,12 +33,73 @@ mod tests {
         ];
         for path in paths {
             let path = path.expect("a path is resolved");
-            assert!(path.starts_with(root), "{} is outside the test root", path.display());
+            assert!(
+                path.starts_with(root),
+                "{} is outside the test root",
+                path.display()
+            );
             if let Some(real) = &real {
-                assert!(!path.starts_with(real), "{} is in the real config folder", path.display());
+                assert!(
+                    !path.starts_with(real),
+                    "{} is in the real config folder",
+                    path.display()
+                );
             }
         }
         assert_eq!(resources::legacy_bundled_settings_ron(), None);
+    }
+
+    #[test]
+    fn player_data_paths_are_isolated_while_sound_banks_are_shared() {
+        let root = tempfile::tempdir().unwrap();
+        let alice = root.path().join("profiles/alice");
+        let bob = root.path().join("profiles/bob");
+        let shared = root.path();
+
+        let alice_paths = [
+            alice.join("settings.ron"),
+            alice.join("song_library.db"),
+            crate::community::keystore::key_path_in(&alice),
+            crate::community::download::songs_dir_in(&alice),
+            crate::community::download::courses_dir_in(&alice),
+            crate::create::store::recordings_dir_in(&alice),
+        ];
+        let bob_paths = [
+            bob.join("settings.ron"),
+            bob.join("song_library.db"),
+            crate::community::keystore::key_path_in(&bob),
+            crate::community::download::songs_dir_in(&bob),
+            crate::community::download::courses_dir_in(&bob),
+            crate::create::store::recordings_dir_in(&bob),
+        ];
+
+        for path in &alice_paths {
+            assert!(
+                path.starts_with(&alice),
+                "Alice path escaped profile root: {}",
+                path.display()
+            );
+        }
+        for path in &bob_paths {
+            assert!(
+                path.starts_with(&bob),
+                "Bob path escaped profile root: {}",
+                path.display()
+            );
+        }
+        for alice_path in &alice_paths {
+            for bob_path in &bob_paths {
+                assert_ne!(alice_path, bob_path, "profile data path collision");
+            }
+        }
+
+        // MIDI instrument definitions are currently code/bundled resources, not player
+        // state. Imported SF2/SF3 files are deliberately rooted outside both profiles.
+        let banks = crate::sound::bank::imported_dir_in(shared);
+        assert!(banks.starts_with(shared));
+        assert!(!banks.starts_with(&alice));
+        assert!(!banks.starts_with(&bob));
+        assert_eq!(banks, crate::sound::bank::imported_dir_in(shared));
     }
 
     #[test]
@@ -48,6 +107,11 @@ mod tests {
         let mut config = neothesia_core::config::Config::new();
         config.set_text_scale(115);
         config.save();
-        assert!(resources::test_root().unwrap().join("settings.ron").exists());
+        assert!(
+            resources::test_root()
+                .unwrap()
+                .join("settings.ron")
+                .exists()
+        );
     }
 }

@@ -2,7 +2,9 @@
 
 use std::f32::consts::TAU;
 
-use neothesia_core::design::studio::{Rgba, TextStyle, contrast_ratio, motion, radius, size, space};
+use neothesia_core::design::studio::{
+    Rgba, TextStyle, contrast_ratio, motion, radius, size, space,
+};
 
 use super::anim::tween;
 use super::icon::{Icon, draw_icon};
@@ -10,8 +12,8 @@ use super::id::WidgetId;
 use super::input;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    Color, WHITE, draw_arc, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_styled, ellipsize, text_width,
+    Color, WHITE, draw_arc, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
+    ellipsize, text_width,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, reduce_motion, theme};
@@ -125,7 +127,9 @@ pub fn button_width(props: &ButtonProps) -> f32 {
     } else {
         0.0
     };
-    let sub = props.sub_label.map_or(0.0, |s| text_width(s, TextStyle::Caption));
+    let sub = props
+        .sub_label
+        .map_or(0.0, |s| text_width(s, TextStyle::Caption));
     2.0 * PAD_X + icon + text_width(props.label, props.size.text_style()).max(sub)
 }
 
@@ -149,7 +153,11 @@ fn kind_colors(kind: ButtonKind, hover: f32) -> (Color, Option<Color>, Color) {
             c(p.text),
         ),
         ButtonKind::Ghost => (with_alpha(c(p.surface_hover), hover), None, c(p.text)),
-        ButtonKind::Link => (with_alpha(c(p.surface_hover), hover), None, c(p.accent_text)),
+        ButtonKind::Link => (
+            with_alpha(c(p.surface_hover), hover),
+            None,
+            c(p.accent_text),
+        ),
         ButtonKind::InfoLink => (with_alpha(c(p.surface_hover), hover), None, c(p.info)),
         ButtonKind::Danger => (
             lerp(c(p.danger), WHITE, 0.2 * hover),
@@ -205,10 +213,19 @@ fn paint_spinner(cx: f32, cy: f32, color: Color) {
 
 /// A label over a Caption line, left-aligned inside the button.
 fn paint_two_lines(r: Rect, max_w: f32, fg: Color, style: TextStyle, label: &str, sub: &str) {
-    let (top, bottom) = (style.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (top, bottom) = (
+        style.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let y = r.y + (r.h - top - bottom) / 2.0;
     draw_styled(&ellipsize(label, style, max_w), r.x + PAD_X, y, style, fg);
-    draw_styled(&ellipsize(sub, TextStyle::Caption, max_w), r.x + PAD_X, y + top, TextStyle::Caption, with_alpha(fg, 0.8));
+    draw_styled(
+        &ellipsize(sub, TextStyle::Caption, max_w),
+        r.x + PAD_X,
+        y + top,
+        TextStyle::Caption,
+        with_alpha(fg, 0.8),
+    );
 }
 
 /// Float noise in `button_width` must not cost a fitting label its last letters.
@@ -216,15 +233,30 @@ const LABEL_SLACK: f32 = 0.5;
 
 /// The label as drawn in a button `w` wide.
 pub(crate) fn drawn_label<'a>(props: &ButtonProps<'a>, w: f32) -> std::borrow::Cow<'a, str> {
-    let lead_w = if props.loading || props.icon.is_some() { ICON_SIZE + ICON_GAP } else { 0.0 };
-    ellipsize(props.label, props.size.text_style(), (w - 2.0 * PAD_X - lead_w).max(0.0) + LABEL_SLACK)
+    let lead_w = if props.loading || props.icon.is_some() {
+        ICON_SIZE + ICON_GAP
+    } else {
+        0.0
+    };
+    ellipsize(
+        props.label,
+        props.size.text_style(),
+        (w - 2.0 * PAD_X - lead_w).max(0.0) + LABEL_SLACK,
+    )
 }
 
 fn paint_with_press(rect: Rect, visual: Visual, press: f32, props: &ButtonProps) {
     let (r, fg) = paint_shape(rect, visual, press, props.kind, radius::CONTROL);
     let style = props.size.text_style();
     if let Some(sub) = props.sub_label {
-        paint_two_lines(r, (rect.w - 2.0 * PAD_X).max(0.0) + LABEL_SLACK, fg, style, props.label, sub);
+        paint_two_lines(
+            r,
+            (rect.w - 2.0 * PAD_X).max(0.0) + LABEL_SLACK,
+            fg,
+            style,
+            props.label,
+            sub,
+        );
         return;
     }
     let lead = props.loading || props.icon.is_some();
@@ -265,12 +297,22 @@ pub fn link_lines_height(n: usize) -> f32 {
 /// [`link_lines_text_w`]. The whole `rect` is its hit area, hover fill and focus ring.
 pub fn link_lines(id: WidgetId, rect: Rect, kind: ButtonKind, lines: &[String]) -> Response {
     let res = interact(id, rect, true, true);
-    let press = tween(id.with("press"), res.visual.pressed as u32 as f32, motion::PRESS_MS);
+    let press = tween(
+        id.with("press"),
+        res.visual.pressed as u32 as f32,
+        motion::PRESS_MS,
+    );
     let (r, fg) = paint_shape(rect, res.visual, press, kind, radius::CONTROL);
     let line_h = TextStyle::Small.spec().line_height;
     let y = r.y + (r.h - lines.len() as f32 * line_h) / 2.0;
     for (i, line) in lines.iter().enumerate() {
-        draw_styled(line, r.x + PAD_X, y + i as f32 * line_h, TextStyle::Small, fg);
+        draw_styled(
+            line,
+            r.x + PAD_X,
+            y + i as f32 * line_h,
+            TextStyle::Small,
+            fg,
+        );
     }
     res
 }
@@ -343,7 +385,13 @@ pub fn paint_icon_button(rect: Rect, icon: Icon, kind: ButtonKind, visual: Visua
     );
 }
 
-fn paint_icon_button_with_press(rect: Rect, visual: Visual, press: f32, icon: Icon, kind: ButtonKind) {
+fn paint_icon_button_with_press(
+    rect: Rect,
+    visual: Visual,
+    press: f32,
+    icon: Icon,
+    kind: ButtonKind,
+) {
     let (r, fg) = paint_shape(rect, visual, press, kind, radius::CONTROL);
     draw_icon(icon, r.x + r.w / 2.0, r.y + r.h / 2.0, 22.0, fg);
 }
@@ -365,7 +413,12 @@ pub fn play_button(id: WidgetId, cx: f32, cy: f32, diameter: f32) -> Response {
 /// [`play_button`]); it shows Pause while `playing`.
 pub fn paint_play_button(cx: f32, cy: f32, diameter: f32, playing: bool, visual: Visual) {
     let rect = Rect::new(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter);
-    paint_play_with_press(rect, visual, if visual.pressed { 1.0 } else { 0.0 }, playing);
+    paint_play_with_press(
+        rect,
+        visual,
+        if visual.pressed { 1.0 } else { 0.0 },
+        playing,
+    );
 }
 
 fn paint_play_with_press(rect: Rect, visual: Visual, press: f32, playing: bool) {
@@ -401,7 +454,11 @@ mod tests {
 
     #[test]
     fn button_and_paint_button_draw_the_same() {
-        let p = ButtonProps { icon: Some(Icon::Play), sub_label: Some("Unit 1"), ..props("Start") };
+        let p = ButtonProps {
+            icon: Some(Icon::Play),
+            sub_label: Some("Unit 1"),
+            ..props("Start")
+        };
         let rect = Rect::new(100.0, 100.0, 260.0, 72.0);
         reset();
         let live = crate::gfx::record::capture(|| {
@@ -412,14 +469,20 @@ mod tests {
         let painted = crate::gfx::record::capture(|| paint_button(rect, &p, Visual::default()));
         assert!(!live.is_empty());
         let key = |d: &crate::gfx::record::Drawn| (d.text.clone(), d.x, d.y, d.w, d.h);
-        assert_eq!(live.iter().map(key).collect::<Vec<_>>(), painted.iter().map(key).collect::<Vec<_>>());
+        assert_eq!(
+            live.iter().map(key).collect::<Vec<_>>(),
+            painted.iter().map(key).collect::<Vec<_>>()
+        );
     }
 
     /// A wrapped link is one control: a press on its second line clicks it.
     #[test]
     fn a_link_of_two_lines_is_one_hit_area() {
         let rect = Rect::new(100.0, 100.0, 300.0, link_lines_height(2));
-        let lines = ["Lesson: Leaps across".to_string(), "the keyboard \u{2192}".to_string()];
+        let lines = [
+            "Lesson: Leaps across".to_string(),
+            "the keyboard \u{2192}".to_string(),
+        ];
         let (x, y) = (rect.x + 40.0, rect.bottom() - 4.0);
         let id = WidgetId::new("l");
         reset();
@@ -431,7 +494,9 @@ mod tests {
         });
         let mut clicked = false;
         let drawn = crate::gfx::record::capture(|| {
-            frame(release(x, y), || clicked = link_lines(id, rect, ButtonKind::InfoLink, &lines).clicked);
+            frame(release(x, y), || {
+                clicked = link_lines(id, rect, ButtonKind::InfoLink, &lines).clicked
+            });
         });
         assert!(clicked);
         assert_eq!(drawn.len(), 2);
@@ -441,9 +506,15 @@ mod tests {
     #[test]
     fn a_sub_label_widens_the_button_only_when_it_is_the_longer_line() {
         let base = button_width(&props("Next"));
-        let long = ButtonProps { sub_label: Some("Unit 4 \u{b7} Left hand C position"), ..props("Next") };
+        let long = ButtonProps {
+            sub_label: Some("Unit 4 \u{b7} Left hand C position"),
+            ..props("Next")
+        };
         assert!(button_width(&long) > base);
-        let short = ButtonProps { sub_label: Some("x"), ..props("Next") };
+        let short = ButtonProps {
+            sub_label: Some("x"),
+            ..props("Next")
+        };
         assert_eq!(button_width(&short), base);
     }
 
@@ -467,7 +538,11 @@ mod tests {
         use neothesia_core::design::studio::with_text_scale;
         let ctx = egui::Context::default();
         ctx.set_fonts(gfx::font_definitions());
-        let labels = [("Preview", Some(Icon::Play)), ("Stop preview", Some(Icon::Close)), ("Go", None)];
+        let labels = [
+            ("Preview", Some(Icon::Play)),
+            ("Stop preview", Some(Icon::Close)),
+            ("Go", None),
+        ];
         let mut truncated = Vec::new();
         for window_w in (960..=2560).step_by(40) {
             for pct in [100, 115, 130] {
@@ -483,10 +558,14 @@ mod tests {
                         gfx::begin_frame(ui.ctx());
                         gfx::set_virtual_camera(gfx::VIRTUAL_W);
                         for (label, icon) in labels {
-                            let p = ButtonProps { icon, ..props(label) };
+                            let p = ButtonProps {
+                                icon,
+                                ..props(label)
+                            };
                             let w = button_width(&p);
                             if drawn_label(&p, w) != label {
-                                truncated.push(format!("{label} at {pct}% in a {window_w}px window"));
+                                truncated
+                                    .push(format!("{label} at {pct}% in a {window_w}px window"));
                             }
                         }
                         gfx::end_frame();
@@ -658,7 +737,10 @@ mod tests {
         let id = WidgetId::new("keepfocus");
         let r = Rect::new(0.0, 0.0, 200.0, 48.0);
         let idle = props("Save");
-        let busy = ButtonProps { loading: true, ..props("Save") };
+        let busy = ButtonProps {
+            loading: true,
+            ..props("Save")
+        };
         frame(FrameInput::default(), || {
             button(id, r, &idle);
         });

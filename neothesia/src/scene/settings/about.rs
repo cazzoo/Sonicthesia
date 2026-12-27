@@ -10,8 +10,8 @@ use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button
 use crate::ui::kit::display::{CHIP_H, ChipTone, chip, chip_width, logo_mark, paint_card};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::settings::{
-    SettingRow, setting_row, setting_row_control, setting_row_height, settings_card, settings_card_content, settings_card_content_w,
-    settings_card_height,
+    SettingRow, setting_row, setting_row_control, setting_row_height, settings_card,
+    settings_card_content, settings_card_content_w, settings_card_height,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -33,7 +33,13 @@ fn hero_h() -> f32 {
 }
 
 fn link(label: &'static str, icon: Option<Icon>) -> ButtonProps<'static> {
-    ButtonProps { label, kind: ButtonKind::Link, size: ButtonSize::Medium, icon, ..Default::default() }
+    ButtonProps {
+        label,
+        kind: ButtonKind::Link,
+        size: ButtonSize::Medium,
+        icon,
+        ..Default::default()
+    }
 }
 
 /// A row with an optional link on the right.
@@ -48,7 +54,10 @@ impl LinkRow {
         SettingRow {
             title: self.title,
             help: Some(&self.help),
-            control_w: self.link.as_ref().map_or(0.0, |(b, _)| (button_width(b) - LINK_PAD).max(0.0)),
+            control_w: self
+                .link
+                .as_ref()
+                .map_or(0.0, |(b, _)| (button_width(b) - LINK_PAD).max(0.0)),
             first,
             ..Default::default()
         }
@@ -67,7 +76,11 @@ fn licence_rows() -> Vec<LinkRow> {
             help: "SIL Open Font License 1.1".into(),
             link: Some((link("View licence", None), FONT_LICENCE_URL)),
         },
-        LinkRow { title: "Bundled piano sound", help: "default.sf2".into(), link: None },
+        LinkRow {
+            title: "Bundled piano sound",
+            help: "default.sf2".into(),
+            link: None,
+        },
     ]
 }
 
@@ -78,12 +91,19 @@ fn support_rows(values: &Values) -> Vec<LinkRow> {
             help: "Source code, issues and releases.".into(),
             link: Some((link("Open in browser", Some(Icon::External)), PROJECT_URL)),
         },
-        LinkRow { title: "Settings file", help: values.settings_file.clone(), link: None },
+        LinkRow {
+            title: "Settings file",
+            help: values.settings_file.clone(),
+            link: None,
+        },
     ]
 }
 
 fn rows_height(rows: &[LinkRow], inner: f32) -> f32 {
-    rows.iter().enumerate().map(|(i, r)| setting_row_height(&r.props(i == 0), inner)).sum()
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| setting_row_height(&r.props(i == 0), inner))
+        .sum()
 }
 
 /// Where everything on About is, for a body `rect`.
@@ -114,7 +134,12 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
             let slot = setting_row_control(row_rect, &props);
             let link = row.link.as_ref().map(|(btn, _)| {
                 let bh = btn.size.height();
-                Rect::new(slot.right() + LINK_PAD - button_width(btn), slot.y + (slot.h - bh) / 2.0, button_width(btn), bh)
+                Rect::new(
+                    slot.right() + LINK_PAD - button_width(btn),
+                    slot.y + (slot.h - bh) / 2.0,
+                    button_width(btn),
+                    bh,
+                )
             });
             rows.push((row_rect, link));
             y += h;
@@ -137,25 +162,56 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
     paint_card(l.hero, true);
     let hero = l.hero;
     let logo = Rect::new(hero.x + HERO_PAD, hero.y + HERO_PAD, LOGO_BOX, LOGO_BOX);
-    draw_rounded_rectangle(logo.x, logo.y, logo.w, logo.h, radius::HERO - 2.0, c(pal.surface_raised));
-    logo_mark(logo.x + (LOGO_BOX - LOGO_MARK) / 2.0, logo.y + (LOGO_BOX - LOGO_MARK) / 2.0, LOGO_MARK);
+    draw_rounded_rectangle(
+        logo.x,
+        logo.y,
+        logo.w,
+        logo.h,
+        radius::HERO - 2.0,
+        c(pal.surface_raised),
+    );
+    logo_mark(
+        logo.x + (LOGO_BOX - LOGO_MARK) / 2.0,
+        logo.y + (LOGO_BOX - LOGO_MARK) / 2.0,
+        LOGO_MARK,
+    );
     let tag = version();
     let chip_w = chip_width(&tag, false);
     let chip_x = hero.right() - HERO_PAD - chip_w;
-    chip((chip_x, hero.y + (hero.h - CHIP_H) / 2.0), &tag, ChipTone::Neutral, false);
+    chip(
+        (chip_x, hero.y + (hero.h - CHIP_H) / 2.0),
+        &tag,
+        ChipTone::Neutral,
+        false,
+    );
     let text_x = logo.right() + HERO_GAP;
-    let (title_h, line_h) = (TextStyle::H1.spec().line_height, TextStyle::Body.spec().line_height);
+    let (title_h, line_h) = (
+        TextStyle::H1.spec().line_height,
+        TextStyle::Body.spec().line_height,
+    );
     let top = hero.y + (hero.h - title_h - line_h) / 2.0;
     draw_styled("Sonicthesia", text_x, top, TextStyle::H1, c(pal.text));
-    let tagline = ellipsize(TAGLINE, TextStyle::Body, (chip_x - HERO_GAP - text_x).max(0.0));
-    draw_styled(&tagline, text_x, top + title_h, TextStyle::Body, c(pal.text_muted));
+    let tagline = ellipsize(
+        TAGLINE,
+        TextStyle::Body,
+        (chip_x - HERO_GAP - text_x).max(0.0),
+    );
+    draw_styled(
+        &tagline,
+        text_x,
+        top + title_h,
+        TextStyle::Body,
+        c(pal.text_muted),
+    );
 
     settings_card(l.cards[0], "Licences");
     settings_card(l.cards[1], "Support");
     let mut placed = l.rows.iter();
     for list in [&licences, &support] {
         for (i, row) in list.iter().enumerate() {
-            let Some((rect, link)) = placed.next() else { return };
+            let Some((rect, link)) = placed.next() else {
+                return;
+            };
             setting_row(id("about_row").with(row.title), *rect, &row.props(i == 0));
             if let (Some((btn, url)), Some(r)) = (&row.link, link)
                 && button(id("link").with(row.title), *r, btn).clicked

@@ -5,8 +5,8 @@ use neothesia_core::config::ComputerKeyboardLayout;
 use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, radius, size, space};
 
 use super::key_test;
-use crate::computer_keyboard::key_labels;
 use super::steps::{DeviceRow, DeviceStatus, Step};
+use crate::computer_keyboard::key_labels;
 use crate::gfx::{
     KeyCode, draw_circle, draw_circle_lines, draw_line, draw_rectangle, draw_rounded_rectangle,
     draw_rounded_rectangle_lines, draw_styled, draw_wrapped, pop_clip, push_clip, text_width,
@@ -185,7 +185,13 @@ fn step_indicator(current: Step, row: Rect, free: (f32, f32)) {
     };
     let all_named = total_with(&|_| true) <= free.1 - free.0;
     let named = |s: &Step| all_named || *s == current;
-    let item_w = |i: usize| DOT + if named(&Step::ALL[i]) { 10.0 + label_w(&Step::ALL[i]) } else { 0.0 };
+    let item_w = |i: usize| {
+        DOT + if named(&Step::ALL[i]) {
+            10.0 + label_w(&Step::ALL[i])
+        } else {
+            0.0
+        }
+    };
     let total = total_with(&named);
     let centred = row.x + (row.w - total) / 2.0;
     let mut x = centred.min(free.1 - total).max(free.0);
@@ -559,19 +565,30 @@ const KEYBOARD_BODY: &str = "Plug in a USB or Bluetooth MIDI keyboard. It shows 
 /// This step stacks the most; when its title at Display size would push the last card out of
 /// the column (large text), the title is set in H1, which keeps it whole on one line.
 fn keyboard_title_style(vm: &ViewModel, left: Rect) -> TextStyle {
-    let height = |title: TextStyle| {
-        let title_lines = crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
-        let body_lines = crate::gfx::wrap_lines(KEYBOARD_BODY, TextStyle::Body, left.w.min(680.0), Some(3)).len() as f32;
-        let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
-        (20.0 + 20.0)
-            + title_lines * title.spec().line_height + 20.0
-            + body_lines * TextStyle::Body.spec().line_height + 12.0
-            + rows * (ROW_H + ROW_GAP)
-            + (64.0 + 12.0 + ROW_GAP)
-            + (24.0 + 12.0)
-            + 2.0 * ROW_H + ROW_GAP
-    };
-    if height(TextStyle::Display) <= left.h { TextStyle::Display } else { TextStyle::H1 }
+    let height =
+        |title: TextStyle| {
+            let title_lines =
+                crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
+            let body_lines =
+                crate::gfx::wrap_lines(KEYBOARD_BODY, TextStyle::Body, left.w.min(680.0), Some(3))
+                    .len() as f32;
+            let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
+            (20.0 + 20.0)
+                + title_lines * title.spec().line_height
+                + 20.0
+                + body_lines * TextStyle::Body.spec().line_height
+                + 12.0
+                + rows * (ROW_H + ROW_GAP)
+                + (64.0 + 12.0 + ROW_GAP)
+                + (24.0 + 12.0)
+                + 2.0 * ROW_H
+                + ROW_GAP
+        };
+    if height(TextStyle::Display) <= left.h {
+        TextStyle::Display
+    } else {
+        TextStyle::H1
+    }
 }
 
 fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
@@ -681,7 +698,10 @@ fn device_row(row: &DeviceRow, rect: Rect) -> bool {
     let chip_w = chip_width(label, dot);
     let text_x = cx + 12.0 + 18.0;
     let text_w = (rect.right() - 22.0 - chip_w - 16.0 - text_x).max(0.0);
-    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, sub_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     crate::gfx::draw_styled_ellipsized(
         &row.name,
@@ -769,7 +789,10 @@ fn mic_card(on: bool, rect: Rect) -> bool {
         26.0,
         c(p.text),
     );
-    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, sub_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     let x = rect.x + 22.0 + 26.0 + 16.0;
     draw_styled("Use microphone", x, top, TextStyle::BodyStrong, c(p.text));
@@ -815,7 +838,10 @@ fn keyboard_card(on: bool, layout: ComputerKeyboardLayout, rect: Rect) -> bool {
         26.0,
         c(p.text),
     );
-    let (title_h, sub_h) = (TextStyle::BodyStrong.spec().line_height, TextStyle::Caption.spec().line_height);
+    let (title_h, sub_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Caption.spec().line_height,
+    );
     let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     let x = rect.x + 22.0 + 26.0 + 16.0;
     draw_styled(
@@ -855,7 +881,10 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
         (rect.h - 36.0 - 40.0).max(0.0),
     );
     draw_styled("Play any key", inner.x, inner.y, TextStyle::H3, c(p.text));
-    let title = (text_width("Play any key", TextStyle::H3), TextStyle::H3.spec().line_height);
+    let title = (
+        text_width("Play any key", TextStyle::H3),
+        TextStyle::H3.spec().line_height,
+    );
     if vm.last.is_none() {
         let hint = "Press a key on your keyboard";
         let w = text_width(hint, TextStyle::Body);
@@ -873,13 +902,28 @@ fn key_panel(vm: &ViewModel, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::kit::testing::{assert_no_problems, at, drawn_at_scale, frame, press, release, texts_crossing, texts_cut, texts_overlapping};
     use crate::ui::kit::reset;
+    use crate::ui::kit::testing::{
+        assert_no_problems, at, drawn_at_scale, frame, press, release, texts_crossing, texts_cut,
+        texts_overlapping,
+    };
 
     fn devices() -> Vec<DeviceRow> {
         vec![
-            DeviceRow { index: 0, name: "Digital Piano".into(), detail: "MIDI keyboard", selected: true, status: DeviceStatus::ReceivingNotes },
-            DeviceRow { index: 1, name: "Stage 61".into(), detail: "MIDI keyboard", selected: false, status: DeviceStatus::Connected },
+            DeviceRow {
+                index: 0,
+                name: "Digital Piano".into(),
+                detail: "MIDI keyboard",
+                selected: true,
+                status: DeviceStatus::ReceivingNotes,
+            },
+            DeviceRow {
+                index: 1,
+                name: "Stage 61".into(),
+                detail: "MIDI keyboard",
+                selected: false,
+                status: DeviceStatus::Connected,
+            },
         ]
     }
 
@@ -911,15 +955,28 @@ mod tests {
     #[test]
     fn the_keyboard_card_names_the_first_and_last_letter_of_the_saved_layout() {
         use ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
-        assert_eq!(keyboard_card_text(Qwerty, true), ["On \u{b7} A to K play C to C"]);
-        assert_eq!(keyboard_card_text(Azerty, true), ["On \u{b7} Q to K play C to C"]);
-        assert_eq!(keyboard_card_text(Qwertz, true), ["On \u{b7} A to K play C to C"]);
+        assert_eq!(
+            keyboard_card_text(Qwerty, true),
+            ["On \u{b7} A to K play C to C"]
+        );
+        assert_eq!(
+            keyboard_card_text(Azerty, true),
+            ["On \u{b7} Q to K play C to C"]
+        );
+        assert_eq!(
+            keyboard_card_text(Qwertz, true),
+            ["On \u{b7} A to K play C to C"]
+        );
         // Off, the card names no letters.
-        assert_eq!(keyboard_card_text(Azerty, false), ["Play with the letter keys"]);
+        assert_eq!(
+            keyboard_card_text(Azerty, false),
+            ["Play with the letter keys"]
+        );
     }
 
     #[test]
-    fn the_keyboard_card_follows_the_detected_layout_while_matching_and_the_manual_choice_otherwise() {
+    fn the_keyboard_card_follows_the_detected_layout_while_matching_and_the_manual_choice_otherwise()
+     {
         use neothesia_core::config::{ComputerKeyboardChoice, Config};
         let mut config = Config::for_tests();
         let first = |config: &Config| keyboard_card_text(config.computer_keyboard_layout(), true);
@@ -927,7 +984,9 @@ mod tests {
         assert_eq!(first(&config), ["On \u{b7} A to K play C to C"]);
         config.set_detected_keyboard_layout(ComputerKeyboardLayout::Azerty);
         assert_eq!(first(&config), ["On \u{b7} Q to K play C to C"]);
-        config.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(ComputerKeyboardLayout::Qwertz));
+        config.set_computer_keyboard_choice(ComputerKeyboardChoice::Manual(
+            ComputerKeyboardLayout::Qwertz,
+        ));
         assert_eq!(first(&config), ["On \u{b7} A to K play C to C"]);
     }
 
@@ -963,8 +1022,16 @@ mod tests {
                         let boxes = [("header", head), ("footer", foot)];
                         let state = format!("{step:?} at {pct}% and {w}");
                         // Folder, output and device names come from the machine.
-                        let allowed = ["/home/player/Songs/Hymns", "Hymns", "Digital Piano", "Stage 61"];
-                        let found = texts_crossing(&texts, &boxes).into_iter().chain(texts_overlapping(&texts)).chain(texts_cut(&texts, &allowed));
+                        let allowed = [
+                            "/home/player/Songs/Hymns",
+                            "Hymns",
+                            "Digital Piano",
+                            "Stage 61",
+                        ];
+                        let found = texts_crossing(&texts, &boxes)
+                            .into_iter()
+                            .chain(texts_overlapping(&texts))
+                            .chain(texts_cut(&texts, &allowed));
                         for p in found {
                             problems.push(format!("{state}: {p}"));
                         }
@@ -993,19 +1060,50 @@ mod tests {
     /// The line boxes of a folder's name and path, and of the Done headline and its line, do not overlap.
     #[test]
     fn lines_stacked_in_a_row_or_a_headline_keep_clear_of_each_other() {
-        let (devices, folders) = (devices(), vec![("Hymns".to_string(), "/home/player/Songs/Hymns".to_string())]);
+        let (devices, folders) = (
+            devices(),
+            vec![("Hymns".to_string(), "/home/player/Songs/Hymns".to_string())],
+        );
         let canvas = Rect::new(0.0, 0.0, 1440.0, crate::gfx::VIRTUAL_H);
         for pct in [100, 115, 130] {
             let songs = drawn_at_scale(pct, || {
-                draw(&songs_vm(&folders, &devices), canvas, &mut Overlays::default());
+                draw(
+                    &songs_vm(&folders, &devices),
+                    canvas,
+                    &mut Overlays::default(),
+                );
             });
             let done = drawn_at_scale(pct, || {
-                draw(&ViewModel { step: Step::Done, ..songs_vm(&folders, &devices) }, canvas, &mut Overlays::default());
+                draw(
+                    &ViewModel {
+                        step: Step::Done,
+                        ..songs_vm(&folders, &devices)
+                    },
+                    canvas,
+                    &mut Overlays::default(),
+                );
             });
-            for (texts, upper, lower) in [(&songs, "Hymns", "/home/player/Songs/Hymns"), (&done, "You're all set", "Pick a song or start free play from Home.")] {
-                let find = |t: &str| texts.iter().find(|d| d.text == t).unwrap_or_else(|| panic!("{t:?} not drawn at {pct}%"));
+            for (texts, upper, lower) in [
+                (&songs, "Hymns", "/home/player/Songs/Hymns"),
+                (
+                    &done,
+                    "You're all set",
+                    "Pick a song or start free play from Home.",
+                ),
+            ] {
+                let find = |t: &str| {
+                    texts
+                        .iter()
+                        .find(|d| d.text == t)
+                        .unwrap_or_else(|| panic!("{t:?} not drawn at {pct}%"))
+                };
                 let (a, b) = (find(upper), find(lower));
-                assert!(a.y + a.h <= b.y + 0.5, "{upper:?} ({}) runs into {lower:?} ({}) at {pct}%", a.y + a.h, b.y);
+                assert!(
+                    a.y + a.h <= b.y + 0.5,
+                    "{upper:?} ({}) runs into {lower:?} ({}) at {pct}%",
+                    a.y + a.h,
+                    b.y
+                );
             }
         }
     }
@@ -1013,7 +1111,13 @@ mod tests {
     /// At 130 % the folder rows grow and "Add folder" moves down; a click on it still lands.
     #[test]
     fn add_folder_is_clickable_after_the_rows_grow_at_130() {
-        let (devices, folders) = (devices(), vec![("Hymns".to_string(), "/a/Hymns".to_string()), ("Folk".to_string(), "/a/Folk".to_string())]);
+        let (devices, folders) = (
+            devices(),
+            vec![
+                ("Hymns".to_string(), "/a/Hymns".to_string()),
+                ("Folk".to_string(), "/a/Folk".to_string()),
+            ],
+        );
         let canvas = Rect::new(0.0, 0.0, 1440.0, crate::gfx::VIRTUAL_H);
         let vm = songs_vm(&folders, &devices);
         neothesia_core::design::studio::with_text_scale(130, || {
@@ -1026,7 +1130,9 @@ mod tests {
             let (x, y) = (label.x + label.w / 2.0, label.y + label.h / 2.0);
             let mut actions = Vec::new();
             for input in [at(x, y), press(x, y), release(x, y)] {
-                frame(input, || actions.push(draw(&vm, canvas, &mut Overlays::default())));
+                frame(input, || {
+                    actions.push(draw(&vm, canvas, &mut Overlays::default()))
+                });
             }
             reset();
             assert!(actions.contains(&Some(Action::AddFolder)));

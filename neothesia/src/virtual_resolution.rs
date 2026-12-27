@@ -63,7 +63,10 @@ mod tests {
     fn fills(w: f32, h: f32, draw: impl Fn()) -> Vec<(egui::Rect, egui::Color32)> {
         let ctx = egui::Context::default();
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, h),
+            )),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {

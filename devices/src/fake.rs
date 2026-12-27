@@ -47,14 +47,16 @@ impl FakeBackend {
         let name = &st.ports[index];
         let occ = st.ports[..index].iter().filter(|p| *p == name).count();
         let (id, tx) = &st.sinks[&(name.clone(), occ)];
-        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now())).unwrap();
+        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now()))
+            .unwrap();
     }
 
     /// Inject a message on the physical port currently bound to device `id`.
     pub fn send(&self, id: &str, bytes: &[u8]) {
         let st = self.0.borrow();
         let (id, tx) = st.sinks.values().find(|(i, _)| i.0 == id).unwrap();
-        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now())).unwrap();
+        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now()))
+            .unwrap();
     }
 }
 

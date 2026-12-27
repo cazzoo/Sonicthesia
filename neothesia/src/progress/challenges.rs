@@ -127,7 +127,14 @@ fn target_for(kind: &ChallengeKind, level: u32) -> u32 {
     }
 }
 
-fn make(kind: ChallengeKind, level: u32, reward: u32, day: i64, weekly: bool, id: String) -> Challenge {
+fn make(
+    kind: ChallengeKind,
+    level: u32,
+    reward: u32,
+    day: i64,
+    weekly: bool,
+    id: String,
+) -> Challenge {
     Challenge {
         target: target_for(&kind, level),
         id,
@@ -142,18 +149,30 @@ fn make(kind: ChallengeKind, level: u32, reward: u32, day: i64, weekly: bool, id
 }
 
 /// Pool candidates ordered by preference then by seeded hash.
-fn ordered_candidates(day: i64, ctx: &ChallengeContext, seed: u64, salt: u64) -> Vec<ChallengeKind> {
+fn ordered_candidates(
+    day: i64,
+    ctx: &ChallengeContext,
+    seed: u64,
+    salt: u64,
+) -> Vec<ChallengeKind> {
     let mut preferred: Vec<ChallengeKind> = Vec::new();
     let mut rest: Vec<ChallengeKind> = Vec::new();
     for k in DAILY_POOL.iter() {
-        let unfit = (is_course_kind(k) && !ctx.has_course_progress) || (is_song_kind(k) && !ctx.has_songs);
+        let unfit =
+            (is_course_kind(k) && !ctx.has_course_progress) || (is_song_kind(k) && !ctx.has_songs);
         if unfit {
             rest.push(k.clone());
         } else {
             preferred.push(k.clone());
         }
     }
-    let key = |k: &ChallengeKind| hash(day, seed, salt ^ (DAILY_POOL.iter().position(|p| p == k).unwrap_or(0) as u64 + 1));
+    let key = |k: &ChallengeKind| {
+        hash(
+            day,
+            seed,
+            salt ^ (DAILY_POOL.iter().position(|p| p == k).unwrap_or(0) as u64 + 1),
+        )
+    };
     preferred.sort_by_key(key);
     rest.sort_by_key(key);
     preferred.extend(rest);
@@ -174,11 +193,29 @@ pub fn daily_set(day: i64, ctx: &ChallengeContext, seed: u64) -> Vec<Challenge> 
         }
     }
     // Deterministic order so the tag challenge is not always first.
-    kinds.sort_by_key(|k| hash(day, seed, 1000 + DAILY_POOL.iter().position(|p| p == k).map_or(99, |p| p as u64)));
+    kinds.sort_by_key(|k| {
+        hash(
+            day,
+            seed,
+            1000 + DAILY_POOL
+                .iter()
+                .position(|p| p == k)
+                .map_or(99, |p| p as u64),
+        )
+    });
     kinds
         .into_iter()
         .enumerate()
-        .map(|(i, k)| make(k, ctx.level, DAILY_REWARDS[i], day, false, format!("d{day}-{i}")))
+        .map(|(i, k)| {
+            make(
+                k,
+                ctx.level,
+                DAILY_REWARDS[i],
+                day,
+                false,
+                format!("d{day}-{i}"),
+            )
+        })
         .collect()
 }
 
@@ -196,11 +233,28 @@ pub fn weekly(week_start: i64, ctx: &ChallengeContext, seed: u64) -> Challenge {
     ];
     let pool: Vec<&ChallengeKind> = all
         .iter()
-        .filter(|k| ctx.has_course_progress || matches!(k, ChallengeKind::WeekPracticeDays | ChallengeKind::WeekImprove))
+        .filter(|k| {
+            ctx.has_course_progress
+                || matches!(
+                    k,
+                    ChallengeKind::WeekPracticeDays | ChallengeKind::WeekImprove
+                )
+        })
         .collect();
-    let pool = if pool.is_empty() { all.iter().collect() } else { pool };
+    let pool = if pool.is_empty() {
+        all.iter().collect()
+    } else {
+        pool
+    };
     let kind = pool[(hash(week_start, seed, 7) % pool.len() as u64) as usize].clone();
-    make(kind, ctx.level, WEEKLY_REWARD, week_start, true, format!("w{week_start}"))
+    make(
+        kind,
+        ctx.level,
+        WEEKLY_REWARD,
+        week_start,
+        true,
+        format!("w{week_start}"),
+    )
 }
 
 /// Replace `set[index]` with another kind. False if a swap already happened in this set,
@@ -218,7 +272,14 @@ pub fn swap(set: &mut [Challenge], index: usize, ctx: &ChallengeContext, seed: u
         return false;
     };
     let old = &set[index];
-    let mut new = make(kind, ctx.level, old.reward, day, false, format!("d{day}-{index}s"));
+    let mut new = make(
+        kind,
+        ctx.level,
+        old.reward,
+        day,
+        false,
+        format!("d{day}-{index}s"),
+    );
     new.swapped = true;
     set[index] = new;
     true
@@ -240,7 +301,12 @@ pub fn apply(ch: &mut Challenge, ev: &ProgressEvent, totals: &DayTotals) -> bool
         (
             ChallengeKind::AccuracyAtFull,
             ProgressEvent::RunFinished {
-                timed: true, at_full_speed: true, accuracy, song_key, notes_played, ..
+                timed: true,
+                at_full_speed: true,
+                accuracy,
+                song_key,
+                notes_played,
+                ..
             },
         ) => {
             // Plain songs only, and long enough to mean something (lessons and drills are tiny).
@@ -250,13 +316,16 @@ pub fn apply(ch: &mut Challenge, ev: &ProgressEvent, totals: &DayTotals) -> bool
                 None
             }
         }
-        (ChallengeKind::NoteStreak, ProgressEvent::RunFinished { max_streak, .. }) => Some(*max_streak),
+        (ChallengeKind::NoteStreak, ProgressEvent::RunFinished { max_streak, .. }) => {
+            Some(*max_streak)
+        }
         (ChallengeKind::RevisitSong, ProgressEvent::RunFinished { .. }) => {
             Some(totals.days_since_last_play.is_some_and(|d| d >= 7) as u32)
         }
-        (ChallengeKind::ImprovePassage | ChallengeKind::WeekImprove, ProgressEvent::SectionImproved { .. }) => {
-            Some(ch.progress + 1)
-        }
+        (
+            ChallengeKind::ImprovePassage | ChallengeKind::WeekImprove,
+            ProgressEvent::SectionImproved { .. },
+        ) => Some(ch.progress + 1),
         (ChallengeKind::LessonWithTag(tag), ProgressEvent::LessonFinished { tags, stars, .. }) => {
             Some((*stars >= 1 && tags.contains(tag)) as u32)
         }
@@ -285,7 +354,12 @@ mod tests {
     use std::collections::HashSet;
 
     fn ctx() -> ChallengeContext {
-        ChallengeContext { level: 1, weak_tag: None, has_course_progress: true, has_songs: true }
+        ChallengeContext {
+            level: 1,
+            weak_tag: None,
+            has_course_progress: true,
+            has_songs: true,
+        }
     }
 
     fn run(secs_streak: u32, acc: f32, full: bool) -> ProgressEvent {
@@ -326,7 +400,10 @@ mod tests {
         let t = DayTotals::default();
         for (key, notes) in [("drill:x", 100), ("lesson:a/b", 100), ("s.mid", 10)] {
             let mut c = one(ChallengeKind::AccuracyAtFull, 1);
-            assert!(!apply(&mut c, &mk(key, notes), &t) && c.progress == 0, "{key} {notes}");
+            assert!(
+                !apply(&mut c, &mk(key, notes), &t) && c.progress == 0,
+                "{key} {notes}"
+            );
         }
         let mut c = one(ChallengeKind::AccuracyAtFull, 1);
         assert!(apply(&mut c, &mk("s.mid", 60), &t));
@@ -336,7 +413,10 @@ mod tests {
     fn daily_three_distinct_kinds() {
         for day in 0..200 {
             for weak in [None, Some("chord".to_string())] {
-                let c = ChallengeContext { weak_tag: weak, ..ctx() };
+                let c = ChallengeContext {
+                    weak_tag: weak,
+                    ..ctx()
+                };
                 let set = daily_set(day, &c, 7);
                 assert_eq!(set.len(), 3);
                 let kinds: HashSet<_> = set.iter().map(|c| c.kind.clone()).collect();
@@ -348,7 +428,10 @@ mod tests {
     #[test]
     fn rewards_by_position() {
         let set = daily_set(5, &ctx(), 1);
-        assert_eq!(set.iter().map(|c| c.reward).collect::<Vec<_>>(), vec![50, 75, 100]);
+        assert_eq!(
+            set.iter().map(|c| c.reward).collect::<Vec<_>>(),
+            vec![50, 75, 100]
+        );
         assert_eq!(weekly(week_start(5), &ctx(), 1).reward, 300);
         assert!(weekly(0, &ctx(), 1).weekly);
     }
@@ -356,11 +439,26 @@ mod tests {
     #[test]
     fn targets_scale_with_band() {
         let t = |k: ChallengeKind, l| target_for(&k, l);
-        assert_eq!([1, 5, 6, 15, 16].map(|l| t(ChallengeKind::PlayMinutes, l)), [10, 10, 15, 15, 20]);
-        assert_eq!([1, 6, 16].map(|l| t(ChallengeKind::AccuracyAtFull, l)), [85, 90, 95]);
-        assert_eq!([1, 6, 16].map(|l| t(ChallengeKind::NoteStreak, l)), [30, 60, 100]);
-        assert_eq!([1, 6, 16].map(|l| t(ChallengeKind::FinishLessons, l)), [1, 2, 3]);
-        assert_eq!([1, 6, 16].map(|l| t(ChallengeKind::EarnStars, l)), [2, 3, 4]);
+        assert_eq!(
+            [1, 5, 6, 15, 16].map(|l| t(ChallengeKind::PlayMinutes, l)),
+            [10, 10, 15, 15, 20]
+        );
+        assert_eq!(
+            [1, 6, 16].map(|l| t(ChallengeKind::AccuracyAtFull, l)),
+            [85, 90, 95]
+        );
+        assert_eq!(
+            [1, 6, 16].map(|l| t(ChallengeKind::NoteStreak, l)),
+            [30, 60, 100]
+        );
+        assert_eq!(
+            [1, 6, 16].map(|l| t(ChallengeKind::FinishLessons, l)),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            [1, 6, 16].map(|l| t(ChallengeKind::EarnStars, l)),
+            [2, 3, 4]
+        );
         let set = daily_set(3, &ChallengeContext { level: 20, ..ctx() }, 1);
         for c in &set {
             assert_eq!(c.target, target_for(&c.kind, 20));
@@ -370,7 +468,10 @@ mod tests {
     #[test]
     fn weak_tag_gets_one_challenge() {
         for day in 0..50 {
-            let c = ChallengeContext { weak_tag: Some("leap".into()), ..ctx() };
+            let c = ChallengeContext {
+                weak_tag: Some("leap".into()),
+                ..ctx()
+            };
             let n = daily_set(day, &c, 3)
                 .iter()
                 .filter(|c| c.kind == ChallengeKind::LessonWithTag("leap".into()))
@@ -381,22 +482,34 @@ mod tests {
 
     #[test]
     fn no_course_prefers_song_challenges() {
-        let c = ChallengeContext { has_course_progress: false, ..ctx() };
+        let c = ChallengeContext {
+            has_course_progress: false,
+            ..ctx()
+        };
         for day in 0..50 {
             for ch in daily_set(day, &c, 3) {
                 assert!(!is_course_kind(&ch.kind), "{:?}", ch.kind);
             }
         }
         // Vice versa: no songs prefers course/neutral kinds.
-        let c = ChallengeContext { has_songs: false, ..ctx() };
+        let c = ChallengeContext {
+            has_songs: false,
+            ..ctx()
+        };
         for ch in daily_set(1, &c, 3) {
             assert!(!is_song_kind(&ch.kind));
         }
         // Weekly without courses avoids unit/stars.
-        let c = ChallengeContext { has_course_progress: false, ..ctx() };
+        let c = ChallengeContext {
+            has_course_progress: false,
+            ..ctx()
+        };
         for w in 0..30 {
             let k = weekly(w * 7, &c, 2).kind;
-            assert!(matches!(k, ChallengeKind::WeekPracticeDays | ChallengeKind::WeekImprove));
+            assert!(matches!(
+                k,
+                ChallengeKind::WeekPracticeDays | ChallengeKind::WeekImprove
+            ));
         }
     }
 
@@ -428,7 +541,10 @@ mod tests {
     fn play_minutes_progress_and_complete_once() {
         let mut ch = one(ChallengeKind::PlayMinutes, 1);
         let ev = run(10, 0.5, false);
-        let mut t = DayTotals { active_secs: 300.0, ..Default::default() };
+        let mut t = DayTotals {
+            active_secs: 300.0,
+            ..Default::default()
+        };
         assert!(!apply(&mut ch, &ev, &t));
         assert_eq!(ch.progress, 5);
         t.active_secs = 600.0;
@@ -442,9 +558,17 @@ mod tests {
     #[test]
     fn revisit_song_needs_7_days() {
         let ev = run(10, 0.5, false);
-        for (since, ok) in [(None, false), (Some(0), false), (Some(6), false), (Some(7), true)] {
+        for (since, ok) in [
+            (None, false),
+            (Some(0), false),
+            (Some(6), false),
+            (Some(7), true),
+        ] {
             let mut ch = one(ChallengeKind::RevisitSong, 1);
-            let t = DayTotals { days_since_last_play: since, ..Default::default() };
+            let t = DayTotals {
+                days_since_last_play: since,
+                ..Default::default()
+            };
             assert_eq!(apply(&mut ch, &ev, &t), ok, "{since:?}");
         }
     }
@@ -460,8 +584,14 @@ mod tests {
         assert!(apply(&mut ns, &run(30, 0.5, false), &t));
         let mut tag = one(ChallengeKind::LessonWithTag("chord".into()), 1);
         let lf = |tags: Vec<String>, stars| ProgressEvent::LessonFinished {
-            course_id: "c".into(), lesson_id: "l".into(), stars, previous_best: 0,
-            is_review: false, tags, unit_completed: true, course_completed: false,
+            course_id: "c".into(),
+            lesson_id: "l".into(),
+            stars,
+            previous_best: 0,
+            is_review: false,
+            tags,
+            unit_completed: true,
+            course_completed: false,
         };
         assert!(!apply(&mut tag, &lf(vec!["leap".into()], 3), &t));
         assert!(!apply(&mut tag, &lf(vec!["chord".into()], 0), &t));
@@ -470,7 +600,10 @@ mod tests {
         assert!(apply(&mut wu, &lf(vec![], 1), &t));
         let mut wi = one(ChallengeKind::WeekImprove, 1);
         wi.target = 2;
-        let si = ProgressEvent::SectionImproved { song_key: "s".into(), section: (0, 4) };
+        let si = ProgressEvent::SectionImproved {
+            song_key: "s".into(),
+            section: (0, 4),
+        };
         assert!(!apply(&mut wi, &si, &t));
         assert!(apply(&mut wi, &si, &t));
     }

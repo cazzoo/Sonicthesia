@@ -36,7 +36,11 @@ impl ApiFail {
     pub fn new(code: ApiErrorCode, message: impl Into<String>) -> ApiFail {
         ApiFail {
             status: status_for(code),
-            body: ApiError { code, message: message.into(), existing: None },
+            body: ApiError {
+                code,
+                message: message.into(),
+                existing: None,
+            },
         }
     }
 

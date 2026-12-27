@@ -57,12 +57,23 @@ mod tests {
     #[test]
     fn job_state_round_trips() {
         let s = JobState::Done {
-            notes: vec![TranscribedNote { pitch: 60, start_secs: 0.5, end_secs: 1.0, velocity: 90 }],
+            notes: vec![TranscribedNote {
+                pitch: 60,
+                start_secs: 0.5,
+                end_secs: 1.0,
+                velocity: 90,
+            }],
         };
         let j = serde_json::to_string(&s).unwrap();
         assert!(j.contains("\"state\":\"done\""));
         assert_eq!(serde_json::from_str::<JobState>(&j).unwrap(), s);
-        let f = JobState::Failed { reason: "x".into(), refunded: true };
-        assert_eq!(serde_json::from_str::<JobState>(&serde_json::to_string(&f).unwrap()).unwrap(), f);
+        let f = JobState::Failed {
+            reason: "x".into(),
+            refunded: true,
+        };
+        assert_eq!(
+            serde_json::from_str::<JobState>(&serde_json::to_string(&f).unwrap()).unwrap(),
+            f
+        );
     }
 }

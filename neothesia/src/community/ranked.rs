@@ -41,7 +41,12 @@ pub enum RankView {
     NotRanked(&'static str),
     Pending,
     Rejected,
-    Placed { rank: u32, total: u32, following: Option<u32>, new_best: bool },
+    Placed {
+        rank: u32,
+        total: u32,
+        following: Option<u32>,
+        new_best: bool,
+    },
 }
 
 /// Same branches as the old rank line: nothing without sharing, a verdict, or the server's answer.
@@ -119,29 +124,58 @@ mod rank_view_tests {
     #[test]
     fn every_branch() {
         let ack = |improved, following_rank| {
-            ScoreOutcome::Sent(ScoreAck { improved, rank: 4, total_players: 20, following_rank })
+            ScoreOutcome::Sent(ScoreAck {
+                improved,
+                rank: 4,
+                total_players: 20,
+                following_rank,
+            })
         };
         let ok = Some(Ok(()));
         assert_eq!(
             rank_view(true, ok, Some(&ack(true, None))),
-            RankView::Placed { rank: 4, total: 20, following: None, new_best: true }
+            RankView::Placed {
+                rank: 4,
+                total: 20,
+                following: None,
+                new_best: true
+            }
         );
         assert_eq!(
             rank_view(true, ok, Some(&ack(true, Some(2)))),
-            RankView::Placed { rank: 4, total: 20, following: Some(2), new_best: true }
+            RankView::Placed {
+                rank: 4,
+                total: 20,
+                following: Some(2),
+                new_best: true
+            }
         );
         assert_eq!(
             rank_view(true, ok, Some(&ack(false, None))),
-            RankView::Placed { rank: 4, total: 20, following: None, new_best: false }
+            RankView::Placed {
+                rank: 4,
+                total: 20,
+                following: None,
+                new_best: false
+            }
         );
-        assert_eq!(rank_view(true, ok, Some(&ScoreOutcome::Pending)), RankView::Pending);
-        assert_eq!(rank_view(true, ok, Some(&ScoreOutcome::Rejected)), RankView::Rejected);
+        assert_eq!(
+            rank_view(true, ok, Some(&ScoreOutcome::Pending)),
+            RankView::Pending
+        );
+        assert_eq!(
+            rank_view(true, ok, Some(&ScoreOutcome::Rejected)),
+            RankView::Rejected
+        );
         assert_eq!(
             rank_view(true, Some(Err(NotRanked::SlowedDown)), None),
             RankView::NotRanked("slowed down")
         );
         assert_eq!(rank_view(true, ok, None), RankView::Hidden);
-        assert_eq!(rank_view(false, Some(Err(NotRanked::WaitMode)), None), RankView::Hidden);
+        assert_eq!(
+            rank_view(false, Some(Err(NotRanked::WaitMode)), None),
+            RankView::Hidden
+        );
         assert_eq!(rank_view(true, None, None), RankView::Hidden);
     }
 }
@@ -166,17 +200,78 @@ mod tests {
     #[test]
     fn ranked_rules() {
         assert_eq!(ranked(&ok()), Ok(()));
-        assert_eq!(ranked(&RankInput { lesson: true, ..ok() }), Err(NotRanked::Lesson));
-        assert_eq!(ranked(&RankInput { free_play: true, ..ok() }), Err(NotRanked::FreePlay));
-        assert_eq!(ranked(&RankInput { learn_mode: true, ..ok() }), Err(NotRanked::LearnMode));
-        assert_eq!(ranked(&RankInput { wait_mode: true, ..ok() }), Err(NotRanked::WaitMode));
-        assert_eq!(ranked(&RankInput { disturbed: true, ..ok() }), Err(NotRanked::Disturbed));
-        assert_eq!(ranked(&RankInput { speed: 0.75, ..ok() }), Err(NotRanked::SlowedDown));
-        assert_eq!(ranked(&RankInput { speed: 0.999, ..ok() }), Ok(()));
-        assert_eq!(ranked(&RankInput { hands: HandSelection::Left, ..ok() }), Err(NotRanked::OneHand));
-        assert_eq!(ranked(&RankInput { notes_hit: 0, ..ok() }), Err(NotRanked::NoHits));
+        assert_eq!(
+            ranked(&RankInput {
+                lesson: true,
+                ..ok()
+            }),
+            Err(NotRanked::Lesson)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                free_play: true,
+                ..ok()
+            }),
+            Err(NotRanked::FreePlay)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                learn_mode: true,
+                ..ok()
+            }),
+            Err(NotRanked::LearnMode)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                wait_mode: true,
+                ..ok()
+            }),
+            Err(NotRanked::WaitMode)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                disturbed: true,
+                ..ok()
+            }),
+            Err(NotRanked::Disturbed)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                speed: 0.75,
+                ..ok()
+            }),
+            Err(NotRanked::SlowedDown)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                speed: 0.999,
+                ..ok()
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                hands: HandSelection::Left,
+                ..ok()
+            }),
+            Err(NotRanked::OneHand)
+        );
+        assert_eq!(
+            ranked(&RankInput {
+                notes_hit: 0,
+                ..ok()
+            }),
+            Err(NotRanked::NoHits)
+        );
         // Check order: a lesson at half speed is a lesson first.
-        assert_eq!(ranked(&RankInput { lesson: true, speed: 0.5, ..ok() }), Err(NotRanked::Lesson));
+        assert_eq!(
+            ranked(&RankInput {
+                lesson: true,
+                speed: 0.5,
+                ..ok()
+            }),
+            Err(NotRanked::Lesson)
+        );
         assert!(is_learn(PlayMode::Learn) && !is_learn(PlayMode::Play));
     }
 

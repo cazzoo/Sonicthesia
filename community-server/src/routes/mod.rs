@@ -19,9 +19,15 @@ pub fn router() -> Router<AppState> {
         .route("/v1/accounts/by-key/{key}", get(accounts::by_key))
         .route("/v1/accounts/me", delete(accounts::delete_me))
         .route("/v1/songs", get(items::list_songs).post(items::share_song))
-        .route("/v1/songs/{id}", get(items::get_song).delete(items::delete_song))
+        .route(
+            "/v1/songs/{id}",
+            get(items::get_song).delete(items::delete_song),
+        )
         .route("/v1/songs/{id}/file", get(items::song_file))
-        .route("/v1/courses", get(items::list_courses).post(items::share_course))
+        .route(
+            "/v1/courses",
+            get(items::list_courses).post(items::share_course),
+        )
         .route(
             "/v1/courses/{nick}/{course}",
             get(items::get_course).delete(items::delete_course),
@@ -32,7 +38,10 @@ pub fn router() -> Router<AppState> {
         .route("/v1/scores/{song_id}", get(scores::board))
         .route("/v1/players/me/stats", put(scores::put_stats))
         .route("/v1/follows", get(follows::list))
-        .route("/v1/follows/{nickname}", post(follows::follow).delete(follows::unfollow))
+        .route(
+            "/v1/follows/{nickname}",
+            post(follows::follow).delete(follows::unfollow),
+        )
         .route("/v1/players", get(players::search))
         .route("/v1/players/{nickname}", get(players::profile))
         .route("/v1/feed", get(players::feed))

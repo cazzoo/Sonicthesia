@@ -150,7 +150,11 @@ impl CpalCapture {
 
     /// A capture that also fans every block out to `tap`.
     pub fn with_tap(tap: Arc<AudioTap>) -> Self {
-        Self { pending: None, running: None, tap: Some(tap) }
+        Self {
+            pending: None,
+            running: None,
+            tap: Some(tap),
+        }
     }
 }
 
@@ -337,7 +341,10 @@ mod tests {
     fn cpal_capture_fails_gracefully_without_device() {
         // Containers and CI have no audio input: this must be an Err, never a panic.
         let mut c = CpalCapture::new();
-        assert!(c.start(Some("definitely not a device"), Box::new(|_, _| {})).is_ok());
+        assert!(
+            c.start(Some("definitely not a device"), Box::new(|_, _| {}))
+                .is_ok()
+        );
         let t0 = Instant::now();
         let r = loop {
             if let Some(r) = c.poll_start() {

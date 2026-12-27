@@ -32,14 +32,20 @@ pub struct Step {
 }
 
 fn start_lesson(key: &LessonKey) -> NeothesiaEvent {
-    NeothesiaEvent::StartLesson { course_id: key.0.clone(), lesson_id: key.1.clone() }
+    NeothesiaEvent::StartLesson {
+        course_id: key.0.clone(),
+        lesson_id: key.1.clone(),
+    }
 }
 
 /// What starting Today's state does: a session runs its first step now and queues the rest, a
 /// brand-new player's first lesson runs on its own, and a finished day has nothing to start.
 pub fn start_of(today: &TodayState) -> Option<Step> {
     match today {
-        TodayState::FirstLesson { key, .. } => Some(Step { event: start_lesson(key), practice_queue: None }),
+        TodayState::FirstLesson { key, .. } => Some(Step {
+            event: start_lesson(key),
+            practice_queue: None,
+        }),
         TodayState::Plan(items) => {
             let (first, rest) = items.split_first()?;
             Some(Step {
@@ -53,7 +59,12 @@ pub fn start_of(today: &TodayState) -> Option<Step> {
 
 /// The step the page's outcome asks for, if any. The reload is handled apart.
 pub fn step_of(out: &Outcome, today: Option<&TodayState>) -> Option<Step> {
-    let plain = |event| Some(Step { event, practice_queue: None });
+    let plain = |event| {
+        Some(Step {
+            event,
+            practice_queue: None,
+        })
+    };
     if out.start
         && let Some(step) = today.and_then(start_of)
     {
@@ -63,7 +74,9 @@ pub fn step_of(out: &Outcome, today: Option<&TodayState>) -> Option<Step> {
         return plain(NeothesiaEvent::ShowCourse(id.clone()));
     }
     if let Some(id) = &out.share {
-        return plain(NeothesiaEvent::ShareToCommunity(ShareTarget::Course(id.clone())));
+        return plain(NeothesiaEvent::ShareToCommunity(ShareTarget::Course(
+            id.clone(),
+        )));
     }
     if out.community {
         return plain(NeothesiaEvent::ShowCommunity);
@@ -90,21 +103,29 @@ fn load(ctx: &Context) -> LearnView {
     let progress: Vec<_> = courses
         .iter()
         .flat_map(|c| {
-            ctx.song_library_db.lesson_progress(&c.id).unwrap_or_else(|e| {
-                log::warn!("Could not read lesson progress for '{}': {e}", c.id);
-                Vec::new()
-            })
+            ctx.song_library_db
+                .lesson_progress(&c.id)
+                .unwrap_or_else(|e| {
+                    log::warn!("Could not read lesson progress for '{}': {e}", c.id);
+                    Vec::new()
+                })
         })
         .collect();
     let weak_tags = crate::coach::advice::weak_tag_names(&ctx.song_library_db, &courses);
-    let yours: HashSet<String> = crate::community::share::user_courses().into_iter().map(|(c, _)| c.id).collect();
+    let yours: HashSet<String> = crate::community::share::user_courses()
+        .into_iter()
+        .map(|(c, _)| c.id)
+        .collect();
     let today = crate::scene::courses::today();
     let snapshot = ctx.progress.as_ref().map(|e| e.snapshot());
     let standing = Standing {
         progress: &progress,
         weak_tags: &weak_tags,
         today,
-        practice_done: ctx.progress.as_ref().is_some_and(|e| e.practice_done_today(today)),
+        practice_done: ctx
+            .progress
+            .as_ref()
+            .is_some_and(|e| e.practice_done_today(today)),
         streak: snapshot.as_ref().map_or(0, |s| s.streak.current),
         calendar: snapshot.as_ref().map_or(&[], |s| &s.calendar),
         weekday: today_weekday(),
@@ -125,7 +146,11 @@ impl LearnScene {
         ctx.practice_size = 0;
         ctx.practice_queue.clear();
         ctx.progress_touch();
-        Self { tab, view: load(ctx), pending: Outcome::default() }
+        Self {
+            tab,
+            view: load(ctx),
+            pending: Outcome::default(),
+        }
     }
 }
 
@@ -179,7 +204,11 @@ mod tests {
 
     #[test]
     fn a_session_starts_its_first_step_and_queues_the_rest() {
-        let today = TodayState::Plan(vec![plan_item(1, "a"), plan_item(2, "b"), plan_item(3, "c")]);
+        let today = TodayState::Plan(vec![
+            plan_item(1, "a"),
+            plan_item(2, "b"),
+            plan_item(3, "c"),
+        ]);
         let step = start_of(&today).unwrap();
         assert!(is_start(&step.event, "a"), "{:?}", step.event);
         assert_eq!(step.practice_queue, Some(vec![key("b"), key("c")]));
@@ -189,7 +218,10 @@ mod tests {
 
     #[test]
     fn the_first_lesson_runs_alone_and_a_done_day_has_nothing_to_start() {
-        let first = TodayState::FirstLesson { key: key("find-c"), title: "Find middle C".into() };
+        let first = TodayState::FirstLesson {
+            key: key("find-c"),
+            title: "Find middle C".into(),
+        };
         let step = start_of(&first).unwrap();
         assert!(is_start(&step.event, "find-c"), "{:?}", step.event);
         assert_eq!(step.practice_queue, None);
@@ -201,7 +233,14 @@ mod tests {
     fn the_outcome_maps_to_the_events_the_old_pages_sent() {
         let today = TodayState::Plan(vec![plan_item(1, "a"), plan_item(2, "b")]);
         let ask = |out: Outcome| step_of(&out, Some(&today)).map(|s| s.event);
-        assert!(is_start(&ask(Outcome { start: true, ..Outcome::default() }).unwrap(), "a"));
+        assert!(is_start(
+            &ask(Outcome {
+                start: true,
+                ..Outcome::default()
+            })
+            .unwrap(),
+            "a"
+        ));
         assert!(matches!(
             ask(Outcome { open_course: Some("piano".into()), ..Outcome::default() }),
             Some(NeothesiaEvent::ShowCourse(id)) if id == "piano"
@@ -210,21 +249,45 @@ mod tests {
             ask(Outcome { share: Some("mine".into()), ..Outcome::default() }),
             Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Course(id))) if id == "mine"
         ));
-        assert!(matches!(ask(Outcome { community: true, ..Outcome::default() }), Some(NeothesiaEvent::ShowCommunity)));
         assert!(matches!(
-            ask(Outcome { library: true, ..Outcome::default() }),
+            ask(Outcome {
+                community: true,
+                ..Outcome::default()
+            }),
+            Some(NeothesiaEvent::ShowCommunity)
+        ));
+        assert!(matches!(
+            ask(Outcome {
+                library: true,
+                ..Outcome::default()
+            }),
             Some(NeothesiaEvent::ShowSongLibrary(None))
         ));
         assert!(matches!(
-            ask(Outcome { tab: Some(TAB_TODAY), ..Outcome::default() }),
+            ask(Outcome {
+                tab: Some(TAB_TODAY),
+                ..Outcome::default()
+            }),
             Some(NeothesiaEvent::StartPractice)
         ));
         assert!(matches!(
-            ask(Outcome { tab: Some(TAB_COURSES), ..Outcome::default() }),
+            ask(Outcome {
+                tab: Some(TAB_COURSES),
+                ..Outcome::default()
+            }),
             Some(NeothesiaEvent::ShowCourses)
         ));
         assert!(ask(Outcome::default()).is_none());
         // Start with nothing to start does nothing.
-        assert!(step_of(&Outcome { start: true, ..Outcome::default() }, None).is_none());
+        assert!(
+            step_of(
+                &Outcome {
+                    start: true,
+                    ..Outcome::default()
+                },
+                None
+            )
+            .is_none()
+        );
     }
 }

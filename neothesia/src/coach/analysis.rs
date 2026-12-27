@@ -1,12 +1,12 @@
 //! Weakness analysis over recorded runs. Pure: no I/O, no clocks.
 
 use crate::coach::bars::BarMap;
-use crate::coach::recorder::{is_song_key, RunRecord, DRILL_PREFIX};
+use crate::coach::recorder::{DRILL_PREFIX, RunRecord, is_song_key};
 use crate::coach::tags::tag_notes;
-use crate::course::model::TECHNIQUE_TAGS;
-use crate::course::progress::{is_unlocked, LessonProgress};
-use crate::course::smf::Hand;
 use crate::course::Course;
+use crate::course::model::TECHNIQUE_TAGS;
+use crate::course::progress::{LessonProgress, is_unlocked};
+use crate::course::smf::Hand;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -51,7 +51,11 @@ struct Count {
 
 impl Count {
     fn rate(&self) -> f32 {
-        if self.notes == 0 { 0.0 } else { self.errors as f32 / self.notes as f32 }
+        if self.notes == 0 {
+            0.0
+        } else {
+            self.errors as f32 / self.notes as f32
+        }
     }
 }
 
@@ -59,8 +63,11 @@ impl Count {
 /// tagging each run itself.
 pub fn weak_sections(runs: &[RunRecord], bars: &BarMap) -> Vec<WeakSection> {
     weak_sections_with(runs, bars, |run| {
-        let input: Vec<(f32, u8, Hand)> =
-            run.notes.iter().map(|n| (n.time_s, n.pitch, n.hand)).collect();
+        let input: Vec<(f32, u8, Hand)> = run
+            .notes
+            .iter()
+            .map(|n| (n.time_s, n.pitch, n.hand))
+            .collect();
         tag_notes(&input, bars).into()
     })
 }
@@ -149,7 +156,8 @@ pub fn weak_sections_with(
                 })
                 .collect();
             main.sort_by(|a, b| {
-                b.1.cmp(&a.1).then_with(|| tag_order(a.0).cmp(&tag_order(b.0)))
+                b.1.cmp(&a.1)
+                    .then_with(|| tag_order(a.0).cmp(&tag_order(b.0)))
             });
             let mostly_hand = if hands[0] as f32 / errors >= MOSTLY_HAND_SHARE {
                 Some(Hand::Right)
@@ -168,29 +176,32 @@ pub fn weak_sections_with(
         })
         .collect();
     sections.sort_by(|a, b| {
-        b.error_rate.total_cmp(&a.error_rate).then(a.first_bar.cmp(&b.first_bar))
+        b.error_rate
+            .total_cmp(&a.error_rate)
+            .then(a.first_bar.cmp(&b.first_bar))
     });
     sections.truncate(MAX_SECTIONS);
     sections
 }
 
 fn tag_order(tag: &str) -> usize {
-    TECHNIQUE_TAGS.iter().position(|t| *t == tag).unwrap_or(usize::MAX)
+    TECHNIQUE_TAGS
+        .iter()
+        .position(|t| *t == tag)
+        .unwrap_or(usize::MAX)
 }
 
 /// Weak techniques over the player's newest timed runs of all songs (newest first); drill
 /// runs are ignored, lesson runs count.
 /// `tags_for` gives the tags of each note of a run, aligned with `run.notes`.
-pub fn weak_tags(
-    runs: &[RunRecord],
-    tags_for: impl Fn(&RunRecord) -> NoteTags,
-) -> Vec<WeakTag> {
+pub fn weak_tags(runs: &[RunRecord], tags_for: impl Fn(&RunRecord) -> NoteTags) -> Vec<WeakTag> {
     let mut overall = Count::default();
     let mut per_tag: BTreeMap<&'static str, Count> = BTreeMap::new();
     for run in runs
         .iter()
         .filter(|r| r.timed && !r.song_key.starts_with(DRILL_PREFIX))
-        .take(TAG_RUNS) {
+        .take(TAG_RUNS)
+    {
         let tags = tags_for(run);
         for (note, note_tags) in run.notes.iter().zip(tags.iter()) {
             let error = note.outcome.is_error();
@@ -210,10 +221,16 @@ pub fn weak_tags(
     let mut weak: Vec<WeakTag> = per_tag
         .into_iter()
         .filter(|(_, c)| c.notes >= MIN_TAG_NOTES && c.errors > 0 && c.rate() >= threshold)
-        .map(|(tag, c)| WeakTag { tag, error_rate: c.rate(), notes: c.notes })
+        .map(|(tag, c)| WeakTag {
+            tag,
+            error_rate: c.rate(),
+            notes: c.notes,
+        })
         .collect();
     weak.sort_by(|a, b| {
-        b.error_rate.total_cmp(&a.error_rate).then(tag_order(a.tag).cmp(&tag_order(b.tag)))
+        b.error_rate
+            .total_cmp(&a.error_rate)
+            .then(tag_order(a.tag).cmp(&tag_order(b.tag)))
     });
     weak.truncate(MAX_TAGS);
     weak
@@ -296,7 +313,11 @@ pub fn coach_text(section: &WeakSection) -> String {
     };
     let what = match section.main_tags.as_slice() {
         [] => hand.map(|h| format!("{h} notes")),
-        [a] => Some(format!("{}{}", hand.map(|h| format!("{h} ")).unwrap_or_default(), tag_phrase(a))),
+        [a] => Some(format!(
+            "{}{}",
+            hand.map(|h| format!("{h} ")).unwrap_or_default(),
+            tag_phrase(a)
+        )),
         [a, b, ..] => Some(format!(
             "{}{} and {}",
             hand.map(|h| format!("{h} ")).unwrap_or_default(),
@@ -330,12 +351,22 @@ mod tests {
                     time_s: (bar - 1) as f32 * 2.0 + i as f32 * 0.5,
                     pitch: 60 + (i as u8 % 2) * 12,
                     hand,
-                    outcome: if miss { NoteOutcome::Miss } else { NoteOutcome::Hit { timing_ms: 20.0 } },
+                    outcome: if miss {
+                        NoteOutcome::Miss
+                    } else {
+                        NoteOutcome::Hit { timing_ms: 20.0 }
+                    },
                     wrong_near: 0,
                 });
             }
         }
-        RunRecord { song_key: "s".into(), started_at: 0, speed: 1.0, timed: true, notes }
+        RunRecord {
+            song_key: "s".into(),
+            started_at: 0,
+            speed: 1.0,
+            timed: true,
+            notes,
+        }
     }
 
     fn runs(n: usize, bad: impl Fn(u32, u32) -> bool + Copy) -> Vec<RunRecord> {
@@ -388,7 +419,10 @@ mod tests {
         assert!(weak_sections(&runs(5, |_, i| i == 0), &bars()).is_empty());
         // Bar 4 has 1/4 = 25 % but the song rate is 25/40... build: bar 4 one miss, others none.
         // song rate 2.5 %, bar rate 25 % passes both.
-        assert_eq!(weak_sections(&runs(5, |b, i| b == 4 && i == 0), &bars()).len(), 1);
+        assert_eq!(
+            weak_sections(&runs(5, |b, i| b == 4 && i == 0), &bars()).len(),
+            1
+        );
         // 1.5x holds but under 25 %: needs 2/8 notes; use a bar where 1 of 4 is wrong only
         // in two of five runs (10 % of that bar's notes).
         let mut r = runs(5, |_, _| false);
@@ -419,7 +453,13 @@ mod tests {
         weak_tags(runs, |r| {
             r.notes
                 .iter()
-                .map(|n| if n.pitch >= 72 { vec!["leap"] } else { vec!["chord"] })
+                .map(|n| {
+                    if n.pitch >= 72 {
+                        vec!["leap"]
+                    } else {
+                        vec!["chord"]
+                    }
+                })
                 .collect::<Vec<_>>()
                 .into()
         })
@@ -474,12 +514,23 @@ mod tests {
         assert!(weak_sections(&[], &bars()).is_empty());
         assert!(tagged(&[]).is_empty());
         let empty_runs: Vec<RunRecord> = (0..5)
-            .map(|_| RunRecord { song_key: "s".into(), started_at: 0, speed: 1.0, timed: true, notes: vec![] })
+            .map(|_| RunRecord {
+                song_key: "s".into(),
+                started_at: 0,
+                speed: 1.0,
+                timed: true,
+                notes: vec![],
+            })
             .collect();
         assert!(weak_sections(&empty_runs, &bars()).is_empty());
         assert!(tagged(&empty_runs).is_empty());
         // A very short song (4 notes) still produces no NaN.
-        for w in weak_sections(&(0..3).map(|_| run(1, Hand::Right, |_, i| i == 0)).collect::<Vec<_>>(), &bars()) {
+        for w in weak_sections(
+            &(0..3)
+                .map(|_| run(1, Hand::Right, |_, i| i == 0))
+                .collect::<Vec<_>>(),
+            &bars(),
+        ) {
             assert!(w.error_rate.is_finite());
         }
     }
@@ -489,7 +540,10 @@ mod tests {
             id: id.into(),
             title: id.into(),
             instruction: String::new(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands: Hands::Right,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             bpm: 60.0,
@@ -530,12 +584,19 @@ mod tests {
         let got = suggest_lessons(&[course()], &progress, "leap", 3);
         assert_eq!(
             got,
-            vec![("c".into(), "a".into()), ("c".into(), "c".into()), ("c".into(), "d".into())]
+            vec![
+                ("c".into(), "a".into()),
+                ("c".into(), "c".into()),
+                ("c".into(), "d".into())
+            ]
         );
         assert_eq!(suggest_lessons(&[course()], &progress, "leap", 2).len(), 2);
         assert!(suggest_lessons(&[course()], &progress, "fast_run", 3).is_empty());
         // Nothing passed: only the first lesson is unlocked.
-        assert_eq!(suggest_lessons(&[course()], &[], "leap", 3), vec![("c".into(), "a".into())]);
+        assert_eq!(
+            suggest_lessons(&[course()], &[], "leap", 3),
+            vec![("c".into(), "a".into())]
+        );
     }
 
     #[test]
@@ -547,10 +608,25 @@ mod tests {
             main_tags: vec!["leap"],
             mostly_hand: Some(Hand::Left),
         };
-        assert_eq!(coach_text(&s), "Bars 12\u{2013}16 are tricky \u{2014} mostly left-hand leaps.");
-        let s = WeakSection { first_bar: 3, last_bar: 3, main_tags: vec!["chord", "fast_run"], mostly_hand: None, ..s };
-        assert_eq!(coach_text(&s), "Bar 3 is tricky \u{2014} mostly chords and fast runs.");
-        let s = WeakSection { main_tags: vec![], ..s };
+        assert_eq!(
+            coach_text(&s),
+            "Bars 12\u{2013}16 are tricky \u{2014} mostly left-hand leaps."
+        );
+        let s = WeakSection {
+            first_bar: 3,
+            last_bar: 3,
+            main_tags: vec!["chord", "fast_run"],
+            mostly_hand: None,
+            ..s
+        };
+        assert_eq!(
+            coach_text(&s),
+            "Bar 3 is tricky \u{2014} mostly chords and fast runs."
+        );
+        let s = WeakSection {
+            main_tags: vec![],
+            ..s
+        };
         assert_eq!(coach_text(&s), "Bar 3 is tricky.");
     }
 }

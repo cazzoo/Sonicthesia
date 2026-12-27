@@ -14,12 +14,14 @@ use crate::coach::bars::BarMap;
 use crate::context::Context;
 use crate::scene::PlyScene;
 use crate::scene::leaderboard_panel::LeaderboardPanel;
-use community_proto::api::Scope;
 use crate::scene::ply_scene::SceneLayout;
 use crate::song::Song;
 use crate::song_library::{SongEntry, SongRepository};
 use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
-use data::{Overflow, PlanState, SongDetailsData, TracksData, board_mode, local_runs, overflow_items};
+use community_proto::api::Scope;
+use data::{
+    Overflow, PlanState, SongDetailsData, TracksData, board_mode, local_runs, overflow_items,
+};
 use view::{DetailsUi, SideData};
 
 /// What the player asked for in `render`, carried out in `update`.
@@ -101,7 +103,9 @@ impl PlySongSelectedScene {
         let file = entry.file_path.clone();
         // The player's own best runs, read once for the local board and the signed-out line.
         let scores = if entry.id > 0 {
-            ctx.song_library_db.get_high_scores(entry.id, 20).unwrap_or_default()
+            ctx.song_library_db
+                .get_high_scores(entry.id, 20)
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -156,7 +160,9 @@ impl PlySongSelectedScene {
             crate::community::server_url::server_url().is_some(),
             ctx.community.account.is_some(),
         );
-        let Some(panel) = self.side.panel.as_mut() else { return };
+        let Some(panel) = self.side.panel.as_mut() else {
+            return;
+        };
         panel.signed_in = ctx.community.account.is_some();
         for response in ctx.community.poll_where(Response::is_board) {
             match response {
@@ -301,7 +307,10 @@ mod tests {
         let mut by_path = song();
         by_path.path = Some(path.to_path_buf());
         let e = load_entry(&repo, &by_path);
-        assert_eq!((e.id, e.name.as_str(), e.duration_secs), (id, "Prelude in C major", 140));
+        assert_eq!(
+            (e.id, e.name.as_str(), e.duration_secs),
+            (id, "Prelude in C major", 140)
+        );
         assert_eq!(e.composer.as_deref(), Some("Johann Sebastian Bach"));
 
         let mut by_id = song();

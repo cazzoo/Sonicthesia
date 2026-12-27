@@ -59,18 +59,51 @@ pub fn form_modal_body(panel: Rect, body_h: f32) -> Rect {
 /// The panel and its title, without the scrim; also used by the gallery.
 pub fn paint_form_modal(panel: Rect, title: &str) {
     let p = theme();
-    draw_shadow(panel.x, panel.y, panel.w, panel.h, radius::HERO, popover_shadow());
-    draw_rounded_rectangle(panel.x, panel.y, panel.w, panel.h, radius::HERO, c(p.surface_raised));
-    draw_rounded_rectangle_lines(panel.x, panel.y, panel.w, panel.h, radius::HERO, 1.0, c(p.border));
+    draw_shadow(
+        panel.x,
+        panel.y,
+        panel.w,
+        panel.h,
+        radius::HERO,
+        popover_shadow(),
+    );
+    draw_rounded_rectangle(
+        panel.x,
+        panel.y,
+        panel.w,
+        panel.h,
+        radius::HERO,
+        c(p.surface_raised),
+    );
+    draw_rounded_rectangle_lines(
+        panel.x,
+        panel.y,
+        panel.w,
+        panel.h,
+        radius::HERO,
+        1.0,
+        c(p.border),
+    );
     let title = ellipsize(title, TextStyle::H3, (panel.w - 2.0 * FORM_PAD).max(0.0));
-    draw_styled(&title, panel.x + FORM_PAD, panel.y + FORM_PAD, TextStyle::H3, c(p.text));
+    draw_styled(
+        &title,
+        panel.x + FORM_PAD,
+        panel.y + FORM_PAD,
+        TextStyle::H3,
+        c(p.text),
+    );
 }
 
 /// Draw the scrim and the panel, then call `f` with the body rect inside an overlay layer
 /// that traps focus and blocks the page. The panel is centred in the shell's content rect.
 /// Nothing is tweened, so `_id` is not used yet; it is part of the signature so a fade can
 /// be added without touching the callers.
-pub fn form_modal(_id: WidgetId, spec: &FormModal, body_h: f32, f: impl FnOnce(Rect)) -> FormModalResponse {
+pub fn form_modal(
+    _id: WidgetId,
+    spec: &FormModal,
+    body_h: f32,
+    f: impl FnOnce(Rect),
+) -> FormModalResponse {
     let (cw, ch) = crate::gfx::virtual_size();
     let canvas = Rect::new(0.0, 0.0, cw, ch);
     let panel = form_modal_rect(crate::ui::shell::content_rect(), spec, body_h);
@@ -107,7 +140,11 @@ mod tests {
     }
 
     fn spec(dismissable: bool) -> FormModal {
-        FormModal { title: "Share song".into(), width: 640.0, dismissable }
+        FormModal {
+            title: "Share song".into(),
+            width: 640.0,
+            dismissable,
+        }
     }
 
     /// One frame: the page button, then the modal. Returns (button clicked, dismissed).
@@ -121,7 +158,11 @@ mod tests {
     }
 
     fn tap(x: f32, y: f32) -> FrameInput {
-        FrameInput { primary_pressed: true, primary_released: true, ..at(x, y) }
+        FrameInput {
+            primary_pressed: true,
+            primary_released: true,
+            ..at(x, y)
+        }
     }
 
     #[test]
@@ -130,7 +171,10 @@ mod tests {
             reset();
             run(FrameInput::default(), true);
             assert!(run(keys(&[KeyCode::Escape]), true).1);
-            assert!(!run(keys(&[KeyCode::Escape]), false).1, "a recovery-code style form stays");
+            assert!(
+                !run(keys(&[KeyCode::Escape]), false).1,
+                "a recovery-code style form stays"
+            );
             assert!(!run(FrameInput::default(), true).1);
         });
     }
@@ -142,7 +186,8 @@ mod tests {
             run(FrameInput::default(), false);
             let (mut dismissed, mut leaked) = (true, true);
             frame(keys(&[KeyCode::Escape]), || {
-                dismissed = form_modal(WidgetId::new("form"), &spec(false), 200.0, |_| {}).dismissed;
+                dismissed =
+                    form_modal(WidgetId::new("form"), &spec(false), 200.0, |_| {}).dismissed;
                 leaked = focus::consume_unclaimed(KeyCode::Escape);
             });
             assert!(!dismissed);
@@ -158,7 +203,10 @@ mod tests {
             run(FrameInput::default(), false);
             let (clicked, dismissed) = run(tap(150.0, 120.0), false);
             assert!(!clicked, "the page button under the scrim must not click");
-            assert!(!dismissed, "a scrim click does nothing when not dismissable");
+            assert!(
+                !dismissed,
+                "a scrim click does nothing when not dismissable"
+            );
             // A dismissable one reports the scrim click, and still blocks the page.
             reset();
             run(FrameInput::default(), true);

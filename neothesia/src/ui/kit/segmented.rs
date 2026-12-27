@@ -69,7 +69,10 @@ fn fit_pad(compact: bool) -> f32 {
 
 /// The weights of a fitted segmented control: each label plus 16 px either side.
 fn fit_weights(options: &[&str], pad: f32) -> Vec<f32> {
-    options.iter().map(|o| text_width(o, SEG_TEXT) + 2.0 * pad).collect()
+    options
+        .iter()
+        .map(|o| text_width(o, SEG_TEXT) + 2.0 * pad)
+        .collect()
 }
 
 /// Each segment's rect in a [`segmented_fit`] control at `rect`, for a screen that dims one
@@ -86,18 +89,42 @@ pub fn segmented_fit_width(options: &[&str], compact: bool) -> f32 {
 /// A segmented control with the selection pill at `pos` (a segment index, fractional while
 /// it slides).
 pub fn paint_segmented(rect: Rect, visual: Visual, options: &[&str], pos: f32) {
-    paint_segments(rect, visual, &vec![1.0; options.len()], Some(pos), |i, seg, fg, a| {
-        let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
-        let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
-        draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
-    });
+    paint_segments(
+        rect,
+        visual,
+        &vec![1.0; options.len()],
+        Some(pos),
+        |i, seg, fg, a| {
+            let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
+            let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
+            draw_styled(
+                &text,
+                x,
+                centred_top(seg, SEG_TEXT),
+                SEG_TEXT,
+                with_alpha(fg, a),
+            );
+        },
+    );
 }
 
 /// A segmented control whose segments hold icons.
 pub fn paint_icon_segmented(rect: Rect, visual: Visual, icons: &[Icon], pos: f32) {
-    paint_segments(rect, visual, &vec![1.0; icons.len()], Some(pos), |i, seg, fg, a| {
-        draw_icon(icons[i], seg.x + seg.w / 2.0, seg.y + seg.h / 2.0, 20.0, with_alpha(fg, a));
-    });
+    paint_segments(
+        rect,
+        visual,
+        &vec![1.0; icons.len()],
+        Some(pos),
+        |i, seg, fg, a| {
+            draw_icon(
+                icons[i],
+                seg.x + seg.w / 2.0,
+                seg.y + seg.h / 2.0,
+                20.0,
+                with_alpha(fg, a),
+            );
+        },
+    );
 }
 
 /// The frame of a segmented control: the track, the pill at `pos` (none without a selection)
@@ -162,9 +189,16 @@ pub fn segmented(
     selected: &mut usize,
     enabled: bool,
 ) -> Response {
-    segmented_with(id, rect, &vec![1.0; options.len()], selected, enabled, |visual, pos| {
-        paint_segmented(rect, visual, options, pos);
-    })
+    segmented_with(
+        id,
+        rect,
+        &vec![1.0; options.len()],
+        selected,
+        enabled,
+        |visual, pos| {
+            paint_segmented(rect, visual, options, pos);
+        },
+    )
 }
 
 /// [`segmented`] whose segments fit their labels (see [`segmented_fit_width`] for `rect.w`).
@@ -181,7 +215,13 @@ pub fn segmented_fit(
         paint_segments(rect, visual, &weights, Some(pos), |i, seg, fg, a| {
             let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
             let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
-            draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
+            draw_styled(
+                &text,
+                x,
+                centred_top(seg, SEG_TEXT),
+                SEG_TEXT,
+                with_alpha(fg, a),
+            );
         });
     })
 }
@@ -207,10 +247,18 @@ pub fn segmented_fit_pick(
             focus::claim_keys(id, &[KeyCode::Left, KeyCode::Right]);
             let at = selected.unwrap_or(0).min(n - 1);
             if focus::consume(KeyCode::Left) {
-                picked = Some(if selected.is_some() { at.saturating_sub(1) } else { 0 });
+                picked = Some(if selected.is_some() {
+                    at.saturating_sub(1)
+                } else {
+                    0
+                });
             }
             if focus::consume(KeyCode::Right) {
-                picked = Some(if selected.is_some() { (at + 1).min(n - 1) } else { 0 });
+                picked = Some(if selected.is_some() {
+                    (at + 1).min(n - 1)
+                } else {
+                    0
+                });
             }
         }
         for (i, seg) in segment_rects_by(rect, &weights).into_iter().enumerate() {
@@ -220,12 +268,22 @@ pub fn segmented_fit_pick(
             }
         }
     }
-    let pos = tween(id.with("sel"), selected.unwrap_or(0) as f32, motion::PANEL_MS);
+    let pos = tween(
+        id.with("sel"),
+        selected.unwrap_or(0) as f32,
+        motion::PANEL_MS,
+    );
     let pos = selected.map(|_| pos);
     paint_segments(rect, group.visual, &weights, pos, |i, seg, fg, a| {
         let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
         let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
-        draw_styled(&text, x, centred_top(seg, SEG_TEXT), SEG_TEXT, with_alpha(fg, a));
+        draw_styled(
+            &text,
+            x,
+            centred_top(seg, SEG_TEXT),
+            SEG_TEXT,
+            with_alpha(fg, a),
+        );
     });
     picked
 }
@@ -238,9 +296,16 @@ pub fn icon_segmented(
     selected: &mut usize,
     enabled: bool,
 ) -> Response {
-    segmented_with(id, rect, &vec![1.0; icons.len()], selected, enabled, |visual, pos| {
-        paint_icon_segmented(rect, visual, icons, pos);
-    })
+    segmented_with(
+        id,
+        rect,
+        &vec![1.0; icons.len()],
+        selected,
+        enabled,
+        |visual, pos| {
+            paint_icon_segmented(rect, visual, icons, pos);
+        },
+    )
 }
 
 fn segmented_with(
@@ -597,7 +662,10 @@ pub fn stepper(
         clicked: *value != before,
         hovered: dec.hovered || inc.hovered,
         focused: dec.focused || inc.focused,
-        visual: Visual { disabled: !enabled, ..Visual::default() },
+        visual: Visual {
+            disabled: !enabled,
+            ..Visual::default()
+        },
     }
 }
 
@@ -636,8 +704,15 @@ mod tests {
             let mut sel = 0;
             let id = WidgetId::new("fit");
             let segs = segment_rects_by(rect, &fit_weights(&opts, FIT_PAD));
-            assert_eq!(segs, segmented_fit_rects(rect, &opts, false), "the public rects are the ones that take the clicks");
-            assert!(segs[1].w > segs[0].w, "the longer label gets the wider segment");
+            assert_eq!(
+                segs,
+                segmented_fit_rects(rect, &opts, false),
+                "the public rects are the ones that take the clicks"
+            );
+            assert!(
+                segs[1].w > segs[0].w,
+                "the longer label gets the wider segment"
+            );
             let (x, y) = (segs[1].x + 10.0, 24.0);
             for input in [FrameInput::default(), press(x, y), release(x, y)] {
                 frame(input, || {
@@ -672,18 +747,26 @@ mod tests {
                 let (x, y) = (seg.x + 10.0, 24.0);
                 let mut got = None;
                 for input in [FrameInput::default(), press(x, y), release(x, y)] {
-                    frame(input, || got = got.or(segmented_fit_pick(id, rect, &opts, sel, false, true)));
+                    frame(input, || {
+                        got = got.or(segmented_fit_pick(id, rect, &opts, sel, false, true))
+                    });
                 }
                 got
             };
             assert_eq!(click(None, segs[1]), Some(1), "a pick from no selection");
-            assert_eq!(click(Some(1), segs[1]), Some(1), "the shown one is reported too");
+            assert_eq!(
+                click(Some(1), segs[1]),
+                Some(1),
+                "the shown one is reported too"
+            );
             assert_eq!(click(Some(1), segs[0]), Some(0));
             // Disabled: nothing is picked.
             let (x, y) = (segs[0].x + 10.0, 24.0);
             let mut got = None;
             for input in [FrameInput::default(), press(x, y), release(x, y)] {
-                frame(input, || got = got.or(segmented_fit_pick(id, rect, &opts, None, false, false)));
+                frame(input, || {
+                    got = got.or(segmented_fit_pick(id, rect, &opts, None, false, false))
+                });
             }
             assert_eq!(got, None);
         });
@@ -692,7 +775,16 @@ mod tests {
     fn slider_frame(input: FrameInput, v: &mut f32, range: RangeInclusive<f32>) -> Response {
         let mut out = Response::default();
         frame(input, || {
-            out = slider(WidgetId::new("s"), SLIDER, v, range, 5.0, "Speed", pct, true);
+            out = slider(
+                WidgetId::new("s"),
+                SLIDER,
+                v,
+                range,
+                5.0,
+                "Speed",
+                pct,
+                true,
+            );
         });
         out
     }
@@ -919,8 +1011,19 @@ mod tests {
             let mut vis = (Visual::default(), Visual::default(), Visual::default());
             let mut run = |input: FrameInput, sel: &mut usize, val: &mut f32, num: &mut i32| {
                 frame(input, || {
-                    vis.0 = segmented(WidgetId::new("seg"), SEG, &["a", "b", "c"], sel, false).visual;
-                    vis.1 = slider(WidgetId::new("sl"), SLIDER, val, 0.0..=200.0, 5.0, "V", pct, false).visual;
+                    vis.0 =
+                        segmented(WidgetId::new("seg"), SEG, &["a", "b", "c"], sel, false).visual;
+                    vis.1 = slider(
+                        WidgetId::new("sl"),
+                        SLIDER,
+                        val,
+                        0.0..=200.0,
+                        5.0,
+                        "V",
+                        pct,
+                        false,
+                    )
+                    .visual;
                     vis.2 = stepper(WidgetId::new("st"), STEP, num, 60..=62, 1, bpm, false).visual;
                 });
             };
@@ -930,9 +1033,23 @@ mod tests {
                 run(press(x, y), &mut sel, &mut val, &mut num);
                 run(release(x, y), &mut sel, &mut val, &mut num);
             }
-            run(keys(&[crate::gfx::KeyCode::Tab]), &mut sel, &mut val, &mut num);
-            run(keys(&[crate::gfx::KeyCode::Right]), &mut sel, &mut val, &mut num);
-            assert_eq!((sel, val, num), (0, 100.0, 61), "no input reached the widgets");
+            run(
+                keys(&[crate::gfx::KeyCode::Tab]),
+                &mut sel,
+                &mut val,
+                &mut num,
+            );
+            run(
+                keys(&[crate::gfx::KeyCode::Right]),
+                &mut sel,
+                &mut val,
+                &mut num,
+            );
+            assert_eq!(
+                (sel, val, num),
+                (0, 100.0, 61),
+                "no input reached the widgets"
+            );
             assert!(focused().is_none(), "disabled widgets are skipped by focus");
             assert!(vis.0.disabled && vis.1.disabled && vis.2.disabled);
         });

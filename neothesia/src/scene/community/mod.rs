@@ -12,7 +12,9 @@ pub(crate) use view::tests::text_scale_shots;
 use crate::NeothesiaEvent;
 use crate::community::client::ClientError;
 use crate::community::server_url::server_url;
-use crate::community::share::{ShareTarget, prepare_course_share, prepare_song_share, user_courses};
+use crate::community::share::{
+    ShareTarget, prepare_course_share, prepare_song_share, user_courses,
+};
 use crate::community::{Op, Request, Response};
 use crate::context::Context;
 use crate::gfx::KeyCode;
@@ -25,8 +27,8 @@ use list::{ListAction, ListState, Step};
 use nickname_form::NicknameForm;
 use players::{PlayersAction, PlayersState, ProfileState};
 use share_form::ShareForm;
-use view::{report_dialog, recovery_dialog, share_dialog};
 use std::time::Duration;
+use view::{recovery_dialog, report_dialog, share_dialog};
 
 pub use share_form::RIGHTS_TEXT;
 pub(crate) use view::{DialogAction, nickname_dialog};
@@ -51,7 +53,9 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::NicknameInvalid => {
                 "A nickname has 3 to 20 letters, digits, - or _".to_string()
             }
-            ApiErrorCode::BadSignature => "The server did not accept this account's key".to_string(),
+            ApiErrorCode::BadSignature => {
+                "The server did not accept this account's key".to_string()
+            }
             ApiErrorCode::Replay => "That request was sent twice, please try again".to_string(),
             ApiErrorCode::RateLimited => "Too many requests, try again in a minute".to_string(),
             ApiErrorCode::Banned => "This account has been banned".to_string(),
@@ -109,11 +113,20 @@ pub struct ReportForm {
 
 impl ReportForm {
     pub fn new(item: ItemSummary) -> Self {
-        Self { item, reason: 0, sending: false }
+        Self {
+            item,
+            reason: 0,
+            sending: false,
+        }
     }
 
     fn request(&self) -> Request {
-        Request::Report(Report { kind: self.item.kind, id: self.item.id.clone(), reason: REPORT_REASONS[self.reason].1, note: None })
+        Request::Report(Report {
+            kind: self.item.kind,
+            id: self.item.id.clone(),
+            reason: REPORT_REASONS[self.reason].1,
+            note: None,
+        })
     }
 }
 
@@ -129,7 +142,13 @@ struct Dialogs {
 
 impl Dialogs {
     fn new() -> Self {
-        Self { open: None, nickname: NicknameForm::new(), share: None, next: None, awaiting_account: false }
+        Self {
+            open: None,
+            nickname: NicknameForm::new(),
+            share: None,
+            next: None,
+            awaiting_account: false,
+        }
     }
 
     /// Continue with `next` once an account is known. When this computer has a key but the
@@ -251,7 +270,12 @@ fn players_refresh() -> Vec<Request> {
 
 /// Switch to `to` and say what to ask for: `switch_tab`'s requests, and on Players also the
 /// Following list and the feed.
-fn tab_requests(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab) -> Vec<Request> {
+fn tab_requests(
+    tab: &mut Tab,
+    list: &mut ListState,
+    players_loaded: bool,
+    to: Tab,
+) -> Vec<Request> {
     let mut requests = switch_tab(tab, list, players_loaded, to);
     if to == Tab::Players {
         requests.extend(players_refresh());
@@ -387,7 +411,10 @@ impl CommunityScene {
 
     /// Escape closes an open profile before Back sees it (a dialog or menu goes first).
     fn close_profile_on_escape(&mut self) -> bool {
-        let open = self.dlg.open.is_none() && self.tab == Tab::Players && self.profile.is_open() && !self.ui.overlays.is_open();
+        let open = self.dlg.open.is_none()
+            && self.tab == Tab::Players
+            && self.profile.is_open()
+            && !self.ui.overlays.is_open();
         if open && focus::consume(KeyCode::Escape) {
             self.profile.close();
             return true;
@@ -401,7 +428,10 @@ impl CommunityScene {
     }
 
     fn request_account_then(&mut self, ctx: &mut Context, next: Next) {
-        if self.dlg.ask(ctx.community.account.is_some(), ctx.community.has_key, next) {
+        if self
+            .dlg
+            .ask(ctx.community.account.is_some(), ctx.community.has_key, next)
+        {
             ctx.community.submit(Request::LoadAccount);
         }
     }
@@ -417,7 +447,11 @@ impl CommunityScene {
             Response::Info(_) | Response::Forgotten | Response::AccountRemoved => {}
             Response::Account { recovery_code, .. } => self.dlg.account(recovery_code, has_account),
             Response::NoAccount => self.dlg.lookup_done(has_account),
-            Response::Listed { kind, page, downloaded } => {
+            Response::Listed {
+                kind,
+                page,
+                downloaded,
+            } => {
                 self.error = None;
                 self.list.apply_page(kind, page, downloaded);
             }
@@ -433,7 +467,9 @@ impl CommunityScene {
                 ctx.toast.show("Report sent, thank you".to_string());
                 self.dlg.open = None;
             }
-            Response::PlayerResults { query, players } => self.players.apply_results(query, players),
+            Response::PlayerResults { query, players } => {
+                self.players.apply_results(query, players)
+            }
             Response::PlayerProfile(p) => self.profile.apply(*p),
             Response::FollowingList(list) => self.players.apply_following(list),
             Response::FeedItems(items) => self.players.apply_feed(items),
@@ -457,7 +493,9 @@ impl CommunityScene {
     fn failure_line(&mut self, op: Op, error: &ClientError, has_account: bool) -> Option<String> {
         let mut toast = None;
         match (op, &self.dlg.open) {
-            (Op::Players, _) if self.tab == Tab::Players => toast = self.players_failed(user_message(error)),
+            (Op::Players, _) if self.tab == Tab::Players => {
+                toast = self.players_failed(user_message(error))
+            }
             // The two lists load beside the search results; a failure there must not replace the page.
             (Op::Following | Op::Feed, _) => {
                 if op == Op::Following {
@@ -537,11 +575,14 @@ fn prepare_share(target: &ShareTarget) -> Result<ShareForm, String> {
                 .find(|(c, _)| &c.id == id)
                 .ok_or_else(|| "Only courses you made yourself can be shared".to_string())?;
             let share = prepare_course_share(&course, &text)?;
-            Ok(ShareForm::for_course(&course.title, &course.description, share))
+            Ok(ShareForm::for_course(
+                &course.title,
+                &course.description,
+                share,
+            ))
         }
     }
 }
-
 
 impl PlyScene for CommunityScene {
     fn route(&self) -> Option<crate::nav::Route> {
@@ -574,7 +615,15 @@ impl PlyScene for CommunityScene {
             account: account.as_ref(),
             now: crate::progress::clock_now().0,
         };
-        let out = view::draw(&mut self.ui, &mut self.list, &mut self.players, &self.profile, self.tab, &props, content_rect());
+        let out = view::draw(
+            &mut self.ui,
+            &mut self.list,
+            &mut self.players,
+            &self.profile,
+            self.tab,
+            &props,
+            content_rect(),
+        );
         self.handle_outcome(ctx, out);
         self.render_dialog(ctx);
     }
@@ -602,7 +651,11 @@ mod tests {
     use community_proto::api::{ApiError, ItemKind};
 
     fn api(code: ApiErrorCode, existing: Option<ItemSummary>) -> ClientError {
-        ClientError::Api(ApiError { code, message: "server text".into(), existing })
+        ClientError::Api(ApiError {
+            code,
+            message: "server text".into(),
+            existing,
+        })
     }
 
     fn item() -> ItemSummary {
@@ -635,16 +688,25 @@ mod tests {
     fn report_opens_its_dialog_once_there_is_an_account() {
         let mut d = Dialogs::new();
         assert!(!d.ask(true, true, Next::Report(item())));
-        assert_eq!(d.open, Some(CommunityDialog::Report(ReportForm::new(item()))));
+        assert_eq!(
+            d.open,
+            Some(CommunityDialog::Report(ReportForm::new(item())))
+        );
     }
 
     #[test]
     fn a_key_without_a_looked_up_account_is_asked_for_first() {
         let mut d = Dialogs::new();
-        assert!(d.ask(false, true, Next::Report(item())), "the lookup is sent");
+        assert!(
+            d.ask(false, true, Next::Report(item())),
+            "the lookup is sent"
+        );
         assert_eq!(d.open, None);
         d.lookup_done(true);
-        assert_eq!(d.open, Some(CommunityDialog::Report(ReportForm::new(item()))));
+        assert_eq!(
+            d.open,
+            Some(CommunityDialog::Report(ReportForm::new(item())))
+        );
         // No account behind the key: the nickname comes next.
         let mut d = Dialogs::new();
         assert!(d.ask(false, true, Next::Report(item())));
@@ -659,7 +721,10 @@ mod tests {
         assert!(!d.ask(false, false, Next::Share));
         assert_eq!(d.open, Some(CommunityDialog::Nickname));
         d.account(Some("CODE-1234".into()), true);
-        assert_eq!(d.open, Some(CommunityDialog::RecoveryCode("CODE-1234".into())));
+        assert_eq!(
+            d.open,
+            Some(CommunityDialog::RecoveryCode("CODE-1234".into()))
+        );
         d.finish_recovery(true);
         assert_eq!(d.open, Some(CommunityDialog::Share));
     }
@@ -710,10 +775,18 @@ mod tests {
             assert_eq!(tab, Tab::Players);
             assert_eq!(count(|r| matches!(r, Request::Following)), 1);
             assert_eq!(count(|r| matches!(r, Request::Feed)), 1);
-            assert_eq!(count(|r| matches!(r, Request::Players(q) if q.is_empty())), usize::from(!loaded), "the first search only once");
+            assert_eq!(
+                count(|r| matches!(r, Request::Players(q) if q.is_empty())),
+                usize::from(!loaded),
+                "the first search only once"
+            );
             // The other tabs ask for neither.
             let requests = tab_requests(&mut tab, &mut list, loaded, Tab::Courses);
-            assert!(!requests.iter().any(|r| matches!(r, Request::Following | Request::Feed)));
+            assert!(
+                !requests
+                    .iter()
+                    .any(|r| matches!(r, Request::Following | Request::Feed))
+            );
         }
     }
 
@@ -721,9 +794,19 @@ mod tests {
     fn follow_asks_to_follow_and_the_answer_asks_for_both_lists_again() {
         let mut scene = CommunityScene::blank();
         scene.tab = Tab::Players;
-        assert!(matches!(&scene.players_step(PlayersAction::Follow("ann".into()))[..], [Request::Follow(n)] if n == "ann"));
-        assert!(matches!(&scene.players_step(PlayersAction::Unfollow("ann".into()))[..], [Request::Unfollow(n)] if n == "ann"));
-        scene.players.apply_results(String::new(), vec![community_proto::api::PlayerSummary { nickname: "ann".into(), followed: false }]);
+        assert!(
+            matches!(&scene.players_step(PlayersAction::Follow("ann".into()))[..], [Request::Follow(n)] if n == "ann")
+        );
+        assert!(
+            matches!(&scene.players_step(PlayersAction::Unfollow("ann".into()))[..], [Request::Unfollow(n)] if n == "ann")
+        );
+        scene.players.apply_results(
+            String::new(),
+            vec![community_proto::api::PlayerSummary {
+                nickname: "ann".into(),
+                followed: false,
+            }],
+        );
         let refresh = scene.on_followed("ann", true);
         assert!(matches!(&refresh[..], [Request::Following, Request::Feed]));
         assert!(scene.players.results[0].followed);
@@ -735,7 +818,10 @@ mod tests {
         scene.tab = Tab::Players;
         let requests = scene.players_step(PlayersAction::Open("ann".into()));
         assert!(matches!(&requests[..], [Request::Player(n)] if n == "ann"));
-        assert!(scene.profile.is_open() && scene.profile.loading, "the page opens while it loads");
+        assert!(
+            scene.profile.is_open() && scene.profile.loading,
+            "the page opens while it loads"
+        );
         scene.profile.apply(profile("ann"));
         assert!(scene.profile.data.is_some() && !scene.profile.loading);
         // Back from the profile asks for nothing.
@@ -763,7 +849,9 @@ mod tests {
         // A dialog takes it first.
         scene.profile.open("ann".into());
         scene.dlg.open = Some(CommunityDialog::Nickname);
-        frame(keys(&[KeyCode::Escape]), || assert!(!scene.close_profile_on_escape()));
+        frame(keys(&[KeyCode::Escape]), || {
+            assert!(!scene.close_profile_on_escape())
+        });
         assert!(scene.profile.is_open());
         crate::ui::kit::reset();
     }
@@ -793,7 +881,10 @@ mod tests {
         let mut scene = CommunityScene::blank();
         scene.tab = Tab::Players;
         assert_eq!(scene.players_failed("Can't reach the server".into()), None);
-        assert_eq!(scene.players.error.as_deref(), Some("Can't reach the server"));
+        assert_eq!(
+            scene.players.error.as_deref(),
+            Some("Can't reach the server")
+        );
         scene.players.error = None;
         scene.profile.open("ann".into());
         assert_eq!(scene.players_failed("Not found on the server".into()), None);
@@ -802,7 +893,12 @@ mod tests {
         scene.profile.close();
         scene.profile.open("ann".into());
         scene.profile.apply(profile("ann"));
-        assert_eq!(scene.players_failed("Too many requests, try again in a minute".into()).as_deref(), Some("Too many requests, try again in a minute"));
+        assert_eq!(
+            scene
+                .players_failed("Too many requests, try again in a minute".into())
+                .as_deref(),
+            Some("Too many requests, try again in a minute")
+        );
         assert!(scene.profile.data.is_some() && scene.players.error.is_none());
     }
 
@@ -817,14 +913,19 @@ mod tests {
     #[test]
     fn a_failed_list_shows_its_own_card_as_unknown_and_nothing_else() {
         use view::CardBody::{Loading, Unknown};
-        for (op, expect) in [(Op::Feed, (Loading, Unknown)), (Op::Following, (Unknown, Loading))] {
+        for (op, expect) in [
+            (Op::Feed, (Loading, Unknown)),
+            (Op::Following, (Unknown, Loading)),
+        ] {
             let mut scene = CommunityScene::blank();
             scene.tab = Tab::Players;
             assert_eq!(card_states(&scene.players), (Loading, Loading));
             scene.profile.open("ann".into());
             scene.failure_line(op, &ClientError::Unreachable, true);
             assert_eq!(card_states(&scene.players), expect);
-            assert!(scene.profile.is_open() && scene.players.error.is_none() && scene.error.is_none());
+            assert!(
+                scene.profile.is_open() && scene.players.error.is_none() && scene.error.is_none()
+            );
         }
     }
 
@@ -847,10 +948,18 @@ mod tests {
     #[test]
     fn a_list_that_holds_data_keeps_it_when_a_refresh_fails() {
         let mut scene = CommunityScene::blank();
-        scene.players.apply_following(vec![community_proto::api::PlayerSummary { nickname: "bob".into(), followed: true }]);
+        scene
+            .players
+            .apply_following(vec![community_proto::api::PlayerSummary {
+                nickname: "bob".into(),
+                followed: true,
+            }]);
         scene.failure_line(Op::Following, &ClientError::Unreachable, true);
         let rows = scene.players.following.as_ref().map_or(0, Vec::len);
-        assert_eq!(view::card_body(true, rows, scene.players.following_failed), view::CardBody::Rows);
+        assert_eq!(
+            view::card_body(true, rows, scene.players.following_failed),
+            view::CardBody::Rows
+        );
     }
 
     #[test]
@@ -865,8 +974,14 @@ mod tests {
         assert_eq!(scene.players.error, None);
         assert_eq!(scene.error, None);
         // The search still shows its own failure on the page.
-        assert_eq!(scene.failure_line(Op::Players, &ClientError::Unreachable, true), None);
-        assert_eq!(scene.players.error.as_deref(), Some("Can't reach the server"));
+        assert_eq!(
+            scene.failure_line(Op::Players, &ClientError::Unreachable, true),
+            None
+        );
+        assert_eq!(
+            scene.players.error.as_deref(),
+            Some("Can't reach the server")
+        );
     }
 
     #[test]
@@ -874,16 +989,40 @@ mod tests {
         use crate::community::SongRef;
         assert!(is_for_this_scene(&Response::FollowingList(vec![])));
         assert!(is_for_this_scene(&Response::FeedItems(vec![])));
-        assert!(is_for_this_scene(&Response::PlayerResults { query: String::new(), players: vec![] }));
-        assert!(is_for_this_scene(&Response::Failed { op: Op::Players, error: ClientError::Unreachable }));
-        assert!(is_for_this_scene(&Response::Failed { op: Op::Feed, error: ClientError::Unreachable }));
-        assert!(is_for_this_scene(&Response::Failed { op: Op::Following, error: ClientError::Unreachable }));
+        assert!(is_for_this_scene(&Response::PlayerResults {
+            query: String::new(),
+            players: vec![]
+        }));
+        assert!(is_for_this_scene(&Response::Failed {
+            op: Op::Players,
+            error: ClientError::Unreachable
+        }));
+        assert!(is_for_this_scene(&Response::Failed {
+            op: Op::Feed,
+            error: ClientError::Unreachable
+        }));
+        assert!(is_for_this_scene(&Response::Failed {
+            op: Op::Following,
+            error: ClientError::Unreachable
+        }));
         // The leaderboard, the transcription panel and the ranked scores are not its to take.
-        let board = Response::BoardFailed { song: SongRef::Id("s".into()), scope: Scope::All, error: ClientError::Unreachable };
+        let board = Response::BoardFailed {
+            song: SongRef::Id("s".into()),
+            scope: Scope::All,
+            error: ClientError::Unreachable,
+        };
         assert!(!is_for_this_scene(&board));
-        assert!(!is_for_this_scene(&Response::CheckoutUrl("https://pay.example".into())));
-        assert!(!is_for_this_scene(&Response::Failed { op: Op::TranscribeCredits, error: ClientError::Unreachable }));
-        assert!(!is_for_this_scene(&Response::Failed { op: Op::Submit, error: ClientError::Unreachable }));
+        assert!(!is_for_this_scene(&Response::CheckoutUrl(
+            "https://pay.example".into()
+        )));
+        assert!(!is_for_this_scene(&Response::Failed {
+            op: Op::TranscribeCredits,
+            error: ClientError::Unreachable
+        }));
+        assert!(!is_for_this_scene(&Response::Failed {
+            op: Op::Submit,
+            error: ClientError::Unreachable
+        }));
         assert!(!is_for_this_scene(&Response::Scores(vec![])));
     }
 
@@ -892,10 +1031,18 @@ mod tests {
         let mut tab = Tab::Songs;
         let mut list = ListState::new();
         assert!(switch_tab(&mut tab, &mut list, false, Tab::Songs).is_empty());
-        assert!(matches!(&switch_tab(&mut tab, &mut list, false, Tab::Players)[..], [Request::Players(q)] if q.is_empty()));
+        assert!(
+            matches!(&switch_tab(&mut tab, &mut list, false, Tab::Players)[..], [Request::Players(q)] if q.is_empty())
+        );
         assert!(switch_tab(&mut tab, &mut list, true, Tab::Players).is_empty());
         let courses = switch_tab(&mut tab, &mut list, true, Tab::Courses);
-        assert!(matches!(&courses[..], [Request::List { kind: ItemKind::Course, .. }]));
+        assert!(matches!(
+            &courses[..],
+            [Request::List {
+                kind: ItemKind::Course,
+                ..
+            }]
+        ));
         assert!(switch_tab(&mut tab, &mut list, true, Tab::Courses).is_empty());
         assert_eq!((tab, list.kind), (Tab::Courses, ItemKind::Course));
     }
@@ -908,7 +1055,10 @@ mod tests {
         let mut shapes = 0;
         for _ in 0..2 {
             let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, gfx::VIRTUAL_H))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1920.0, gfx::VIRTUAL_H),
+                )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |egui_ui| {
@@ -930,26 +1080,50 @@ mod tests {
     fn the_four_dialogs_draw_inside_a_modal() {
         let bare = headless(|| {});
         let mut nick = NicknameForm::new();
-        assert!(headless(|| { nickname_dialog(&mut nick); }) > bare + 10, "nickname");
+        assert!(
+            headless(|| {
+                nickname_dialog(&mut nick);
+            }) > bare + 10,
+            "nickname"
+        );
         let mut form = share_form();
-        assert!(headless(|| { share_dialog(&mut form); }) > bare + 10, "share");
-        assert!(headless(|| { recovery_dialog("ABCD-EFGH-IJKL"); }) > bare + 10, "recovery code");
+        assert!(
+            headless(|| {
+                share_dialog(&mut form);
+            }) > bare + 10,
+            "share"
+        );
+        assert!(
+            headless(|| {
+                recovery_dialog("ABCD-EFGH-IJKL");
+            }) > bare + 10,
+            "recovery code"
+        );
         let mut report = ReportForm::new(item());
-        assert!(headless(|| { report_dialog(&mut report); }) > bare + 10, "report");
+        assert!(
+            headless(|| {
+                report_dialog(&mut report);
+            }) > bare + 10,
+            "report"
+        );
     }
 
     use crate::ui::kit::FrameInput;
     use crate::ui::kit::WidgetId;
     use crate::ui::kit::form::{FormModal, form_modal_body, form_modal_rect};
+    use crate::ui::kit::testing::{press, release};
     use crate::ui::layout::Rect;
     use crate::ui::shell::content_rect;
     use neothesia_core::design::studio::TextStyle;
-    use crate::ui::kit::testing::{press, release};
     use view::{NicknameRects, RecoveryRects, ReportRects, ShareRects};
 
     /// The body rect of a form modal of `width` whose height comes from `height_for(body)`.
     fn body_of(width: f32, height_for: impl Fn(Rect) -> f32) -> Rect {
-        let spec = FormModal { title: String::new(), width, dismissable: true };
+        let spec = FormModal {
+            title: String::new(),
+            width,
+            dismissable: true,
+        };
         let w = form_modal_rect(content_rect(), &spec, 0.0).w - 64.0;
         let h = height_for(Rect::new(0.0, 0.0, w, 0.0));
         form_modal_body(form_modal_rect(content_rect(), &spec, h), h)
@@ -958,16 +1132,29 @@ mod tests {
     fn share_rects(form: &ShareForm) -> ShareRects {
         let info = form.info_line().is_some();
         let error = form.error.as_ref().map(|_| view::error_row_h(1));
-        view::share_rects(body_of(680.0, |b| view::share_rects(b, info, error).height), info, error)
+        view::share_rects(
+            body_of(680.0, |b| view::share_rects(b, info, error).height),
+            info,
+            error,
+        )
     }
 
     fn nickname_rects() -> NicknameRects {
         let hint = |b: Rect| wrap_lines_for_test(b.w);
-        view::nickname_rects(body_of(560.0, |b| view::nickname_rects(b, hint(b)).height), hint(Rect::new(0.0, 0.0, 496.0, 0.0)))
+        view::nickname_rects(
+            body_of(560.0, |b| view::nickname_rects(b, hint(b)).height),
+            hint(Rect::new(0.0, 0.0, 496.0, 0.0)),
+        )
     }
 
     fn wrap_lines_for_test(w: f32) -> usize {
-        crate::gfx::wrap_lines("Other players see it next to what you share. 3 to 20 letters, digits, - or _.", TextStyle::Small, w, None).len()
+        crate::gfx::wrap_lines(
+            "Other players see it next to what you share. 3 to 20 letters, digits, - or _.",
+            TextStyle::Small,
+            w,
+            None,
+        )
+        .len()
     }
 
     fn report_rects() -> ReportRects {
@@ -976,8 +1163,18 @@ mod tests {
 
     fn recovery_rects(code: &str) -> RecoveryRects {
         let lines = view::code_lines(code, 5).len();
-        let note = crate::gfx::wrap_lines("Save this code to restore your account on another computer", TextStyle::Small, 496.0, None).len();
-        view::recovery_rects(body_of(560.0, |b| view::recovery_rects(b, lines, note).height), lines, note)
+        let note = crate::gfx::wrap_lines(
+            "Save this code to restore your account on another computer",
+            TextStyle::Small,
+            496.0,
+            None,
+        )
+        .len();
+        view::recovery_rects(
+            body_of(560.0, |b| view::recovery_rects(b, lines, note).height),
+            lines,
+            note,
+        )
     }
 
     fn mid(r: Rect) -> (f32, f32) {
@@ -1016,12 +1213,17 @@ mod tests {
         let r = share_rects(d.share.as_ref().unwrap());
         assert!(tap(&mut d, mid(r.share)).is_none(), "rights not ticked");
         assert!(tap(&mut d, mid(r.rights)).is_none());
-        assert!(d.share.as_ref().unwrap().rights, "the box is ticked by a click");
+        assert!(
+            d.share.as_ref().unwrap().rights,
+            "the box is ticked by a click"
+        );
         d.share.as_mut().unwrap().title.text.clear();
         assert!(tap(&mut d, mid(r.share)).is_none(), "no title");
         d.share.as_mut().unwrap().title.type_in("Tune", 0);
         let asked = tap(&mut d, mid(r.share));
-        assert!(matches!(asked, Some(Request::Share { meta, .. }) if meta.title == "Tune" && meta.rights_confirmed));
+        assert!(
+            matches!(asked, Some(Request::Share { meta, .. }) if meta.title == "Tune" && meta.rights_confirmed)
+        );
         let form = d.share.as_ref().unwrap();
         assert!(form.submitting);
         // While it runs the button is dead and Cancel is disabled.
@@ -1035,7 +1237,10 @@ mod tests {
     fn a_star_change_lands_in_the_difficulty_sent() {
         let mut d = with_share(share_form());
         let r = share_rects(d.share.as_ref().unwrap());
-        let fifth = (r.stars.x + 4.5 * r.stars.w / 5.0, r.stars.y + r.stars.h / 2.0);
+        let fifth = (
+            r.stars.x + 4.5 * r.stars.w / 5.0,
+            r.stars.y + r.stars.h / 2.0,
+        );
         tap(&mut d, fifth);
         assert_eq!(d.share.as_ref().unwrap().meta().difficulty, 5);
         crate::ui::kit::reset();
@@ -1059,7 +1264,10 @@ mod tests {
         d.next = Some(Next::Share);
         escape(&mut d);
         assert_eq!(d.open, None, "nickname");
-        assert!(d.next.is_none(), "cancelling leaves no share dialog to come");
+        assert!(
+            d.next.is_none(),
+            "cancelling leaves no share dialog to come"
+        );
 
         let mut d = Dialogs::new();
         d.open = Some(CommunityDialog::Report(ReportForm::new(item())));
@@ -1069,7 +1277,11 @@ mod tests {
         let mut d = Dialogs::new();
         d.open = Some(CommunityDialog::RecoveryCode("CODE-1234".into()));
         escape(&mut d);
-        assert_eq!(d.open, Some(CommunityDialog::RecoveryCode("CODE-1234".into())), "recovery code");
+        assert_eq!(
+            d.open,
+            Some(CommunityDialog::RecoveryCode("CODE-1234".into())),
+            "recovery code"
+        );
         // Escape is used up there too, so it does not fall through to Back.
         let mut leaked = true;
         frame(crate::ui::kit::testing::keys(&[KeyCode::Escape]), || {
@@ -1106,18 +1318,34 @@ mod tests {
         d.open = Some(CommunityDialog::Report(ReportForm::new(item())));
         settle(&mut d);
         let r = report_rects();
-        let row = |i: usize| (r.reasons.x + 40.0, r.reasons.y + (i as f32 + 0.5) * r.reasons.h / 4.0);
-        assert!(tap(&mut d, row(2)).is_none(), "picking a reason sends nothing");
+        let row = |i: usize| {
+            (
+                r.reasons.x + 40.0,
+                r.reasons.y + (i as f32 + 0.5) * r.reasons.h / 4.0,
+            )
+        };
+        assert!(
+            tap(&mut d, row(2)).is_none(),
+            "picking a reason sends nothing"
+        );
         let asked = tap(&mut d, mid(r.send));
         match asked {
             Some(Request::Report(rep)) => {
-                assert_eq!((rep.reason, rep.id.as_str(), rep.kind), (ReportReason::Offensive, "a", ItemKind::Song));
+                assert_eq!(
+                    (rep.reason, rep.id.as_str(), rep.kind),
+                    (ReportReason::Offensive, "a", ItemKind::Song)
+                );
             }
             _ => panic!("no report asked for"),
         }
-        let Some(CommunityDialog::Report(form)) = &d.open else { panic!("still open") };
+        let Some(CommunityDialog::Report(form)) = &d.open else {
+            panic!("still open")
+        };
         assert!(form.sending);
-        assert!(tap(&mut d, mid(r.send)).is_none(), "not twice while it is on its way");
+        assert!(
+            tap(&mut d, mid(r.send)).is_none(),
+            "not twice while it is on its way"
+        );
         crate::ui::kit::reset();
     }
 
@@ -1128,7 +1356,13 @@ mod tests {
         let mut d = with_share(form);
         let r = share_rects(d.share.as_ref().unwrap());
         assert!(tap(&mut d, mid(r.share)).is_some());
-        d.share_failed(&api(ApiErrorCode::AlreadyShared, Some(ItemSummary { uploader: "noteowl".into(), ..item() })));
+        d.share_failed(&api(
+            ApiErrorCode::AlreadyShared,
+            Some(ItemSummary {
+                uploader: "noteowl".into(),
+                ..item()
+            }),
+        ));
         assert_eq!(d.open, Some(CommunityDialog::Share), "the dialog stays");
         let form = d.share.as_ref().unwrap();
         assert!(!form.submitting, "and can be tried again");
@@ -1141,13 +1375,25 @@ mod tests {
     #[test]
     fn typing_goes_to_the_focused_field_and_no_key_leaks_to_the_page() {
         let mut d = with_share(share_form());
-        let title = WidgetId::new("community-dialog").with("share").with("title");
-        assert!(focus::is_focused(title), "the first field has focus when the dialog opens");
+        let title = WidgetId::new("community-dialog")
+            .with("share")
+            .with("title");
+        assert!(
+            focus::is_focused(title),
+            "the first field has focus when the dialog opens"
+        );
         let mut leaked = true;
-        frame(FrameInput { typed: "x y".into(), keys: vec![KeyCode::Space], ..FrameInput::default() }, || {
-            d.render(true);
-            leaked = focus::consume_unclaimed(KeyCode::Space);
-        });
+        frame(
+            FrameInput {
+                typed: "x y".into(),
+                keys: vec![KeyCode::Space],
+                ..FrameInput::default()
+            },
+            || {
+                d.render(true);
+                leaked = focus::consume_unclaimed(KeyCode::Space);
+            },
+        );
         assert_eq!(d.share.as_ref().unwrap().title.text, "Tunex y");
         assert!(!leaked, "Space stays in the field");
         crate::ui::kit::reset();
@@ -1159,12 +1405,22 @@ mod tests {
         d.ask(false, false, Next::Share);
         settle(&mut d);
         let r = nickname_rects();
-        assert!(tap(&mut d, mid(r.create)).is_none(), "too short: refused here");
+        assert!(
+            tap(&mut d, mid(r.create)).is_none(),
+            "too short: refused here"
+        );
         assert!(d.nickname.error.is_some());
         d.nickname.nick.type_in("moonlit_keys", 0);
-        assert!(matches!(tap(&mut d, mid(r.create)), Some(Request::CreateAccount(n)) if n == "moonlit_keys"));
-        d.nickname.apply_error(&api(ApiErrorCode::NicknameTaken, None));
-        assert_eq!(d.open, Some(CommunityDialog::Nickname), "an error stays in the dialog");
+        assert!(
+            matches!(tap(&mut d, mid(r.create)), Some(Request::CreateAccount(n)) if n == "moonlit_keys")
+        );
+        d.nickname
+            .apply_error(&api(ApiErrorCode::NicknameTaken, None));
+        assert_eq!(
+            d.open,
+            Some(CommunityDialog::Nickname),
+            "an error stays in the dialog"
+        );
         assert_eq!(d.nickname.error.as_deref(), Some("That nickname is taken"));
         tap(&mut d, mid(r.cancel));
         assert_eq!(d.open, None);
@@ -1176,18 +1432,38 @@ mod tests {
     fn the_recovery_code_is_read_in_groups_of_four_and_fits_its_box() {
         let code = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567-ABCD-EFGH-IJKL-MNOP-QRST";
         let lines = view::code_lines(code, 5);
-        assert_eq!(lines, ["ABCD EFGH IJKL MNOP QRST", "UVWX YZ23 4567 ABCD EFGH", "IJKL MNOP QRST"]);
-        assert_eq!(view::code_lines("K7QF-2M9X-TR4D-88WN", 5), ["K7QF 2M9X TR4D 88WN"]);
+        assert_eq!(
+            lines,
+            [
+                "ABCD EFGH IJKL MNOP QRST",
+                "UVWX YZ23 4567 ABCD EFGH",
+                "IJKL MNOP QRST"
+            ]
+        );
+        assert_eq!(
+            view::code_lines("K7QF-2M9X-TR4D-88WN", 5),
+            ["K7QF 2M9X TR4D 88WN"]
+        );
         let r = recovery_rects(code);
         for line in &lines {
-            assert!(crate::gfx::text_width(line, TextStyle::H3) < r.code.w - 40.0, "{line}");
+            assert!(
+                crate::gfx::text_width(line, TextStyle::H3) < r.code.w - 40.0,
+                "{line}"
+            );
         }
     }
 
     #[test]
     fn every_dialog_button_is_44_px_or_more_and_inside_its_body() {
         let share = share_rects(&share_form());
-        for r in [share.cancel, share.share, share.rights, share.stars, share.title, share.tags] {
+        for r in [
+            share.cancel,
+            share.share,
+            share.rights,
+            share.stars,
+            share.title,
+            share.tags,
+        ] {
             assert!(r.h >= 44.0, "{r:?}");
         }
         let n = nickname_rects();
@@ -1197,9 +1473,16 @@ mod tests {
             assert!(r.h >= 44.0 && r.w >= 44.0, "{r:?}");
         }
         assert!(rep.reasons.h / 4.0 >= 44.0, "each reason is a 44 px row");
-        assert!(share.share.right() <= share.tags.right() + 0.01 && share.cancel.right() < share.share.x);
+        assert!(
+            share.share.right() <= share.tags.right() + 0.01
+                && share.cancel.right() < share.share.x
+        );
         // The tallest share dialog (a course with a two-line error) fits the canvas.
-        let tall = view::share_rects(Rect::new(0.0, 0.0, 616.0, 0.0), true, Some(view::error_row_h(2)));
+        let tall = view::share_rects(
+            Rect::new(0.0, 0.0, 616.0, 0.0),
+            true,
+            Some(view::error_row_h(2)),
+        );
         assert!(tall.height + 2.0 * 32.0 + 28.0 + 16.0 < 1080.0);
     }
 
@@ -1208,34 +1491,85 @@ mod tests {
         use ApiErrorCode::*;
         // Adding a code without a message here fails to compile.
         let all = |c: ApiErrorCode| match c {
-            NicknameTaken | NicknameInvalid | BadSignature | ClockSkew | Replay | RateLimited
-            | Banned | UploadBlocked | Struck | AlreadyShared | RightsRequired | InvalidFile
-            | TooLarge | NotFound | NotOwner | InvalidScore | InsufficientCredits | Busy | NoAudio
-            | TooLong | TranscriptionUnavailable | Unknown => c,
+            NicknameTaken
+            | NicknameInvalid
+            | BadSignature
+            | ClockSkew
+            | Replay
+            | RateLimited
+            | Banned
+            | UploadBlocked
+            | Struck
+            | AlreadyShared
+            | RightsRequired
+            | InvalidFile
+            | TooLarge
+            | NotFound
+            | NotOwner
+            | InvalidScore
+            | InsufficientCredits
+            | Busy
+            | NoAudio
+            | TooLong
+            | TranscriptionUnavailable
+            | Unknown => c,
         };
         let codes = [
-            NicknameTaken, NicknameInvalid, BadSignature, ClockSkew, Replay, RateLimited, Banned,
-            UploadBlocked, Struck, AlreadyShared, RightsRequired, InvalidFile, TooLarge, NotFound,
-            NotOwner, InvalidScore, InsufficientCredits, Busy, NoAudio, TooLong,
-            TranscriptionUnavailable, Unknown,
+            NicknameTaken,
+            NicknameInvalid,
+            BadSignature,
+            ClockSkew,
+            Replay,
+            RateLimited,
+            Banned,
+            UploadBlocked,
+            Struck,
+            AlreadyShared,
+            RightsRequired,
+            InvalidFile,
+            TooLarge,
+            NotFound,
+            NotOwner,
+            InvalidScore,
+            InsufficientCredits,
+            Busy,
+            NoAudio,
+            TooLong,
+            TranscriptionUnavailable,
+            Unknown,
         ];
         let mut seen = std::collections::HashSet::new();
         for c in codes {
             let msg = user_message(&api(all(c), None));
             assert!(!msg.is_empty());
-            assert!(!msg.contains("server text"), "{c:?} must not show raw server text");
+            assert!(
+                !msg.contains("server text"),
+                "{c:?} must not show raw server text"
+            );
             assert!(seen.insert(msg), "{c:?} shares its text with another code");
         }
         assert_eq!(seen.len(), 22);
 
-        assert_eq!(user_message(&ClientError::Unreachable), "Can't reach the server");
-        assert_eq!(user_message(&api(ClockSkew, None)), "Check your computer's clock");
+        assert_eq!(
+            user_message(&ClientError::Unreachable),
+            "Can't reach the server"
+        );
+        assert_eq!(
+            user_message(&api(ClockSkew, None)),
+            "Check your computer's clock"
+        );
         assert_eq!(
             user_message(&api(Struck, None)),
             "This song was removed after a report and can't be shared again"
         );
-        assert_eq!(user_message(&api(NicknameTaken, None)), "That nickname is taken");
-        assert_eq!(user_message(&api(UploadBlocked, None)), "Sharing is blocked for this account");
+        assert_eq!(
+            user_message(&api(NicknameTaken, None)),
+            "That nickname is taken"
+        );
+        assert_eq!(
+            user_message(&api(UploadBlocked, None)),
+            "Sharing is blocked for this account"
+        );
         assert_eq!(user_message(&api(RightsRequired, None)), RIGHTS_TEXT);
         let existing = ItemSummary {
             kind: ItemKind::Song,
@@ -1249,6 +1583,9 @@ mod tests {
             uploaded_at: 0,
             version: 1,
         };
-        assert_eq!(user_message(&api(AlreadyShared, Some(existing))), "Already shared by alice");
+        assert_eq!(
+            user_message(&api(AlreadyShared, Some(existing))),
+            "Already shared by alice"
+        );
     }
 }

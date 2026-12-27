@@ -9,8 +9,8 @@ use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
 use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
-    draw_wrapped, ellipsize, text_width, wrap_lines,
+    draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_wrapped,
+    ellipsize, text_width, wrap_lines,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -58,7 +58,16 @@ pub struct SettingRow<'a> {
 
 impl Default for SettingRow<'_> {
     fn default() -> Self {
-        SettingRow { title: "", help: None, leading: None, lead: LeadStyle::Accent, control_w: 0.0, first: false, enabled: true, extra_h: 0.0 }
+        SettingRow {
+            title: "",
+            help: None,
+            leading: None,
+            lead: LeadStyle::Accent,
+            control_w: 0.0,
+            first: false,
+            enabled: true,
+            extra_h: 0.0,
+        }
     }
 }
 
@@ -66,20 +75,38 @@ const EXTRA_GAP: f32 = 12.0;
 
 /// The width of the title and help column in a row `w` wide.
 fn text_width_of(props: &SettingRow, w: f32) -> f32 {
-    let lead = if props.leading.is_some() { LEAD_BOX + LEAD_GAP } else { 0.0 };
-    let ctl = if props.control_w > 0.0 { props.control_w + ROW_GAP } else { 0.0 };
+    let lead = if props.leading.is_some() {
+        LEAD_BOX + LEAD_GAP
+    } else {
+        0.0
+    };
+    let ctl = if props.control_w > 0.0 {
+        props.control_w + ROW_GAP
+    } else {
+        0.0
+    };
     (w - lead - ctl).max(0.0)
 }
 
 fn help_lines(props: &SettingRow, w: f32) -> Vec<String> {
-    props.help.map_or_else(Vec::new, |h| wrap_lines(h, TextStyle::Small, text_width_of(props, w), None))
+    props.help.map_or_else(Vec::new, |h| {
+        wrap_lines(h, TextStyle::Small, text_width_of(props, w), None)
+    })
 }
 
 /// The height of the title and wrapped help.
 fn text_block_h(props: &SettingRow, w: f32) -> f32 {
     let help = help_lines(props, w).len() as f32;
-    let help_h = if help > 0.0 { HELP_GAP + help * TextStyle::Small.spec().line_height } else { 0.0 };
-    let extra = if props.extra_h > 0.0 { EXTRA_GAP + props.extra_h } else { 0.0 };
+    let help_h = if help > 0.0 {
+        HELP_GAP + help * TextStyle::Small.spec().line_height
+    } else {
+        0.0
+    };
+    let extra = if props.extra_h > 0.0 {
+        EXTRA_GAP + props.extra_h
+    } else {
+        0.0
+    };
     TextStyle::BodyStrong.spec().line_height + help_h + extra
 }
 
@@ -88,8 +115,16 @@ fn text_block_h(props: &SettingRow, w: f32) -> f32 {
 pub fn setting_row_extra(rect: Rect, props: &SettingRow) -> Rect {
     let top = rect.y + (rect.h - text_block_h(props, rect.w)) / 2.0;
     let help = help_lines(props, rect.w).len() as f32;
-    let help_h = if help > 0.0 { HELP_GAP + help * TextStyle::Small.spec().line_height } else { 0.0 };
-    let lead = if props.leading.is_some() { LEAD_BOX + LEAD_GAP } else { 0.0 };
+    let help_h = if help > 0.0 {
+        HELP_GAP + help * TextStyle::Small.spec().line_height
+    } else {
+        0.0
+    };
+    let lead = if props.leading.is_some() {
+        LEAD_BOX + LEAD_GAP
+    } else {
+        0.0
+    };
     Rect::new(
         rect.x + lead,
         top + TextStyle::BodyStrong.spec().line_height + help_h + EXTRA_GAP,
@@ -100,13 +135,22 @@ pub fn setting_row_extra(rect: Rect, props: &SettingRow) -> Rect {
 
 /// The row height at width `w`: the wrapped help grows it; at least 72, with 16 px above and below.
 pub fn setting_row_height(props: &SettingRow, w: f32) -> f32 {
-    let content = text_block_h(props, w).max(if props.leading.is_some() { LEAD_BOX } else { 0.0 });
+    let content = text_block_h(props, w).max(if props.leading.is_some() {
+        LEAD_BOX
+    } else {
+        0.0
+    });
     (content + 2.0 * ROW_PAD_Y).max(ROW_MIN_H)
 }
 
 /// The leading box of a row drawn in `rect`: where a [`LeadStyle::Reserved`] row's caller paints.
 pub fn setting_row_lead(rect: Rect) -> Rect {
-    Rect::new(rect.x, rect.y + (rect.h - LEAD_BOX) / 2.0, LEAD_BOX, LEAD_BOX)
+    Rect::new(
+        rect.x,
+        rect.y + (rect.h - LEAD_BOX) / 2.0,
+        LEAD_BOX,
+        LEAD_BOX,
+    )
 }
 
 /// The control slot of a row: right-aligned, `control_w` wide, 44 px high, vertically centred.
@@ -125,7 +169,14 @@ pub fn setting_row(_id: WidgetId, rect: Rect, props: &SettingRow) -> Rect {
     let p = theme();
     let alpha = if props.enabled { 1.0 } else { DISABLED_ALPHA };
     if !props.first {
-        draw_rounded_rectangle(rect.x, rect.y, rect.w, 1.0, 0.0, with_alpha(c(p.border), alpha));
+        draw_rounded_rectangle(
+            rect.x,
+            rect.y,
+            rect.w,
+            1.0,
+            0.0,
+            with_alpha(c(p.border), alpha),
+        );
     }
     let mut x = rect.x;
     if let Some(icon) = props.leading {
@@ -136,18 +187,45 @@ pub fn setting_row(_id: WidgetId, rect: Rect, props: &SettingRow) -> Rect {
             LeadStyle::Reserved => (None, p.text),
         };
         if let Some(tile) = tile {
-            draw_rounded_rectangle(x, by, LEAD_BOX, LEAD_BOX, radius::CONTROL, with_alpha(c(tile), alpha));
-            draw_icon(icon, x + LEAD_BOX / 2.0, by + LEAD_BOX / 2.0, LEAD_ICON, with_alpha(c(tint), alpha));
+            draw_rounded_rectangle(
+                x,
+                by,
+                LEAD_BOX,
+                LEAD_BOX,
+                radius::CONTROL,
+                with_alpha(c(tile), alpha),
+            );
+            draw_icon(
+                icon,
+                x + LEAD_BOX / 2.0,
+                by + LEAD_BOX / 2.0,
+                LEAD_ICON,
+                with_alpha(c(tint), alpha),
+            );
         }
         x += LEAD_BOX + LEAD_GAP;
     }
     let text_w = text_width_of(props, rect.w);
     let mut y = rect.y + (rect.h - text_block_h(props, rect.w)) / 2.0;
     let title = ellipsize(props.title, TextStyle::BodyStrong, text_w);
-    draw_styled(&title, x, y, TextStyle::BodyStrong, with_alpha(c(p.text), alpha));
+    draw_styled(
+        &title,
+        x,
+        y,
+        TextStyle::BodyStrong,
+        with_alpha(c(p.text), alpha),
+    );
     y += TextStyle::BodyStrong.spec().line_height + HELP_GAP;
     if let Some(help) = props.help {
-        draw_wrapped(help, x, y, text_w, TextStyle::Small, with_alpha(c(p.text_muted), alpha), None);
+        draw_wrapped(
+            help,
+            x,
+            y,
+            text_w,
+            TextStyle::Small,
+            with_alpha(c(p.text_muted), alpha),
+            None,
+        );
     }
     setting_row_control(rect, props)
 }
@@ -173,7 +251,12 @@ pub fn settings_card_height(content_h: f32) -> f32 {
 /// Where the rows and tiles go in a card at `rect`, below its header.
 pub fn settings_card_content(rect: Rect) -> Rect {
     let top = rect.y + CARD_PAD_TOP + CARD_HEADER_H + CARD_HEADER_GAP;
-    Rect::new(rect.x + CARD_PAD_X, top, settings_card_content_w(rect.w), (rect.bottom() - CARD_PAD_BOTTOM - top).max(0.0))
+    Rect::new(
+        rect.x + CARD_PAD_X,
+        top,
+        settings_card_content_w(rect.w),
+        (rect.bottom() - CARD_PAD_BOTTOM - top).max(0.0),
+    )
 }
 
 /// A card with an overline title (in a 44 px header, as in the boards); returns the content
@@ -227,11 +310,25 @@ pub fn choice_tile_height(preview_h: f32) -> f32 {
 pub fn choice_tile_layout(rect: Rect, selected: bool) -> TileLayout {
     let row_h = label_h().max(CHIP_H);
     let preview_h = (rect.h - 2.0 * TILE_PAD - TILE_GAP - row_h).max(0.0);
-    let preview = Rect::new(rect.x + TILE_PAD, rect.y + TILE_PAD, (rect.w - 2.0 * TILE_PAD).max(0.0), preview_h);
+    let preview = Rect::new(
+        rect.x + TILE_PAD,
+        rect.y + TILE_PAD,
+        (rect.w - 2.0 * TILE_PAD).max(0.0),
+        preview_h,
+    );
     let badge = selected.then(|| {
-        Rect::new(preview.right() - BADGE_INSET - BADGE_D, preview.y + BADGE_INSET, BADGE_D, BADGE_D)
+        Rect::new(
+            preview.right() - BADGE_INSET - BADGE_D,
+            preview.y + BADGE_INSET,
+            BADGE_D,
+            BADGE_D,
+        )
     });
-    TileLayout { preview, label_y: preview.bottom() + TILE_GAP + (row_h - label_h()) / 2.0, badge }
+    TileLayout {
+        preview,
+        label_y: preview.bottom() + TILE_GAP + (row_h - label_h()) / 2.0,
+        badge,
+    }
 }
 
 /// A radio tile in a given visual state; `paint_preview` gets the preview rect.
@@ -257,7 +354,13 @@ pub fn paint_choice_tile(
     paint_preview(lay.preview);
     if let Some(b) = lay.badge {
         draw_circle(b.x + b.w / 2.0, b.y + b.h / 2.0, b.w / 2.0, c(p.accent));
-        draw_icon(Icon::Check, b.x + b.w / 2.0, b.y + b.h / 2.0, 18.0, c(p.on_accent));
+        draw_icon(
+            Icon::Check,
+            b.x + b.w / 2.0,
+            b.y + b.h / 2.0,
+            18.0,
+            c(p.on_accent),
+        );
     }
     let inner_w = lay.preview.w;
     let mut label_w = inner_w;
@@ -266,12 +369,23 @@ pub fn paint_choice_tile(
         let w = chip_width(tag, false);
         if text_width(label, TextStyle::BodyStrong) + TAG_GAP + w <= inner_w {
             let cy = lay.label_y + label_h() / 2.0;
-            chip((lay.preview.right() - w, cy - CHIP_H / 2.0), tag, ChipTone::Neutral, false);
+            chip(
+                (lay.preview.right() - w, cy - CHIP_H / 2.0),
+                tag,
+                ChipTone::Neutral,
+                false,
+            );
             label_w = (inner_w - w - TAG_GAP).max(0.0);
         }
     }
     let text = ellipsize(label, TextStyle::BodyStrong, label_w);
-    draw_styled(&text, lay.preview.x, lay.label_y, TextStyle::BodyStrong, c(p.text));
+    draw_styled(
+        &text,
+        lay.preview.x,
+        lay.label_y,
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
     if visual.focused {
         paint_focus_ring(rect, radius::CARD - 2.0, c(p.surface));
     }
@@ -310,7 +424,9 @@ pub fn step_segments(rect: Rect, total: usize) -> Vec<Rect> {
     let gaps = STEP_GAP * (total - 1) as f32;
     let w = ((rect.w - gaps) / total as f32).max(0.0);
     let y = rect.y + (rect.h - STEP_H) / 2.0;
-    (0..total).map(|i| Rect::new(rect.x + i as f32 * (w + STEP_GAP), y, w, STEP_H)).collect()
+    (0..total)
+        .map(|i| Rect::new(rect.x + i as f32 * (w + STEP_GAP), y, w, STEP_H))
+        .collect()
 }
 
 /// The progress strip of a multi-step flow: segments up to and including `current` are lit.
@@ -336,7 +452,13 @@ mod tests {
     use super::*;
 
     fn props<'a>(help: Option<&'a str>, leading: Option<Icon>, control_w: f32) -> SettingRow<'a> {
-        SettingRow { title: "Sensitivity", help, leading, control_w, ..Default::default() }
+        SettingRow {
+            title: "Sensitivity",
+            help,
+            leading,
+            control_w,
+            ..Default::default()
+        }
     }
 
     const LONG: &str = "Raise this if quiet notes are missed and lower it if the room noise starts notes by itself. \
@@ -347,15 +469,35 @@ mod tests {
     fn a_tag_that_would_cut_the_label_is_left_out() {
         let tile = Rect::new(0.0, 0.0, 190.0, choice_tile_height(80.0));
         let texts = drawn_at_scale(130, || {
-            paint_choice_tile(tile, Visual::default(), "Modern", Some("Default"), false, |_| {});
+            paint_choice_tile(
+                tile,
+                Visual::default(),
+                "Modern",
+                Some("Default"),
+                false,
+                |_| {},
+            );
         });
         assert!(texts.iter().any(|t| t.text == "Modern"), "{texts:?}");
-        assert!(!texts.iter().any(|t| t.text == "Default"), "the tag is dropped, not the label");
+        assert!(
+            !texts.iter().any(|t| t.text == "Default"),
+            "the tag is dropped, not the label"
+        );
         let wide = Rect::new(0.0, 0.0, 300.0, tile.h);
         let texts = drawn_at_scale(130, || {
-            paint_choice_tile(wide, Visual::default(), "Modern", Some("Default"), false, |_| {});
+            paint_choice_tile(
+                wide,
+                Visual::default(),
+                "Modern",
+                Some("Default"),
+                false,
+                |_| {},
+            );
         });
-        assert!(texts.iter().any(|t| t.text == "Default"), "a wide tile keeps its tag");
+        assert!(
+            texts.iter().any(|t| t.text == "Default"),
+            "a wide tile keeps its tag"
+        );
     }
 
     #[test]
@@ -374,8 +516,14 @@ mod tests {
     #[test]
     fn extra_content_grows_the_row_and_sits_under_the_help() {
         let base = props(Some("Hint"), Some(Icon::TextSize), 200.0);
-        let with = SettingRow { extra_h: 100.0, ..base };
-        assert_eq!(setting_row_height(&with, 900.0) - setting_row_height(&base, 900.0), 100.0 + EXTRA_GAP);
+        let with = SettingRow {
+            extra_h: 100.0,
+            ..base
+        };
+        assert_eq!(
+            setting_row_height(&with, 900.0) - setting_row_height(&base, 900.0),
+            100.0 + EXTRA_GAP
+        );
         let rect = Rect::new(100.0, 40.0, 900.0, setting_row_height(&with, 900.0));
         let extra = setting_row_extra(rect, &with);
         assert_eq!(extra.h, 100.0);
@@ -383,20 +531,42 @@ mod tests {
         assert_eq!(extra.x, rect.x + LEAD_BOX + LEAD_GAP);
         assert_eq!(extra.right(), rect.right() - 200.0 - ROW_GAP);
         // No extra: the row is as before.
-        assert_eq!(setting_row_height(&base, 900.0), setting_row_height(&SettingRow { extra_h: 0.0, ..base }, 900.0));
+        assert_eq!(
+            setting_row_height(&base, 900.0),
+            setting_row_height(
+                &SettingRow {
+                    extra_h: 0.0,
+                    ..base
+                },
+                900.0
+            )
+        );
     }
 
     #[test]
     fn a_reserved_lead_keeps_the_room_of_the_icon_box() {
         let base = props(Some("Hint"), Some(Icon::Profile), 200.0);
-        let reserved = SettingRow { lead: LeadStyle::Reserved, ..base };
-        assert_eq!(setting_row_height(&reserved, 900.0), setting_row_height(&base, 900.0));
+        let reserved = SettingRow {
+            lead: LeadStyle::Reserved,
+            ..base
+        };
+        assert_eq!(
+            setting_row_height(&reserved, 900.0),
+            setting_row_height(&base, 900.0)
+        );
         let rect = Rect::new(100.0, 40.0, 900.0, 80.0);
         let lead = setting_row_lead(rect);
         assert_eq!((lead.x, lead.w, lead.h), (rect.x, LEAD_BOX, LEAD_BOX));
         assert_eq!(lead.y + lead.h / 2.0, rect.y + rect.h / 2.0);
         for style in [LeadStyle::Accent, LeadStyle::Neutral, LeadStyle::Reserved] {
-            setting_row(WidgetId::new("r"), rect, &SettingRow { lead: style, ..base });
+            setting_row(
+                WidgetId::new("r"),
+                rect,
+                &SettingRow {
+                    lead: style,
+                    ..base
+                },
+            );
         }
     }
 
@@ -436,7 +606,10 @@ mod tests {
         let sel = choice_tile_layout(rect, true);
         let badge = sel.badge.expect("badge");
         assert_eq!((badge.w, badge.h), (28.0, 28.0));
-        assert!(sel.preview.contains(badge.x + 1.0, badge.y + 1.0) && badge.right() <= sel.preview.right());
+        assert!(
+            sel.preview.contains(badge.x + 1.0, badge.y + 1.0)
+                && badge.right() <= sel.preview.right()
+        );
         assert_eq!(sel.preview.h, 132.0);
     }
 
@@ -482,14 +655,22 @@ mod tests {
     fn widgets_draw_without_panic_in_every_state() {
         let rect = Rect::new(0.0, 0.0, 900.0, 120.0);
         for enabled in [true, false] {
-            let p = SettingRow { enabled, first: !enabled, ..props(Some(LONG), Some(Icon::Plug), 100.0) };
+            let p = SettingRow {
+                enabled,
+                first: !enabled,
+                ..props(Some(LONG), Some(Icon::Plug), 100.0)
+            };
             setting_row(WidgetId::new("r"), rect, &p);
         }
         step_strip(rect, 1, 4);
         step_strip_idle(rect, 4);
         paint_choice_tile(
             Rect::new(0.0, 0.0, 300.0, 240.0),
-            Visual { focused: true, hover: 1.0, ..Visual::default() },
+            Visual {
+                focused: true,
+                hover: 1.0,
+                ..Visual::default()
+            },
             "A very long theme name that cannot possibly fit on one line of the tile",
             Some("Default"),
             true,

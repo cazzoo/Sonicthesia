@@ -57,6 +57,12 @@ pub enum SettingsInteraction {
     OpenUrl(&'static str),
     /// Show another section of the page.
     ShowSection(crate::scene::settings::SettingsSection),
+    /// Local player profile actions.
+    CreateLocalProfile(String),
+    /// Play as this profile, now.
+    SwitchLocalProfile(String),
+    RenameLocalProfile(String, String),
+    DeleteLocalProfile(String),
     /// The Community "Share my scores" switch.
     ShareScores(bool),
     /// Show the recovery code, or hide it.

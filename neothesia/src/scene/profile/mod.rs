@@ -17,9 +17,9 @@ use crate::community::{Request, Response};
 use crate::context::Context;
 use crate::progress::engine::ProfileSnapshot;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
-use crate::ui::shell::{SidebarItem, content_rect};
 use crate::song_library::SongRepository;
 use crate::song_library::models::RecentRun;
+use crate::ui::shell::{SidebarItem, content_rect};
 use data::{PageState, ProfileView};
 
 /// Recent runs read from the database: the most the page shows.
@@ -89,11 +89,15 @@ impl ProfileScene {
     }
 
     fn rebuild(&mut self) {
-        self.view = self
-            .snap
-            .as_ref()
-            .map(|s| {
-            ProfileView::build(s, self.nickname.as_deref(), self.following, today_weekday(), &self.runs, self.now)
+        self.view = self.snap.as_ref().map(|s| {
+            ProfileView::build(
+                s,
+                self.nickname.as_deref(),
+                self.following,
+                today_weekday(),
+                &self.runs,
+                self.now,
+            )
         });
     }
 }
@@ -128,7 +132,10 @@ impl PlyScene for ProfileScene {
             ctx.take_rewards(rewards);
         }
         if let Some(i) = self.open_run.take() {
-            let event = self.runs.get(i).and_then(|r| open_run_event(&ctx.song_library_db, &r.path));
+            let event = self
+                .runs
+                .get(i)
+                .and_then(|r| open_run_event(&ctx.song_library_db, &r.path));
             if event.is_none() {
                 ctx.toast.show("Couldn't open this song");
             }
@@ -158,10 +165,13 @@ impl PlyScene for ProfileScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song_library::models::SongMetadata;
     use crate::song_library::SqliteSongRepository;
+    use crate::song_library::models::SongMetadata;
 
-    fn repo_with_song(dir: &tempfile::TempDir, file: &str) -> (SqliteSongRepository, std::path::PathBuf) {
+    fn repo_with_song(
+        dir: &tempfile::TempDir,
+        file: &str,
+    ) -> (SqliteSongRepository, std::path::PathBuf) {
         let repo = SqliteSongRepository::new(dir.path().join("library.db")).unwrap();
         let path = dir.path().join(file);
         let metadata = SongMetadata {

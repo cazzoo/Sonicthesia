@@ -31,12 +31,21 @@ pub fn test_app_full(
     wrap: impl FnOnce(AppState) -> AppState,
 ) -> TestApp {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = Config { data_dir: dir.path().to_path_buf(), ..Config::default() };
+    let mut config = Config {
+        data_dir: dir.path().to_path_buf(),
+        ..Config::default()
+    };
     edit(&mut config);
     let clock = Arc::new(AtomicI64::new(T0));
     let c2 = clock.clone();
-    let state = wrap(AppState::with_clock(config, Arc::new(move || c2.load(Ordering::SeqCst))).unwrap());
-    TestApp { router: app(state.clone()), state, dir, clock }
+    let state =
+        wrap(AppState::with_clock(config, Arc::new(move || c2.load(Ordering::SeqCst))).unwrap());
+    TestApp {
+        router: app(state.clone()),
+        state,
+        dir,
+        clock,
+    }
 }
 
 pub fn test_app() -> TestApp {
@@ -63,7 +72,8 @@ impl TestApp {
         body: Vec<u8>,
         ip: [u8; 4],
     ) -> (StatusCode, Vec<u8>) {
-        self.raw_h(method, path, id, time, content_type, body, ip, &[]).await
+        self.raw_h(method, path, id, time, content_type, body, ip, &[])
+            .await
     }
 
     /// Like `raw`, with extra request headers.
@@ -83,7 +93,12 @@ impl TestApp {
             req = req.header(*k, *v);
         }
         if let Some(id) = id {
-            let h = id.sign_request(method, path.split('?').next().unwrap(), time.unwrap_or(self.now()), &body);
+            let h = id.sign_request(
+                method,
+                path.split('?').next().unwrap(),
+                time.unwrap_or(self.now()),
+                &body,
+            );
             req = req
                 .header("x-key", h.key)
                 .header("x-time", h.time.to_string())
@@ -93,10 +108,17 @@ impl TestApp {
             req = req.header("content-type", ct);
         }
         let mut req = req.body(Body::from(body)).unwrap();
-        req.extensions_mut().insert(ConnectInfo(SocketAddr::from((ip, 1234))));
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((ip, 1234))));
         let resp = self.router.clone().oneshot(req).await.unwrap();
         let status = resp.status();
-        let bytes = resp.into_body().collect().await.unwrap().to_bytes().to_vec();
+        let bytes = resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
         (status, bytes)
     }
 
@@ -107,7 +129,8 @@ impl TestApp {
         id: Option<&Identity>,
         body: Vec<u8>,
     ) -> (StatusCode, Vec<u8>) {
-        self.raw(method, path, id, None, None, body, [10, 0, 0, 1]).await
+        self.raw(method, path, id, None, None, body, [10, 0, 0, 1])
+            .await
     }
 
     pub async fn json(
@@ -118,15 +141,31 @@ impl TestApp {
         body: &serde_json::Value,
     ) -> (StatusCode, serde_json::Value) {
         let (s, b) = self
-            .raw(method, path, id, None, Some("application/json"), serde_json::to_vec(body).unwrap(), [10, 0, 0, 1])
+            .raw(
+                method,
+                path,
+                id,
+                None,
+                Some("application/json"),
+                serde_json::to_vec(body).unwrap(),
+                [10, 0, 0, 1],
+            )
             .await;
-        (s, serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null))
+        (
+            s,
+            serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null),
+        )
     }
 
     /// Create an account for a fresh identity from a distinct IP.
     pub async fn account(&self, nick: &str) -> Identity {
         let id = Identity::generate();
-        let n = self.state.with_db(|c| Ok(c.query_row("SELECT count(*) FROM accounts", [], |r| r.get::<_, u8>(0))?)).unwrap();
+        let n = self
+            .state
+            .with_db(|c| {
+                Ok(c.query_row("SELECT count(*) FROM accounts", [], |r| r.get::<_, u8>(0))?)
+            })
+            .unwrap();
         let (s, v) = self
             .raw(
                 "POST",
@@ -145,14 +184,37 @@ impl TestApp {
 
 /// A tiny valid MIDI file; `pitch` makes distinct files.
 pub fn midi(pitch: u8) -> Vec<u8> {
-    use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
+    use midly::{
+        Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind,
+    };
     let ticks = midly::num::u15::new(480);
     let mut smf = Smf::new(Header::new(Format::SingleTrack, Timing::Metrical(ticks)));
-    let ev = |delta: u32, kind| TrackEvent { delta: delta.into(), kind };
+    let ev = |delta: u32, kind| TrackEvent {
+        delta: delta.into(),
+        kind,
+    };
     smf.tracks.push(vec![
         ev(0, TrackEventKind::Meta(MetaMessage::Tempo(500_000.into()))),
-        ev(0, TrackEventKind::Midi { channel: 0.into(), message: MidiMessage::NoteOn { key: pitch.into(), vel: 90.into() } }),
-        ev(480, TrackEventKind::Midi { channel: 0.into(), message: MidiMessage::NoteOff { key: pitch.into(), vel: 0.into() } }),
+        ev(
+            0,
+            TrackEventKind::Midi {
+                channel: 0.into(),
+                message: MidiMessage::NoteOn {
+                    key: pitch.into(),
+                    vel: 90.into(),
+                },
+            },
+        ),
+        ev(
+            480,
+            TrackEventKind::Midi {
+                channel: 0.into(),
+                message: MidiMessage::NoteOff {
+                    key: pitch.into(),
+                    vel: 0.into(),
+                },
+            },
+        ),
         ev(0, TrackEventKind::Meta(MetaMessage::EndOfTrack)),
     ]);
     let mut out = Vec::new();
@@ -182,15 +244,37 @@ pub fn course_ron(id: &str, source: &str) -> String {
 }
 
 impl TestApp {
-    pub async fn share(&self, kind: &str, id: &Identity, meta: &serde_json::Value, file: &[u8]) -> (StatusCode, serde_json::Value) {
+    pub async fn share(
+        &self,
+        kind: &str,
+        id: &Identity,
+        meta: &serde_json::Value,
+        file: &[u8],
+    ) -> (StatusCode, serde_json::Value) {
         self.advance(1);
         let (ct, body) = multipart(meta, file);
-        let (s, b) = self.raw("POST", &format!("/v1/{kind}"), Some(id), None, Some(&ct), body, [10, 0, 0, 2]).await;
-        (s, serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null))
+        let (s, b) = self
+            .raw(
+                "POST",
+                &format!("/v1/{kind}"),
+                Some(id),
+                None,
+                Some(&ct),
+                body,
+                [10, 0, 0, 2],
+            )
+            .await;
+        (
+            s,
+            serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null),
+        )
     }
 
     pub async fn get_json(&self, path: &str) -> (StatusCode, serde_json::Value) {
         let (s, b) = self.call("GET", path, None, vec![]).await;
-        (s, serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null))
+        (
+            s,
+            serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null),
+        )
     }
 }

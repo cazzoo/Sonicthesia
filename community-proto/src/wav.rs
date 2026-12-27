@@ -87,7 +87,11 @@ pub fn decode_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, WavError> {
         // Chunks are word aligned.
         pos = start.saturating_add(claimed).saturating_add(claimed & 1);
     }
-    Err(if fmt_ok { WavError::NoData } else { WavError::WrongFormat })
+    Err(if fmt_ok {
+        WavError::NoData
+    } else {
+        WavError::WrongFormat
+    })
 }
 
 pub fn duration_secs(samples: &[f32]) -> f32 {
@@ -97,7 +101,11 @@ pub fn duration_secs(samples: &[f32]) -> f32 {
 /// Peak level in dBFS; silence gives `f32::NEG_INFINITY`.
 pub fn peak_dbfs(samples: &[f32]) -> f32 {
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if peak <= 0.0 { f32::NEG_INFINITY } else { 20.0 * peak.log10() }
+    if peak <= 0.0 {
+        f32::NEG_INFINITY
+    } else {
+        20.0 * peak.log10()
+    }
 }
 
 #[cfg(test)]

@@ -12,7 +12,12 @@ impl PlyPlayingScene {
         let Some(path) = self.song.path.as_ref().filter(|_| self.lesson.is_none()) else {
             return;
         };
-        match logic::resume_action(self.lesson.is_some(), self.playback_time, self.song_length, false) {
+        match logic::resume_action(
+            self.lesson.is_some(),
+            self.playback_time,
+            self.song_length,
+            false,
+        ) {
             logic::ResumeAction::Save => {}
             logic::ResumeAction::Clear => {
                 ctx.progress_clear_resume_for(path);
@@ -43,7 +48,10 @@ impl PlyPlayingScene {
     }
 
     /// Returns the recorded run (`None` when the song has no file to record it under).
-    pub(super) fn save_run(&mut self, ctx: &mut Context) -> Option<crate::coach::recorder::RunRecord> {
+    pub(super) fn save_run(
+        &mut self,
+        ctx: &mut Context,
+    ) -> Option<crate::coach::recorder::RunRecord> {
         let key = match (&self.lesson, &self.song.path) {
             (Some(l), _) => l.play.song_key.clone(),
             (None, Some(path)) => path.to_string_lossy().into_owned(),
@@ -63,15 +71,29 @@ impl PlyPlayingScene {
             map,
             offset,
         );
-        let presses: Vec<(u8, f32)> = self.presses.iter().map(|(p, t)| (*p, *t + offset)).collect();
+        let presses: Vec<(u8, f32)> = self
+            .presses
+            .iter()
+            .map(|(p, t)| (*p, *t + offset))
+            .collect();
         let timed = crate::coach::recorder::run_timed(self.wait_mode, self.run_disturbed);
-        let run = crate::coach::recorder::build_run(&key, self.speed_multiplier, timed, &expected, &presses);
+        let run = crate::coach::recorder::build_run(
+            &key,
+            self.speed_multiplier,
+            timed,
+            &expected,
+            &presses,
+        );
         let meta = self.lesson.is_none().then(|| self.run_meta(&ctx.session));
         if let Err(e) = ctx.song_library_db.save_run_with_meta(&run, meta.as_ref()) {
             log::warn!("Could not save run: {e}");
         }
         self.run_reported = true;
-        let ev = crate::progress::events::run_event_from_record(&run, self.activity.active_secs(), self.run_devices(ctx));
+        let ev = crate::progress::events::run_event_from_record(
+            &run,
+            self.activity.active_secs(),
+            self.run_devices(ctx),
+        );
         if let Some(ev) = crate::progress::events::report_if_played(ev) {
             ctx.progress_event(ev);
         }
@@ -80,7 +102,10 @@ impl PlyPlayingScene {
 
     /// Mode, hands and speed stored with the run. A hand counts only when the song has two
     /// hand tracks, as for scoring.
-    fn run_meta(&self, session: &crate::common::SessionConfig) -> crate::song_library::models::RunMeta {
+    fn run_meta(
+        &self,
+        session: &crate::common::SessionConfig,
+    ) -> crate::song_library::models::RunMeta {
         use crate::common::PlayMode;
         let focus = crate::scene::courses::HandFocus::for_selection(
             session.hand_selection,
@@ -166,7 +191,11 @@ impl PlyPlayingScene {
             learn_mode: is_learn(ctx.session.mode),
             notes_hit,
         };
-        let accuracy = if notes_total == 0 { 0.0 } else { notes_hit as f32 / notes_total as f32 };
+        let accuracy = if notes_total == 0 {
+            0.0
+        } else {
+            notes_hit as f32 / notes_total as f32
+        };
         let verdict = scores::score_to_submit(
             &input,
             scores::PendingScore {
@@ -188,7 +217,11 @@ impl PlyPlayingScene {
         match verdict {
             Ok(pending) => {
                 if sharing {
-                    ctx.community.submit(crate::community::Request::SubmitScore { path, score: pending });
+                    ctx.community
+                        .submit(crate::community::Request::SubmitScore {
+                            path,
+                            score: pending,
+                        });
                 }
                 Some(Ok(()))
             }
@@ -207,7 +240,9 @@ impl PlyPlayingScene {
             .midi_input
             .devices()
             .iter()
-            .any(|(info, settings, present)| info.id.0 == devices::MIC_ID && settings.enabled && *present);
+            .any(|(info, settings, present)| {
+                info.id.0 == devices::MIC_ID && settings.enabled && *present
+            });
         if mic && !self.presses.is_empty() {
             v.push(Feature::Microphone);
         }

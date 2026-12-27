@@ -438,8 +438,8 @@ impl<'a, I: ProbeIo> Probe<'a, I> {
             }
             let got = self.session.stats().acks - before;
             self.ping_reseeds = Some(self.session.stats().ack_reseeds - reseeds0);
-            let churn = self.session.stats().reuploads - re0 + self.session.stats().lost_count
-                - lost0;
+            let churn =
+                self.session.stats().reuploads - re0 + self.session.stats().lost_count - lost0;
             let (status, note) = if left_ready || churn > 0 {
                 (
                     Status::Fail,
@@ -949,7 +949,10 @@ mod tests {
         assert_eq!(code, 0, "{t}");
         assert!(!t.contains("[FAIL]") && !t.contains("[SKIP]"), "{t}");
         assert!(t.contains("re-uploads 0, lost 0"), "{t}");
-        assert!(t.contains("session: final state Ended, re-uploads 0"), "{t}");
+        assert!(
+            t.contains("session: final state Ended, re-uploads 0"),
+            "{t}"
+        );
         assert!(io.flushed, "flush after final endAPIMode");
         for stage in [
             "Environment",

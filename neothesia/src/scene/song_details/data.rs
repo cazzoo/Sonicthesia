@@ -128,11 +128,15 @@ impl PlanState {
         if !self.speed_locked() {
             parts.push(format!("{}%", self.speed_percent() as u32));
         }
-        parts.push(match self.loop_bars.filter(|_| self.mode != PlayMode::Play) {
-            Some((a, b)) if a.min(b) != a.max(b) => format!("bars {}\u{2013}{}", a.min(b), a.max(b)),
-            Some((a, _)) => format!("bar {a}"),
-            None => "whole song".to_string(),
-        });
+        parts.push(
+            match self.loop_bars.filter(|_| self.mode != PlayMode::Play) {
+                Some((a, b)) if a.min(b) != a.max(b) => {
+                    format!("bars {}\u{2013}{}", a.min(b), a.max(b))
+                }
+                Some((a, _)) => format!("bar {a}"),
+                None => "whole song".to_string(),
+            },
+        );
         parts.join(" \u{b7} ")
     }
 }
@@ -224,7 +228,11 @@ pub fn section_label(selection: Option<(u32, u32)>, bars: &BarMap) -> String {
     };
     let (first, last) = (a.min(b).max(1), a.max(b).max(1));
     let (from, to) = bars.bar_range_secs(first, last);
-    let which = if first == last { format!("Bar {first}") } else { format!("Bars {first}\u{2013}{last}") };
+    let which = if first == last {
+        format!("Bar {first}")
+    } else {
+        format!("Bars {first}\u{2013}{last}")
+    };
     format!("{which} \u{b7} {}\u{2013}{}", clock(from), clock(to))
 }
 
@@ -271,7 +279,10 @@ impl TracksData {
                 drums: t.has_drums && !t.has_other_than_drums,
             })
             .collect();
-        Self { rows, hand_tracks: midi_file::hand_tracks(file) }
+        Self {
+            rows,
+            hand_tracks: midi_file::hand_tracks(file),
+        }
     }
 
     /// Hands only make sense with two hand tracks; with fewer the control is hidden.
@@ -306,7 +317,11 @@ impl TracksData {
 /// Copy the Tracks card's visibility toggles into the song's config, the one the play scene reads.
 pub fn sync_visibility(config: &mut SongConfig, tracks: &TracksData) {
     for row in &tracks.rows {
-        if let Some(t) = config.tracks.iter_mut().find(|t| t.track_id == row.track_id) {
+        if let Some(t) = config
+            .tracks
+            .iter_mut()
+            .find(|t| t.track_id == row.track_id)
+        {
             t.visible = row.visible;
         }
     }
@@ -366,14 +381,19 @@ pub fn local_runs(scores: &[HighScoreEntry]) -> Vec<LocalRun> {
         .map(|s| LocalRun {
             percent: format!("{}%", s.accuracy.round().clamp(0.0, 100.0) as u32),
             stars: s.stars.min(5) as u8,
-            date: s.played_at.with_timezone(&chrono::Local).format("%b %-d").to_string(),
+            date: s
+                .played_at
+                .with_timezone(&chrono::Local)
+                .format("%b %-d")
+                .to_string(),
         })
         .collect()
 }
 
 /// "Your best: 91% on Dec 18" (`runs` best first), `None` without runs.
 pub fn best_line(runs: &[LocalRun]) -> Option<String> {
-    runs.first().map(|r| format!("Your best: {} on {}", r.percent, r.date))
+    runs.first()
+        .map(|r| format!("Your best: {} on {}", r.percent, r.date))
 }
 
 /// "1,204" for 1204.
@@ -391,15 +411,26 @@ pub fn thousands(n: u32) -> String {
 
 /// "1,204 players \u{b7} Play mode only".
 pub fn players_line(n: u32) -> String {
-    format!("{} {} \u{b7} Play mode only", thousands(n), if n == 1 { "player" } else { "players" })
+    format!(
+        "{} {} \u{b7} Play mode only",
+        thousands(n),
+        if n == 1 { "player" } else { "players" }
+    )
 }
 
 /// The rows of a ranking cut to a `room` px tall list, an entry being `row_h` tall, a
 /// separator `sep_h`, with `gap` between lines. The top of the list goes on, but the player's
 /// own row (and the separator before it) is kept.
 pub fn fit_rows(rows: &[PanelRow], room: f32, row_h: f32, sep_h: f32, gap: f32) -> Vec<PanelRow> {
-    let height = |r: &PanelRow| if *r == PanelRow::Separator { sep_h } else { row_h };
-    let total: f32 = rows.iter().map(height).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
+    let height = |r: &PanelRow| {
+        if *r == PanelRow::Separator {
+            sep_h
+        } else {
+            row_h
+        }
+    };
+    let total: f32 =
+        rows.iter().map(height).sum::<f32>() + gap * rows.len().saturating_sub(1) as f32;
     if total <= room {
         return rows.to_vec();
     }
@@ -407,11 +438,22 @@ pub fn fit_rows(rows: &[PanelRow], room: f32, row_h: f32, sep_h: f32, gap: f32) 
     let own_tail = n >= 2
         && rows[n - 2] == PanelRow::Separator
         && matches!(rows[n - 1], PanelRow::Entry { me: true, .. });
-    let (head, tail) = if own_tail { rows.split_at(n - 2) } else { (rows, &rows[..0]) };
-    let mut used: f32 = tail.iter().map(height).sum::<f32>() + gap * tail.len().saturating_sub(1) as f32;
+    let (head, tail) = if own_tail {
+        rows.split_at(n - 2)
+    } else {
+        (rows, &rows[..0])
+    };
+    let mut used: f32 =
+        tail.iter().map(height).sum::<f32>() + gap * tail.len().saturating_sub(1) as f32;
     let mut out = Vec::new();
     for r in head {
-        let next = used + height(r) + if out.is_empty() && tail.is_empty() { 0.0 } else { gap };
+        let next = used
+            + height(r)
+            + if out.is_empty() && tail.is_empty() {
+                0.0
+            } else {
+                gap
+            };
         if next > room {
             break;
         }
@@ -420,7 +462,11 @@ pub fn fit_rows(rows: &[PanelRow], room: f32, row_h: f32, sep_h: f32, gap: f32) 
     }
     // No top row fits beside the own row: show the own row alone, without its separator.
     if own_tail && out.is_empty() {
-        return if row_h <= room { tail[1..].to_vec() } else { Vec::new() };
+        return if row_h <= room {
+            tail[1..].to_vec()
+        } else {
+            Vec::new()
+        };
     }
     out.extend_from_slice(tail);
     out
@@ -737,7 +783,10 @@ pub(crate) mod tests {
             let (per, cols) = bucketing(total);
             for bar in 1..=total {
                 let (c, _) = selection_columns((bar, bar), total);
-                assert!(c < cols && c * per < bar && bar <= (c + 1) * per, "bar {bar} of {total} in column {c}");
+                assert!(
+                    c < cols && c * per < bar && bar <= (c + 1) * per,
+                    "bar {bar} of {total} in column {c}"
+                );
             }
         }
     }
@@ -748,9 +797,17 @@ pub(crate) mod tests {
         assert_eq!(snap_to_columns((4, 5), 121), (3, 6));
         assert_eq!(snap_to_columns((3, 6), 121), (3, 6));
         assert_eq!(snap_to_columns((1, 1), 121), (1, 2));
-        assert_eq!(snap_to_columns((121, 121), 121), (121, 121), "the last column holds one bar");
+        assert_eq!(
+            snap_to_columns((121, 121), 121),
+            (121, 121),
+            "the last column holds one bar"
+        );
         assert_eq!(snap_to_columns((120, 121), 121), (119, 121));
-        assert_eq!(snap_to_columns((9, 16), 48), (9, 16), "one bar a column: unchanged");
+        assert_eq!(
+            snap_to_columns((9, 16), 48),
+            (9, 16),
+            "one bar a column: unchanged"
+        );
         // The loop, the label and the outline all read the snapped bars.
         let bars = BarMap::from_file(&song().file);
         let snapped = snap_to_columns((4, 5), 121);
@@ -766,7 +823,11 @@ pub(crate) mod tests {
         let strip = Rect::new(0.0, 0.0, 610.0, 50.0);
         // 61 columns of 10 px: x = 605 is the last column, which starts at bar 121.
         assert_eq!(bar_at_x(605.0, strip, 121), 121);
-        assert_eq!(bar_at_x(15.0, strip, 121), 3, "the second column starts at bar 3");
+        assert_eq!(
+            bar_at_x(15.0, strip, 121),
+            3,
+            "the second column starts at bar 3"
+        );
         assert_eq!(bar_at_x(0.0, strip, 121), 1);
     }
 
@@ -833,7 +894,10 @@ pub(crate) mod tests {
         assert!(!t.you_play(lh, HandSelection::Right));
         assert!(t.you_play(lh, HandSelection::Left));
         assert!(!t.you_play(rh, HandSelection::Left));
-        assert!(!t.you_play(2, HandSelection::Right), "a third track plays for you");
+        assert!(
+            !t.you_play(2, HandSelection::Right),
+            "a third track plays for you"
+        );
         // Without hand tracks a chosen hand changes nothing.
         let one = rows_of(&[(None, &[60])]);
         assert!(one.you_play(0, HandSelection::Left));
@@ -843,8 +907,15 @@ pub(crate) mod tests {
     fn only_tracks_that_play_for_you_stay_hidden() {
         let mut t = rows_of(&[(None, &[72, 74]), (None, &[40, 43])]);
         let (rh, lh) = t.hand_tracks.unwrap();
-        let set = |t: &mut TracksData, id: usize, v: bool| t.rows.iter_mut().find(|r| r.track_id == id).unwrap().visible = v;
-        let vis = |t: &TracksData, id: usize| t.rows.iter().find(|r| r.track_id == id).unwrap().visible;
+        let set = |t: &mut TracksData, id: usize, v: bool| {
+            t.rows
+                .iter_mut()
+                .find(|r| r.track_id == id)
+                .unwrap()
+                .visible = v
+        };
+        let vis =
+            |t: &TracksData, id: usize| t.rows.iter().find(|r| r.track_id == id).unwrap().visible;
         // Right hand only: the left track plays for you and may stay hidden, the right may not.
         set(&mut t, lh, false);
         set(&mut t, rh, false);
@@ -888,7 +959,12 @@ pub(crate) mod tests {
 
     #[test]
     fn local_runs_are_the_best_three() {
-        let runs = local_runs(&[score(70.0, 2, 5), score(91.4, 4, 3), score(85.0, 3, 2), score(60.0, 1, 1)]);
+        let runs = local_runs(&[
+            score(70.0, 2, 5),
+            score(91.4, 4, 3),
+            score(85.0, 3, 2),
+            score(60.0, 1, 1),
+        ]);
         let pct: Vec<&str> = runs.iter().map(|r| r.percent.as_str()).collect();
         assert_eq!(pct, ["91%", "85%", "70%"]);
         assert_eq!(runs[0].stars, 4);
@@ -901,7 +977,14 @@ pub(crate) mod tests {
     fn a_cut_ranking_keeps_the_players_own_row() {
         use community_proto::api::BoardEntry;
         let entry = |rank: u32, me: bool| PanelRow::Entry {
-            entry: BoardEntry { rank, nickname: format!("p{rank}"), score: 1, accuracy: 0.9, stars: 3, played_at: 0 },
+            entry: BoardEntry {
+                rank,
+                nickname: format!("p{rank}"),
+                score: 1,
+                accuracy: 0.9,
+                stars: 3,
+                played_at: 0,
+            },
             me,
         };
         let mut rows: Vec<PanelRow> = (1..=10).map(|r| entry(r, false)).collect();
@@ -917,15 +1000,32 @@ pub(crate) mod tests {
         assert_eq!(cut[4], entry(25, true));
         assert_eq!(cut[2], entry(3, false));
         // Room only for the own row: just that.
-        assert_eq!(fit_rows(&rows, 50.0, 48.0, 16.0, 8.0), vec![entry(25, true)]);
-        assert_eq!(fit_rows(&rows, 100.0, 48.0, 16.0, 8.0), vec![entry(25, true)]);
+        assert_eq!(
+            fit_rows(&rows, 50.0, 48.0, 16.0, 8.0),
+            vec![entry(25, true)]
+        );
+        assert_eq!(
+            fit_rows(&rows, 100.0, 48.0, 16.0, 8.0),
+            vec![entry(25, true)]
+        );
         // Without an own row at the end the list is cut plainly.
         let top: Vec<PanelRow> = (1..=10).map(|r| entry(r, r == 3)).collect();
-        assert_eq!(fit_rows(&top, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0), top[..4].to_vec());
+        assert_eq!(
+            fit_rows(&top, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0),
+            top[..4].to_vec()
+        );
         assert!(fit_rows(&rows, 0.0, 48.0, 16.0, 8.0).is_empty());
         // The mockup's list (three entries and the own row, no separator) fits as it is.
-        let short = vec![entry(1, false), entry(2, false), entry(3, false), entry(14, true)];
-        assert_eq!(fit_rows(&short, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0), short);
+        let short = vec![
+            entry(1, false),
+            entry(2, false),
+            entry(3, false),
+            entry(14, true),
+        ];
+        assert_eq!(
+            fit_rows(&short, 4.0 * 48.0 + 3.0 * 8.0, 48.0, 16.0, 8.0),
+            short
+        );
     }
 
     #[test]
@@ -942,22 +1042,38 @@ pub(crate) mod tests {
         let bars = bars();
         assert_eq!(section_label(None, &bars), "Whole song");
         // Two seconds a bar: bars 2-3 are 0:02 to 0:06.
-        assert_eq!(section_label(Some((2, 3)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
-        assert_eq!(section_label(Some((3, 2)), &bars), "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06");
-        assert_eq!(section_label(Some((1, 1)), &bars), "Bar 1 \u{b7} 0:00\u{2013}0:02");
+        assert_eq!(
+            section_label(Some((2, 3)), &bars),
+            "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06"
+        );
+        assert_eq!(
+            section_label(Some((3, 2)), &bars),
+            "Bars 2\u{2013}3 \u{b7} 0:02\u{2013}0:06"
+        );
+        assert_eq!(
+            section_label(Some((1, 1)), &bars),
+            "Bar 1 \u{b7} 0:00\u{2013}0:02"
+        );
     }
 
     #[test]
     fn set_loop_clamps_to_the_song_and_switches_to_practice() {
         let mut plan = PlanState::new(PlayMode::Play);
         plan.set_loop((12, 16), 40);
-        assert_eq!((plan.loop_bars, plan.mode), (Some((12, 16)), PlayMode::Practice));
+        assert_eq!(
+            (plan.loop_bars, plan.mode),
+            (Some((12, 16)), PlayMode::Practice)
+        );
         plan.set_loop((38, 99), 40);
         assert_eq!(plan.loop_bars, Some((38, 40)));
         plan.set_loop((0, 0), 40);
         assert_eq!(plan.loop_bars, Some((1, 1)));
         plan.set_loop((9, 3), 40);
-        assert_eq!(plan.loop_bars, Some((3, 9)), "a reversed range is put in order");
+        assert_eq!(
+            plan.loop_bars,
+            Some((3, 9)),
+            "a reversed range is put in order"
+        );
         plan.set_loop((50, 60), 40);
         assert_eq!(plan.loop_bars, Some((40, 40)));
     }
@@ -994,7 +1110,11 @@ pub(crate) mod tests {
         plan.set_mode(PlayMode::Play);
         let s = plan.session(&base);
         assert_eq!((s.mode, s.speed), (PlayMode::Play, 1.0));
-        assert_eq!(s.hand_selection, HandSelection::Left, "Play keeps the chosen hand");
+        assert_eq!(
+            s.hand_selection,
+            HandSelection::Left,
+            "Play keeps the chosen hand"
+        );
         assert!(plan.speed_locked());
     }
 
@@ -1039,9 +1159,15 @@ pub(crate) mod tests {
     #[test]
     fn summary_captions() {
         let mut plan = PlanState::new(PlayMode::Learn);
-        assert_eq!(plan.summary(), "Learn \u{b7} both hands \u{b7} 75% \u{b7} whole song");
+        assert_eq!(
+            plan.summary(),
+            "Learn \u{b7} both hands \u{b7} 75% \u{b7} whole song"
+        );
         plan.loop_bars = Some((9, 16));
-        assert_eq!(plan.summary(), "Learn \u{b7} both hands \u{b7} 75% \u{b7} bars 9\u{2013}16");
+        assert_eq!(
+            plan.summary(),
+            "Learn \u{b7} both hands \u{b7} 75% \u{b7} bars 9\u{2013}16"
+        );
         plan.loop_bars = Some((4, 4));
         assert!(plan.summary().ends_with("bar 4"));
         plan.loop_bars = Some((9, 16));
@@ -1050,7 +1176,10 @@ pub(crate) mod tests {
         assert_eq!(plan.summary(), "Play \u{b7} right hand \u{b7} whole song");
         plan.set_mode(PlayMode::Practice);
         plan.hands = HandSelection::Left;
-        assert_eq!(plan.summary(), "Practice \u{b7} left hand \u{b7} 100% \u{b7} bars 9\u{2013}16");
+        assert_eq!(
+            plan.summary(),
+            "Practice \u{b7} left hand \u{b7} 100% \u{b7} bars 9\u{2013}16"
+        );
     }
 
     #[test]
@@ -1079,13 +1208,25 @@ pub(crate) mod tests {
         e.last_played_at = None;
         e.composer = None;
         e.track_count = 1;
-        let d = SongDetailsData::build_on(&e, &song(), None, &bars(), chrono::Local::now().date_naive());
+        let d = SongDetailsData::build_on(
+            &e,
+            &song(),
+            None,
+            &bars(),
+            chrono::Local::now().date_naive(),
+        );
         assert!(d.played.is_none() && d.score.is_none());
         assert_eq!(d.tracks, "1 track");
         // No composer: the folder the file is in.
         assert_eq!(d.overline.as_deref(), Some("Beethoven"));
         e.play_count = 1;
-        let d = SongDetailsData::build_on(&e, &song(), None, &bars(), chrono::Local::now().date_naive());
+        let d = SongDetailsData::build_on(
+            &e,
+            &song(),
+            None,
+            &bars(),
+            chrono::Local::now().date_naive(),
+        );
         assert_eq!(d.played.as_deref(), Some("Played 1 time"));
     }
 
@@ -1095,18 +1236,35 @@ pub(crate) mod tests {
         let today = chrono::Local::now().date_naive();
         let mine = record("/music/Fur Elise.mid", 5.0);
         let d = SongDetailsData::build_on(&e, &song(), Some(&mine), &bars(), today);
-        assert_eq!(d.resume, Some(ResumeInfo { bar: 3, position_secs: 5.0 }));
+        assert_eq!(
+            d.resume,
+            Some(ResumeInfo {
+                bar: 3,
+                position_secs: 5.0
+            })
+        );
         let other = record("/music/Canon.mid", 5.0);
-        assert!(SongDetailsData::build_on(&e, &song(), Some(&other), &bars(), today).resume.is_none());
+        assert!(
+            SongDetailsData::build_on(&e, &song(), Some(&other), &bars(), today)
+                .resume
+                .is_none()
+        );
         let at_start = record("/music/Fur Elise.mid", 0.0);
-        assert!(SongDetailsData::build_on(&e, &song(), Some(&at_start), &bars(), today).resume.is_none());
+        assert!(
+            SongDetailsData::build_on(&e, &song(), Some(&at_start), &bars(), today)
+                .resume
+                .is_none()
+        );
     }
 
     #[test]
     fn overflow_item_visibility() {
         use Overflow::{EditRecording, Share};
         assert_eq!(overflow_items(true, false, false), vec![Share]);
-        assert_eq!(overflow_items(true, false, true), vec![Share, EditRecording]);
+        assert_eq!(
+            overflow_items(true, false, true),
+            vec![Share, EditRecording]
+        );
         // A downloaded community song is not offered for sharing again.
         assert!(overflow_items(true, true, false).is_empty());
         // No community server: no sharing.

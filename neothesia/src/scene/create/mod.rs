@@ -82,15 +82,25 @@ impl DraftGuard {
 
     /// The recording to open right away, when there is no draft in the way.
     pub fn open_now(&mut self) -> Option<PathBuf> {
-        if self.blocked() { None } else { self.open.take() }
+        if self.blocked() {
+            None
+        } else {
+            self.open.take()
+        }
     }
 }
 
 /// Whether saving writes over the file being edited: only when the title is unchanged (it is
 /// the same recording). A new title goes through the name rules and keeps the old file.
-pub fn save_target(current: Option<&std::path::Path>, loaded_title: &str, new_title: &str) -> SaveTarget {
+pub fn save_target(
+    current: Option<&std::path::Path>,
+    loaded_title: &str,
+    new_title: &str,
+) -> SaveTarget {
     match current {
-        Some(path) if loaded_title.trim() == new_title.trim() => SaveTarget::Replace(path.to_path_buf()),
+        Some(path) if loaded_title.trim() == new_title.trim() => {
+            SaveTarget::Replace(path.to_path_buf())
+        }
         _ => SaveTarget::New,
     }
 }
@@ -104,7 +114,10 @@ fn send_tracked(conn: &OutputConnection, channel: u8, message: MidiMessage) {
 fn note_message(pitch: u8, vel: u8, on: bool) -> MidiMessage {
     let key = pitch.into();
     if on {
-        MidiMessage::NoteOn { key, vel: vel.into() }
+        MidiMessage::NoteOn {
+            key,
+            vel: vel.into(),
+        }
     } else {
         MidiMessage::NoteOff { key, vel: 0.into() }
     }
@@ -123,7 +136,9 @@ fn leave_event(
         return None;
     }
     if open_settings {
-        return Some(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices));
+        return Some(NeothesiaEvent::ShowSettingsSection(
+            crate::scene::settings::SettingsSection::Devices,
+        ));
     }
     if let Some(path) = share {
         return Some(NeothesiaEvent::ShareToCommunity(ShareTarget::Song(path)));
@@ -232,7 +247,12 @@ impl CreateScene {
     }
 
     /// The page without a `Context`: what `new` builds, and what the tests build.
-    fn build(dir: Option<PathBuf>, found_draft: Option<EditDoc>, open: Option<PathBuf>, transcribe: transcribe::TranscribePanel) -> Self {
+    fn build(
+        dir: Option<PathBuf>,
+        found_draft: Option<EditDoc>,
+        open: Option<PathBuf>,
+        transcribe: transcribe::TranscribePanel,
+    ) -> Self {
         let mut scene = Self {
             mode: Mode::Record,
             settings: RecordSettings::default(),
@@ -266,7 +286,11 @@ impl CreateScene {
     }
 
     fn refresh_recordings(&mut self) {
-        let entries = self.dir.as_deref().map(store::list_recordings).unwrap_or_default();
+        let entries = self
+            .dir
+            .as_deref()
+            .map(store::list_recordings)
+            .unwrap_or_default();
         self.recordings = data::recording_rows(&entries, data::local_date(SystemTime::now()));
     }
 
@@ -274,7 +298,10 @@ impl CreateScene {
         match store::open(&path) {
             Ok(doc) => {
                 let meta = store::read_meta(&path);
-                self.title = meta.as_ref().and_then(|m| m.title.clone()).unwrap_or_default();
+                self.title = meta
+                    .as_ref()
+                    .and_then(|m| m.title.clone())
+                    .unwrap_or_default();
                 self.artist = meta.and_then(|m| m.artist).unwrap_or_default();
                 self.load_doc(doc);
                 self.current = Some(path);
@@ -335,7 +362,10 @@ impl CreateScene {
     }
 
     fn inputs(ctx: &Context) -> Inputs {
-        Inputs::from_devices(&ctx.midi_input.devices(), &ctx.midi_input.microphone_status())
+        Inputs::from_devices(
+            &ctx.midi_input.devices(),
+            &ctx.midi_input.microphone_status(),
+        )
     }
 
     fn start_take(&mut self, ctx: &mut Context) {
@@ -358,7 +388,9 @@ impl CreateScene {
 
     /// Stop the running take and open what it recorded.
     fn stop_take(&mut self, ctx: &mut Context) {
-        let Some((clicks, recorded)) = self.end_take(Instant::now()) else { return };
+        let Some((clicks, recorded)) = self.end_take(Instant::now()) else {
+            return;
+        };
         for (ch, note, vel, on) in clicks {
             Self::send_note(ctx, ch, note, vel, on);
         }
@@ -375,7 +407,12 @@ impl CreateScene {
         let fin = take.finish(now);
         let recorded = match fin.notes {
             Ok(notes) => {
-                let doc = EditDoc { notes, bpm: fin.bpm, metre: fin.metre, ..EditDoc::default() };
+                let doc = EditDoc {
+                    notes,
+                    bpm: fin.bpm,
+                    metre: fin.metre,
+                    ..EditDoc::default()
+                };
                 self.load_doc(doc);
                 self.dirty = true;
                 self.title.clear();
@@ -403,7 +440,11 @@ impl CreateScene {
             self.stop_playback(ctx);
         } else if !self.editor.doc.notes.is_empty() {
             self.conn = Some(ctx.output_manager.connection().clone());
-            self.playback = Some(Playback::new(&self.editor.doc, self.roll.cursor, Instant::now()));
+            self.playback = Some(Playback::new(
+                &self.editor.doc,
+                self.roll.cursor,
+                Instant::now(),
+            ));
         }
     }
 
@@ -447,10 +488,13 @@ impl CreateScene {
     }
 
     fn save(&mut self, ctx: &mut Context, target: Option<SaveTarget>) {
-        let (Some(dir), Some(form)) = (self.dir.clone(), self.form.as_mut()) else { return };
+        let (Some(dir), Some(form)) = (self.dir.clone(), self.form.as_mut()) else {
+            return;
+        };
         let title = form.title.text.trim().to_string();
         let artist = form.artist_text();
-        let target = target.unwrap_or_else(|| save_target(self.current.as_deref(), &self.title, &title));
+        let target =
+            target.unwrap_or_else(|| save_target(self.current.as_deref(), &self.title, &title));
         match store::save(&dir, &self.editor.doc, &title, artist.as_deref(), target) {
             Ok(path) => {
                 self.current = Some(path);
@@ -495,7 +539,12 @@ impl Drop for CreateScene {
         if let Some(take) = self.take.take() {
             let fin = take.finish(Instant::now());
             if let Ok(notes) = fin.notes {
-                self.editor = Editor::new(EditDoc { notes, bpm: fin.bpm, metre: fin.metre, ..EditDoc::default() });
+                self.editor = Editor::new(EditDoc {
+                    notes,
+                    bpm: fin.bpm,
+                    metre: fin.metre,
+                    ..EditDoc::default()
+                });
                 self.mode = Mode::Edit;
                 self.dirty = true;
             }
@@ -563,12 +612,18 @@ impl PlyScene for CreateScene {
 
         if self.roll_keys_live(crate::ui::kit::focus::text_focused()) {
             let command = crate::gfx::command_down();
-            if (is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace)) && !self.editor.doc.selection.is_empty() {
+            if (is_key_pressed(KeyCode::Delete) || is_key_pressed(KeyCode::Backspace))
+                && !self.editor.doc.selection.is_empty()
+            {
                 let ids = self.editor.doc.selection.iter().copied().collect();
                 self.apply(Command::Delete(ids));
             }
             if command && is_key_pressed(KeyCode::Z) {
-                let moved = if crate::gfx::shift_down() { self.editor.redo() } else { self.editor.undo() };
+                let moved = if crate::gfx::shift_down() {
+                    self.editor.redo()
+                } else {
+                    self.editor.undo()
+                };
                 self.dirty |= moved;
                 self.roll.cancel_drag();
             }
@@ -705,7 +760,9 @@ impl CreateScene {
     /// Resume: the draft opens in the editor. After Back the editor is as it was, with its
     /// undo history; a draft found on disk is loaded.
     fn resume_draft(&mut self) {
-        let Some(doc) = self.guard.resume() else { return };
+        let Some(doc) = self.guard.resume() else {
+            return;
+        };
         if self.parked {
             self.parked = false;
             self.mode = Mode::Edit;
@@ -732,7 +789,8 @@ impl CreateScene {
     /// opened from a file and not edited since.
     fn overline(&self, now: Instant) -> String {
         data::editor_overline(
-            self.draft_written.map(|t| now.saturating_duration_since(t).as_secs()),
+            self.draft_written
+                .map(|t| now.saturating_duration_since(t).as_secs()),
             self.current.is_some() && !self.dirty,
         )
     }
@@ -776,7 +834,11 @@ impl CreateScene {
             if out.record {
                 self.start_take(ctx);
             } else if out.empty_roll {
-                let doc = EditDoc { bpm: self.settings.bpm, metre: self.settings.metre, ..EditDoc::default() };
+                let doc = EditDoc {
+                    bpm: self.settings.bpm,
+                    metre: self.settings.metre,
+                    ..EditDoc::default()
+                };
                 self.load_doc(doc);
             } else if out.transcribe || out.buy_minutes {
                 if out.buy_minutes {
@@ -787,16 +849,35 @@ impl CreateScene {
                 self.open_file(ctx, path);
             }
         }
-        leave_event(self.take.is_some(), out.open_settings, out.share, out.library, &mut ctx.pending_library_source)
+        leave_event(
+            self.take.is_some(),
+            out.open_settings,
+            out.share,
+            out.library,
+            &mut ctx.pending_library_source,
+        )
     }
 
     fn render_record(&mut self, ctx: &mut Context, content: Rect) -> view::Outcome {
         let mic = record::mic_meter(ctx.midi_input.microphone_level_db());
-        self.draw_record(Self::inputs(ctx), mic, server_url().is_some(), Instant::now(), content)
+        self.draw_record(
+            Self::inputs(ctx),
+            mic,
+            server_url().is_some(),
+            Instant::now(),
+            content,
+        )
     }
 
     /// The landing, from what `render_record` read of the app.
-    fn draw_record(&mut self, inputs: Inputs, mic: f32, server: bool, now: Instant, content: Rect) -> view::Outcome {
+    fn draw_record(
+        &mut self,
+        inputs: Inputs,
+        mic: f32,
+        server: bool,
+        now: Instant,
+        content: Rect,
+    ) -> view::Outcome {
         let take = self.take.as_ref().map(|t| TakeView::of(t, now, Some(mic)));
         let props = view::Props {
             inputs,
@@ -850,7 +931,12 @@ impl CreateScene {
 
     /// What the Transcribe panel does this frame; a finished job opens in the editor.
     fn update_transcribe(&mut self, ctx: &mut Context) {
-        let tick = tx_tick(self.mode, self.take.is_some(), self.guard.blocked(), self.transcribe.keeps_running());
+        let tick = tx_tick(
+            self.mode,
+            self.take.is_some(),
+            self.guard.blocked(),
+            self.transcribe.keeps_running(),
+        );
         match tick {
             TxTick::Idle => {}
             TxTick::Balance => self.transcribe.update_balance(ctx),
@@ -906,7 +992,8 @@ impl CreateScene {
         // The roll reads the mouse itself, and stays quiet under a dialog or an open menu.
         self.roll.set_rect(lay.roll);
         let (mx, my) = vmouse();
-        let modal = self.prompt != DraftPrompt::None || self.form.is_some() || self.ui.overlays.is_open();
+        let modal =
+            self.prompt != DraftPrompt::None || self.form.is_some() || self.ui.overlays.is_open();
         let input = RollInput {
             mx,
             my,
@@ -948,7 +1035,10 @@ impl CreateScene {
         }
         if let Some(grid) = out.quantize {
             self.roll.grid = grid;
-            self.apply(Command::Quantize { ids: selection, grid });
+            self.apply(Command::Quantize {
+                ids: selection,
+                grid,
+            });
         }
         if let Some(on) = out.snap {
             self.roll.snap = on;
@@ -980,7 +1070,10 @@ mod tests {
         let mut g = DraftGuard::new(Some(EditDoc::default()), Some(path.clone()));
         assert!(g.blocked());
         assert_eq!(g.open_now(), None);
-        assert!(g.blocked(), "asking again (Escape, a click elsewhere) changes nothing");
+        assert!(
+            g.blocked(),
+            "asking again (Escape, a click elsewhere) changes nothing"
+        );
         // Discard unblocks and yields the recording that was asked for.
         assert_eq!(g.discard(), Some(path.clone()));
         assert!(!g.blocked());
@@ -996,7 +1089,10 @@ mod tests {
     #[test]
     fn a_title_change_does_not_overwrite_the_old_file() {
         let cur = PathBuf::from("song-2.mid");
-        assert_eq!(save_target(Some(&cur), "Song", " Song "), SaveTarget::Replace(cur.clone()));
+        assert_eq!(
+            save_target(Some(&cur), "Song", " Song "),
+            SaveTarget::Replace(cur.clone())
+        );
         assert_eq!(save_target(Some(&cur), "Song", "Other"), SaveTarget::New);
         assert_eq!(save_target(None, "", "Song"), SaveTarget::New);
     }
@@ -1005,7 +1101,11 @@ mod tests {
         transcribe::TranscribePanel::with_tap(devices::mic::AudioTap::new(), None)
     }
 
-    fn scene_in(dir: &std::path::Path, draft: Option<EditDoc>, open: Option<PathBuf>) -> CreateScene {
+    fn scene_in(
+        dir: &std::path::Path,
+        draft: Option<EditDoc>,
+        open: Option<PathBuf>,
+    ) -> CreateScene {
         CreateScene::build(Some(dir.to_path_buf()), draft, open, panel())
     }
 
@@ -1017,7 +1117,10 @@ mod tests {
             len_beats: 1.0,
             velocity: 90,
         };
-        EditDoc { notes: vec![note], ..EditDoc::default() }
+        EditDoc {
+            notes: vec![note],
+            ..EditDoc::default()
+        }
     }
 
     #[test]
@@ -1025,11 +1128,20 @@ mod tests {
         use midi_file::midly::num::u7;
         let dir = tempfile::tempdir().unwrap();
         let mut scene = scene_in(dir.path(), None, None);
-        scene.settings = RecordSettings { input: record::Input::Microphone, bpm: 120.0, metre: Metre::SixEight, metronome: false, count_in: false };
+        scene.settings = RecordSettings {
+            input: record::Input::Microphone,
+            bpm: 120.0,
+            metre: Metre::SixEight,
+            metronome: false,
+            count_in: false,
+        };
         let t0 = Instant::now();
         assert!(scene.begin_take(t0));
         let take = scene.take.as_ref().unwrap();
-        assert_eq!((take.input(), take.bpm(), take.metre()), (record::Input::Microphone, 120.0, Metre::SixEight));
+        assert_eq!(
+            (take.input(), take.bpm(), take.metre()),
+            (record::Input::Microphone, 120.0, Metre::SixEight)
+        );
         scene.sync_nav_lock();
         assert!(crate::ui::shell::nav_locked(), "locked from the count-in");
 
@@ -1040,11 +1152,21 @@ mod tests {
         assert!(!crate::ui::shell::nav_locked(), "unlocked after Stop");
 
         // Stop after playing: the take opens in the editor, unsaved.
-        scene.settings = RecordSettings { input: record::Input::Keyboard, count_in: false, ..RecordSettings::default() };
+        scene.settings = RecordSettings {
+            input: record::Input::Keyboard,
+            count_in: false,
+            ..RecordSettings::default()
+        };
         let t0 = Instant::now();
         scene.begin_take(t0);
-        let on = MidiMessage::NoteOn { key: u7::new(60), vel: u7::new(90) };
-        let off = MidiMessage::NoteOff { key: u7::new(60), vel: u7::new(0) };
+        let on = MidiMessage::NoteOn {
+            key: u7::new(60),
+            vel: u7::new(90),
+        };
+        let off = MidiMessage::NoteOff {
+            key: u7::new(60),
+            vel: u7::new(0),
+        };
         scene.handle_midi_event_stamped(0, &on, t0 + Duration::from_millis(100), 0.0, false);
         scene.handle_midi_event_stamped(0, &off, t0 + Duration::from_millis(600), 0.0, false);
         let (_, recorded) = scene.end_take(t0 + Duration::from_secs(1)).unwrap();
@@ -1079,7 +1201,10 @@ mod tests {
             });
             left
         };
-        assert!(escape_left_for_back(&scene), "the landing leaves Escape to the shell's Back");
+        assert!(
+            escape_left_for_back(&scene),
+            "the landing leaves Escape to the shell's Back"
+        );
         scene.begin_take(Instant::now());
         assert!(!escape_left_for_back(&scene), "a take swallows it");
         crate::ui::kit::reset();
@@ -1103,7 +1228,10 @@ mod tests {
         scene.mode = Mode::Edit;
         assert!(scene.roll_shortcuts_on());
         scene.form = Some(SaveForm::new("", ""));
-        assert!(!scene.roll_shortcuts_on(), "Space and Delete belong to the Save dialog's text");
+        assert!(
+            !scene.roll_shortcuts_on(),
+            "Space and Delete belong to the Save dialog's text"
+        );
         scene.form = None;
         scene.prompt = DraftPrompt::ConfirmDiscard;
         assert!(!scene.roll_shortcuts_on());
@@ -1115,16 +1243,27 @@ mod tests {
         let event = leave_event(false, true, None, false, &mut pending);
         assert!(matches!(
             event,
-            Some(NeothesiaEvent::ShowSettingsSection(crate::scene::settings::SettingsSection::Devices))
+            Some(NeothesiaEvent::ShowSettingsSection(
+                crate::scene::settings::SettingsSection::Devices
+            ))
         ));
     }
 
     #[test]
     fn open_in_library_asks_the_library_for_recordings_once() {
         let mut pending = None;
-        assert!(matches!(library_event(&mut pending), NeothesiaEvent::ShowSongLibrary(None)));
-        assert_eq!(crate::scene::library::query::take_pending_source(&mut pending), Some(Source::Recordings));
-        assert_eq!(crate::scene::library::query::take_pending_source(&mut pending), None);
+        assert!(matches!(
+            library_event(&mut pending),
+            NeothesiaEvent::ShowSongLibrary(None)
+        ));
+        assert_eq!(
+            crate::scene::library::query::take_pending_source(&mut pending),
+            Some(Source::Recordings)
+        );
+        assert_eq!(
+            crate::scene::library::query::take_pending_source(&mut pending),
+            None
+        );
     }
 
     #[test]
@@ -1132,12 +1271,25 @@ mod tests {
         let pending_source = |take: bool, share: bool, settings: bool, library: bool| {
             let mut pending = None;
             let path = share.then(|| PathBuf::from("a.mid"));
-            (leave_event(take, settings, path, library, &mut pending), pending)
+            (
+                leave_event(take, settings, path, library, &mut pending),
+                pending,
+            )
         };
-        for (share, settings, library) in [(false, false, true), (true, false, false), (false, true, false)] {
+        for (share, settings, library) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
             let (event, pending) = pending_source(true, share, settings, library);
-            assert!(event.is_none() && pending.is_none(), "{share} {settings} {library}: nothing leaves mid-take");
-            assert!(pending_source(false, share, settings, library).0.is_some(), "and it does once the take is over");
+            assert!(
+                event.is_none() && pending.is_none(),
+                "{share} {settings} {library}: nothing leaves mid-take"
+            );
+            assert!(
+                pending_source(false, share, settings, library).0.is_some(),
+                "and it does once the take is over"
+            );
         }
 
         // The cards draw off while a take runs, so a click on a row or a link is not even reported.
@@ -1151,15 +1303,25 @@ mod tests {
         let click = |scene: &mut CreateScene, r: Rect| {
             use crate::ui::kit::testing::{frame, press, release};
             let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-            let inputs = Inputs { keyboard: true, microphone: true };
+            let inputs = Inputs {
+                keyboard: true,
+                microphone: true,
+            };
             let mut out = view::Outcome::default();
             for input in [press(x, y), release(x, y)] {
-                frame(input, || out = scene.draw_record(inputs, 0.0, true, Instant::now(), content));
+                frame(input, || {
+                    out = scene.draw_record(inputs, 0.0, true, Instant::now(), content)
+                });
             }
             out
         };
         let row = view::row_parts(view::row_rects(&l)[0], true);
-        for r in [view::library_link_rect(&l), row.edit, view::tx_parts(l.transcribe, Some(1)).button, view::roll_button(l.empty_roll)] {
+        for r in [
+            view::library_link_rect(&l),
+            row.edit,
+            view::tx_parts(l.transcribe, Some(1)).button,
+            view::roll_button(l.empty_roll),
+        ] {
             assert_eq!(click(&mut scene, r), view::Outcome::default());
         }
         let out = click(&mut scene, row.more);
@@ -1177,9 +1339,19 @@ mod tests {
         let scene = scene_in(dir.path(), None, None);
         let titles: Vec<_> = scene.recordings.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles.len(), 2);
-        assert!(titles.contains(&"Ode to Joy") && titles.contains(&"Greensleeves"), "{titles:?}");
-        let row = scene.recordings.iter().find(|r| r.title == "Ode to Joy").unwrap();
-        assert_eq!((row.subtitle.as_str(), row.length.as_str()), ("Beethoven", "0:01"));
+        assert!(
+            titles.contains(&"Ode to Joy") && titles.contains(&"Greensleeves"),
+            "{titles:?}"
+        );
+        let row = scene
+            .recordings
+            .iter()
+            .find(|r| r.title == "Ode to Joy")
+            .unwrap();
+        assert_eq!(
+            (row.subtitle.as_str(), row.length.as_str()),
+            ("Beethoven", "0:01")
+        );
         assert_eq!(row.edited, "Edited today");
     }
 
@@ -1191,28 +1363,41 @@ mod tests {
 
     #[test]
     fn space_toggles_play_only_when_no_text_field_has_focus() {
-        use crate::ui::kit::text_input::{TextInput, text_field};
         use crate::ui::kit::testing::{frame, keys, press, release};
+        use crate::ui::kit::text_input::{TextInput, text_field};
         let dir = tempfile::tempdir().unwrap();
         let mut scene = editing(dir.path());
         let space = || keys(&[KeyCode::Space]);
         crate::ui::kit::reset();
-        assert!(scene.roll_keys_live(crate::ui::kit::focus::text_focused()), "nothing has focus");
+        assert!(
+            scene.roll_keys_live(crate::ui::kit::focus::text_focused()),
+            "nothing has focus"
+        );
         frame(space(), || scene.editor_space());
         assert!(scene.edit_act.play, "Space plays with nothing focused");
         scene.edit_act = EditAct::default();
 
         // A kit text field takes the keyboard: Space and Delete are its text.
         let field = Rect::new(10.0, 10.0, 300.0, 48.0);
-        let (id, mut text) = (crate::ui::kit::WidgetId::new("field"), TextInput::new(20, ""));
+        let (id, mut text) = (
+            crate::ui::kit::WidgetId::new("field"),
+            TextInput::new(20, ""),
+        );
         let draw = |text: &mut TextInput| {
             text_field(id, field, text, None, true);
         };
-        for input in [FrameInput::default(), press(20.0, 30.0), release(20.0, 30.0)] {
+        for input in [
+            FrameInput::default(),
+            press(20.0, 30.0),
+            release(20.0, 30.0),
+        ] {
             frame(input, || draw(&mut text));
         }
         assert!(crate::ui::kit::focus::text_focused());
-        assert!(!scene.roll_keys_live(crate::ui::kit::focus::text_focused()), "a focused text field owns Delete and undo");
+        assert!(
+            !scene.roll_keys_live(crate::ui::kit::focus::text_focused()),
+            "a focused text field owns Delete and undo"
+        );
         frame(space(), || {
             draw(&mut text);
             scene.editor_space();
@@ -1239,7 +1424,10 @@ mod tests {
         assert!(scene.dirty);
         scene.leave_editor();
         assert_eq!(scene.mode, Mode::Record, "the same scene, the landing");
-        assert!(store::read_draft(dir.path()).is_some_and(|d| d.bpm == 90.0), "written on leave");
+        assert!(
+            store::read_draft(dir.path()).is_some_and(|d| d.bpm == 90.0),
+            "written on leave"
+        );
         assert!(scene.guard.blocked(), "the landing shows the draft banner");
         // Resume: the editor is as it was, edits and undo history included.
         scene.resume_draft();
@@ -1262,7 +1450,10 @@ mod tests {
         scene.leave_editor();
         assert!(store::read_draft(dir.path()).is_some());
         assert_eq!(scene.discard_waiting_draft(), None);
-        assert!(store::read_draft(dir.path()).is_none(), "the draft file is gone");
+        assert!(
+            store::read_draft(dir.path()).is_none(),
+            "the draft file is gone"
+        );
         assert!(!scene.guard.blocked() && !scene.dirty && scene.editor.doc.notes.is_empty());
     }
 
@@ -1283,7 +1474,10 @@ mod tests {
         let esc = || keys(&[KeyCode::Escape]);
         crate::ui::kit::reset();
         frame(esc(), || scene.editor_escape(true));
-        assert!(!scene.edit_act.back, "a closed menu or dialog took this Escape");
+        assert!(
+            !scene.edit_act.back,
+            "a closed menu or dialog took this Escape"
+        );
         scene.form = Some(SaveForm::new("", ""));
         frame(esc(), || scene.editor_escape(false));
         assert!(!scene.edit_act.back, "the Save dialog is open");
@@ -1316,14 +1510,35 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut scene = scene_in(dir.path(), None, None);
         scene.mode = Mode::Transcribe;
-        let job = crate::create::transcribe::JobFile { id: "job-1".to_string(), upload_id: "up-1".to_string(), started_at: 0 };
-        scene.transcribe.set_state_for_test(crate::create::transcribe::TranscribeState::Running(40), Some(job));
+        let job = crate::create::transcribe::JobFile {
+            id: "job-1".to_string(),
+            upload_id: "up-1".to_string(),
+            started_at: 0,
+        };
+        scene.transcribe.set_state_for_test(
+            crate::create::transcribe::TranscribeState::Running(40),
+            Some(job),
+        );
         scene.leave_transcribe();
         assert_eq!(scene.mode, Mode::Record, "the same scene, the landing");
-        assert!(scene.transcribe.keeps_running(), "the job is still followed");
-        assert!(matches!(scene.transcribe.state(), crate::create::transcribe::TranscribeState::Running(40)));
+        assert!(
+            scene.transcribe.keeps_running(),
+            "the job is still followed"
+        );
+        assert!(matches!(
+            scene.transcribe.state(),
+            crate::create::transcribe::TranscribeState::Running(40)
+        ));
         assert!(scene.transcribe.cancellable());
-        assert_eq!(tx_tick(scene.mode, false, scene.guard.blocked(), scene.transcribe.keeps_running()), TxTick::Follow);
+        assert_eq!(
+            tx_tick(
+                scene.mode,
+                false,
+                scene.guard.blocked(),
+                scene.transcribe.keeps_running()
+            ),
+            TxTick::Follow
+        );
     }
 
     #[test]
@@ -1335,10 +1550,16 @@ mod tests {
         scene.mode = Mode::Transcribe;
         crate::ui::kit::reset();
         frame(esc(), || scene.transcribe_escape(true));
-        assert!(!scene.tx_out.back, "a closed menu or dialog took this Escape");
+        assert!(
+            !scene.tx_out.back,
+            "a closed menu or dialog took this Escape"
+        );
         scene.transcribe.open_dialog_for_test();
         frame(esc(), || scene.transcribe_escape(false));
-        assert!(!scene.tx_out.back, "the nickname dialog is open: it closes first");
+        assert!(
+            !scene.tx_out.back,
+            "the nickname dialog is open: it closes first"
+        );
         scene.transcribe.nickname_cancelled();
         frame(esc(), || scene.transcribe_escape(false));
         assert!(scene.tx_out.back, "then Escape goes back to the landing");
@@ -1358,7 +1579,10 @@ mod tests {
         assert_eq!(scene.overline(now), "Create \u{b7} not saved yet");
         scene.write_draft_if_dirty();
         let written = scene.draft_written.expect("written");
-        assert_eq!(scene.overline(written + Duration::from_secs(8)), "Create \u{b7} draft saved 8 s ago");
+        assert_eq!(
+            scene.overline(written + Duration::from_secs(8)),
+            "Create \u{b7} draft saved 8 s ago"
+        );
         // A recording opened from a file and not edited.
         scene.dirty = false;
         scene.draft_written = None;
@@ -1372,24 +1596,62 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut scene = editing(dir.path());
         scene.editor.doc.selection = [0].into();
-        scene.apply_edit(editor::EditOutcome { set_hand: Some(Hand::Left), ..Default::default() });
+        scene.apply_edit(editor::EditOutcome {
+            set_hand: Some(Hand::Left),
+            ..Default::default()
+        });
         assert_eq!(scene.editor.doc.notes[0].hand, Hand::Left);
         assert!(scene.dirty && scene.editor.can_undo());
         // The hand it already has is no edit.
         let undo_depth = scene.editor.can_undo();
-        scene.apply_edit(editor::EditOutcome { set_hand: Some(Hand::Left), ..Default::default() });
+        scene.apply_edit(editor::EditOutcome {
+            set_hand: Some(Hand::Left),
+            ..Default::default()
+        });
         assert!(scene.editor.undo() && scene.editor.doc.notes[0].hand == Hand::Right);
-        assert!(undo_depth && !scene.editor.can_undo(), "one change, one undo");
-        scene.apply_edit(editor::EditOutcome { redo: true, ..Default::default() });
+        assert!(
+            undo_depth && !scene.editor.can_undo(),
+            "one change, one undo"
+        );
+        scene.apply_edit(editor::EditOutcome {
+            redo: true,
+            ..Default::default()
+        });
         assert_eq!(scene.editor.doc.notes[0].hand, Hand::Left);
-        scene.apply_edit(editor::EditOutcome { tempo: Some(300.0), snap: Some(false), metre: Some(Metre::SixEight), ..Default::default() });
-        assert_eq!((scene.editor.doc.bpm, scene.editor.doc.metre, scene.roll.snap), (MAX_BPM, Metre::SixEight, false));
+        scene.apply_edit(editor::EditOutcome {
+            tempo: Some(300.0),
+            snap: Some(false),
+            metre: Some(Metre::SixEight),
+            ..Default::default()
+        });
+        assert_eq!(
+            (
+                scene.editor.doc.bpm,
+                scene.editor.doc.metre,
+                scene.roll.snap
+            ),
+            (MAX_BPM, Metre::SixEight, false)
+        );
         assert_eq!(scene.roll.grid, Metre::SixEight.default_grid());
-        scene.apply_edit(editor::EditOutcome { delete: true, ..Default::default() });
+        scene.apply_edit(editor::EditOutcome {
+            delete: true,
+            ..Default::default()
+        });
         assert!(scene.editor.doc.notes.is_empty());
-        scene.apply_edit(editor::EditOutcome { save: true, back: true, play: true, ..Default::default() });
+        scene.apply_edit(editor::EditOutcome {
+            save: true,
+            back: true,
+            play: true,
+            ..Default::default()
+        });
         assert!(scene.form.is_some());
-        assert_eq!(scene.edit_act, EditAct { back: true, play: true });
+        assert_eq!(
+            scene.edit_act,
+            EditAct {
+                back: true,
+                play: true
+            }
+        );
         // New is gone: the page has no way to start over from the editor.
         assert_eq!(scene.prompt, DraftPrompt::None);
     }
@@ -1405,9 +1667,17 @@ mod tests {
                 scene.title = "T".repeat(80);
                 let content = editor::tests::content(window);
                 let shapes = editor::tests::headless(window, kind, || scene.render_edit(content));
-                assert!(shapes.len() > 80, "{window} {kind:?}: {} shapes", shapes.len());
+                assert!(
+                    shapes.len() > 80,
+                    "{window} {kind:?}: {} shapes",
+                    shapes.len()
+                );
                 let lay = editor::editor_layout(content, &editor::status_of(&scene.editor.doc));
-                assert_eq!(scene.roll.card(), lay.roll, "the roll sits in its card at {window}");
+                assert_eq!(
+                    scene.roll.card(),
+                    lay.roll,
+                    "the roll sits in its card at {window}"
+                );
             }
         }
     }
@@ -1417,32 +1687,82 @@ mod tests {
     fn ode_to_joy() -> EditDoc {
         use course_model::smf::{Hand, LessonNote};
         let tune: [(u8, f32); 30] = [
-            (64, 1.0), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0),
-            (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (64, 1.5), (62, 0.5), (62, 2.0),
-            (64, 1.0), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0),
-            (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (62, 1.5), (60, 0.5), (60, 2.0),
+            (64, 1.0),
+            (64, 1.0),
+            (65, 1.0),
+            (67, 1.0),
+            (67, 1.0),
+            (65, 1.0),
+            (64, 1.0),
+            (62, 1.0),
+            (60, 1.0),
+            (60, 1.0),
+            (62, 1.0),
+            (64, 1.0),
+            (64, 1.5),
+            (62, 0.5),
+            (62, 2.0),
+            (64, 1.0),
+            (64, 1.0),
+            (65, 1.0),
+            (67, 1.0),
+            (67, 1.0),
+            (65, 1.0),
+            (64, 1.0),
+            (62, 1.0),
+            (60, 1.0),
+            (60, 1.0),
+            (62, 1.0),
+            (64, 1.0),
+            (62, 1.5),
+            (60, 0.5),
+            (60, 2.0),
         ];
         let mut notes = Vec::new();
         let mut at = 0.0;
         for (pitch, len) in tune {
             // A short gap before the next note, as played.
-            notes.push(LessonNote { hand: Hand::Right, pitch, start_beats: at, len_beats: len - 0.1, velocity: 70 + (pitch % 5) * 12 });
+            notes.push(LessonNote {
+                hand: Hand::Right,
+                pitch,
+                start_beats: at,
+                len_beats: len - 0.1,
+                velocity: 70 + (pitch % 5) * 12,
+            });
             at += len;
         }
         for bar in 0..8 {
             let (root, fifth) = if bar % 2 == 0 { (48, 55) } else { (43, 50) };
             for (k, pitch) in [root, fifth].into_iter().enumerate() {
-                notes.push(LessonNote { hand: Hand::Left, pitch, start_beats: bar as f32 * 4.0 + k as f32 * 2.0, len_beats: 1.9, velocity: 80 });
+                notes.push(LessonNote {
+                    hand: Hand::Left,
+                    pitch,
+                    start_beats: bar as f32 * 4.0 + k as f32 * 2.0,
+                    len_beats: 1.9,
+                    velocity: 80,
+                });
             }
         }
-        EditDoc { notes, bpm: 100.0, ..EditDoc::default() }
+        EditDoc {
+            notes,
+            bpm: 100.0,
+            ..EditDoc::default()
+        }
     }
 
-    fn render_editor_png(scene: &mut CreateScene, kind: neothesia_core::design::studio::ThemeKind, window: f32) -> image::RgbaImage {
+    fn render_editor_png(
+        scene: &mut CreateScene,
+        kind: neothesia_core::design::studio::ThemeKind,
+        window: f32,
+    ) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = crate::ui::shell::shell_layout(window);
-        let device = crate::ui::shell::DeviceStatus { name: "Digital Piano".into(), detail: "USB MIDI \u{b7} ready".into(), connected: true };
+        let device = crate::ui::shell::DeviceStatus {
+            name: "Digital Piano".into(),
+            detail: "USB MIDI \u{b7} ready".into(),
+            connected: true,
+        };
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(window, gfx::VIRTUAL_H))
@@ -1457,7 +1777,12 @@ mod tests {
                     let bg: gfx::Color = crate::ui::theme::theme().bg.into();
                     gfx::draw_rectangle(0.0, 0.0, window, gfx::VIRTUAL_H, bg);
                     crate::ui::shell::set_content_rect(Some(shell.content));
-                    crate::ui::shell::sidebar(&shell, crate::ui::shell::SidebarItem::Create, &device);
+                    crate::ui::shell::sidebar(
+                        &shell,
+                        crate::ui::shell::SidebarItem::Create,
+                        &device,
+                        &Default::default(),
+                    );
                     scene.render_edit(shell.content);
                     crate::ui::kit::end_frame();
                     gfx::end_frame();
@@ -1475,29 +1800,52 @@ mod tests {
     #[ignore = "writes PNGs; needs a GPU adapter"]
     fn write_create_editor_pngs() {
         use neothesia_core::design::studio::ThemeKind;
-        let out = std::env::var_os("CREATE_PNG_DIR").map(PathBuf::from).expect("set CREATE_PNG_DIR to the directory to write into");
+        let out = std::env::var_os("CREATE_PNG_DIR")
+            .map(PathBuf::from)
+            .expect("set CREATE_PNG_DIR to the directory to write into");
         std::fs::create_dir_all(&out).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        for (kind, name) in [(ThemeKind::Dark, "create-editor-dark.png"), (ThemeKind::Light, "create-editor-light.png")] {
+        for (kind, name) in [
+            (ThemeKind::Dark, "create-editor-dark.png"),
+            (ThemeKind::Light, "create-editor-light.png"),
+        ] {
             let mut scene = scene_in(dir.path(), None, None);
             scene.load_doc(ode_to_joy());
             scene.dirty = true;
             scene.draft_written = Some(Instant::now() - Duration::from_secs(8));
             // The first notes of bar 3 are picked, with a box drawn round them.
             let doc = &mut scene.editor.doc;
-            doc.selection = doc.notes.iter().enumerate().filter(|(_, n)| n.hand == course_model::smf::Hand::Right && (8.0..11.0).contains(&n.start_beats)).map(|(i, _)| i).collect();
+            doc.selection = doc
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| {
+                    n.hand == course_model::smf::Hand::Right && (8.0..11.0).contains(&n.start_beats)
+                })
+                .map(|(i, _)| i)
+                .collect();
             scene.roll.cursor = 17.0;
             scene.roll.view.px_per_beat = 44.0;
-            let lay = editor::editor_layout(crate::ui::shell::shell_layout(1920.0).content, &editor::status_of(&scene.editor.doc));
+            let lay = editor::editor_layout(
+                crate::ui::shell::shell_layout(1920.0).content,
+                &editor::status_of(&scene.editor.doc),
+            );
             scene.roll.set_rect(lay.roll);
             let v = scene.roll.view;
-            scene.roll.show_box((v.beat_to_x(7.8), v.pitch_to_y(63)), (v.beat_to_x(10.9), v.pitch_to_y(59)));
-            render_editor_png(&mut scene, kind, 1920.0).save(out.join(name)).unwrap();
+            scene.roll.show_box(
+                (v.beat_to_x(7.8), v.pitch_to_y(63)),
+                (v.beat_to_x(10.9), v.pitch_to_y(59)),
+            );
+            render_editor_png(&mut scene, kind, 1920.0)
+                .save(out.join(name))
+                .unwrap();
         }
         let mut scene = scene_in(dir.path(), None, None);
         scene.load_doc(ode_to_joy());
         scene.title = "Ode to Joy".into();
-        render_editor_png(&mut scene, ThemeKind::Light, 1440.0).save(out.join("create-editor-rail-light.png")).unwrap();
+        render_editor_png(&mut scene, ThemeKind::Light, 1440.0)
+            .save(out.join("create-editor-rail-light.png"))
+            .unwrap();
     }
 
     #[test]
@@ -1508,9 +1856,15 @@ mod tests {
         store::write_draft(dir.path(), &note_doc());
         let content = editor::tests::content(1920.0);
         let mid = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let inputs = Inputs { keyboard: true, microphone: true };
+        let inputs = Inputs {
+            keyboard: true,
+            microphone: true,
+        };
         let canvas = Rect::new(0.0, 0.0, 1920.0, crate::gfx::VIRTUAL_H);
-        let (confirm, keep) = dialog_buttons(dialog_rect(canvas, &view::discard_spec()), &view::discard_spec());
+        let (confirm, keep) = dialog_buttons(
+            dialog_rect(canvas, &view::discard_spec()),
+            &view::discard_spec(),
+        );
 
         crate::ui::theme::with_reduce_motion(true, || {
             for choice in ["discard", "keep", "escape"] {
@@ -1527,14 +1881,22 @@ mod tests {
                     scene.answer_discard();
                 };
                 // Click the banner's Discard.
-                let (discard, _) = view::banner_buttons(view::landing_layout(content, true, 0, None).banner.unwrap());
+                let (discard, _) = view::banner_buttons(
+                    view::landing_layout(content, true, 0, None).banner.unwrap(),
+                );
                 let (x, y) = mid(discard);
                 step(&mut scene, FrameInput::default());
                 step(&mut scene, press(x, y));
                 step(&mut scene, release(x, y));
                 step(&mut scene, at(0.0, 0.0));
-                assert!(scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::ConfirmDiscard, "the confirm is open");
-                assert!(scene.guard.blocked() && store::read_draft(dir.path()).is_some(), "nothing is discarded yet");
+                assert!(
+                    scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::ConfirmDiscard,
+                    "the confirm is open"
+                );
+                assert!(
+                    scene.guard.blocked() && store::read_draft(dir.path()).is_some(),
+                    "nothing is discarded yet"
+                );
                 assert_eq!(scene.outcome, view::Outcome::default());
 
                 match choice {
@@ -1543,7 +1905,10 @@ mod tests {
                         step(&mut scene, press(x, y));
                         step(&mut scene, release(x, y));
                         assert!(!scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::None);
-                        assert!(scene.outcome.discard_draft, "the confirmed Discard goes on to discard");
+                        assert!(
+                            scene.outcome.discard_draft,
+                            "the confirmed Discard goes on to discard"
+                        );
                         assert_eq!(scene.discard_waiting_draft(), None);
                         assert!(!scene.guard.blocked() && store::read_draft(dir.path()).is_none());
                         store::write_draft(dir.path(), &note_doc());
@@ -1553,11 +1918,20 @@ mod tests {
                         step(&mut scene, press(x, y));
                         step(&mut scene, release(x, y));
                     }
-                    _ => step(&mut scene, crate::ui::kit::testing::keys(&[KeyCode::Escape])),
+                    _ => step(
+                        &mut scene,
+                        crate::ui::kit::testing::keys(&[KeyCode::Escape]),
+                    ),
                 }
                 if choice != "discard" {
-                    assert!(!scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::None, "{choice}: the confirm closed");
-                    assert!(scene.guard.blocked() && store::read_draft(dir.path()).is_some(), "{choice}: the draft is kept");
+                    assert!(
+                        !scene.ui.overlays.is_open() && scene.prompt == DraftPrompt::None,
+                        "{choice}: the confirm closed"
+                    );
+                    assert!(
+                        scene.guard.blocked() && store::read_draft(dir.path()).is_some(),
+                        "{choice}: the draft is kept"
+                    );
                     assert_eq!(scene.outcome, view::Outcome::default(), "{choice}");
                 }
             }
@@ -1569,9 +1943,14 @@ mod tests {
     fn page_sounds_are_registered_with_the_mic_guard() {
         use midi_file::midly::num::u7;
         let conn = crate::output_manager::OutputConnection::DummyOutput;
-        let click = MidiMessage::NoteOn { key: u7::new(96), vel: u7::new(110) };
+        let click = MidiMessage::NoteOn {
+            key: u7::new(96),
+            vel: u7::new(110),
+        };
         send_tracked(&conn, record::CLICK_CHANNEL, click);
         let now = crate::mic_filter::now_secs();
-        assert!(crate::mic_filter::with_sounding(|s| s.is_guarded(96, now, 0.1)));
+        assert!(crate::mic_filter::with_sounding(
+            |s| s.is_guarded(96, now, 0.1)
+        ));
     }
 }

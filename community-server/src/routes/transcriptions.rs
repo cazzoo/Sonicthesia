@@ -19,10 +19,16 @@ fn internal() -> ApiFail {
 /// Balance and queue checks, shared by the early check and the final transaction.
 fn check_room(c: &Connection, key: &str, cost_secs: i64, queue_max: usize) -> ApiResult<()> {
     if credits::balance(c, key)? < cost_secs {
-        return Err(ApiFail::new(ApiErrorCode::InsufficientCredits, "not enough minutes"));
+        return Err(ApiFail::new(
+            ApiErrorCode::InsufficientCredits,
+            "not enough minutes",
+        ));
     }
     if transcribe::queued_count(c)? >= queue_max {
-        return Err(ApiFail::new(ApiErrorCode::Busy, "transcription is busy, try again soon"));
+        return Err(ApiFail::new(
+            ApiErrorCode::Busy,
+            "transcription is busy, try again soon",
+        ));
     }
     Ok(())
 }
@@ -37,9 +43,15 @@ fn existing_upload(c: &Connection, key: &str, upload_id: &str) -> ApiResult<Opti
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((id, cost_secs, seq)) = row else { return Ok(None) };
+    let Some((id, cost_secs, seq)) = row else {
+        return Ok(None);
+    };
     let position = transcribe::position(c, seq)?;
-    Ok(Some(JobCreated { id, cost_minutes: (cost_secs / 60) as u32, position }))
+    Ok(Some(JobCreated {
+        id,
+        cost_minutes: (cost_secs / 60) as u32,
+        position,
+    }))
 }
 
 /// A client-chosen upload id: short, plain characters.
@@ -68,7 +80,10 @@ pub async fn create(
         ));
     }
     if s.body.len() > MAX_WAV_BYTES {
-        return Err(ApiFail::new(ApiErrorCode::TooLarge, "recording is larger than 20 MB"));
+        return Err(ApiFail::new(
+            ApiErrorCode::TooLarge,
+            "recording is larger than 20 MB",
+        ));
     }
     state.with_db(|c| live_account(c, &s.key))?;
 
@@ -84,10 +99,16 @@ pub async fn create(
     .map_err(|_| internal())?
     .map_err(|e| ApiFail::new(ApiErrorCode::InvalidFile, e.to_string()))?;
     if samples > MAX_SECS * wav::SAMPLE_RATE as usize {
-        return Err(ApiFail::new(ApiErrorCode::TooLong, "recordings may be at most 10 minutes"));
+        return Err(ApiFail::new(
+            ApiErrorCode::TooLong,
+            "recordings may be at most 10 minutes",
+        ));
     }
     if peak < SILENCE_DBFS {
-        return Err(ApiFail::new(ApiErrorCode::NoAudio, "no sound found in the recording"));
+        return Err(ApiFail::new(
+            ApiErrorCode::NoAudio,
+            "no sound found in the recording",
+        ));
     }
     let cost_minutes = transcribe::cost_minutes(samples);
     let cost_secs = i64::from(cost_minutes) * 60;
@@ -144,11 +165,22 @@ pub async fn create(
     if !state.enqueue(&id) {
         log::error!("could not queue job {id}");
         let _ = state.with_db(|c| {
-            Ok(transcribe::fail_and_refund(c, &id, "failed", "the queue is not running", &["queued"], now)?)
+            Ok(transcribe::fail_and_refund(
+                c,
+                &id,
+                "failed",
+                "the queue is not running",
+                &["queued"],
+                now,
+            )?)
         });
         return Err(internal());
     }
-    Ok(Json(JobCreated { id, cost_minutes, position }))
+    Ok(Json(JobCreated {
+        id,
+        cost_minutes,
+        position,
+    }))
 }
 
 fn owned_state(state: &AppState, key: &str, id: &str) -> ApiResult<JobState> {

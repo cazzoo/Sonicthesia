@@ -168,7 +168,10 @@ mod tests {
         assert!(!is_exempt_key("song:x"));
         let full = total(&run_xp(&input("lesson:a:b", true, 60.0, 40), 20, false));
         assert_eq!(full, 8);
-        assert_eq!(total(&run_xp(&input("drill:x", true, 60.0, 40), 20, false)), 8);
+        assert_eq!(
+            total(&run_xp(&input("drill:x", true, 60.0, 40), 20, false)),
+            8
+        );
     }
 
     #[test]

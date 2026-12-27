@@ -72,9 +72,11 @@ pub fn is_unlocked(course: &Course, progress: &[LessonProgress], lesson_id: &str
         if lesson.id == lesson_id {
             return match previous {
                 None => true,
-                Some(prev) => progress
-                    .iter()
-                    .any(|p| p.lesson_id == prev && p.course_id == course.id && (p.best_stars >= 1 || p.skipped)),
+                Some(prev) => progress.iter().any(|p| {
+                    p.lesson_id == prev
+                        && p.course_id == course.id
+                        && (p.best_stars >= 1 || p.skipped)
+                }),
             };
         }
         previous = Some(&lesson.id);
@@ -159,7 +161,10 @@ mod tests {
             id: id.into(),
             title: id.into(),
             instruction: String::new(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands: Hands::Right,
             tags: vec![],
             bpm: 60.0,
@@ -174,8 +179,16 @@ mod tests {
             title: "C".into(),
             description: String::new(),
             units: vec![
-                Unit { id: "u1".into(), title: "U1".into(), lessons: vec![lesson("a"), lesson("b")] },
-                Unit { id: "u2".into(), title: "U2".into(), lessons: vec![lesson("c")] },
+                Unit {
+                    id: "u1".into(),
+                    title: "U1".into(),
+                    lessons: vec![lesson("a"), lesson("b")],
+                },
+                Unit {
+                    id: "u2".into(),
+                    title: "U2".into(),
+                    lessons: vec![lesson("c")],
+                },
             ],
         }
     }
@@ -190,7 +203,10 @@ mod tests {
 
         let mut a = LessonProgress::new("c", "a");
         progress.push(a.clone());
-        assert!(!is_unlocked(&course, &progress, "b"), "0 stars keeps b locked");
+        assert!(
+            !is_unlocked(&course, &progress, "b"),
+            "0 stars keeps b locked"
+        );
 
         a.best_stars = 1;
         progress[0] = a.clone();
@@ -204,7 +220,10 @@ mod tests {
         assert!(is_unlocked(&course, &progress, "c"));
 
         // Progress of another course does not count.
-        let other = vec![LessonProgress { best_stars: 3, ..LessonProgress::new("other", "a") }];
+        let other = vec![LessonProgress {
+            best_stars: 3,
+            ..LessonProgress::new("other", "a")
+        }];
         assert!(!is_unlocked(&course, &other, "b"));
     }
 
@@ -217,7 +236,10 @@ mod tests {
         assert_eq!((p.best_stars, p.review_step, p.due_day), (3, 0, 11));
         // A casual replay does not move the schedule.
         p.record_run(1, 0.82, 12, false);
-        assert_eq!((p.best_stars, p.review_step, p.due_day, p.last_day), (3, 0, 11, 12));
+        assert_eq!(
+            (p.best_stars, p.review_step, p.due_day, p.last_day),
+            (3, 0, 11, 12)
+        );
         // A review run does.
         p.record_run(2, 0.92, 13, true);
         assert_eq!((p.review_step, p.due_day), (1, 16));
@@ -240,7 +262,12 @@ mod tests {
         p.record_run(2, 0.9, 20_000, false);
         repo.save_lesson_progress(&p).unwrap();
         repo.skip_lesson("c", "b").unwrap();
-        let b = repo.lesson_progress("c").unwrap().into_iter().find(|r| r.lesson_id == "b").unwrap();
+        let b = repo
+            .lesson_progress("c")
+            .unwrap()
+            .into_iter()
+            .find(|r| r.lesson_id == "b")
+            .unwrap();
         assert!(b.skipped && b.best_stars == 2 && b.attempts == 1);
     }
 
@@ -253,7 +280,8 @@ mod tests {
         let mut p = LessonProgress::new("c", "a");
         p.record_run(2, 0.93, 20_000, false);
         repo.save_lesson_progress(&p).unwrap();
-        repo.save_lesson_progress(&LessonProgress::new("other", "a")).unwrap();
+        repo.save_lesson_progress(&LessonProgress::new("other", "a"))
+            .unwrap();
 
         let loaded = repo.lesson_progress("c").unwrap();
         assert_eq!(loaded, vec![p.clone()]);
@@ -282,7 +310,8 @@ mod tests {
             .unwrap();
         }
         let repo = SqliteSongRepository::new(path.clone()).unwrap();
-        repo.save_lesson_progress(&LessonProgress::new("c", "a")).unwrap();
+        repo.save_lesson_progress(&LessonProgress::new("c", "a"))
+            .unwrap();
         let conn = rusqlite::Connection::open(&path).unwrap();
         let tables: Vec<String> = conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")

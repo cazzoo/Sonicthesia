@@ -5,7 +5,12 @@ use serde_json::json;
 
 const SCALE: &str = r#"Scale(tonic: "C4", octaves: 1, hands: Both, value: 4)"#;
 
-async fn share_song(t: &TestApp, id: &community_proto::auth::Identity, title: &str, pitch: u8) -> serde_json::Value {
+async fn share_song(
+    t: &TestApp,
+    id: &community_proto::auth::Identity,
+    title: &str,
+    pitch: u8,
+) -> serde_json::Value {
     let (s, v) = t.share("songs", id, &meta(title, true), &midi(pitch)).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     v
@@ -25,11 +30,17 @@ async fn share_song_requires_rights() {
     assert_eq!(item["id"].as_str().unwrap().len(), 64);
     // Bad MIDI and oversize.
     let (s, v) = t.share("songs", &a, &meta("Bad", true), b"not midi").await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_file")));
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_file"))
+    );
     let t2 = test_app_with(|c| c.limits.max_midi_bytes = 10);
     let b = t2.account("bob").await;
     let (s, v) = t2.share("songs", &b, &meta("Big", true), &midi(60)).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::PAYLOAD_TOO_LARGE, Some("too_large")));
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::PAYLOAD_TOO_LARGE, Some("too_large"))
+    );
 }
 
 #[tokio::test]
@@ -54,7 +65,12 @@ async fn list_search_and_sort() {
     let _s2 = share_song(&t, &b, "Sunrise", 61).await;
     let s3 = share_song(&t, &a, "Rain 100%", 62).await;
     let (_, v) = t.get_json("/v1/songs").await;
-    let titles: Vec<_> = v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    let titles: Vec<_> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
     assert_eq!(titles, ["Rain 100%", "Sunrise", "Moonlight"]);
     assert_eq!(v["has_more"], false);
     let (_, v) = t.get_json("/v1/songs?q=MOON").await;
@@ -67,7 +83,17 @@ async fn list_search_and_sort() {
     assert_eq!(v["items"].as_array().unwrap().len(), 1);
     // Popular: download s1 twice from different callers.
     for ip in [[1, 1, 1, 1], [2, 2, 2, 2]] {
-        let (s, _) = t.raw("GET", &format!("/v1/songs/{}/file", s1["id"].as_str().unwrap()), None, None, None, vec![], ip).await;
+        let (s, _) = t
+            .raw(
+                "GET",
+                &format!("/v1/songs/{}/file", s1["id"].as_str().unwrap()),
+                None,
+                None,
+                None,
+                vec![],
+                ip,
+            )
+            .await;
         assert_eq!(s, StatusCode::OK);
     }
     let _ = s3;
@@ -96,11 +122,15 @@ async fn download_counted_once_per_day() {
     let (s, body) = t.call("GET", &path, None, vec![]).await;
     assert_eq!((s, body), (StatusCode::OK, midi(60)));
     t.call("GET", &path, None, vec![]).await;
-    let (_, v) = t.get_json(&format!("/v1/songs/{}", item["id"].as_str().unwrap())).await;
+    let (_, v) = t
+        .get_json(&format!("/v1/songs/{}", item["id"].as_str().unwrap()))
+        .await;
     assert_eq!(v["downloads"], 1);
     t.advance(86_400);
     t.call("GET", &path, None, vec![]).await;
-    let (_, v) = t.get_json(&format!("/v1/songs/{}", item["id"].as_str().unwrap())).await;
+    let (_, v) = t
+        .get_json(&format!("/v1/songs/{}", item["id"].as_str().unwrap()))
+        .await;
     assert_eq!(v["downloads"], 2);
     let (s, _) = t.call("GET", "/v1/songs/nope/file", None, vec![]).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -110,15 +140,39 @@ async fn download_counted_once_per_day() {
 async fn course_with_song_file_rejected() {
     let t = test_app();
     let a = t.account("alice").await;
-    let ron = course_ron("mine", r#"SongFile(path: "/home/me/x.mid", start_bar: 1, end_bar: 2)"#);
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_file")));
-    let ron = course_ron("mine", r#"CommunitySong(id: "deadbeef", start_bar: 1, end_bar: 2)"#);
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::NOT_FOUND, Some("not_found")));
+    let ron = course_ron(
+        "mine",
+        r#"SongFile(path: "/home/me/x.mid", start_bar: 1, end_bar: 2)"#,
+    );
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_file"))
+    );
+    let ron = course_ron(
+        "mine",
+        r#"CommunitySong(id: "deadbeef", start_bar: 1, end_bar: 2)"#,
+    );
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
     let song = share_song(&t, &a, "Tune", 60).await;
-    let ron = course_ron("mine", &format!(r#"CommunitySong(id: "{}", start_bar: 1, end_bar: 1)"#, song["id"].as_str().unwrap()));
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
+    let ron = course_ron(
+        "mine",
+        &format!(
+            r#"CommunitySong(id: "{}", start_bar: 1, end_bar: 1)"#,
+            song["id"].as_str().unwrap()
+        ),
+    );
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     assert_eq!(v["id"], "alice/mine");
 }
@@ -136,9 +190,17 @@ async fn course_referencing_struck_song_rejected() {
             Ok(())
         })
         .unwrap();
-    let ron = course_ron("mine", &format!(r#"CommunitySong(id: "{sid}", start_bar: 1, end_bar: 1)"#));
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("struck")));
+    let ron = course_ron(
+        "mine",
+        &format!(r#"CommunitySong(id: "{sid}", start_bar: 1, end_bar: 1)"#),
+    );
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("struck"))
+    );
 }
 
 #[tokio::test]
@@ -146,9 +208,17 @@ async fn struck_song_reupload_refused() {
     let t = test_app();
     let a = t.account("alice").await;
     let sha = community_proto::ids::song_id(&midi(70));
-    t.state.with_db(|c| { c.execute("INSERT INTO struck VALUES (?1, 'song', 1)", [&sha])?; Ok(()) }).unwrap();
+    t.state
+        .with_db(|c| {
+            c.execute("INSERT INTO struck VALUES (?1, 'song', 1)", [&sha])?;
+            Ok(())
+        })
+        .unwrap();
     let (s, v) = t.share("songs", &a, &meta("Tune", true), &midi(70)).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("struck")));
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("struck"))
+    );
 }
 
 #[tokio::test]
@@ -156,14 +226,23 @@ async fn reshare_course_bumps_version() {
     let t = test_app();
     let a = t.account("alice").await;
     let ron = course_ron("mine", SCALE);
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
     assert_eq!((s, v["version"].as_u64()), (StatusCode::CREATED, Some(1)));
-    let ron2 = course_ron("mine", r#"Scale(tonic: "D4", octaves: 1, hands: Both, value: 4)"#);
-    let (s, v) = t.share("courses", &a, &meta("Mine v2", true), ron2.as_bytes()).await;
+    let ron2 = course_ron(
+        "mine",
+        r#"Scale(tonic: "D4", octaves: 1, hands: Both, value: 4)"#,
+    );
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine v2", true), ron2.as_bytes())
+        .await;
     assert_eq!((s, v["version"].as_u64()), (StatusCode::OK, Some(2)), "{v}");
     let (_, v) = t.get_json("/v1/courses/Alice/mine").await;
     assert_eq!(v["title"], "Mine v2");
-    let (_, body) = t.call("GET", "/v1/courses/alice/mine/file", None, vec![]).await;
+    let (_, body) = t
+        .call("GET", "/v1/courses/alice/mine/file", None, vec![])
+        .await;
     assert_eq!(body, ron2.as_bytes());
     let (_, v) = t.get_json("/v1/courses").await;
     assert_eq!(v["items"].as_array().unwrap().len(), 1);
@@ -176,11 +255,24 @@ async fn other_user_cannot_overwrite_course() {
     let b = t.account("bob").await;
     // Course ids are namespaced by uploader, so bob's "mine" is bob/mine; force a clash in the table.
     let ron = course_ron("mine", SCALE);
-    t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
-    t.state.with_db(|c| { c.execute("UPDATE items SET uploader_key = 'someone-else'", [])?; Ok(()) }).unwrap();
-    let (s, v) = t.share("courses", &a, &meta("Mine", true), ron.as_bytes()).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::FORBIDDEN, Some("not_owner")));
-    let (s, v) = t.share("courses", &b, &meta("Mine", true), ron.as_bytes()).await;
+    t.share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
+    t.state
+        .with_db(|c| {
+            c.execute("UPDATE items SET uploader_key = 'someone-else'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let (s, v) = t
+        .share("courses", &a, &meta("Mine", true), ron.as_bytes())
+        .await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_owner"))
+    );
+    let (s, v) = t
+        .share("courses", &b, &meta("Mine", true), ron.as_bytes())
+        .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
     assert_eq!(v["id"], "bob/mine");
 }
@@ -203,7 +295,9 @@ async fn owner_delete_hides() {
     // A deleted account's items disappear too.
     let c = share_song(&t, &b, "Other", 61).await;
     t.call("DELETE", "/v1/accounts/me", Some(&b), vec![]).await;
-    let (s, _) = t.get_json(&format!("/v1/songs/{}", c["id"].as_str().unwrap())).await;
+    let (s, _) = t
+        .get_json(&format!("/v1/songs/{}", c["id"].as_str().unwrap()))
+        .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
@@ -214,7 +308,10 @@ async fn upload_daily_limit() {
     share_song(&t, &a, "One", 60).await;
     share_song(&t, &a, "Two", 61).await;
     let (s, v) = t.share("songs", &a, &meta("Three", true), &midi(62)).await;
-    assert_eq!((s, v["code"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited")));
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("rate_limited"))
+    );
 }
 
 #[tokio::test]
@@ -222,10 +319,20 @@ async fn report_saved() {
     let t = test_app();
     let a = t.account("alice").await;
     let item = share_song(&t, &a, "Tune", 60).await;
-    let rep = json!({"kind": "song", "id": item["id"], "reason": "copyright", "note": "not theirs"});
+    let rep =
+        json!({"kind": "song", "id": item["id"], "reason": "copyright", "note": "not theirs"});
     let (s, _) = t.json("POST", "/v1/reports", Some(&a), &rep).await;
     assert_eq!(s, StatusCode::OK);
-    let n: i64 = t.state.with_db(|c| Ok(c.query_row("SELECT count(*) FROM reports WHERE reason = 'copyright' AND closed_at IS NULL", [], |r| r.get(0))?)).unwrap();
+    let n: i64 = t
+        .state
+        .with_db(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM reports WHERE reason = 'copyright' AND closed_at IS NULL",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
     assert_eq!(n, 1);
     let bad = json!({"kind": "song", "id": "nope", "reason": "broken"});
     let (s, _) = t.json("POST", "/v1/reports", Some(&a), &bad).await;

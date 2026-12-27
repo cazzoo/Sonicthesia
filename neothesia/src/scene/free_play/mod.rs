@@ -5,7 +5,7 @@ mod data;
 mod snapshots;
 mod view;
 
-use crate::{context::Context, song::Song, NeothesiaEvent};
+use crate::{NeothesiaEvent, context::Context, song::Song};
 use std::time::Duration;
 
 use crate::gfx::prelude::*;
@@ -89,7 +89,10 @@ impl PlyFreeplayScene {
     /// The bank's file name and the preset's name, for the sound pill.
     fn current_sound_label(&self) -> SoundLabel {
         let Some((path, (bank, program))) = &self.selected else {
-            let name = self.bundled.as_deref().and_then(|p| self.preset_name(p, 0, 0));
+            let name = self
+                .bundled
+                .as_deref()
+                .and_then(|p| self.preset_name(p, 0, 0));
             return SoundLabel::new(None, name);
         };
         let file = path
@@ -112,7 +115,8 @@ impl PlyFreeplayScene {
     fn step_soundfont(&mut self, delta: i32, ctx: &mut Context) {
         let list = crate::sound::catalog::freeplay_list(&self.banks, &self.preset_cache);
         let current = self.selected.as_ref().map(|(p, _)| p.as_path());
-        let Some((path, (bank, program))) = crate::sound::catalog::walk_banks(&list, current, delta)
+        let Some((path, (bank, program))) =
+            crate::sound::catalog::walk_banks(&list, current, delta)
         else {
             return;
         };
@@ -301,7 +305,8 @@ impl PlyScene for PlyFreeplayScene {
         clear_background(c(theme().bg));
         let (w, h) = (vw(), vh());
         let kb = view::keyboard_rect(w, h);
-        self.piano_keyboard.set_position_and_size(kb.x, kb.y, kb.w, kb.h);
+        self.piano_keyboard
+            .set_position_and_size(kb.x, kb.y, kb.w, kb.h);
         self.piano_keyboard.render();
 
         let sound = self.current_sound_label();

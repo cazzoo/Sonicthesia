@@ -1,6 +1,9 @@
 //! The overlays of the play screen: the pause card, the 3-2-1 countdown and the Wait cue.
 
-use crate::gfx::{Color, Font, TextParams, draw_circle, draw_styled, draw_styled_ellipsized, draw_text_ex, font_for, measure, text_width};
+use crate::gfx::{
+    Color, Font, TextParams, draw_circle, draw_styled, draw_styled_ellipsized, draw_text_ex,
+    font_for, measure, text_width,
+};
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, paint_button, with_alpha};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
@@ -11,11 +14,13 @@ use neothesia_core::design::studio::{Rgba, TextStyle};
 
 use super::layout::Rect;
 use super::logic::{self, countdown_digit};
-use super::timeline::format_clock;
 use super::pointer::{Pointer, interact, visual};
+use super::timeline::format_clock;
 use super::{HudAction, HudView};
 
-const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
 /// Names shown before the rest collapse into `+N`.
 const MAX_NAMES: usize = 4;
 
@@ -37,8 +42,16 @@ pub fn countdown_pose(playback_time: f32, lead_in: f32, reduce: bool) -> Option<
     let into_digit = digit as f32 - (-playback_time / lead_in * 3.0); // 0 at its start, 1 at its end
     let f = into_digit.clamp(0.0, 1.0);
     let settle = (f / 0.35).min(1.0);
-    let scale = if reduce { 1.0 } else { 1.0 + 0.35 * (1.0 - settle) * (1.0 - settle) };
-    let alpha = if f > 0.8 { 1.0 - (f - 0.8) / 0.2 * 0.6 } else { 1.0 };
+    let scale = if reduce {
+        1.0
+    } else {
+        1.0 + 0.35 * (1.0 - settle) * (1.0 - settle)
+    };
+    let alpha = if f > 0.8 {
+        1.0 - (f - 0.8) / 0.2 * 0.6
+    } else {
+        1.0
+    };
     Some((digit, scale, alpha))
 }
 
@@ -63,7 +76,12 @@ pub fn pause_layout(canvas_w: f32, canvas_h: f32) -> PauseLayout {
         .sum::<f32>();
     let buttons_top = CARD_PAD + header + HEADER_GAP;
     let h = buttons_top + 3.0 * BTN_H + 2.0 * BTN_GAP + CARD_PAD;
-    let card = Rect::new((canvas_w - CARD_W) / 2.0, ((canvas_h - h) / 2.0).max(0.0), CARD_W, h);
+    let card = Rect::new(
+        (canvas_w - CARD_W) / 2.0,
+        ((canvas_h - h) / 2.0).max(0.0),
+        CARD_W,
+        h,
+    );
     let (x, w) = (card.x + CARD_PAD, card.w - 2.0 * CARD_PAD);
     let top = card.y + buttons_top;
     PauseLayout {
@@ -87,9 +105,18 @@ pub fn pause_action_at(l: &PauseLayout, x: f32, y: f32) -> Option<HudAction> {
 }
 
 /// The pause card's subtitle: the mode, the hands when named, and how far into the song.
-pub(crate) fn pause_subtitle(mode_label: &str, hands: Option<&str>, elapsed: f32, length: f32) -> String {
+pub(crate) fn pause_subtitle(
+    mode_label: &str,
+    hands: Option<&str>,
+    elapsed: f32,
+    length: f32,
+) -> String {
     let time = format!("{} of {}", format_clock(elapsed), format_clock(length));
-    [Some(mode_label), hands, Some(time.as_str())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+    [Some(mode_label), hands, Some(time.as_str())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
 }
 
 /// The count-in numeral's fixed size, in virtual px. It is not text-scaled.
@@ -104,7 +131,9 @@ fn countdown_font() -> Font {
 /// The big 3-2-1 over the waterfall during the lead-in, in the Display weight. It keeps its
 /// fixed 220 px size (times the pop-in `scale`) whatever the text scale is.
 pub fn render_countdown(view: &HudView, canvas: (f32, f32)) {
-    let Some((digit, scale, alpha)) = countdown_pose(view.playback_time, view.lead_in, reduce_motion()) else {
+    let Some((digit, scale, alpha)) =
+        countdown_pose(view.playback_time, view.lead_in, reduce_motion())
+    else {
         return;
     };
     let pal = theme();
@@ -114,7 +143,17 @@ pub fn render_countdown(view: &HudView, canvas: (f32, f32)) {
     let (text, font) = (digit.to_string(), countdown_font());
     let x = canvas.0 / 2.0 - measure(&text, font, size).width / 2.0;
     let draw = |dy: f32, color: Color| {
-        draw_text_ex(&text, x, cy + dy, TextParams { font: Some(&font), font_size: size as u16, color, ..Default::default() });
+        draw_text_ex(
+            &text,
+            x,
+            cy + dy,
+            TextParams {
+                font: Some(&font),
+                font_size: size as u16,
+                color,
+                ..Default::default()
+            },
+        );
     };
     draw(6.0, faded(pal.bg, 0.35));
     draw(0.0, faded(pal.accent, 1.0));
@@ -127,7 +166,11 @@ const CHIP_GAP: f32 = 12.0;
 
 /// A pulsing chip above the keyboard naming the notes the song is waiting for.
 pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
-    if !view.wait_mode || view.waiting_notes.is_empty() || view.paused || view.modal != logic::Modal::None {
+    if !view.wait_mode
+        || view.waiting_notes.is_empty()
+        || view.paused
+        || view.modal != logic::Modal::None
+    {
         return;
     }
     let pal = theme();
@@ -136,12 +179,32 @@ pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
     let w = text_width(&text, style) + 2.0 * CHIP_PAD + 2.0 * CHIP_DOT + CHIP_GAP;
     let r = Rect::new((canvas.0 - w) / 2.0, view.keyboard_top - 64.0, w, CHIP_H);
     paint_floating_panel(r.kit(), CHIP_H / 2.0);
-    let pulse = if reduce_motion() { 1.0 } else { 0.5 + 0.5 * (clock * 4.0).sin() };
+    let pulse = if reduce_motion() {
+        1.0
+    } else {
+        0.5 + 0.5 * (clock * 4.0).sin()
+    };
     let (dx, cy) = (r.x + CHIP_PAD + CHIP_DOT, r.center().1);
-    draw_circle(dx, cy, CHIP_DOT + 3.0, with_alpha(c(pal.accent), 0.25 * pulse));
-    draw_circle(dx, cy, CHIP_DOT, with_alpha(c(pal.accent), 0.5 + 0.5 * pulse));
+    draw_circle(
+        dx,
+        cy,
+        CHIP_DOT + 3.0,
+        with_alpha(c(pal.accent), 0.25 * pulse),
+    );
+    draw_circle(
+        dx,
+        cy,
+        CHIP_DOT,
+        with_alpha(c(pal.accent), 0.5 + 0.5 * pulse),
+    );
     let tx = dx + CHIP_DOT + CHIP_GAP;
-    draw_styled(&text, tx, cy - style.spec().line_height / 2.0, style, c(pal.text));
+    draw_styled(
+        &text,
+        tx,
+        cy - style.spec().line_height / 2.0,
+        style,
+        c(pal.text),
+    );
 }
 
 /// The pause card over a dimmed screen.
@@ -161,7 +224,12 @@ pub fn render_pause(view: &HudView, canvas: (f32, f32), p: &Pointer) {
     let subtitle = if view.locked {
         view.subtitle.to_string()
     } else {
-        pause_subtitle(view.mode_label, view.hands_label, view.playback_time, view.song_length)
+        pause_subtitle(
+            view.mode_label,
+            view.hands_label,
+            view.playback_time,
+            view.song_length,
+        )
     };
     draw_styled_ellipsized(&subtitle, x, y, w, TextStyle::Small, c(pal.text_muted));
 
@@ -171,11 +239,27 @@ pub fn render_pause(view: &HudView, canvas: (f32, f32), p: &Pointer) {
         (l.leave, "Leave", Icon::Logout, ButtonKind::DangerOutline),
     ];
     for (rect, label, icon, kind) in buttons {
-        let props = ButtonProps { label, kind, size: ButtonSize::Large, icon: Some(icon), ..Default::default() };
-        paint_button(rect.kit(), &props, visual(interact(rect, p, true), true, false));
+        let props = ButtonProps {
+            label,
+            kind,
+            size: ButtonSize::Large,
+            icon: Some(icon),
+            ..Default::default()
+        };
+        paint_button(
+            rect.kit(),
+            &props,
+            visual(interact(rect, p, true), true, false),
+        );
     }
     let r = l.resume;
-    kbd((r.right() - 16.0 - kbd_width("Space"), r.center().1 - KBD_H / 2.0), "Space");
+    kbd(
+        (
+            r.right() - 16.0 - kbd_width("Space"),
+            r.center().1 - KBD_H / 2.0,
+        ),
+        "Space",
+    );
 }
 
 #[cfg(test)]
@@ -189,8 +273,14 @@ mod tests {
         assert_eq!(note_names(&[60, 64]), "C4 \u{00B7} E4");
         assert_eq!(note_names(&[61]), "C#4");
         assert_eq!(note_names(&[21, 108]), "A0 \u{00B7} C8");
-        assert_eq!(note_names(&[60, 62, 64, 65]), "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4");
-        assert_eq!(note_names(&[60, 62, 64, 65, 67]), "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4 +1");
+        assert_eq!(
+            note_names(&[60, 62, 64, 65]),
+            "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4"
+        );
+        assert_eq!(
+            note_names(&[60, 62, 64, 65, 67]),
+            "C4 \u{00B7} D4 \u{00B7} E4 \u{00B7} F4 +1"
+        );
         assert_eq!(note_names(&[]), "");
     }
 
@@ -198,7 +288,10 @@ mod tests {
     fn countdown_pose_scales_in_each_digit() {
         let (digit, scale, alpha) = countdown_pose(-3.0, 3.0, false).unwrap();
         assert_eq!(digit, 3);
-        assert!(scale > 1.3 && alpha > 0.99, "a digit pops in large and solid: {scale} {alpha}");
+        assert!(
+            scale > 1.3 && alpha > 0.99,
+            "a digit pops in large and solid: {scale} {alpha}"
+        );
         let (digit, scale, _) = countdown_pose(-2.5, 3.0, false).unwrap();
         assert_eq!((digit, scale), (3, 1.0), "settled by mid-digit");
         let (digit, _, alpha) = countdown_pose(-0.05, 3.0, false).unwrap();
@@ -218,10 +311,17 @@ mod tests {
         assert_eq!(countdown_font(), font_for(display.family, display.weight));
         assert_eq!(countdown_font(), Font::Sora800, "Display is Sora 800");
         let at = |pct| with_text_scale(pct, || (countdown_font(), COUNTDOWN_SIZE));
-        assert_eq!(at(130), at(100), "text scale changes neither the font nor the size");
+        assert_eq!(
+            at(130),
+            at(100),
+            "text scale changes neither the font nor the size"
+        );
         assert_eq!(at(130).1, 220.0);
         let display_at = |pct| with_text_scale(pct, || TextStyle::Display.spec().size);
-        assert!(display_at(130) > display_at(100), "the Display style itself scales, the count-in does not");
+        assert!(
+            display_at(130) > display_at(100),
+            "the Display style itself scales, the count-in does not"
+        );
     }
 
     #[test]
@@ -230,7 +330,10 @@ mod tests {
             pause_subtitle("Practice", Some("Right hand"), 72.0, 185.0),
             "Practice \u{b7} Right hand \u{b7} 1:12 of 3:05"
         );
-        assert_eq!(pause_subtitle("Play", None, -2.0, 60.0), "Play \u{b7} 0:00 of 1:00");
+        assert_eq!(
+            pause_subtitle("Play", None, -2.0, 60.0),
+            "Play \u{b7} 0:00 of 1:00"
+        );
     }
 
     #[test]
@@ -247,7 +350,9 @@ mod tests {
 
     #[test]
     fn pause_card_text_stays_inside_its_card_at_every_text_scale() {
-        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_crossing, texts_overlapping,
+        };
         for pct in [100u16, 115, 130] {
             let view = HudView {
                 title: "Gymnop\u{e9}die No. 1",
@@ -260,15 +365,35 @@ mod tests {
             let mut areas = Vec::new();
             let drawn = drawn_at_scale(pct, || {
                 let l = pause_layout(1920.0, 1080.0);
-                areas = vec![("card", l.card.kit()), ("resume", l.resume.kit()), ("restart", l.restart.kit()), ("leave", l.leave.kit())];
+                areas = vec![
+                    ("card", l.card.kit()),
+                    ("resume", l.resume.kit()),
+                    ("restart", l.restart.kit()),
+                    ("leave", l.leave.kit()),
+                ];
                 render_pause(&view, (1920.0, 1080.0), &Pointer::default());
             });
             let texts: Vec<_> = drawn.iter().map(|d| d.text.as_str()).collect();
-            for word in ["PAUSED", "Gymnop\u{e9}die No. 1", "Resume", "Restart", "Leave", "Space"] {
-                assert!(texts.contains(&word), "{word} not drawn at {pct}%: {texts:?}");
+            for word in [
+                "PAUSED",
+                "Gymnop\u{e9}die No. 1",
+                "Resume",
+                "Restart",
+                "Leave",
+                "Space",
+            ] {
+                assert!(
+                    texts.contains(&word),
+                    "{word} not drawn at {pct}%: {texts:?}"
+                );
             }
             // The subtitle is trimmed with an ellipsis when the text is large.
-            assert!(texts.iter().any(|t| t.starts_with("Practice \u{b7} Right hand")), "{texts:?}");
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| t.starts_with("Practice \u{b7} Right hand")),
+                "{texts:?}"
+            );
             let state = format!("pause card at {pct}%");
             assert_no_problems(&state, texts_crossing(&drawn, &areas));
             assert_no_problems(&state, texts_overlapping(&drawn));
@@ -278,16 +403,39 @@ mod tests {
     #[test]
     fn a_lesson_pause_card_shows_the_lesson_label() {
         use crate::ui::kit::testing::drawn_at_scale;
-        let view = HudView { locked: true, title: "Ode to Joy", subtitle: "Lesson 3 \u{b7} Right hand, slow", ..Default::default() };
-        let drawn = drawn_at_scale(100, || render_pause(&view, (1920.0, 1080.0), &Pointer::default()));
-        assert!(drawn.iter().any(|d| d.text == "Lesson 3 \u{b7} Right hand, slow"));
+        let view = HudView {
+            locked: true,
+            title: "Ode to Joy",
+            subtitle: "Lesson 3 \u{b7} Right hand, slow",
+            ..Default::default()
+        };
+        let drawn = drawn_at_scale(100, || {
+            render_pause(&view, (1920.0, 1080.0), &Pointer::default())
+        });
+        assert!(
+            drawn
+                .iter()
+                .any(|d| d.text == "Lesson 3 \u{b7} Right hand, slow")
+        );
     }
 
     #[test]
     fn the_wait_chip_names_the_notes_inside_its_pill() {
         use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_crossing};
-        let view = HudView { wait_mode: true, waiting_notes: vec![67], keyboard_top: 844.0, ..Default::default() };
-        let hidden = HudView { paused: true, ..HudView { wait_mode: true, waiting_notes: vec![67], ..Default::default() } };
+        let view = HudView {
+            wait_mode: true,
+            waiting_notes: vec![67],
+            keyboard_top: 844.0,
+            ..Default::default()
+        };
+        let hidden = HudView {
+            paused: true,
+            ..HudView {
+                wait_mode: true,
+                waiting_notes: vec![67],
+                ..Default::default()
+            }
+        };
         for pct in [100u16, 130] {
             let drawn = drawn_at_scale(pct, || {
                 render_wait_chip(&view, (1920.0, 1080.0), 0.0);

@@ -54,14 +54,25 @@ pub fn draw_styled(text: &str, x: f32, top: f32, style: TextStyle, color: Color)
     let spacing = spec.tracking_em * spec.size;
     let shown = prepare(text, &spec);
     #[cfg(test)]
-    record::push(&shown, x, top, width_of(&shown, &spec), spec.line_height, color.a * super::opacity());
+    record::push(
+        &shown,
+        x,
+        top,
+        width_of(&shown, &spec),
+        spec.line_height,
+        color.a * super::opacity(),
+    );
     let (row_height, ascent) = line_metrics(style);
     // Centre the font's row box (not the em size) in the line.
     let baseline = top + (spec.line_height - row_height) / 2.0 + ascent;
     let drawn = draw_spaced(&shown, x, baseline, spec.size, font, color, spacing).width;
     // Without a window nothing is measured; tests get the width layout would see.
     #[cfg(test)]
-    let drawn = if drawn == 0.0 { width_of(&shown, &spec) } else { drawn };
+    let drawn = if drawn == 0.0 {
+        width_of(&shown, &spec)
+    } else {
+        drawn
+    };
     drawn
 }
 
@@ -89,7 +100,14 @@ pub(crate) mod record {
     pub(super) fn push(text: &str, x: f32, y: f32, w: f32, h: f32, alpha: f32) {
         LOG.with_borrow_mut(|log| {
             if let Some(log) = log {
-                log.push(Drawn { text: text.to_owned(), x, y, w, h, alpha });
+                log.push(Drawn {
+                    text: text.to_owned(),
+                    x,
+                    y,
+                    w,
+                    h,
+                    alpha,
+                });
             }
         });
     }
@@ -226,9 +244,15 @@ pub fn wrap_lines(
 }
 
 /// The lines of `text` in at most `max_lines` lines of `max_w`, or `None` when it would be cut.
-pub fn wrap_whole(text: &str, style: TextStyle, max_w: f32, max_lines: usize) -> Option<Vec<String>> {
+pub fn wrap_whole(
+    text: &str,
+    style: TextStyle,
+    max_w: f32,
+    max_lines: usize,
+) -> Option<Vec<String>> {
     let lines = wrap_lines(text, style, max_w, None);
-    let fits = lines.len() <= max_lines && lines.iter().all(|l| text_width(l, style) <= max_w + 0.01);
+    let fits =
+        lines.len() <= max_lines && lines.iter().all(|l| text_width(l, style) <= max_w + 0.01);
     fits.then_some(lines)
 }
 
@@ -263,7 +287,10 @@ pub fn wrap_parts(text: &str, style: TextStyle, max_w: f32, max_lines: usize) ->
         let rest = lines.split_off(max_lines.max(1) - 1).join(SEP);
         lines.push(rest);
     }
-    lines.into_iter().map(|l| ellipsize(&l, style, max_w).into_owned()).collect()
+    lines
+        .into_iter()
+        .map(|l| ellipsize(&l, style, max_w).into_owned())
+        .collect()
 }
 
 /// Draw wrapped text; returns the height used (`lines * line_height`).
@@ -322,7 +349,13 @@ mod tests {
         let all = text_width(text, Body);
         assert_eq!(wrap_parts(text, Body, all + 1.0, 2), vec![text.to_string()]);
         let two = wrap_parts(text, Body, all - 20.0, 2);
-        assert_eq!(two, vec!["12 current \u{b7} 21 longest".to_string(), "1/2 freezes".to_string()]);
+        assert_eq!(
+            two,
+            vec![
+                "12 current \u{b7} 21 longest".to_string(),
+                "1/2 freezes".to_string()
+            ]
+        );
         let three = wrap_parts(text, Body, text_width("12 current", Body) + 1.0, 3);
         assert_eq!(three.len(), 3);
         // Out of lines: the rest joins the last line and is cut there.

@@ -3,6 +3,7 @@
 use crate::{
     midi_input::MidiInputManager,
     output_manager::OutputManager,
+    profiles::{Players, ProfileRequest},
     song_library::SongLibraryDatabase,
     ui::toast::ToastManager,
 };
@@ -117,6 +118,12 @@ pub struct Context {
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
+    /// A change of player was asked for; the app carries it out after the frame.
+    pub profile_request: Option<ProfileRequest>,
+
+    /// The local players, read at start and after the list changes.
+    pub players: Players,
+
     #[cfg(debug_assertions)]
     pub fps_ticker: FpsTicker,
 }
@@ -125,6 +132,12 @@ impl Drop for Context {
     fn drop(&mut self) {
         self.config.save();
     }
+}
+
+fn read_players() -> Players {
+    neothesia_core::utils::resources::installation_data_dir()
+        .map(|root| Players::read(&root))
+        .unwrap_or_default()
 }
 
 /// Where the library database goes when the real one cannot be opened: the test root while
@@ -146,19 +159,22 @@ mod tests {
 
     #[test]
     fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
-        assert_eq!(disabled_library_path_in(None), std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"));
+        assert_eq!(
+            disabled_library_path_in(None),
+            std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db")
+        );
         let root = std::path::Path::new("/root");
-        assert_eq!(disabled_library_path_in(Some(root)), root.join("neothesia_song_library_disabled.db"));
+        assert_eq!(
+            disabled_library_path_in(Some(root)),
+            root.join("neothesia_song_library_disabled.db")
+        );
     }
 }
 
 impl Context {
     pub fn new() -> Self {
         let config = Config::new();
-        let theme_env = std::env::var("SONICTHESIA_THEME")
-            .ok()
-            .and_then(|v| neothesia_core::design::studio::ThemeKind::from_id(&v));
-        let reduce_motion_env = std::env::var("SONICTHESIA_REDUCE_MOTION").as_deref() == Ok("1");
+        let (theme_env, reduce_motion_env) = crate::ui::theme::env_overrides();
         // The first frame refreshes these from the settings; set now for anything drawn before it.
         let prefs = crate::ui::theme::ui_prefs(&config, theme_env, reduce_motion_env);
         crate::ui::theme::set_theme_kind(prefs.theme);
@@ -222,7 +238,9 @@ impl Context {
             pending_library_source: None,
             library_session: None,
             toast: ToastManager::new(),
-            images: crate::ui::kit::images::ImageCache::new(crate::ui::kit::images::DEFAULT_TEXTURES),
+            images: crate::ui::kit::images::ImageCache::new(
+                crate::ui::kit::images::DEFAULT_TEXTURES,
+            ),
             session: crate::common::SessionConfig::default(),
             lesson: None,
             practice_queue: Vec::new(),
@@ -238,6 +256,8 @@ impl Context {
             theme_env,
             reduce_motion_env,
             library_scan: None,
+            profile_request: None,
+            players: read_players(),
 
             #[cfg(debug_assertions)]
             fps_ticker: FpsTicker::new(),
@@ -285,6 +305,11 @@ impl Context {
         if events.contains(&AppEvent::Shared) {
             self.toast.show("Shared with the community".to_string());
         }
+    }
+
+    /// Read the players again, after one was added, renamed or removed.
+    pub fn refresh_players(&mut self) {
+        self.players = read_players();
     }
 
     /// The running library scan's latest progress, if a scan is running and has reported.
@@ -342,7 +367,9 @@ impl Context {
         {
             return;
         }
-        let Some(engine) = self.progress.as_ref() else { return };
+        let Some(engine) = self.progress.as_ref() else {
+            return;
+        };
         let snap = engine.snapshot();
         let stats = community_proto::api::PlayerStats {
             level: snap.level,
@@ -350,8 +377,13 @@ impl Context {
             best_streak: snap.streak.longest,
         };
         let now = std::time::Instant::now();
-        if stats_due(self.stats_pushed.as_ref().map(|(t, s)| (*t, s)), now, &stats) {
-            self.community.submit(crate::community::Request::PushStats(stats));
+        if stats_due(
+            self.stats_pushed.as_ref().map(|(t, s)| (*t, s)),
+            now,
+            &stats,
+        ) {
+            self.community
+                .submit(crate::community::Request::PushStats(stats));
             self.stats_pushed = Some((now, stats));
         }
     }
@@ -456,5 +488,3 @@ impl FpsTicker {
         self.fps
     }
 }
-
-

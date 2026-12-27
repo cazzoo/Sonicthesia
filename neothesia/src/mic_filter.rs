@@ -61,9 +61,7 @@ impl SoundingNotes {
     /// Track a message sent to the synth.
     pub fn observe(&mut self, message: &MidiMessage, now: f64) {
         match message {
-            MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
-                self.note_on(key.as_int(), now)
-            }
+            MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => self.note_on(key.as_int(), now),
             MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
                 self.note_off(key.as_int(), now)
             }
@@ -134,7 +132,8 @@ pub fn now_secs() -> f64 {
 pub fn record_output(message: &MidiMessage) {
     let now = now_secs();
     if let Ok(mut g) = SOUNDING.lock() {
-        g.get_or_insert_with(SoundingNotes::default).observe(message, now);
+        g.get_or_insert_with(SoundingNotes::default)
+            .observe(message, now);
     }
 }
 
@@ -157,14 +156,23 @@ mod tests {
     use midi_file::midly::num::u7;
 
     fn on(n: u8) -> MidiMessage {
-        MidiMessage::NoteOn { key: u7::new(n), vel: u7::new(90) }
+        MidiMessage::NoteOn {
+            key: u7::new(n),
+            vel: u7::new(90),
+        }
     }
     fn off(n: u8) -> MidiMessage {
-        MidiMessage::NoteOff { key: u7::new(n), vel: u7::new(0) }
+        MidiMessage::NoteOff {
+            key: u7::new(n),
+            vel: u7::new(0),
+        }
     }
 
     fn cc(c: u8) -> MidiMessage {
-        MidiMessage::Controller { controller: u7::new(c), value: u7::new(0) }
+        MidiMessage::Controller {
+            controller: u7::new(c),
+            value: u7::new(0),
+        }
     }
     const T: f64 = 0.210; // tail with zero latency: 150 + 60 ms
 
@@ -175,7 +183,10 @@ mod tests {
         assert!(s.is_guarded(60, 1.5, T));
         let mut g = MicGuard::default();
         assert!(!g.keep(&s, &on(60), 1.5, 0.0));
-        assert!(!g.keep(&s, &off(60), 1.6, 0.0), "off of a dropped on is dropped");
+        assert!(
+            !g.keep(&s, &off(60), 1.6, 0.0),
+            "off of a dropped on is dropped"
+        );
         assert!(!g.keep(&s, &off(60), 1.7, 0.0), "stray off is dropped too");
     }
 
@@ -183,7 +194,10 @@ mod tests {
     fn guard_tail_includes_latency_and_detector_delay() {
         assert!((guard_tail_secs(0.0) - 0.210).abs() < 1e-9);
         assert!((guard_tail_secs(100.0) - 0.310).abs() < 1e-9);
-        assert!((guard_tail_secs(-50.0) - 0.210).abs() < 1e-9, "negative latency clamped");
+        assert!(
+            (guard_tail_secs(-50.0) - 0.210).abs() < 1e-9,
+            "negative latency clamped"
+        );
         let mut s = SoundingNotes::default();
         s.note_on(60, 1.0);
         s.note_off(60, 2.0);

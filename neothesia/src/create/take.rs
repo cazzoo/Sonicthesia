@@ -18,7 +18,12 @@ pub enum Metre {
 }
 
 impl Metre {
-    pub const ALL: [Metre; 4] = [Metre::FourFour, Metre::TwoFour, Metre::ThreeFour, Metre::SixEight];
+    pub const ALL: [Metre; 4] = [
+        Metre::FourFour,
+        Metre::TwoFour,
+        Metre::ThreeFour,
+        Metre::SixEight,
+    ];
 
     /// Quarter-note beats per bar.
     pub fn beats_per_bar(self) -> f32 {
@@ -86,7 +91,13 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn new(bpm: f32, metre: Metre, start: Instant) -> Self {
-        Self { bpm, metre, start, notes: Vec::new(), held: Vec::new() }
+        Self {
+            bpm,
+            metre,
+            start,
+            notes: Vec::new(),
+            held: Vec::new(),
+        }
     }
 
     pub fn metre(&self) -> Metre {
@@ -146,8 +157,11 @@ impl Recorder {
         for pitch in held {
             copy.release(pitch, end);
         }
-        copy.notes
-            .sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
+        copy.notes.sort_by(|a, b| {
+            a.start_beats
+                .total_cmp(&b.start_beats)
+                .then(a.pitch.cmp(&b.pitch))
+        });
         copy.notes
     }
 
@@ -164,8 +178,11 @@ impl Recorder {
         if end < 1.0 {
             return Err(TakeError::TooShort);
         }
-        self.notes
-            .sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
+        self.notes.sort_by(|a, b| {
+            a.start_beats
+                .total_cmp(&b.start_beats)
+                .then(a.pitch.cmp(&b.pitch))
+        });
         Ok(self.notes)
     }
 }
@@ -176,10 +193,16 @@ mod tests {
     use midi_file::midly::num::u7;
 
     fn on(key: u8, vel: u8) -> MidiMessage {
-        MidiMessage::NoteOn { key: u7::new(key), vel: u7::new(vel) }
+        MidiMessage::NoteOn {
+            key: u7::new(key),
+            vel: u7::new(vel),
+        }
     }
     fn off(key: u8) -> MidiMessage {
-        MidiMessage::NoteOff { key: u7::new(key), vel: u7::new(0) }
+        MidiMessage::NoteOff {
+            key: u7::new(key),
+            vel: u7::new(0),
+        }
     }
     fn secs(s: f64) -> Duration {
         Duration::from_secs_f64(s)

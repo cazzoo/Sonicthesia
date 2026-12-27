@@ -19,7 +19,9 @@ pub const MAX_GENERATED_NOTES: usize = 4000;
 
 fn check_count(n: usize) -> Result<(), String> {
     if n > MAX_GENERATED_NOTES {
-        Err(format!("lesson would generate {n} notes; the limit is {MAX_GENERATED_NOTES}"))
+        Err(format!(
+            "lesson would generate {n} notes; the limit is {MAX_GENERATED_NOTES}"
+        ))
     } else {
         Ok(())
     }
@@ -64,7 +66,13 @@ pub fn scale(tonic: &str, octaves: u8, hands: Hands, value: u8) -> Result<Vec<Le
     let mut out = Vec::new();
     for (hand, shift) in hand_shifts(hands) {
         for (i, d) in degrees.iter().enumerate() {
-            push(&mut out, hand, degree_pitch(tonic, *d) + shift, i as f32 * len, len)?;
+            push(
+                &mut out,
+                hand,
+                degree_pitch(tonic, *d) + shift,
+                i as f32 * len,
+                len,
+            )?;
         }
     }
     Ok(out)
@@ -83,9 +91,7 @@ pub fn five_finger(
     if pattern.is_empty() {
         return Err("empty five-finger pattern".into());
     }
-    check_count(
-        pattern.len().saturating_mul(repeats.max(1) as usize) * hand_shifts(hands).len(),
-    )?;
+    check_count(pattern.len().saturating_mul(repeats.max(1) as usize) * hand_shifts(hands).len())?;
     let mut out = Vec::new();
     for (hand, shift) in hand_shifts(hands) {
         let mut i = 0;
@@ -129,7 +135,10 @@ pub fn chords(
     let base = (octave.unwrap_or(4) + 1) * 12 + pc as i32;
     let len = value_beats(&value.to_string())?;
     check_count(
-        progression.len().saturating_mul(3 * repeats.max(1) as usize) * hand_shifts(hand).len(),
+        progression
+            .len()
+            .saturating_mul(3 * repeats.max(1) as usize)
+            * hand_shifts(hand).len(),
     )?;
     let mut out = Vec::new();
     for (h, shift) in hand_shifts(hand) {
@@ -140,7 +149,13 @@ pub fn chords(
             for numeral in progression {
                 let d = roman_degree(numeral)?;
                 for step in [0, 2, 4] {
-                    push(&mut out, h, degree_pitch(base, d + step) + shift, i as f32 * len, len)?;
+                    push(
+                        &mut out,
+                        h,
+                        degree_pitch(base, d + step) + shift,
+                        i as f32 * len,
+                        len,
+                    )?;
                 }
                 i += 1;
             }
@@ -150,7 +165,12 @@ pub fn chords(
 }
 
 /// Repeat a rhythm pattern (`"4 4 2 r4 4"`) on one pitch.
-pub fn rhythm(pitch: &str, pattern: &str, repeats: u8, hand: Hand) -> Result<Vec<LessonNote>, String> {
+pub fn rhythm(
+    pitch: &str,
+    pattern: &str,
+    repeats: u8,
+    hand: Hand,
+) -> Result<Vec<LessonNote>, String> {
     parse_pitch(pitch)?;
     let mut tokens = Vec::new();
     for t in pattern.split_whitespace() {
@@ -190,20 +210,22 @@ fn song_file_notes(
             let s = n.start.as_secs_f32();
             s >= t0 - 1e-4 && s < t1 - 1e-4
         })
-        .map(|n| {
-            LessonNote {
-                hand: crate::smf::hand_for(n, map),
-                pitch: n.note,
-                start_beats: ((n.start.as_secs_f32() - t0).max(0.0)) * bpm / 60.0,
-                len_beats: (n.duration.as_secs_f32() * bpm / 60.0).max(0.05),
-                velocity: n.velocity.clamp(1, 127),
-            }
+        .map(|n| LessonNote {
+            hand: crate::smf::hand_for(n, map),
+            pitch: n.note,
+            start_beats: ((n.start.as_secs_f32() - t0).max(0.0)) * bpm / 60.0,
+            len_beats: (n.duration.as_secs_f32() * bpm / 60.0).max(0.05),
+            velocity: n.velocity.clamp(1, 127),
         })
         .collect();
     if out.is_empty() {
         return Err("no notes in that bar range".into());
     }
-    out.sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats).then(a.pitch.cmp(&b.pitch)));
+    out.sort_by(|a, b| {
+        a.start_beats
+            .total_cmp(&b.start_beats)
+            .then(a.pitch.cmp(&b.pitch))
+    });
     Ok(out)
 }
 
@@ -225,21 +247,48 @@ pub fn lesson_notes_with(
             }
             Ok(notes)
         }
-        NoteSource::Scale { tonic, octaves, hands, value } => scale(tonic, *octaves, *hands, *value),
-        NoteSource::FiveFinger { tonic, pattern, hands, value, repeats } => {
-            five_finger(tonic, pattern, *hands, *value, *repeats)
-        }
-        NoteSource::Chords { key, progression, hand, value, repeats } => {
-            chords(key, progression, *hand, *value, *repeats)
-        }
-        NoteSource::Rhythm { pitch, pattern, repeats } => {
-            let hand = if lesson.hands == Hands::Left { Hand::Left } else { Hand::Right };
+        NoteSource::Scale {
+            tonic,
+            octaves,
+            hands,
+            value,
+        } => scale(tonic, *octaves, *hands, *value),
+        NoteSource::FiveFinger {
+            tonic,
+            pattern,
+            hands,
+            value,
+            repeats,
+        } => five_finger(tonic, pattern, *hands, *value, *repeats),
+        NoteSource::Chords {
+            key,
+            progression,
+            hand,
+            value,
+            repeats,
+        } => chords(key, progression, *hand, *value, *repeats),
+        NoteSource::Rhythm {
+            pitch,
+            pattern,
+            repeats,
+        } => {
+            let hand = if lesson.hands == Hands::Left {
+                Hand::Left
+            } else {
+                Hand::Right
+            };
             rhythm(pitch, pattern, *repeats, hand)
         }
-        NoteSource::SongFile { path, start_bar, end_bar } => {
-            song_file_notes(path, *start_bar, *end_bar, lesson.bpm)
-        }
-        NoteSource::CommunitySong { id, start_bar, end_bar } => {
+        NoteSource::SongFile {
+            path,
+            start_bar,
+            end_bar,
+        } => song_file_notes(path, *start_bar, *end_bar, lesson.bpm),
+        NoteSource::CommunitySong {
+            id,
+            start_bar,
+            end_bar,
+        } => {
             let path = resolve(id).ok_or_else(|| format!("song {id} is not downloaded"))?;
             song_file_notes(&path, *start_bar, *end_bar, lesson.bpm)
         }
@@ -267,7 +316,13 @@ mod tests {
 
     /// Two bars of RH at 90 BPM (3 s per... 4 beats = 2.67 s) plus one LH note in bar 3.
     fn write_song(dir: &std::path::Path) -> std::path::PathBuf {
-        let n = |hand, pitch, start| LessonNote { hand, pitch, start_beats: start, len_beats: 1.0, velocity: 80 };
+        let n = |hand, pitch, start| LessonNote {
+            hand,
+            pitch,
+            start_beats: start,
+            len_beats: 1.0,
+            velocity: 80,
+        };
         let notes = [
             n(Hand::Right, 72, 0.0),
             n(Hand::Right, 74, 4.0),
@@ -298,21 +353,37 @@ mod tests {
     fn song_source_extracts_bar_notes() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_song(dir.path());
-        let mut lesson = base_lesson(NoteSource::SongFile { path: path.clone(), start_bar: 2, end_bar: 2 });
+        let mut lesson = base_lesson(NoteSource::SongFile {
+            path: path.clone(),
+            start_bar: 2,
+            end_bar: 2,
+        });
         let n = lesson_notes(&lesson).unwrap();
         assert_eq!(pitches(&n), vec![74, 76]);
         assert_eq!(n[0].start_beats, 0.0);
         assert!((n[1].start_beats - 1.0).abs() < 1e-3);
-        lesson.source = NoteSource::SongFile { path: path.clone(), start_bar: 1, end_bar: 2 };
+        lesson.source = NoteSource::SongFile {
+            path: path.clone(),
+            start_bar: 1,
+            end_bar: 2,
+        };
         let n = lesson_notes(&lesson).unwrap();
         assert_eq!(pitches(&n), vec![72, 74, 76]);
         assert_eq!(n[0].start_beats, 0.0);
         assert!((n[1].start_beats - 4.0).abs() < 1e-3);
-        lesson.source = NoteSource::SongFile { path, start_bar: 3, end_bar: 3 };
+        lesson.source = NoteSource::SongFile {
+            path,
+            start_bar: 3,
+            end_bar: 3,
+        };
         let n = lesson_notes(&lesson).unwrap();
         assert!(n.iter().any(|x| x.pitch == 48 && x.hand == Hand::Left));
         assert!(n.iter().any(|x| x.pitch == 77 && x.hand == Hand::Right));
-        lesson.source = NoteSource::SongFile { path: dir.path().join("nope.mid"), start_bar: 1, end_bar: 1 };
+        lesson.source = NoteSource::SongFile {
+            path: dir.path().join("nope.mid"),
+            start_bar: 1,
+            end_bar: 1,
+        };
         assert!(lesson_notes(&lesson).is_err());
     }
 
@@ -320,8 +391,16 @@ mod tests {
     fn community_song_resolves_through_resolver() {
         let dir = tempfile::tempdir().unwrap();
         let path = write_song(dir.path());
-        let song = base_lesson(NoteSource::SongFile { path: path.clone(), start_bar: 1, end_bar: 2 });
-        let community = base_lesson(NoteSource::CommunitySong { id: "abc".into(), start_bar: 1, end_bar: 2 });
+        let song = base_lesson(NoteSource::SongFile {
+            path: path.clone(),
+            start_bar: 1,
+            end_bar: 2,
+        });
+        let community = base_lesson(NoteSource::CommunitySong {
+            id: "abc".into(),
+            start_bar: 1,
+            end_bar: 2,
+        });
         let resolve = |id: &str| (id == "abc").then(|| path.clone());
         let a = lesson_notes(&song).unwrap();
         let b = lesson_notes_with(&community, &resolve).unwrap();
@@ -330,8 +409,15 @@ mod tests {
 
     #[test]
     fn community_song_unresolved_is_error() {
-        let community = base_lesson(NoteSource::CommunitySong { id: "abc".into(), start_bar: 1, end_bar: 2 });
-        assert_eq!(lesson_notes(&community).unwrap_err(), "song abc is not downloaded");
+        let community = base_lesson(NoteSource::CommunitySong {
+            id: "abc".into(),
+            start_bar: 1,
+            end_bar: 2,
+        });
+        assert_eq!(
+            lesson_notes(&community).unwrap_err(),
+            "song abc is not downloaded"
+        );
     }
 
     #[test]
@@ -376,7 +462,11 @@ mod tests {
         // Roots sit below middle C (upper chord tones may reach just past it).
         assert!(lh.chunks(3).all(|c| c[0].pitch < 60));
         let both = chords("C", &prog, Hands::Both, 1, 1).unwrap();
-        let both_lh: Vec<_> = both.iter().filter(|n| n.hand == Hand::Left).map(|n| n.pitch).collect();
+        let both_lh: Vec<_> = both
+            .iter()
+            .filter(|n| n.hand == Hand::Left)
+            .map(|n| n.pitch)
+            .collect();
         assert_eq!(both_lh, lh.iter().map(|n| n.pitch).collect::<Vec<_>>());
     }
 

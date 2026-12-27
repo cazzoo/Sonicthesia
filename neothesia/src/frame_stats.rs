@@ -130,7 +130,10 @@ mod tests {
         assert!((sum.avg_ms - 12.0).abs() < 0.01);
         assert!((sum.fps - 1000.0 / 12.0).abs() < 0.1);
         assert!((sum.max_ms - 50.0).abs() < 0.01);
-        assert!((sum.p95_ms - 10.0).abs() < 0.01, "one slow frame in 20 is above p95");
+        assert!(
+            (sum.p95_ms - 10.0).abs() < 0.01,
+            "one slow frame in 20 is above p95"
+        );
         assert!((sum.update_ms - 1.0).abs() < 0.01);
         assert!((sum.render_ms - 2.0).abs() < 0.01);
     }

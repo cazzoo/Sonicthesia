@@ -70,8 +70,8 @@ pub fn text_focused() -> bool {
     FOCUS.with_borrow(|f| f.text_active)
 }
 
-/// A text field is taking typed input this frame.
-pub(super) fn note_text_active() {
+/// A text field is taking typed input this frame, or an overlay owns the keyboard.
+pub(crate) fn note_text_active() {
     FOCUS.with_borrow_mut(|f| f.text_active = true);
 }
 
@@ -120,6 +120,25 @@ pub fn consume(key: KeyCode) -> bool {
             true
         }
     })
+}
+
+/// Keys an overlay that is drawn after the page keeps from it: the page's [`consume`] calls
+/// see them as taken. Give the result to [`release_keys`] before drawing the overlay.
+#[must_use]
+pub fn hold_keys(keys: &[KeyCode]) -> Vec<KeyCode> {
+    FOCUS.with_borrow_mut(|f| {
+        let held: Vec<KeyCode> = keys
+            .iter()
+            .copied()
+            .filter(|k| !f.consumed.contains(k))
+            .collect();
+        f.consumed.extend_from_slice(&held);
+        held
+    })
+}
+
+pub fn release_keys(held: &[KeyCode]) {
+    FOCUS.with_borrow_mut(|f| f.consumed.retain(|k| !held.contains(k)));
 }
 
 pub(super) fn register(id: WidgetId, rect: Rect, layer: Layer) {
@@ -416,6 +435,20 @@ mod tests {
         assert_eq!(focused(), Some(a));
         assert!(run(keys(&[KeyCode::Right])));
         assert_eq!(focused(), Some(a));
+    }
+
+    #[test]
+    fn held_keys_are_hidden_until_released() {
+        use super::{hold_keys, release_keys};
+        frame(keys(&[KeyCode::Enter, KeyCode::Escape]), || {
+            assert!(consume(KeyCode::Escape));
+            let held = hold_keys(&[KeyCode::Enter, KeyCode::Escape]);
+            assert_eq!(held, [KeyCode::Enter]);
+            assert!(!consume(KeyCode::Enter));
+            release_keys(&held);
+            assert!(consume(KeyCode::Enter));
+            assert!(!consume(KeyCode::Escape), "it was taken before the hold");
+        });
     }
 
     #[test]

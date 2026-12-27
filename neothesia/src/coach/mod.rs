@@ -9,5 +9,5 @@ pub mod recorder;
 pub mod tags;
 
 pub use recorder::{
-    hand_for, two_part_map, NoteOutcome, NoteRecord, RunRecord, RunRecorder, OKAY_WINDOW_MS,
+    NoteOutcome, NoteRecord, OKAY_WINDOW_MS, RunRecord, RunRecorder, hand_for, two_part_map,
 };

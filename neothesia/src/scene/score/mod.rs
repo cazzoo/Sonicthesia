@@ -18,7 +18,7 @@ use crate::scoring::run_summary::{VsBest, song_title};
 use crate::scoring_data::ScoreData;
 use crate::song::Song;
 use crate::ui::shell::content_rect;
-use data::{SideCards, ScoreView, hardest_view, rank_row, score_view, streak_row, xp_view};
+use data::{ScoreView, SideCards, hardest_view, rank_row, score_view, streak_row, xp_view};
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,15 +95,19 @@ impl ScoreScene {
         use crate::progress::engine::Reward;
         for r in &rewards {
             match r {
-                Reward::Xp(line) => match self.xp_lines.iter_mut().find(|(l, _)| *l == line.label) {
-                    Some((_, xp)) => *xp += line.xp,
-                    None => self.xp_lines.push((line.label.clone(), line.xp)),
-                },
+                Reward::Xp(line) => {
+                    match self.xp_lines.iter_mut().find(|(l, _)| *l == line.label) {
+                        Some((_, xp)) => *xp += line.xp,
+                        None => self.xp_lines.push((line.label.clone(), line.xp)),
+                    }
+                }
                 Reward::Achievement(def) => self.achievements.push(def.name.to_string()),
                 _ => {}
             }
         }
-        self.level_bar = snapshot.as_ref().map(|s| (s.level, s.xp_into_level, s.level_cost));
+        self.level_bar = snapshot
+            .as_ref()
+            .map(|s| (s.level, s.xp_into_level, s.level_cost));
         self.streak = snapshot.map_or((0, 0), |s| (s.streak.current, s.streak.freezes));
         self.cards.xp = xp_view(&self.xp_lines, &self.achievements, self.level_bar);
         self.cards.streak = streak_row(self.streak.0, self.streak.1);
@@ -136,7 +140,11 @@ impl ScoreScene {
         let Some(engine) = ctx.progress.as_mut() else {
             return;
         };
-        let tags: Vec<String> = advice.techniques.iter().map(|t| t.tag.tag.to_string()).collect();
+        let tags: Vec<String> = advice
+            .techniques
+            .iter()
+            .map(|t| t.tag.tag.to_string())
+            .collect();
         let rewards = engine.record_weak_tags(&tags, self.score_data.total_notes as u32, now);
         for s in &advice.sections {
             engine.flag_section(key, (s.first_bar, s.last_bar), s.error_rate);
@@ -165,7 +173,8 @@ impl ScoreScene {
     /// The composer of this song, from the library (once).
     fn load_composer(&mut self, ctx: &mut Context) {
         self.composer_loaded = true;
-        self.composer = crate::scene::song_details::load_entry(&ctx.song_library_db, &self.song).composer;
+        self.composer =
+            crate::scene::song_details::load_entry(&ctx.song_library_db, &self.song).composer;
     }
 
     /// The title shown in the header.
@@ -182,7 +191,12 @@ impl PlyScene for ScoreScene {
         if !self.advice_loaded {
             self.load_advice(ctx);
         }
-        let outcome = self.song.path.as_deref().and_then(|p| ctx.community.score_outcome(p)).cloned();
+        let outcome = self
+            .song
+            .path
+            .as_deref()
+            .and_then(|p| ctx.community.score_outcome(p))
+            .cloned();
         if !self.rank_built || outcome != self.rank_outcome {
             self.cards.rank = rank_row(&crate::community::ranked::rank_view(
                 crate::community::ranking_on(
@@ -220,12 +234,24 @@ impl PlyScene for ScoreScene {
 
     fn render(&mut self, _ctx: &mut Context) {
         let content = content_rect();
-        let out = view::draw(&self.view, &self.cards, self.title(), self.composer.as_deref(), content);
+        let out = view::draw(
+            &self.view,
+            &self.cards,
+            self.title(),
+            self.composer.as_deref(),
+            content,
+        );
         if let Some((course_id, lesson_id)) = out.lesson.clone() {
-            self.card_event = Some(NeothesiaEvent::StartLesson { course_id, lesson_id });
+            self.card_event = Some(NeothesiaEvent::StartLesson {
+                course_id,
+                lesson_id,
+            });
         }
         if let Some(bars) = out.practice {
-            self.card_event = Some(NeothesiaEvent::ShowSongWithLoop { song: self.song.clone(), bars });
+            self.card_event = Some(NeothesiaEvent::ShowSongWithLoop {
+                song: self.song.clone(),
+                bars,
+            });
         }
         // Escape goes back, Enter opens the Library, R retries (the keys are read in `draw`).
         self.pending = if out.retry {

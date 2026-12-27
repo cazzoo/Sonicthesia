@@ -77,7 +77,10 @@ impl PlayersState {
 
     /// A follow or unfollow went through: update the rows (the lists are asked for again).
     pub fn apply_followed(&mut self, nickname: &str, followed: bool) {
-        let rows = self.results.iter_mut().chain(self.following.iter_mut().flatten());
+        let rows = self
+            .results
+            .iter_mut()
+            .chain(self.following.iter_mut().flatten());
         for r in rows.filter(|r| r.nickname == nickname) {
             r.followed = followed;
         }
@@ -101,7 +104,11 @@ impl ProfileState {
     }
 
     pub fn open(&mut self, nickname: String) {
-        *self = Self { target: Some(nickname), loading: true, ..Self::default() };
+        *self = Self {
+            target: Some(nickname),
+            loading: true,
+            ..Self::default()
+        };
     }
 
     pub fn close(&mut self) {
@@ -110,7 +117,12 @@ impl ProfileState {
 
     /// An answer is used only while that profile is still the one being loaded.
     pub fn apply(&mut self, profile: PlayerProfile) {
-        if self.loading && self.target.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&profile.nickname)) {
+        if self.loading
+            && self
+                .target
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&profile.nickname))
+        {
             self.target = Some(profile.nickname.clone());
             self.data = Some(profile);
             self.loading = false;
@@ -132,7 +144,11 @@ impl ProfileState {
             && p.followed != followed
         {
             p.followed = followed;
-            p.followers = if followed { p.followers + 1 } else { p.followers.saturating_sub(1) };
+            p.followers = if followed {
+                p.followers + 1
+            } else {
+                p.followers.saturating_sub(1)
+            };
         }
     }
 }
@@ -142,7 +158,10 @@ mod tests {
     use super::*;
 
     fn player(nick: &str, followed: bool) -> PlayerSummary {
-        PlayerSummary { nickname: nick.into(), followed }
+        PlayerSummary {
+            nickname: nick.into(),
+            followed,
+        }
     }
 
     fn profile(nick: &str) -> PlayerProfile {
@@ -162,7 +181,10 @@ mod tests {
     fn players_follow_toggle_updates_row() {
         let mut s = PlayersState::new();
         let mut p = ProfileState::default();
-        s.apply_results(String::new(), vec![player("ann", false), player("bob", true)]);
+        s.apply_results(
+            String::new(),
+            vec![player("ann", false), player("bob", true)],
+        );
         s.apply_following(vec![player("bob", true)]);
         p.open("ann".into());
         p.apply(profile("ann"));
@@ -209,7 +231,11 @@ mod tests {
         p.open("ann".into());
         assert!(p.fail("Can't reach the server".into()));
         assert!(p.is_open() && !p.loading && p.error.as_deref() == Some("Can't reach the server"));
-        assert_eq!(p.target.as_deref(), Some("ann"), "the page still knows whose it is");
+        assert_eq!(
+            p.target.as_deref(),
+            Some("ann"),
+            "the page still knows whose it is"
+        );
         p.close();
         assert!(p.error.is_none());
     }
@@ -219,6 +245,9 @@ mod tests {
         let mut s = PlayersState::new();
         s.error = Some("x".into());
         s.apply_results("  pedal ".into(), vec![]);
-        assert_eq!((s.query.as_str(), s.loaded, s.error.is_none()), ("pedal", true, true));
+        assert_eq!(
+            (s.query.as_str(), s.loaded, s.error.is_none()),
+            ("pedal", true, true)
+        );
     }
 }

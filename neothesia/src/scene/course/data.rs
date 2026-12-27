@@ -61,11 +61,16 @@ fn pct(v: f32) -> u8 {
 /// Rows of other courses or of lessons that were removed are ignored: everything is counted
 /// over the course's own lessons.
 pub fn course_view(course: &Course, progress: &[LessonProgress], shareable: bool) -> CourseView {
-    let row = |id: &str| progress.iter().find(|p| p.course_id == course.id && p.lesson_id == id);
+    let row = |id: &str| {
+        progress
+            .iter()
+            .find(|p| p.course_id == course.id && p.lesson_id == id)
+    };
     let current = course
         .lessons()
         .find(|l| {
-            is_unlocked(course, progress, &l.id) && !row(&l.id).is_some_and(|p| p.passed() || p.skipped)
+            is_unlocked(course, progress, &l.id)
+                && !row(&l.id).is_some_and(|p| p.passed() || p.skipped)
         })
         .map(|l| l.id.clone());
 
@@ -80,9 +85,10 @@ pub fn course_view(course: &Course, progress: &[LessonProgress], shareable: bool
                 .map(|l| {
                     let p = row(&l.id);
                     let state = match p {
-                        Some(p) if p.passed() => {
-                            NodeState::Done { stars: p.best_stars, best_pct: pct(p.best_accuracy) }
-                        }
+                        Some(p) if p.passed() => NodeState::Done {
+                            stars: p.best_stars,
+                            best_pct: pct(p.best_accuracy),
+                        },
                         Some(p) if p.skipped => NodeState::Skipped,
                         _ if current.as_deref() == Some(l.id.as_str()) => NodeState::Current,
                         _ if is_unlocked(course, progress, &l.id) => NodeState::Open,
@@ -101,7 +107,13 @@ pub fn course_view(course: &Course, progress: &[LessonProgress], shareable: bool
             let skipped = count(|s| matches!(s, NodeState::Skipped));
             let stars = nodes
                 .iter()
-                .map(|n| if let NodeState::Done { stars, .. } = n.state { stars as u32 } else { 0 })
+                .map(|n| {
+                    if let NodeState::Done { stars, .. } = n.state {
+                        stars as u32
+                    } else {
+                        0
+                    }
+                })
                 .sum();
             let state = if nodes.is_empty() {
                 UnitState::Open
@@ -159,7 +171,11 @@ pub fn step_strip(lesson: &Lesson, review: bool) -> StepStrip {
     let mut labels = Vec::new();
     // Reporting a perfect run walks the ladder; the bound guards a goal above 100 %.
     while let Some(rung) = ladder.current() {
-        labels.push(if rung.learn_mode { "Learn".to_string() } else { format!("{}%", pct(rung.speed)) });
+        labels.push(if rung.learn_mode {
+            "Learn".to_string()
+        } else {
+            format!("{}%", pct(rung.speed))
+        });
         ladder.report(1.0);
         if labels.len() >= 64 {
             break;
@@ -168,7 +184,11 @@ pub fn step_strip(lesson: &Lesson, review: bool) -> StepStrip {
     let caption = if review {
         "A quick review: two steps at 80% and full speed.".to_string()
     } else {
-        let order = if lesson.hands == Hands::Both { " Right hand, then left, then both." } else { "" };
+        let order = if lesson.hands == Hands::Both {
+            " Right hand, then left, then both."
+        } else {
+            ""
+        };
         format!(
             "It starts slow and waits for you, then speeds up step by step.{order} Reach {}% at full speed to pass.",
             pct(lesson.goal)
@@ -180,7 +200,10 @@ pub fn step_strip(lesson: &Lesson, review: bool) -> StepStrip {
 /// The passed lesson with the fewest stars; ties go to the lowest best accuracy, then path order.
 pub fn weakest_lesson(view: &CourseView, progress: &[LessonProgress]) -> Option<String> {
     let accuracy = |id: &str| {
-        progress.iter().find(|p| p.course_id == view.id && p.lesson_id == id).map_or(0.0, |p| p.best_accuracy)
+        progress
+            .iter()
+            .find(|p| p.course_id == view.id && p.lesson_id == id)
+            .map_or(0.0, |p| p.best_accuracy)
     };
     view.units
         .iter()
@@ -242,10 +265,23 @@ pub struct CoursePage {
 }
 
 impl CoursePage {
-    pub fn build(course: Course, progress: Vec<LessonProgress>, mic_only: bool, shareable: bool, today: i64) -> Self {
+    pub fn build(
+        course: Course,
+        progress: Vec<LessonProgress>,
+        mic_only: bool,
+        shareable: bool,
+        today: i64,
+    ) -> Self {
         let view = course_view(&course, &progress, shareable);
         let weakest = weakest_lesson(&view, &progress);
-        Self { view, course, progress, mic_only, today, weakest }
+        Self {
+            view,
+            course,
+            progress,
+            mic_only,
+            today,
+            weakest,
+        }
     }
 
     /// A course with no lessons at all.
@@ -256,16 +292,24 @@ impl CoursePage {
     /// The unit and position of a lesson on the path.
     pub fn locate(&self, id: &str) -> Option<(usize, usize, &NodeView)> {
         self.view.units.iter().enumerate().find_map(|(u, unit)| {
-            unit.nodes.iter().enumerate().find(|(_, n)| n.lesson_id == id).map(|(i, n)| (u, i, n))
+            unit.nodes
+                .iter()
+                .enumerate()
+                .find(|(_, n)| n.lesson_id == id)
+                .map(|(i, n)| (u, i, n))
         })
     }
 
     /// The current lesson, or the first one when the path has none (a finished course).
     pub fn default_selection(&self) -> Option<String> {
-        self.view
-            .current
-            .clone()
-            .or_else(|| self.view.units.iter().flat_map(|u| &u.nodes).next().map(|n| n.lesson_id.clone()))
+        self.view.current.clone().or_else(|| {
+            self.view
+                .units
+                .iter()
+                .flat_map(|u| &u.nodes)
+                .next()
+                .map(|n| n.lesson_id.clone())
+        })
     }
 
     pub fn finish(&self) -> Finish {
@@ -276,14 +320,20 @@ impl CoursePage {
             .flat_map(|u| &u.nodes)
             .filter(|n| matches!(n.state, NodeState::Done { stars: 3, .. }))
             .count();
-        Finish { three_stars, to_polish: self.view.total - three_stars }
+        Finish {
+            three_stars,
+            to_polish: self.view.total - three_stars,
+        }
     }
 
     /// `None` when the lesson is not on the path.
     pub fn panel(&self, id: &str) -> Option<PanelModel> {
         let (u, i, node) = self.locate(id)?;
         let lesson = self.course.lesson(id)?;
-        let review = self.progress.iter().any(|p| p.course_id == self.course.id && p.lesson_id == id && p.is_due(self.today));
+        let review = self
+            .progress
+            .iter()
+            .any(|p| p.course_id == self.course.id && p.lesson_id == id && p.is_due(self.today));
         let done = matches!(node.state, NodeState::Done { .. });
         let chord_warning = crate::scene::courses::chord_warning(lesson, self.mic_only).is_some();
         let primary = if done {
@@ -309,7 +359,10 @@ impl CoursePage {
             review,
             strip: step_strip(lesson, review),
             best: match node.state {
-                NodeState::Done { stars, best_pct } => Best::Stars { stars, pct: best_pct },
+                NodeState::Done { stars, best_pct } => Best::Stars {
+                    stars,
+                    pct: best_pct,
+                },
                 NodeState::Skipped => Best::Skipped,
                 _ => Best::NotPlayed,
             },
@@ -332,12 +385,17 @@ pub struct UiState {
 
 impl UiState {
     pub fn new(page: &CoursePage) -> Self {
-        Self { selected: page.default_selection(), expanded: Vec::new() }
+        Self {
+            selected: page.default_selection(),
+            expanded: Vec::new(),
+        }
     }
 
     /// A locked or unknown lesson does nothing. Selecting inside a collapsed done unit opens it.
     pub fn select(&mut self, page: &CoursePage, id: &str) -> bool {
-        let Some((u, _, node)) = page.locate(id) else { return false };
+        let Some((u, _, node)) = page.locate(id) else {
+            return false;
+        };
         if node.state == NodeState::Locked {
             return false;
         }
@@ -368,7 +426,10 @@ mod tests {
             id: id.into(),
             title: format!("Lesson {id}"),
             instruction: String::new(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: None },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: None,
+            },
             hands,
             tags: vec![],
             bpm: 72.0,
@@ -383,25 +444,45 @@ mod tests {
             title: "Piano from zero".into(),
             description: String::new(),
             units: vec![
-                Unit { id: "u1".into(), title: "First".into(), lessons: vec![lesson("a", Hands::Right), lesson("b", Hands::Right)] },
-                Unit { id: "u2".into(), title: "Second".into(), lessons: vec![lesson("c", Hands::Both)] },
+                Unit {
+                    id: "u1".into(),
+                    title: "First".into(),
+                    lessons: vec![lesson("a", Hands::Right), lesson("b", Hands::Right)],
+                },
+                Unit {
+                    id: "u2".into(),
+                    title: "Second".into(),
+                    lessons: vec![lesson("c", Hands::Both)],
+                },
             ],
         }
     }
 
     fn prog(id: &str, stars: u8, acc: f32, skipped: bool) -> LessonProgress {
-        LessonProgress { best_stars: stars, best_accuracy: acc, skipped, attempts: 1, ..LessonProgress::new("c", id) }
+        LessonProgress {
+            best_stars: stars,
+            best_accuracy: acc,
+            skipped,
+            attempts: 1,
+            ..LessonProgress::new("c", id)
+        }
     }
 
     fn states(v: &CourseView) -> Vec<NodeState> {
-        v.units.iter().flat_map(|u| u.nodes.iter().map(|n| n.state)).collect()
+        v.units
+            .iter()
+            .flat_map(|u| u.nodes.iter().map(|n| n.state))
+            .collect()
     }
 
     #[test]
     fn a_fresh_course_starts_at_the_first_lesson() {
         let v = course_view(&course(), &[], false);
         assert_eq!(v.current.as_deref(), Some("a"));
-        assert_eq!(states(&v), vec![NodeState::Current, NodeState::Locked, NodeState::Locked]);
+        assert_eq!(
+            states(&v),
+            vec![NodeState::Current, NodeState::Locked, NodeState::Locked]
+        );
         assert_eq!(v.units[0].state, UnitState::Current);
         assert_eq!(v.units[1].state, UnitState::Locked);
         assert_eq!((v.done, v.total, v.stars, v.max_stars), (0, 3, 0, 9));
@@ -412,15 +493,27 @@ mod tests {
     fn a_pass_moves_the_current_lesson_and_counts_stars() {
         let v = course_view(&course(), &[prog("a", 2, 0.93, false)], false);
         assert_eq!(v.current.as_deref(), Some("b"));
-        assert_eq!(states(&v)[0], NodeState::Done { stars: 2, best_pct: 93 });
-        assert_eq!((v.done, v.stars, v.units[0].done, v.units[0].stars), (1, 2, 1, 2));
+        assert_eq!(
+            states(&v)[0],
+            NodeState::Done {
+                stars: 2,
+                best_pct: 93
+            }
+        );
+        assert_eq!(
+            (v.done, v.stars, v.units[0].done, v.units[0].stars),
+            (1, 2, 1, 2)
+        );
         assert_eq!(v.units[0].nodes[0].meta, "Right hand · 72 BPM");
     }
 
     #[test]
     fn a_skipped_lesson_opens_the_next_but_does_not_count_as_done() {
         let v = course_view(&course(), &[prog("a", 0, 0.0, true)], false);
-        assert_eq!(states(&v), vec![NodeState::Skipped, NodeState::Current, NodeState::Locked]);
+        assert_eq!(
+            states(&v),
+            vec![NodeState::Skipped, NodeState::Current, NodeState::Locked]
+        );
         assert_eq!((v.done, v.units[0].skipped), (0, 1));
     }
 
@@ -435,7 +528,11 @@ mod tests {
 
     #[test]
     fn a_finished_course_has_no_current_lesson() {
-        let p = [prog("a", 1, 0.8, false), prog("b", 1, 0.8, false), prog("c", 3, 1.0, false)];
+        let p = [
+            prog("a", 1, 0.8, false),
+            prog("b", 1, 0.8, false),
+            prog("c", 3, 1.0, false),
+        ];
         let v = course_view(&course(), &p, false);
         assert!(v.finished);
         assert_eq!(v.current, None);
@@ -483,18 +580,28 @@ mod tests {
     fn the_strip_for_a_review_has_two_steps() {
         let s = step_strip(&lesson("a", Hands::Right), true);
         assert_eq!(s.labels, ["80%", "100%"]);
-        assert_eq!(s.caption, "A quick review: two steps at 80% and full speed.");
+        assert_eq!(
+            s.caption,
+            "A quick review: two steps at 80% and full speed."
+        );
     }
 
     #[test]
     fn the_weakest_lesson_has_fewest_stars_then_lowest_accuracy_then_path_order() {
-        let p = [prog("a", 2, 0.9, false), prog("b", 1, 0.85, false), prog("c", 1, 0.82, false)];
+        let p = [
+            prog("a", 2, 0.9, false),
+            prog("b", 1, 0.85, false),
+            prog("c", 1, 0.82, false),
+        ];
         let v = course_view(&course(), &p, false);
         assert_eq!(weakest_lesson(&v, &p).as_deref(), Some("c"));
         let p = [prog("a", 1, 0.8, false), prog("b", 1, 0.8, false)];
         let v = course_view(&course(), &p, false);
         assert_eq!(weakest_lesson(&v, &p).as_deref(), Some("a"));
-        assert_eq!(weakest_lesson(&course_view(&course(), &[], false), &[]), None);
+        assert_eq!(
+            weakest_lesson(&course_view(&course(), &[], false), &[]),
+            None
+        );
     }
 
     fn page(progress: Vec<LessonProgress>, mic_only: bool) -> CoursePage {
@@ -507,7 +614,10 @@ mod tests {
         let m = p.panel("a").unwrap();
         assert_eq!((m.unit_number, m.lesson_number), (1, 1));
         assert_eq!(m.chips, ["Right hand", "72 BPM", "4/4", "Pass at 80%"]);
-        assert_eq!((m.primary, m.skippable, m.best, m.minutes), ("Start lesson", true, Best::NotPlayed, 5));
+        assert_eq!(
+            (m.primary, m.skippable, m.best, m.minutes),
+            ("Start lesson", true, Best::NotPlayed, 5)
+        );
         assert!(m.current && !m.chord_warning);
         assert_eq!(p.panel("c").unwrap().lesson_number, 1);
         assert!(p.panel("nope").is_none());
@@ -515,13 +625,20 @@ mod tests {
 
     #[test]
     fn a_done_lesson_says_play_again_and_has_no_skip() {
-        let m = page(vec![prog("a", 2, 0.93, false)], false).panel("a").unwrap();
-        assert_eq!((m.primary, m.skippable, m.best), ("Play again", false, Best::Stars { stars: 2, pct: 93 }));
+        let m = page(vec![prog("a", 2, 0.93, false)], false)
+            .panel("a")
+            .unwrap();
+        assert_eq!(
+            (m.primary, m.skippable, m.best),
+            ("Play again", false, Best::Stars { stars: 2, pct: 93 })
+        );
     }
 
     #[test]
     fn a_skipped_lesson_reads_skipped_and_can_be_skipped_again() {
-        let m = page(vec![prog("a", 0, 0.0, true)], false).panel("a").unwrap();
+        let m = page(vec![prog("a", 0, 0.0, true)], false)
+            .panel("a")
+            .unwrap();
         assert_eq!((m.best, m.skippable), (Best::Skipped, true));
     }
 
@@ -538,10 +655,20 @@ mod tests {
     fn a_chord_lesson_on_the_microphone_plays_anyway() {
         let mut c = course();
         c.units[0].lessons[0].tags = vec!["chord".into()];
-        let on_mic = CoursePage::build(c.clone(), vec![], true, false, 100).panel("a").unwrap();
-        assert_eq!((on_mic.primary, on_mic.chord_warning), ("Play anyway", true));
-        let on_keys = CoursePage::build(c, vec![], false, false, 100).panel("a").unwrap();
-        assert_eq!((on_keys.primary, on_keys.chord_warning), ("Start lesson", false));
+        let on_mic = CoursePage::build(c.clone(), vec![], true, false, 100)
+            .panel("a")
+            .unwrap();
+        assert_eq!(
+            (on_mic.primary, on_mic.chord_warning),
+            ("Play anyway", true)
+        );
+        let on_keys = CoursePage::build(c, vec![], false, false, 100)
+            .panel("a")
+            .unwrap();
+        assert_eq!(
+            (on_keys.primary, on_keys.chord_warning),
+            ("Start lesson", false)
+        );
     }
 
     #[test]
@@ -556,21 +683,38 @@ mod tests {
 
     #[test]
     fn selecting_inside_a_done_unit_opens_it_and_a_finished_course_starts_on_its_first_lesson() {
-        let all = vec![prog("a", 1, 0.8, false), prog("b", 3, 1.0, false), prog("c", 2, 0.9, false)];
+        let all = vec![
+            prog("a", 1, 0.8, false),
+            prog("b", 3, 1.0, false),
+            prog("c", 2, 0.9, false),
+        ];
         let p = page(all, false);
         let mut ui = UiState::new(&p);
         assert_eq!((ui.selected.as_deref(), ui.expanded.len()), (Some("a"), 0));
         assert!(ui.select(&p, "b"));
-        assert_eq!((ui.selected.as_deref(), ui.expanded.clone()), (Some("b"), vec![0]));
+        assert_eq!(
+            (ui.selected.as_deref(), ui.expanded.clone()),
+            (Some("b"), vec![0])
+        );
         ui.toggle_unit(0);
         assert!(ui.expanded.is_empty());
     }
 
     #[test]
     fn the_finish_counts_split_three_star_lessons_from_the_rest() {
-        let all = vec![prog("a", 1, 0.8, false), prog("b", 3, 1.0, false), prog("c", 3, 1.0, false)];
+        let all = vec![
+            prog("a", 1, 0.8, false),
+            prog("b", 3, 1.0, false),
+            prog("c", 3, 1.0, false),
+        ];
         let p = page(all, false);
-        assert_eq!(p.finish(), Finish { three_stars: 2, to_polish: 1 });
+        assert_eq!(
+            p.finish(),
+            Finish {
+                three_stars: 2,
+                to_polish: 1
+            }
+        );
         assert_eq!(p.weakest.as_deref(), Some("a"));
         assert!(page(vec![], false).weakest.is_none());
     }

@@ -93,20 +93,40 @@ pub fn hud_layout(canvas_w: f32, canvas_h: f32, keyboard_top: f32, text_scale: f
 
     // The card holds an overline, the score (H1), then an overline and a value (28 px): the
     // line heights grow with the text scale, the padding and the row gap do not.
-    let score_card = Rect::new(MARGIN, MARGIN, CARD_W * s, 2.0 * CARD_PAD + CARD_ROW_GAP + CARD_CONTENT * s);
+    let score_card = Rect::new(
+        MARGIN,
+        MARGIN,
+        CARD_W * s,
+        2.0 * CARD_PAD + CARD_ROW_GAP + CARD_CONTENT * s,
+    );
     let close = Rect::new(canvas_w - MARGIN - 48.0, MARGIN, 48.0, 48.0);
 
     // The title is centred on the canvas, between the score card and the close button.
     let cx = canvas_w / 2.0;
-    let half = (cx - (score_card.right() + 24.0)).min(close.x - 24.0 - cx).max(0.0);
+    let half = (cx - (score_card.right() + 24.0))
+        .min(close.x - 24.0 - cx)
+        .max(0.0);
     let title_area = Rect::new(cx - half, 28.0, 2.0 * half, TITLE_ROWS * s);
 
     let wait_w = kit::stage::toggle_chip_width("Wait");
     let loop_w = kit::stage::toggle_chip_width("Loop");
     let speed_w = SPEED_W * s;
     let pill_h = 16.0 + 48.0 * s;
-    let total = PAD + ITEM + speed_w + ITEM + GROUP_GAP + PLAY + GROUP_GAP + wait_w + CHIP_GAP + loop_w
-        + GROUP_GAP + ITEM + CHIP_GAP + ITEM + PAD;
+    let total = PAD
+        + ITEM
+        + speed_w
+        + ITEM
+        + GROUP_GAP
+        + PLAY
+        + GROUP_GAP
+        + wait_w
+        + CHIP_GAP
+        + loop_w
+        + GROUP_GAP
+        + ITEM
+        + CHIP_GAP
+        + ITEM
+        + PAD;
     let mut pill_y = 108.0 + 40.0 * (s - 1.0);
     // A large text scale on a narrow canvas: the pill would run under the score card, so it
     // drops below the card.
@@ -197,13 +217,24 @@ mod tests {
                 assert!(!a.intersects(b), "{a_name} overlaps {b_name}");
             }
         }
-        for (name, r) in [("score_card", l.score_card), ("close", l.close), ("title_area", l.title_area)] {
+        for (name, r) in [
+            ("score_card", l.score_card),
+            ("close", l.close),
+            ("title_area", l.title_area),
+        ] {
             assert!(!l.pill.intersects(&r), "pill overlaps {name}");
         }
         // The pill is centred and every pill control sits inside it.
         assert!((l.pill.center().0 - 960.0).abs() < 0.5);
-        for (name, r) in [("speed_minus", l.speed_minus), ("settings", l.settings), ("play", l.play)] {
-            assert!(r.x >= l.pill.x && r.right() <= l.pill.right(), "{name} outside the pill");
+        for (name, r) in [
+            ("speed_minus", l.speed_minus),
+            ("settings", l.settings),
+            ("play", l.play),
+        ] {
+            assert!(
+                r.x >= l.pill.x && r.right() <= l.pill.right(),
+                "{name} outside the pill"
+            );
         }
         // The timeline stops 44 px above the keys, for the elapsed time label.
         assert_eq!(l.timeline_track.bottom(), 800.0);
@@ -245,7 +276,12 @@ mod tests {
                 ("settings", l.settings),
                 ("close", l.close),
             ] {
-                assert!(r.w >= 44.0 && r.h >= 44.0, "{name} is {}x{} at {w}", r.w, r.h);
+                assert!(
+                    r.w >= 44.0 && r.h >= 44.0,
+                    "{name} is {}x{} at {w}",
+                    r.w,
+                    r.h
+                );
             }
         }
     }
@@ -260,10 +296,17 @@ mod tests {
         assert_eq!(base.speed_value.w, 84.0);
         with_text_scale(130, || {
             let big = hud_layout(1920.0, 1080.0, 844.0, 1.3);
-            assert!((big.score_card.w - 364.0).abs() < 0.01, "{}", big.score_card.w);
+            assert!(
+                (big.score_card.w - 364.0).abs() < 0.01,
+                "{}",
+                big.score_card.w
+            );
             assert!((big.pill.y - 120.0).abs() < 0.01, "{}", big.pill.y);
             assert!(big.score_card.h > base.score_card.h);
-            assert!(big.pill.w > base.pill.w, "the chips and the speed value grow");
+            assert!(
+                big.pill.w > base.pill.w,
+                "the chips and the speed value grow"
+            );
         });
     }
 
@@ -287,14 +330,27 @@ mod tests {
                     let flat: Vec<_> = all.iter().filter(|(n, _)| *n != "pill").collect();
                     for (i, (a_name, a)) in flat.iter().enumerate() {
                         for (b_name, b) in flat.iter().skip(i + 1) {
-                            assert!(!a.intersects(b), "{a_name} overlaps {b_name} at {w} and {pct}%");
+                            assert!(
+                                !a.intersects(b),
+                                "{a_name} overlaps {b_name} at {w} and {pct}%"
+                            );
                         }
                     }
-                    for (name, r) in [("score_card", l.score_card), ("close", l.close), ("timeline", l.timeline_track)] {
-                        assert!(!l.pill.intersects(&r), "pill overlaps {name} at {w} and {pct}%");
+                    for (name, r) in [
+                        ("score_card", l.score_card),
+                        ("close", l.close),
+                        ("timeline", l.timeline_track),
+                    ] {
+                        assert!(
+                            !l.pill.intersects(&r),
+                            "pill overlaps {name} at {w} and {pct}%"
+                        );
                     }
                     assert!(l.title_area.w > 0.0, "the title has room at {w} and {pct}%");
-                    assert!((l.title_area.center().0 - w / 2.0).abs() < 0.5, "the title is centred");
+                    assert!(
+                        (l.title_area.center().0 - w / 2.0).abs() < 0.5,
+                        "the title is centred"
+                    );
                 }
             });
         }
@@ -309,7 +365,10 @@ mod tests {
         assert!(!r.contains(20.0, 60.1));
         assert_eq!(r.center(), (25.0, 40.0));
         assert_eq!(r.inset(5.0), Rect::new(15.0, 25.0, 20.0, 30.0));
-        assert!(!r.intersects(&Rect::new(40.0, 20.0, 10.0, 10.0)), "touching is not overlapping");
+        assert!(
+            !r.intersects(&Rect::new(40.0, 20.0, 10.0, 10.0)),
+            "touching is not overlapping"
+        );
         assert!(r.intersects(&Rect::new(39.0, 20.0, 10.0, 10.0)));
     }
 }

@@ -2,10 +2,10 @@
 
 use crate::NeothesiaEvent;
 use crate::mic_calibration::{Calibration, CalibrationResult, Phase, is_calibration_onset};
-use midi_file::midly::MidiMessage;
 use crate::ui::kit::button::ButtonKind;
 use crate::ui::kit::icon::Icon;
 use devices::mic::MicStatus;
+use midi_file::midly::MidiMessage;
 
 /// The name the config stores for the output that plays nothing.
 const NO_OUTPUT: &str = "No Output";
@@ -20,21 +20,32 @@ pub const STEP_NAMES: [&str; 4] = ["Get ready", "Quiet", "Timing", "Result"];
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalStep {
     /// Step 1. `audible` is false when the sound output plays nothing.
-    GetReady { audible: bool },
+    GetReady {
+        audible: bool,
+    },
     /// The microphone is opening.
     Starting,
     Unavailable(String),
     /// Step 2: `elapsed` seconds of the silence so far.
-    Quiet { elapsed: f64 },
+    Quiet {
+        elapsed: f64,
+    },
     /// Step 3: `fired` clicks have sounded.
-    Timing { fired: usize },
+    Timing {
+        fired: usize,
+    },
     /// Step 4.
     Result(CalibrationResult),
 }
 
 /// The step for the microphone's state and the running calibration, if any. `elapsed` is the
 /// time since Start, in seconds.
-pub fn cal_step(status: &MicStatus, calibration: Option<&Calibration>, elapsed: f64, audible: bool) -> CalStep {
+pub fn cal_step(
+    status: &MicStatus,
+    calibration: Option<&Calibration>,
+    elapsed: f64,
+    audible: bool,
+) -> CalStep {
     if let MicStatus::Unavailable(reason) = status {
         return CalStep::Unavailable(reason.clone());
     }
@@ -68,7 +79,10 @@ pub fn step_index(step: &CalStep) -> Option<usize> {
 pub enum Action {
     Start,
     Retry,
-    Accept { latency_ms: f32, noise_floor_db: f32 },
+    Accept {
+        latency_ms: f32,
+        noise_floor_db: f32,
+    },
     /// Cancel, Escape, and "Back to Devices": back without saving.
     Cancel,
     OpenMidiSettings,
@@ -85,7 +99,13 @@ pub struct ActionSpec {
 }
 
 fn spec(action: Action, label: &'static str, kind: ButtonKind, icon: Option<Icon>) -> ActionSpec {
-    ActionSpec { action, label, kind, icon, enabled: true }
+    ActionSpec {
+        action,
+        label,
+        kind,
+        icon,
+        enabled: true,
+    }
 }
 
 /// The buttons of a step, left to right; the last one is the primary.
@@ -93,24 +113,46 @@ pub fn actions(step: &CalStep) -> Vec<ActionSpec> {
     use ButtonKind::{Primary, Secondary};
     match step {
         CalStep::GetReady { audible } => {
-            let start = ActionSpec { enabled: *audible, ..spec(Action::Start, "Start", Primary, Some(Icon::Play)) };
+            let start = ActionSpec {
+                enabled: *audible,
+                ..spec(Action::Start, "Start", Primary, Some(Icon::Play))
+            };
             if *audible {
                 vec![start]
             } else {
-                vec![spec(Action::OpenMidiSettings, "Open MIDI settings", Secondary, None), start]
+                vec![
+                    spec(
+                        Action::OpenMidiSettings,
+                        "Open MIDI settings",
+                        Secondary,
+                        None,
+                    ),
+                    start,
+                ]
             }
         }
-        CalStep::Result(CalibrationResult::Ok { latency_ms, noise_floor_db }) => vec![
+        CalStep::Result(CalibrationResult::Ok {
+            latency_ms,
+            noise_floor_db,
+        }) => vec![
             spec(Action::Retry, "Retry", Secondary, Some(Icon::Retry)),
             spec(
-                Action::Accept { latency_ms: *latency_ms, noise_floor_db: *noise_floor_db },
+                Action::Accept {
+                    latency_ms: *latency_ms,
+                    noise_floor_db: *noise_floor_db,
+                },
                 "Accept",
                 Primary,
                 Some(Icon::Check),
             ),
         ],
         CalStep::Result(_) => vec![spec(Action::Retry, "Retry", Primary, Some(Icon::Retry))],
-        CalStep::Unavailable(_) => vec![spec(Action::Cancel, "Back to Devices", Primary, Some(Icon::Back))],
+        CalStep::Unavailable(_) => vec![spec(
+            Action::Cancel,
+            "Back to Devices",
+            Primary,
+            Some(Icon::Back),
+        )],
         CalStep::Starting | CalStep::Quiet { .. } | CalStep::Timing { .. } => Vec::new(),
     }
 }
@@ -186,8 +228,8 @@ pub fn on_escape(state: &mut State) -> Option<NeothesiaEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mic_calibration::{Calibration, CalibrationResult, SILENCE_SECS};
     use crate::NeothesiaEvent;
+    use crate::mic_calibration::{Calibration, CalibrationResult, SILENCE_SECS};
     use devices::mic::MicStatus;
 
     fn running() -> MicStatus {
@@ -196,27 +238,51 @@ mod tests {
 
     #[test]
     fn an_opening_microphone_shows_starting_until_it_runs() {
-        assert_eq!(cal_step(&MicStatus::Off, None, 0.0, true), CalStep::Starting);
-        assert_eq!(cal_step(&MicStatus::Starting, None, 0.0, true), CalStep::Starting);
-        assert_eq!(cal_step(&running(), None, 0.0, true), CalStep::GetReady { audible: true });
-        assert_eq!(cal_step(&running(), None, 0.0, false), CalStep::GetReady { audible: false });
+        assert_eq!(
+            cal_step(&MicStatus::Off, None, 0.0, true),
+            CalStep::Starting
+        );
+        assert_eq!(
+            cal_step(&MicStatus::Starting, None, 0.0, true),
+            CalStep::Starting
+        );
+        assert_eq!(
+            cal_step(&running(), None, 0.0, true),
+            CalStep::GetReady { audible: true }
+        );
+        assert_eq!(
+            cal_step(&running(), None, 0.0, false),
+            CalStep::GetReady { audible: false }
+        );
     }
 
     #[test]
     fn an_unavailable_microphone_shows_its_reason() {
         let status = MicStatus::Unavailable("no input device".into());
-        assert_eq!(cal_step(&status, None, 0.0, true), CalStep::Unavailable("no input device".into()));
+        assert_eq!(
+            cal_step(&status, None, 0.0, true),
+            CalStep::Unavailable("no input device".into())
+        );
     }
 
     #[test]
     fn a_running_calibration_follows_its_phase() {
         let mut cal = Calibration::new(0.0);
-        assert_eq!(cal_step(&running(), Some(&cal), 1.2, true), CalStep::Quiet { elapsed: 1.2 });
+        assert_eq!(
+            cal_step(&running(), Some(&cal), 1.2, true),
+            CalStep::Quiet { elapsed: 1.2 }
+        );
         // After the silence and the lead-in the first click fires.
         assert!(cal.update(SILENCE_SECS + 1.0, -60.0, &[]));
-        assert_eq!(cal_step(&running(), Some(&cal), 3.0, true), CalStep::Timing { fired: 1 });
+        assert_eq!(
+            cal_step(&running(), Some(&cal), 3.0, true),
+            CalStep::Timing { fired: 1 }
+        );
         // The audible flag is only for Get ready.
-        assert_eq!(cal_step(&running(), Some(&cal), 3.0, false), CalStep::Timing { fired: 1 });
+        assert_eq!(
+            cal_step(&running(), Some(&cal), 3.0, false),
+            CalStep::Timing { fired: 1 }
+        );
     }
 
     #[test]
@@ -239,12 +305,18 @@ mod tests {
 
     #[test]
     fn the_strip_has_four_steps_and_none_while_starting_or_unavailable() {
-        let ok = CalibrationResult::Ok { latency_ms: 38.0, noise_floor_db: -52.0 };
+        let ok = CalibrationResult::Ok {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        };
         assert_eq!(step_index(&CalStep::GetReady { audible: true }), Some(0));
         assert_eq!(step_index(&CalStep::Quiet { elapsed: 0.0 }), Some(1));
         assert_eq!(step_index(&CalStep::Timing { fired: 3 }), Some(2));
         assert_eq!(step_index(&CalStep::Result(ok)), Some(3));
-        assert_eq!(step_index(&CalStep::Result(CalibrationResult::TooInconsistent)), Some(3));
+        assert_eq!(
+            step_index(&CalStep::Result(CalibrationResult::TooInconsistent)),
+            Some(3)
+        );
         assert_eq!(step_index(&CalStep::Starting), None);
         assert_eq!(step_index(&CalStep::Unavailable("x".into())), None);
     }
@@ -260,20 +332,37 @@ mod tests {
         assert_eq!(start(true), Some(true));
         assert_eq!(start(false), Some(false));
         let open_midi = |audible| {
-            actions(&CalStep::GetReady { audible }).iter().any(|a| a.action == Action::OpenMidiSettings)
+            actions(&CalStep::GetReady { audible })
+                .iter()
+                .any(|a| a.action == Action::OpenMidiSettings)
         };
         assert!(!open_midi(true) && open_midi(false));
     }
 
     #[test]
     fn a_result_offers_accept_only_when_calibrated() {
-        let ok = CalibrationResult::Ok { latency_ms: 38.0, noise_floor_db: -52.0 };
-        let accept = Action::Accept { latency_ms: 38.0, noise_floor_db: -52.0 };
-        let good: Vec<_> = actions(&CalStep::Result(ok)).into_iter().map(|a| a.action).collect();
+        let ok = CalibrationResult::Ok {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        };
+        let accept = Action::Accept {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        };
+        let good: Vec<_> = actions(&CalStep::Result(ok))
+            .into_iter()
+            .map(|a| a.action)
+            .collect();
         assert_eq!(good, vec![Action::Retry, accept]);
-        let bad: Vec<_> = actions(&CalStep::Result(CalibrationResult::NoNotes)).into_iter().map(|a| a.action).collect();
+        let bad: Vec<_> = actions(&CalStep::Result(CalibrationResult::NoNotes))
+            .into_iter()
+            .map(|a| a.action)
+            .collect();
         assert_eq!(bad, vec![Action::Retry]);
-        let gone: Vec<_> = actions(&CalStep::Unavailable("x".into())).into_iter().map(|a| a.action).collect();
+        let gone: Vec<_> = actions(&CalStep::Unavailable("x".into()))
+            .into_iter()
+            .map(|a| a.action)
+            .collect();
         assert_eq!(gone, vec![Action::Cancel]);
     }
 
@@ -282,7 +371,10 @@ mod tests {
         let mut state = State::default();
         assert!(state.calibration.is_none());
         state.start(5.0);
-        assert_eq!(state.calibration.as_ref().map(|c| c.phase().clone()), Some(crate::mic_calibration::Phase::Silence));
+        assert_eq!(
+            state.calibration.as_ref().map(|c| c.phase().clone()),
+            Some(crate::mic_calibration::Phase::Silence)
+        );
         assert_eq!(state.started_at, 5.0);
         state.onsets.push(6.0);
         state.start(9.0);
@@ -296,10 +388,22 @@ mod tests {
         state.start(0.0);
         // Long after the quiet part: the first click is due.
         let first = state.tick(1000.0, -60.0, false);
-        assert_eq!(first, ClickEvents { on: true, off: false });
+        assert_eq!(
+            first,
+            ClickEvents {
+                on: true,
+                off: false
+            }
+        );
         assert!(state.click_off_at.is_some());
         let gone = state.tick(1000.05, -60.0, true);
-        assert_eq!(gone, ClickEvents { on: false, off: true });
+        assert_eq!(
+            gone,
+            ClickEvents {
+                on: false,
+                off: true
+            }
+        );
         assert!(state.calibration.is_none() && state.click_off_at.is_none());
         // No later click, also when the microphone comes back.
         assert_eq!(state.tick(1001.0, -60.0, true), ClickEvents::default());
@@ -311,14 +415,20 @@ mod tests {
         let mut state = State::default();
         state.start(0.0);
         assert!(state.tick(1000.0, -60.0, false).on);
-        assert_eq!(state.tick(1000.0 + CLICK_LENGTH_SECS / 2.0, -60.0, false), ClickEvents::default());
+        assert_eq!(
+            state.tick(1000.0 + CLICK_LENGTH_SECS / 2.0, -60.0, false),
+            ClickEvents::default()
+        );
         assert!(state.tick(1000.0 + CLICK_LENGTH_SECS, -60.0, false).off);
     }
 
     #[test]
     fn only_a_microphone_c4_counts_as_an_onset() {
         use midi_file::midly::num::u7;
-        let note_on = |key: u8, vel: u8| MidiMessage::NoteOn { key: u7::new(key), vel: u7::new(vel) };
+        let note_on = |key: u8, vel: u8| MidiMessage::NoteOn {
+            key: u7::new(key),
+            vel: u7::new(vel),
+        };
         let mut state = State::default();
         // A MIDI key or the computer keyboard playing C4 has no delay to measure.
         state.on_note(&note_on(60, 100), false, 1.0);
@@ -333,7 +443,10 @@ mod tests {
 
     #[test]
     fn escape_goes_back_without_accepting_at_every_step() {
-        let ok = CalibrationResult::Ok { latency_ms: 38.0, noise_floor_db: -52.0 };
+        let ok = CalibrationResult::Ok {
+            latency_ms: 38.0,
+            noise_floor_db: -52.0,
+        };
         let steps = [
             CalStep::Starting,
             CalStep::Unavailable("x".into()),
@@ -346,7 +459,10 @@ mod tests {
         for step in steps {
             let mut state = State::default();
             // An accept that was queued when Escape arrives is dropped, not performed.
-            state.pending = Some(Action::Accept { latency_ms: 38.0, noise_floor_db: -52.0 });
+            state.pending = Some(Action::Accept {
+                latency_ms: 38.0,
+                noise_floor_db: -52.0,
+            });
             let event = on_escape(&mut state);
             assert!(matches!(event, Some(NeothesiaEvent::Back)), "{step:?}");
             assert!(state.pending.is_none(), "{step:?} left an action to run");

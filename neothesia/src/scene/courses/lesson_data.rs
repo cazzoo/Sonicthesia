@@ -8,7 +8,11 @@ use crate::course::{Course, Hands, Offer, Rung};
 
 /// A fraction as a whole percent, 0 to 100.
 pub fn pct(v: f32) -> u32 {
-    if v.is_finite() { (v * 100.0).round().clamp(0.0, 100.0) as u32 } else { 0 }
+    if v.is_finite() {
+        (v * 100.0).round().clamp(0.0, 100.0) as u32
+    } else {
+        0
+    }
 }
 
 /// Where Back goes; it names the page in the button.
@@ -24,7 +28,11 @@ pub enum Leave {
 impl Leave {
     /// A drill returns to its song; a lesson to the page it was started from.
     pub fn resolve(drill: bool, origin: Option<Leave>) -> Self {
-        if drill { Leave::Song } else { origin.unwrap_or(Leave::Back) }
+        if drill {
+            Leave::Song
+        } else {
+            origin.unwrap_or(Leave::Back)
+        }
     }
 
     /// The button for the page Back really returns to: the page the lesson was started from.
@@ -102,7 +110,11 @@ impl Identity {
         let lesson = course.lesson(lesson_id);
         let (title, sub, unit_number) = match &drill {
             Some(d) => (d.song.clone(), d.bars(), 0),
-            None => (course.title.clone(), format!("Unit {unit_number} \u{b7} Lesson {lesson_number}"), unit_number),
+            None => (
+                course.title.clone(),
+                format!("Unit {unit_number} \u{b7} Lesson {lesson_number}"),
+                unit_number,
+            ),
         };
         Self {
             leave,
@@ -146,7 +158,11 @@ impl Steps {
 
     /// "Step 3 of 18".
     pub fn caption(&self) -> String {
-        format!("Step {} of {}", (self.passed + 1).min(self.total.max(1)), self.total.max(1))
+        format!(
+            "Step {} of {}",
+            (self.passed + 1).min(self.total.max(1)),
+            self.total.max(1)
+        )
     }
 }
 
@@ -203,7 +219,11 @@ pub struct InstructionCard {
 
 /// "Learn mode" or "70% speed".
 pub fn rung_label(r: Rung) -> String {
-    if r.learn_mode { "Learn mode".to_string() } else { format!("{}% speed", pct(r.speed)) }
+    if r.learn_mode {
+        "Learn mode".to_string()
+    } else {
+        format!("{}% speed", pct(r.speed))
+    }
 }
 
 /// "80% speed, right hand".
@@ -211,7 +231,12 @@ pub fn next_step(r: Rung) -> String {
     format!("{}, {}", rung_label(r), hand_name(r.hand).to_lowercase())
 }
 
-pub fn instruction_card(id: &Identity, rung: Rung, next: Option<Rung>, steps: Steps) -> InstructionCard {
+pub fn instruction_card(
+    id: &Identity,
+    rung: Rung,
+    next: Option<Rung>,
+    steps: Steps,
+) -> InstructionCard {
     let goal = pct(id.goal);
     let finish = format!("You need {goal}% at full speed to finish the lesson.");
     let next_line = match next {
@@ -219,9 +244,15 @@ pub fn instruction_card(id: &Identity, rung: Rung, next: Option<Rung>, steps: St
         None => format!("This is the last step. {finish}"),
     };
     let (speed, to_pass) = if rung.learn_mode {
-        ("Waits for each note".to_string(), "Play it through once".to_string())
+        (
+            "Waits for each note".to_string(),
+            "Play it through once".to_string(),
+        )
     } else {
-        (format!("{}% speed", pct(rung.speed)), format!("{goal}% of notes"))
+        (
+            format!("{}% speed", pct(rung.speed)),
+            format!("{goal}% of notes"),
+        )
     };
     InstructionCard {
         overline: format!("Step {} \u{b7} {}", steps.passed + 1, rung_label(rung)),
@@ -254,12 +285,22 @@ pub struct BetweenCard {
 }
 
 /// After a passed step; `next` is the step that comes now, `done` the number passed.
-pub fn between_pass(accuracy: f32, was_learn: bool, done: usize, next: Option<Rung>) -> BetweenCard {
+pub fn between_pass(
+    accuracy: f32,
+    was_learn: bool,
+    done: usize,
+    next: Option<Rung>,
+) -> BetweenCard {
     BetweenCard {
         overline: "Between steps \u{b7} passed",
         passed: true,
         percent: pct(accuracy),
-        headline: if was_learn { "Nice, you played it through." } else { "Nice, that's in time." }.to_string(),
+        headline: if was_learn {
+            "Nice, you played it through."
+        } else {
+            "Nice, that's in time."
+        }
+        .to_string(),
         sub: match next {
             Some(n) => format!("Step {done} done. Next: {}.", next_step(n)),
             None => format!("Step {done} done."),
@@ -277,13 +318,19 @@ pub fn between_miss(accuracy: f32, goal: f32, rung: Rung, fails: u32) -> Between
         overline: "Between steps \u{b7} not yet",
         passed: false,
         percent: pct(accuracy),
-        headline: if close { format!("Close. Aim for {aim}%.") } else { format!("Not yet. Aim for {aim}%.") },
+        headline: if close {
+            format!("Close. Aim for {aim}%.")
+        } else {
+            format!("Not yet. Aim for {aim}%.")
+        },
         sub: if rung.learn_mode {
             "Same step again in Learn mode.".to_string()
         } else {
             format!("Same step again at {}% speed.", pct(rung.speed))
         },
-        caption: Some(format!("Try {fails} of {TRIES_BEFORE_OFFERS} before we suggest changes")),
+        caption: Some(format!(
+            "Try {fails} of {TRIES_BEFORE_OFFERS} before we suggest changes"
+        )),
         primary: "Try again",
     }
 }
@@ -320,7 +367,10 @@ pub fn offers_card(rung: Rung, offers: &[Offer]) -> OffersCard {
                 offer,
                 glyph: Glyph::SlowDown,
                 title: "Slow down",
-                desc: format!("{}% speed for this step", pct((rung.speed - 0.1).max(SPEED_FLOOR))),
+                desc: format!(
+                    "{}% speed for this step",
+                    pct((rung.speed - 0.1).max(SPEED_FLOOR))
+                ),
             },
             Offer::OneHand => OfferTile {
                 offer,
@@ -405,20 +455,39 @@ pub fn result_card(id: &Identity, done: &Finished) -> ResultCard {
         2 => format!("3 stars at {}%", pct(STAR3)),
         _ => "Top marks".to_string(),
     };
-    let improved = done.previous_best.is_some_and(|p| done.accuracy > p + 0.0005);
+    let improved = done
+        .previous_best
+        .is_some_and(|p| done.accuracy > p + 0.0005);
     let mut pills = Vec::new();
     if done.xp > 0 {
-        pills.push(PillModel { label: format!("+{} XP", done.xp), kind: PillKind::Plain });
+        pills.push(PillModel {
+            label: format!("+{} XP", done.xp),
+            kind: PillKind::Plain,
+        });
     }
     if done.streak > 0 {
-        pills.push(PillModel { label: format!("{}-day streak", done.streak), kind: PillKind::Flame });
+        pills.push(PillModel {
+            label: format!("{}-day streak", done.streak),
+            kind: PillKind::Flame,
+        });
     }
     if let Some((size, xp)) = done.session {
-        let label = if xp > 0 { format!("Session {size} of {size} done \u{b7} +{xp} XP") } else { format!("Session {size} of {size} done") };
-        pills.push(PillModel { label, kind: PillKind::Muted });
+        let label = if xp > 0 {
+            format!("Session {size} of {size} done \u{b7} +{xp} XP")
+        } else {
+            format!("Session {size} of {size} done")
+        };
+        pills.push(PillModel {
+            label,
+            kind: PillKind::Muted,
+        });
     }
     ResultCard {
-        overline: if done.stars == 0 { "Not passed yet" } else { "Lesson complete" },
+        overline: if done.stars == 0 {
+            "Not passed yet"
+        } else {
+            "Lesson complete"
+        },
         chip: if done.course_completed {
             Some("Course complete".to_string())
         } else {
@@ -429,7 +498,10 @@ pub fn result_card(id: &Identity, done: &Finished) -> ResultCard {
         percent: format!("{}%", pct(done.accuracy)),
         percent_sub: improved.then(|| format!("{} \u{b7} new best", id.lesson_title)),
         pills,
-        next: done.next.as_ref().map(|n| format!("Unit {} \u{b7} {}", n.unit_number, n.title)),
+        next: done
+            .next
+            .as_ref()
+            .map(|n| format!("Unit {} \u{b7} {}", n.unit_number, n.title)),
     }
 }
 
@@ -446,12 +518,20 @@ pub fn drill_result_card(drill: &DrillText, accuracy: f32, speeds: &[f32]) -> Dr
     let mut steps: Vec<u32> = speeds.iter().map(|&s| pct(s)).collect();
     steps.sort_unstable();
     steps.dedup();
-    let list = steps.iter().map(u32::to_string).collect::<Vec<_>>().join(" \u{b7} ");
+    let list = steps
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
     DrillResultCard {
         percent: format!("{}%", pct(accuracy)),
         bars: format!("{} \u{b7} {}", drill.bars(), drill.song),
         sub: "Every pass makes this passage easier.",
-        steps_done: if list.is_empty() { list } else { format!("{list}%") },
+        steps_done: if list.is_empty() {
+            list
+        } else {
+            format!("{list}%")
+        },
     }
 }
 
@@ -479,7 +559,12 @@ impl CardModel {
 }
 
 /// Where the Today run stands after Back: nothing to continue.
-pub fn leave_run(run: &mut bool, passed: &mut bool, queue: &mut Vec<(String, String)>, size: &mut usize) {
+pub fn leave_run(
+    run: &mut bool,
+    passed: &mut bool,
+    queue: &mut Vec<(String, String)>,
+    size: &mut usize,
+) {
     *run = false;
     *passed = false;
     queue.clear();
@@ -497,7 +582,10 @@ mod tests {
             id: id.into(),
             title: title.into(),
             instruction: "Press the key just left of the two black keys.".into(),
-            source: NoteSource::Melody { right: "C4/4".into(), left: Some("C3/4".into()) },
+            source: NoteSource::Melody {
+                right: "C4/4".into(),
+                left: Some("C3/4".into()),
+            },
             hands,
             tags: tags.iter().map(|t| t.to_string()).collect(),
             bpm: 72.0,
@@ -520,7 +608,11 @@ mod tests {
                         lesson("hot-cross", "Hot cross buns", Hands::Both, &["chord"]),
                     ],
                 },
-                Unit { id: "u2".into(), title: "Rhythm".into(), lessons: vec![lesson("steady", "Steady beat", Hands::Left, &[])] },
+                Unit {
+                    id: "u2".into(),
+                    title: "Rhythm".into(),
+                    lessons: vec![lesson("steady", "Steady beat", Hands::Left, &[])],
+                },
             ],
         }
     }
@@ -530,7 +622,11 @@ mod tests {
     }
 
     fn rung(hand: Hands, learn: bool, speed: f32) -> Rung {
-        Rung { hand, learn_mode: learn, speed }
+        Rung {
+            hand,
+            learn_mode: learn,
+            speed,
+        }
     }
 
     #[test]
@@ -545,10 +641,25 @@ mod tests {
 
     #[test]
     fn a_drill_is_named_by_its_song_and_bars() {
-        let d = DrillText { song: "F\u{fc}r Elise".into(), first_bar: 9, last_bar: 12 };
+        let d = DrillText {
+            song: "F\u{fc}r Elise".into(),
+            first_bar: 9,
+            last_bar: 12,
+        };
         let id = Identity::new(&course(), "find-c", Leave::Song, Some(d.clone()), false);
-        assert_eq!((id.title.as_str(), id.sub.as_str()), ("F\u{fc}r Elise", "Bars 9\u{2013}12"));
-        assert_eq!(DrillText { first_bar: 9, last_bar: 9, ..d }.bars(), "Bar 9");
+        assert_eq!(
+            (id.title.as_str(), id.sub.as_str()),
+            ("F\u{fc}r Elise", "Bars 9\u{2013}12")
+        );
+        assert_eq!(
+            DrillText {
+                first_bar: 9,
+                last_bar: 9,
+                ..d
+            }
+            .bars(),
+            "Bar 9"
+        );
     }
 
     #[test]
@@ -571,8 +682,16 @@ mod tests {
     fn back_names_the_page_the_lesson_was_started_from() {
         use crate::nav::Route;
         assert_eq!(Leave::from_origin(Some(&Route::Practice)), Leave::Learn);
-        assert_eq!(Leave::from_origin(Some(&Route::Courses { course: None })), Leave::Learn);
-        assert_eq!(Leave::from_origin(Some(&Route::Courses { course: Some("piano".into()) })), Leave::Course);
+        assert_eq!(
+            Leave::from_origin(Some(&Route::Courses { course: None })),
+            Leave::Learn
+        );
+        assert_eq!(
+            Leave::from_origin(Some(&Route::Courses {
+                course: Some("piano".into())
+            })),
+            Leave::Course
+        );
         assert_eq!(Leave::from_origin(Some(&Route::Home)), Leave::Home);
         assert_eq!(Leave::from_origin(Some(&Route::Library)), Leave::Back);
         assert_eq!(Leave::from_origin(None), Leave::Back);
@@ -580,28 +699,55 @@ mod tests {
 
     #[test]
     fn the_step_strip_marks_done_current_and_rest() {
-        let s = Steps { passed: 2, total: 5 };
-        assert_eq!(s.cells(), vec![Cell::Done, Cell::Done, Cell::Current, Cell::Rest, Cell::Rest]);
+        let s = Steps {
+            passed: 2,
+            total: 5,
+        };
+        assert_eq!(
+            s.cells(),
+            vec![
+                Cell::Done,
+                Cell::Done,
+                Cell::Current,
+                Cell::Rest,
+                Cell::Rest
+            ]
+        );
         assert_eq!(s.caption(), "Step 3 of 5");
     }
 
     #[test]
     fn two_hands_count_every_rung_of_the_ladder() {
         let l = Ladder::new(Hands::Both, 0.8);
-        let s = Steps { passed: 0, total: l.remaining() };
+        let s = Steps {
+            passed: 0,
+            total: l.remaining(),
+        };
         assert_eq!(s.total, 18);
         assert_eq!(s.cells().len(), 18);
         assert_eq!(s.caption(), "Step 1 of 18");
-        let late = Steps { passed: 17, total: 18 };
+        let late = Steps {
+            passed: 17,
+            total: 18,
+        };
         assert_eq!(late.caption(), "Step 18 of 18");
         assert_eq!(late.cells().last(), Some(&Cell::Current));
     }
 
     #[test]
     fn the_top_bar_carries_the_identity_and_the_strip() {
-        let bar = top_bar(&identity("find-c"), Steps { passed: 1, total: 6 });
+        let bar = top_bar(
+            &identity("find-c"),
+            Steps {
+                passed: 1,
+                total: 6,
+            },
+        );
         assert_eq!(bar.leave, Leave::Course);
-        assert_eq!((bar.title.as_str(), bar.sub.as_str()), ("Piano from zero", "Unit 1 \u{b7} Lesson 1"));
+        assert_eq!(
+            (bar.title.as_str(), bar.sub.as_str()),
+            ("Piano from zero", "Unit 1 \u{b7} Lesson 1")
+        );
         assert_eq!(bar.caption, "Step 2 of 6");
         assert_eq!(bar.cells[1], Cell::Current);
     }
@@ -610,29 +756,71 @@ mod tests {
     fn rungs_read_as_learn_mode_or_a_speed() {
         assert_eq!(rung_label(rung(Hands::Right, true, 0.6)), "Learn mode");
         assert_eq!(rung_label(rung(Hands::Right, false, 0.7)), "70% speed");
-        assert_eq!(next_step(rung(Hands::Right, false, 0.8)), "80% speed, right hand");
-        assert_eq!(next_step(rung(Hands::Both, true, 0.6)), "Learn mode, both hands");
-        assert_eq!(next_step(rung(Hands::Left, false, 1.0)), "100% speed, left hand");
+        assert_eq!(
+            next_step(rung(Hands::Right, false, 0.8)),
+            "80% speed, right hand"
+        );
+        assert_eq!(
+            next_step(rung(Hands::Both, true, 0.6)),
+            "Learn mode, both hands"
+        );
+        assert_eq!(
+            next_step(rung(Hands::Left, false, 1.0)),
+            "100% speed, left hand"
+        );
     }
 
     #[test]
     fn the_instruction_card_for_a_learn_step() {
         let id = identity("find-c");
         let next = rung(Hands::Right, false, 0.6);
-        let c = instruction_card(&id, rung(Hands::Right, true, 0.6), Some(next), Steps { passed: 0, total: 6 });
+        let c = instruction_card(
+            &id,
+            rung(Hands::Right, true, 0.6),
+            Some(next),
+            Steps {
+                passed: 0,
+                total: 6,
+            },
+        );
         assert_eq!(c.overline, "Step 1 \u{b7} Learn mode");
         assert_eq!(c.headline, "Find middle C");
         assert_eq!(c.body, id.instruction);
-        let facts: Vec<_> = c.facts.iter().map(|f| (f.label, f.value.as_str())).collect();
-        assert_eq!(facts, vec![("Hand", "Right hand"), ("Speed", "Waits for each note"), ("To pass", "Play it through once")]);
-        assert_eq!(c.next_line, "Next: 60% speed, right hand. You need 80% at full speed to finish the lesson.");
-        assert_eq!((c.start_label, c.can_skip, c.warning.is_none()), ("Start playing", true, true));
+        let facts: Vec<_> = c
+            .facts
+            .iter()
+            .map(|f| (f.label, f.value.as_str()))
+            .collect();
+        assert_eq!(
+            facts,
+            vec![
+                ("Hand", "Right hand"),
+                ("Speed", "Waits for each note"),
+                ("To pass", "Play it through once")
+            ]
+        );
+        assert_eq!(
+            c.next_line,
+            "Next: 60% speed, right hand. You need 80% at full speed to finish the lesson."
+        );
+        assert_eq!(
+            (c.start_label, c.can_skip, c.warning.is_none()),
+            ("Start playing", true, true)
+        );
     }
 
     #[test]
     fn the_instruction_card_for_a_timed_step() {
         let id = identity("find-c");
-        let c = instruction_card(&id, rung(Hands::Right, false, 0.7), Some(rung(Hands::Right, false, 0.8)), Steps { passed: 2, total: 6 });
+        let c = instruction_card(
+            &id,
+            rung(Hands::Right, false, 0.7),
+            Some(rung(Hands::Right, false, 0.8)),
+            Steps {
+                passed: 2,
+                total: 6,
+            },
+        );
         assert_eq!(c.overline, "Step 3 \u{b7} 70% speed");
         assert_eq!(c.facts[1].value, "70% speed");
         assert_eq!(c.facts[2].value, "80% of notes");
@@ -641,24 +829,58 @@ mod tests {
     #[test]
     fn the_last_step_has_no_next_step() {
         let id = identity("find-c");
-        let c = instruction_card(&id, rung(Hands::Right, false, 1.0), None, Steps { passed: 5, total: 6 });
-        assert_eq!(c.next_line, "This is the last step. You need 80% at full speed to finish the lesson.");
+        let c = instruction_card(
+            &id,
+            rung(Hands::Right, false, 1.0),
+            None,
+            Steps {
+                passed: 5,
+                total: 6,
+            },
+        );
+        assert_eq!(
+            c.next_line,
+            "This is the last step. You need 80% at full speed to finish the lesson."
+        );
     }
 
     #[test]
     fn a_chord_lesson_on_the_microphone_warns_and_offers_play_anyway() {
         let id = Identity::new(&course(), "hot-cross", Leave::Course, None, true);
-        let c = instruction_card(&id, rung(Hands::Right, true, 0.6), None, Steps { passed: 0, total: 18 });
-        assert_eq!(c.warning.as_ref().map(|w| w.title), Some("Chords need a keyboard"));
+        let c = instruction_card(
+            &id,
+            rung(Hands::Right, true, 0.6),
+            None,
+            Steps {
+                passed: 0,
+                total: 18,
+            },
+        );
+        assert_eq!(
+            c.warning.as_ref().map(|w| w.title),
+            Some("Chords need a keyboard")
+        );
         assert_eq!(c.start_label, "Play anyway");
         assert!(c.can_skip);
     }
 
     #[test]
     fn a_drill_cannot_be_skipped() {
-        let d = DrillText { song: "F\u{fc}r Elise".into(), first_bar: 9, last_bar: 12 };
+        let d = DrillText {
+            song: "F\u{fc}r Elise".into(),
+            first_bar: 9,
+            last_bar: 12,
+        };
         let id = Identity::new(&course(), "find-c", Leave::Song, Some(d), false);
-        let c = instruction_card(&id, rung(Hands::Right, false, 0.6), None, Steps { passed: 0, total: 3 });
+        let c = instruction_card(
+            &id,
+            rung(Hands::Right, false, 0.6),
+            None,
+            Steps {
+                passed: 0,
+                total: 3,
+            },
+        );
         assert!(!c.can_skip);
     }
 
@@ -670,7 +892,10 @@ mod tests {
         assert_eq!(c.headline, "Nice, that's in time.");
         assert_eq!(c.sub, "Step 3 done. Next: 80% speed, right hand.");
         assert_eq!((c.primary, c.caption), ("Continue", None));
-        assert_eq!(between_pass(1.0, true, 1, None).headline, "Nice, you played it through.");
+        assert_eq!(
+            between_pass(1.0, true, 1, None).headline,
+            "Nice, you played it through."
+        );
     }
 
     #[test]
@@ -689,16 +914,27 @@ mod tests {
         assert!(!c.passed);
         assert_eq!(c.percent, 74);
         assert_eq!(c.sub, "Same step again at 80% speed.");
-        assert_eq!(c.caption.as_deref(), Some("Try 2 of 3 before we suggest changes"));
+        assert_eq!(
+            c.caption.as_deref(),
+            Some("Try 2 of 3 before we suggest changes")
+        );
         assert_eq!(c.primary, "Try again");
         assert_eq!(TRIES_BEFORE_OFFERS, 3);
     }
 
     #[test]
     fn offers_describe_each_choice_and_keep_trying_comes_last() {
-        let all = [Offer::SlowDown, Offer::OneHand, Offer::LearnMode, Offer::KeepTrying];
+        let all = [
+            Offer::SlowDown,
+            Offer::OneHand,
+            Offer::LearnMode,
+            Offer::KeepTrying,
+        ];
         let c = offers_card(rung(Hands::Both, false, 0.8), &all);
-        assert_eq!((c.overline, c.headline), ("After three misses", "Want to change something?"));
+        assert_eq!(
+            (c.overline, c.headline),
+            ("After three misses", "Want to change something?")
+        );
         let tiles: Vec<_> = c.tiles.iter().map(|t| (t.title, t.desc.as_str())).collect();
         assert_eq!(
             tiles,
@@ -729,7 +965,10 @@ mod tests {
             xp: 40,
             streak: 12,
             session: None,
-            next: Some(NextLesson { unit_number: 4, title: "Left hand C position".into() }),
+            next: Some(NextLesson {
+                unit_number: 4,
+                title: "Left hand C position".into(),
+            }),
         }
     }
 
@@ -738,8 +977,14 @@ mod tests {
         let c = result_card(&identity("steady"), &finished());
         assert_eq!(c.overline, "Lesson complete");
         assert_eq!((c.stars, c.percent.as_str()), (2, "92%"));
-        assert_eq!(c.percent_sub.as_deref(), Some("Steady beat \u{b7} new best"));
-        assert_eq!(c.next.as_deref(), Some("Unit 4 \u{b7} Left hand C position"));
+        assert_eq!(
+            c.percent_sub.as_deref(),
+            Some("Steady beat \u{b7} new best")
+        );
+        assert_eq!(
+            c.next.as_deref(),
+            Some("Unit 4 \u{b7} Left hand C position")
+        );
         assert_eq!(c.chip, None);
     }
 
@@ -773,7 +1018,10 @@ mod tests {
         let mut f = finished();
         f.stars = 0;
         f.accuracy = 0.55;
-        assert_eq!(result_card(&identity("steady"), &f).overline, "Not passed yet");
+        assert_eq!(
+            result_card(&identity("steady"), &f).overline,
+            "Not passed yet"
+        );
     }
 
     #[test]
@@ -781,9 +1029,15 @@ mod tests {
         let id = identity("steady");
         let mut f = finished();
         f.unit_completed = Some(3);
-        assert_eq!(result_card(&id, &f).chip.as_deref(), Some("Unit 3 complete"));
+        assert_eq!(
+            result_card(&id, &f).chip.as_deref(),
+            Some("Unit 3 complete")
+        );
         f.course_completed = true;
-        assert_eq!(result_card(&id, &f).chip.as_deref(), Some("Course complete"));
+        assert_eq!(
+            result_card(&id, &f).chip.as_deref(),
+            Some("Course complete")
+        );
     }
 
     #[test]
@@ -791,13 +1045,20 @@ mod tests {
         let id = identity("steady");
         let mut f = finished();
         f.session = Some((3, 50));
-        let pills: Vec<_> = result_card(&id, &f).pills.iter().map(|p| (p.label.clone(), p.kind)).collect();
+        let pills: Vec<_> = result_card(&id, &f)
+            .pills
+            .iter()
+            .map(|p| (p.label.clone(), p.kind))
+            .collect();
         assert_eq!(
             pills,
             vec![
                 ("+40 XP".to_string(), PillKind::Plain),
                 ("12-day streak".to_string(), PillKind::Flame),
-                ("Session 3 of 3 done \u{b7} +50 XP".to_string(), PillKind::Muted),
+                (
+                    "Session 3 of 3 done \u{b7} +50 XP".to_string(),
+                    PillKind::Muted
+                ),
             ]
         );
         f.session = Some((3, 0));
@@ -818,13 +1079,20 @@ mod tests {
 
     #[test]
     fn the_drill_result_names_the_passage_and_the_steps_climbed() {
-        let d = DrillText { song: "F\u{fc}r Elise".into(), first_bar: 9, last_bar: 12 };
+        let d = DrillText {
+            song: "F\u{fc}r Elise".into(),
+            first_bar: 9,
+            last_bar: 12,
+        };
         let c = drill_result_card(&d, 0.88, &[0.6, 0.7, 0.8, 0.9, 1.0]);
         assert_eq!(c.percent, "88%");
         assert_eq!(c.bars, "Bars 9\u{2013}12 \u{b7} F\u{fc}r Elise");
         assert_eq!(c.sub, "Every pass makes this passage easier.");
         assert_eq!(c.steps_done, "60 \u{b7} 70 \u{b7} 80 \u{b7} 90 \u{b7} 100%");
-        assert_eq!(drill_result_card(&d, 0.88, &[0.6, 0.6, 0.7]).steps_done, "60 \u{b7} 70%");
+        assert_eq!(
+            drill_result_card(&d, 0.88, &[0.6, 0.6, 0.7]).steps_done,
+            "60 \u{b7} 70%"
+        );
     }
 
     #[test]
@@ -832,7 +1100,15 @@ mod tests {
         let id = identity("find-c");
         let r = rung(Hands::Right, false, 0.7);
         let cards = [
-            CardModel::Instruction(instruction_card(&id, r, None, Steps { passed: 0, total: 3 })),
+            CardModel::Instruction(instruction_card(
+                &id,
+                r,
+                None,
+                Steps {
+                    passed: 0,
+                    total: 3,
+                },
+            )),
             CardModel::Between(between_pass(0.9, false, 1, Some(r))),
             CardModel::Offers(offers_card(r, &[Offer::KeepTrying])),
             CardModel::Result(result_card(&id, &finished())),

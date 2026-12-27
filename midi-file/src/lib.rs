@@ -213,7 +213,11 @@ mod tests {
 
     #[test]
     fn track_names_are_read_and_trimmed() {
-        let f = fixture(&[(Some("  Melody "), &[60]), (None, &[48]), (Some("   "), &[50])]);
+        let f = fixture(&[
+            (Some("  Melody "), &[60]),
+            (None, &[48]),
+            (Some("   "), &[50]),
+        ]);
         assert_eq!(f.tracks[0].name.as_deref(), Some("Melody"));
         assert_eq!(f.tracks[1].name, None);
         assert_eq!(f.tracks[2].name, None, "a blank name is no name");
@@ -255,7 +259,11 @@ mod tests {
         let two_rev = fixture(&[(None, &[72, 74, 76]), (None, &[40, 43, 45])]);
         assert_eq!(hand_tracks(&two_rev), Some((0, 1)));
         // Three: the two busiest tracks win.
-        let three = fixture(&[(None, &[90]), (None, &[40, 43, 45, 47]), (None, &[72, 74, 76])]);
+        let three = fixture(&[
+            (None, &[90]),
+            (None, &[40, 43, 45, 47]),
+            (None, &[72, 74, 76]),
+        ]);
         assert_eq!(hand_tracks(&three), Some((2, 1)));
     }
 

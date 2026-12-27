@@ -65,7 +65,11 @@ pub fn set_hidden(c: &Connection, kind: ItemKind, id: &str, hidden: bool) -> Res
             params![kind_str(kind), id, hidden as i64],
         )
         .map_err(|e| e.to_string())?;
-    if n == 0 { Err(format!("no such {} '{id}'", kind_str(kind))) } else { Ok(()) }
+    if n == 0 {
+        Err(format!("no such {} '{id}'", kind_str(kind)))
+    } else {
+        Ok(())
+    }
 }
 
 /// Take an item down: keep its row (the record), remove its file, strike its hash so it cannot
@@ -122,8 +126,11 @@ pub fn takedown(
             )
             .map_err(e)?;
         if strikes >= copyright_strikes_to_block as i64 {
-            tx.execute("UPDATE accounts SET upload_blocked = 1 WHERE public_key = ?1", params![uploader])
-                .map_err(e)?;
+            tx.execute(
+                "UPDATE accounts SET upload_blocked = 1 WHERE public_key = ?1",
+                params![uploader],
+            )
+            .map_err(e)?;
         }
     }
     let shared: bool = tx
@@ -147,12 +154,22 @@ pub fn takedown(
 pub fn set_banned(c: &Connection, nickname: &str, banned: bool) -> Result<(), String> {
     let nick = nickname.to_ascii_lowercase();
     let n = if banned {
-        c.execute("UPDATE accounts SET banned = 1 WHERE nickname = ?1", params![nick])
+        c.execute(
+            "UPDATE accounts SET banned = 1 WHERE nickname = ?1",
+            params![nick],
+        )
     } else {
-        c.execute("UPDATE accounts SET banned = 0, upload_blocked = 0 WHERE nickname = ?1", params![nick])
+        c.execute(
+            "UPDATE accounts SET banned = 0, upload_blocked = 0 WHERE nickname = ?1",
+            params![nick],
+        )
     }
     .map_err(|e| e.to_string())?;
-    if n == 0 { Err(format!("no such account '{nickname}'")) } else { Ok(()) }
+    if n == 0 {
+        Err(format!("no such account '{nickname}'"))
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,7 +206,8 @@ pub fn scores(c: &Connection, nickname: &str) -> Result<Vec<ScoreRow>, String> {
             })
         })
         .map_err(|e| e.to_string())?;
-    rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
 }
 
 /// Remove a player's scores (all, or one song). Returns how many were removed.

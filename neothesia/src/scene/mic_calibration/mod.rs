@@ -56,8 +56,11 @@ impl MicCalibrationScene {
     }
 
     fn accept(ctx: &mut Context, latency_ms: f32, noise_floor_db: f32) {
-        let mut settings: MicSettingsV1 =
-            ctx.config.mic_settings(devices::MIC_ID).cloned().unwrap_or_default();
+        let mut settings: MicSettingsV1 = ctx
+            .config
+            .mic_settings(devices::MIC_ID)
+            .cloned()
+            .unwrap_or_default();
         settings.latency_ms = latency_ms;
         settings.noise_floor_db = noise_floor_db;
         settings.calibrated = true;
@@ -66,13 +69,17 @@ impl MicCalibrationScene {
             .settings()
             .get(&devices::DeviceId(devices::MIC_ID.into()))
             .is_some_and(|s| s.enabled);
-        ctx.midi_input.set_microphone(enabled, settings, &mut ctx.config);
+        ctx.midi_input
+            .set_microphone(enabled, settings, &mut ctx.config);
     }
 
     fn click_off(ctx: &mut Context) {
         ctx.output_manager.connection().midi_event(
             0u8.into(),
-            MidiMessage::NoteOff { key: u7::new(CLICK_NOTE), vel: u7::new(0) },
+            MidiMessage::NoteOff {
+                key: u7::new(CLICK_NOTE),
+                vel: u7::new(0),
+            },
         );
     }
 }
@@ -86,7 +93,10 @@ impl PlyScene for MicCalibrationScene {
         if clicks.on {
             ctx.output_manager.connection().midi_event(
                 0u8.into(),
-                MidiMessage::NoteOn { key: u7::new(CLICK_NOTE), vel: u7::new(100) },
+                MidiMessage::NoteOn {
+                    key: u7::new(CLICK_NOTE),
+                    vel: u7::new(100),
+                },
             );
         }
         if clicks.off {
@@ -98,7 +108,10 @@ impl PlyScene for MicCalibrationScene {
                 self.state.start(now);
                 None
             }
-            Action::Accept { latency_ms, noise_floor_db } => {
+            Action::Accept {
+                latency_ms,
+                noise_floor_db,
+            } => {
                 Self::accept(ctx, latency_ms, noise_floor_db);
                 Some(NeothesiaEvent::Back)
             }
@@ -108,7 +121,9 @@ impl PlyScene for MicCalibrationScene {
                 }
                 on_escape(&mut self.state)
             }
-            Action::OpenMidiSettings => Some(NeothesiaEvent::ShowSettingsSection(SettingsSection::Midi)),
+            Action::OpenMidiSettings => {
+                Some(NeothesiaEvent::ShowSettingsSection(SettingsSection::Midi))
+            }
         }
     }
 
@@ -132,7 +147,11 @@ impl PlyScene for MicCalibrationScene {
             now_secs() - self.state.started_at,
             self.audible,
         );
-        let vm = ViewModel { step: &step, input: &self.input, level_db: self.level_db };
+        let vm = ViewModel {
+            step: &step,
+            input: &self.input,
+            level_db: self.level_db,
+        };
         if let Some(action) = view::draw(&vm, content_rect()).action {
             // Start never runs while the clicks would be silent.
             if action != Action::Start || self.audible {

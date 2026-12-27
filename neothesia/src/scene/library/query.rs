@@ -22,7 +22,12 @@ pub fn take_pending_source(slot: &mut Option<Source>) -> Option<Source> {
 }
 
 impl Source {
-    pub const ALL: [Source; 4] = [Self::All, Self::MyFolders, Self::Downloads, Self::Recordings];
+    pub const ALL: [Source; 4] = [
+        Self::All,
+        Self::MyFolders,
+        Self::Downloads,
+        Self::Recordings,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -63,7 +68,10 @@ impl SourceDirs {
     /// that does not exist yet keeps its raw path.
     pub fn canonical(community: PathBuf, recordings: PathBuf) -> Self {
         let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
-        Self { community: canon(community), recordings: canon(recordings) }
+        Self {
+            community: canon(community),
+            recordings: canon(recordings),
+        }
     }
 }
 
@@ -130,7 +138,10 @@ impl LibrarySort {
 
     /// Unknown or missing ids give Recently added.
     pub fn from_id(id: Option<&str>) -> Self {
-        Self::ALL.into_iter().find(|s| Some(s.id()) == id).unwrap_or_default()
+        Self::ALL
+            .into_iter()
+            .find(|s| Some(s.id()) == id)
+            .unwrap_or_default()
     }
 
     pub fn to_db(self) -> SortPreference {
@@ -194,12 +205,23 @@ pub struct LibrarySession {
 impl LibrarySession {
     /// Remember `query`'s search and filters; the sort and view are left at their defaults.
     pub fn capture(query: &LibraryQuery, scroll: f32) -> Self {
-        Self { query: LibraryQuery { sort: LibrarySort::default(), view: LibraryView::default(), ..query.clone() }, scroll }
+        Self {
+            query: LibraryQuery {
+                sort: LibrarySort::default(),
+                view: LibraryView::default(),
+                ..query.clone()
+            },
+            scroll,
+        }
     }
 
     /// The remembered search and filters laid over `base` (which keeps its sort and view).
     pub fn restore_into(&self, base: LibraryQuery) -> LibraryQuery {
-        LibraryQuery { sort: base.sort, view: base.view, ..self.query.clone() }
+        LibraryQuery {
+            sort: base.sort,
+            view: base.view,
+            ..self.query.clone()
+        }
     }
 }
 
@@ -220,7 +242,12 @@ impl LibraryQuery {
     /// The same search with every filter, the source included, cleared: what "without them"
     /// counts in the no-results message.
     pub fn search_only(&self) -> LibraryQuery {
-        LibraryQuery { search: self.search.clone(), sort: self.sort, view: self.view, ..LibraryQuery::default() }
+        LibraryQuery {
+            search: self.search.clone(),
+            sort: self.sort,
+            view: self.view,
+            ..LibraryQuery::default()
+        }
     }
 
     /// True when anything other than sort or view narrows the list.
@@ -259,7 +286,10 @@ mod tests {
     use super::*;
 
     fn dirs() -> SourceDirs {
-        SourceDirs { community: "/cfg/community/songs".into(), recordings: "/cfg/recordings".into() }
+        SourceDirs {
+            community: "/cfg/community/songs".into(),
+            recordings: "/cfg/recordings".into(),
+        }
     }
 
     #[test]
@@ -307,8 +337,14 @@ mod tests {
         // The config says `link/...`; the scanner stored canonical paths.
         let d = SourceDirs::canonical(link.join("community/songs"), link.join("recordings"));
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
-        assert_eq!(source_of(&canon(&song), &d.community, &d.recordings), Source::Downloads);
-        assert_eq!(source_of(&canon(&rec), &d.community, &d.recordings), Source::Recordings);
+        assert_eq!(
+            source_of(&canon(&song), &d.community, &d.recordings),
+            Source::Downloads
+        );
+        assert_eq!(
+            source_of(&canon(&rec), &d.community, &d.recordings),
+            Source::Recordings
+        );
         // A folder that is missing keeps its raw path.
         let missing = SourceDirs::canonical(link.join("nope"), link.join("nada"));
         assert_eq!(missing.community, link.join("nope"));
@@ -327,7 +363,11 @@ mod tests {
         let s = LibrarySession::capture(&q, 420.0);
         assert_eq!(s.scroll, 420.0);
         assert_eq!(s.query.sort, LibrarySort::default());
-        let base = LibraryQuery { sort: LibrarySort::Length, view: LibraryView::Grid, ..LibraryQuery::default() };
+        let base = LibraryQuery {
+            sort: LibrarySort::Length,
+            view: LibraryView::Grid,
+            ..LibraryQuery::default()
+        };
         let back = s.restore_into(base);
         assert_eq!(back.search, "bach");
         assert_eq!(back.source, Source::Downloads);
@@ -339,11 +379,39 @@ mod tests {
     #[test]
     fn source_of_each_folder() {
         let d = dirs();
-        assert_eq!(source_of(Path::new("/cfg/community/songs/a.mid"), &d.community, &d.recordings), Source::Downloads);
-        assert_eq!(source_of(Path::new("/cfg/recordings/r.mid"), &d.community, &d.recordings), Source::Recordings);
-        assert_eq!(source_of(Path::new("/home/me/Music/b.mid"), &d.community, &d.recordings), Source::MyFolders);
+        assert_eq!(
+            source_of(
+                Path::new("/cfg/community/songs/a.mid"),
+                &d.community,
+                &d.recordings
+            ),
+            Source::Downloads
+        );
+        assert_eq!(
+            source_of(
+                Path::new("/cfg/recordings/r.mid"),
+                &d.community,
+                &d.recordings
+            ),
+            Source::Recordings
+        );
+        assert_eq!(
+            source_of(
+                Path::new("/home/me/Music/b.mid"),
+                &d.community,
+                &d.recordings
+            ),
+            Source::MyFolders
+        );
         // A sibling that merely shares a prefix is not inside the folder.
-        assert_eq!(source_of(Path::new("/cfg/recordings2/x.mid"), &d.community, &d.recordings), Source::MyFolders);
+        assert_eq!(
+            source_of(
+                Path::new("/cfg/recordings2/x.mid"),
+                &d.community,
+                &d.recordings
+            ),
+            Source::MyFolders
+        );
     }
 
     #[test]
@@ -359,7 +427,10 @@ mod tests {
         assert_eq!(apply_source(all.clone(), Source::All, &d).len(), 4);
         let dl = apply_source(all.clone(), Source::Downloads, &d);
         assert_eq!(dl.len(), 2);
-        assert!(dl.iter().all(|e| e.file_path.starts_with("/cfg/community/songs")));
+        assert!(
+            dl.iter()
+                .all(|e| e.file_path.starts_with("/cfg/community/songs"))
+        );
         assert_eq!(apply_source(all, Source::MyFolders, &d).len(), 1);
     }
 
@@ -419,7 +490,10 @@ mod tests {
         let (sort, f) = q.to_db();
         assert!(matches!(sort, SortPreference::DurationAsc));
         assert_eq!(f.search_query.as_deref(), Some("ode"));
-        assert_eq!(f.difficulty_bands, vec![DifficultyBand::Easy, DifficultyBand::Hard]);
+        assert_eq!(
+            f.difficulty_bands,
+            vec![DifficultyBand::Easy, DifficultyBand::Hard]
+        );
         assert_eq!(f.length, Some(LengthBucket::Under2));
         assert_eq!(f.played, Played::Played);
         assert_eq!(LibraryQuery::default().to_db().1.search_query, None);
@@ -440,7 +514,15 @@ mod tests {
         let labels: Vec<_> = LibrarySort::ALL.iter().map(|s| s.label()).collect();
         assert_eq!(
             labels,
-            ["Recently added", "Title A\u{2013}Z", "Last played", "Most played", "Difficulty", "Best score", "Length"]
+            [
+                "Recently added",
+                "Title A\u{2013}Z",
+                "Last played",
+                "Most played",
+                "Difficulty",
+                "Best score",
+                "Length"
+            ]
         );
     }
 }

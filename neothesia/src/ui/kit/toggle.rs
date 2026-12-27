@@ -1,16 +1,16 @@
 //! Toggle, checkbox and radio group: one focus stop each, 44 px minimum hit rows.
 
-use neothesia_core::design::studio::{motion, radius, size, space, TextStyle};
+use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
 use super::button::{hit_rect, lerp, with_alpha};
 use super::focus;
-use super::icon::{draw_icon, Icon};
+use super::icon::{Icon, draw_icon};
 use super::id::WidgetId;
-use super::interact::{interact, paint_focus_ring, Response, Visual};
+use super::interact::{Response, Visual, interact, paint_focus_ring};
 use crate::gfx::{
-    draw_circle, draw_circle_lines, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_styled, ellipsize, Color, KeyCode,
+    Color, KeyCode, draw_circle, draw_circle_lines, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_styled, ellipsize,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -43,11 +43,7 @@ impl Check {
 }
 
 fn alpha_of(visual: Visual) -> f32 {
-    if visual.disabled {
-        DISABLED_ALPHA
-    } else {
-        1.0
-    }
+    if visual.disabled { DISABLED_ALPHA } else { 1.0 }
 }
 
 /// The control's rect at the left of `rect`, vertically centred, and the label's x.

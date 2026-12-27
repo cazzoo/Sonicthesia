@@ -57,9 +57,11 @@ pub fn all_versions(c: &Connection, kind: ItemKind) -> Vec<(String, u32)> {
     else {
         return Vec::new();
     };
-    stmt.query_map(params![kind_str(kind)], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    stmt.query_map(params![kind_str(kind)], |r| {
+        Ok((r.get(0)?, r.get::<_, i64>(1)? as u32))
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 /// True for a song file that lives in the community songs folder.
@@ -73,7 +75,11 @@ pub fn song_path(id: &str) -> Option<PathBuf> {
 }
 
 pub fn song_path_in(dir: &Path, id: &str) -> Option<PathBuf> {
-    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return None;
     }
     let p = dir.join(format!("{id}.mid"));
@@ -96,7 +102,10 @@ mod tests {
         mark_downloaded(&c, ItemKind::Course, "bob/x", 2, "bob__x.ron").unwrap();
         assert_eq!(version_of(&c, ItemKind::Course, "bob/x"), Some(2));
         assert_eq!(version_of(&c, ItemKind::Song, "bob/x"), None);
-        assert_eq!(all_versions(&c, ItemKind::Course), vec![("bob/x".to_string(), 2)]);
+        assert_eq!(
+            all_versions(&c, ItemKind::Course),
+            vec![("bob/x".to_string(), 2)]
+        );
     }
 
     #[test]

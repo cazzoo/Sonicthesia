@@ -29,7 +29,12 @@ impl Color {
     /// The egui colour, with its alpha scaled by the active [`with_opacity`].
     pub fn to_egui(self) -> egui::Color32 {
         let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-        egui::Color32::from_rgba_unmultiplied(c(self.r), c(self.g), c(self.b), c(self.a * opacity()))
+        egui::Color32::from_rgba_unmultiplied(
+            c(self.r),
+            c(self.g),
+            c(self.b),
+            c(self.a * opacity()),
+        )
     }
 }
 
@@ -72,16 +77,25 @@ mod tests {
     fn color_from_rgba() {
         use neothesia_core::design::studio::Rgba;
         let c = Color::from(Rgba::hex(0xF2A93B));
-        assert_eq!((c.r, c.g, c.b, c.a), (242.0 / 255.0, 169.0 / 255.0, 59.0 / 255.0, 1.0));
+        assert_eq!(
+            (c.r, c.g, c.b, c.a),
+            (242.0 / 255.0, 169.0 / 255.0, 59.0 / 255.0, 1.0)
+        );
     }
 
     #[test]
     fn hex_and_bytes() {
-        assert_eq!(Color::from_hex(0xff8000), Color::from_rgba(255, 128, 0, 255));
+        assert_eq!(
+            Color::from_hex(0xff8000),
+            Color::from_rgba(255, 128, 0, 255)
+        );
         assert_eq!(
             Color::new(1.0, 0.5, 0.0, 0.5).to_egui(),
             egui::Color32::from_rgba_unmultiplied(255, 128, 0, 128)
         );
-        assert_eq!(Color::new(2.0, -1.0, 0.0, 1.0).to_egui(), egui::Color32::RED);
+        assert_eq!(
+            Color::new(2.0, -1.0, 0.0, 1.0).to_egui(),
+            egui::Color32::RED
+        );
     }
 }

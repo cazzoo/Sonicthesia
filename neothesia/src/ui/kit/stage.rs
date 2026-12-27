@@ -1,7 +1,7 @@
 //! Pieces of the play stage: the panels floating over the notes and the toggle chip.
 
 use neothesia_core::design::studio::shadow::FLOATING;
-use neothesia_core::design::studio::{ThemeKind, TextStyle, radius};
+use neothesia_core::design::studio::{TextStyle, ThemeKind, radius};
 
 use super::button::{hit_rect, lerp};
 use super::display::popover_shadow;
@@ -39,9 +39,31 @@ pub fn paint_floating_panel(rect: Rect, radius: f32) {
 /// A popover card: `surface_raised`, the popover shadow and a `border` hairline.
 pub fn paint_popover_panel(rect: Rect) {
     let p = theme();
-    draw_shadow(rect.x, rect.y, rect.w, rect.h, radius::CARD, popover_shadow());
-    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CARD, c(p.surface_raised));
-    draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CARD, 1.0, c(p.border));
+    draw_shadow(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CARD,
+        popover_shadow(),
+    );
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CARD,
+        c(p.surface_raised),
+    );
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CARD,
+        1.0,
+        c(p.border),
+    );
 }
 
 /// A small round lock badge centred at (`cx`, `cy`): marks a control a lesson fixes.
@@ -59,7 +81,14 @@ pub fn toggle_chip_width(label: &str) -> f32 {
 
 /// A toggle chip (icon and label) in a given visual state: `on` tints it with the accent,
 /// `locked` dims it to 40 % and adds a lock badge at the top-right corner.
-pub fn paint_toggle_chip(rect: Rect, icon: Icon, label: &str, on: bool, locked: bool, visual: Visual) {
+pub fn paint_toggle_chip(
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    on: bool,
+    locked: bool,
+    visual: Visual,
+) {
     let p = theme();
     let (fill, fg_icon, fg_label) = if on {
         (c(p.accent_soft), c(p.accent_text), c(p.accent_text))
@@ -73,10 +102,24 @@ pub fn paint_toggle_chip(rect: Rect, icon: Icon, label: &str, on: bool, locked: 
     let paint_chip = || {
         draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, fill);
         if on {
-            draw_rounded_rectangle_lines(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, 1.0, c(p.accent));
+            draw_rounded_rectangle_lines(
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                radius::CONTROL,
+                1.0,
+                c(p.accent),
+            );
         }
         let cy = rect.y + rect.h / 2.0;
-        draw_icon(icon, rect.x + CHIP_PAD + CHIP_ICON / 2.0, cy, CHIP_ICON, fg_icon);
+        draw_icon(
+            icon,
+            rect.x + CHIP_PAD + CHIP_ICON / 2.0,
+            cy,
+            CHIP_ICON,
+            fg_icon,
+        );
         draw_styled(
             label,
             rect.x + CHIP_PAD + CHIP_ICON + CHIP_GAP,
@@ -97,7 +140,14 @@ pub fn paint_toggle_chip(rect: Rect, icon: Icon, label: &str, on: bool, locked: 
 }
 
 /// A toggle chip. `clicked` is the toggle request; a locked chip never reports one.
-pub fn toggle_chip(id: WidgetId, rect: Rect, icon: Icon, label: &str, on: bool, locked: bool) -> Response {
+pub fn toggle_chip(
+    id: WidgetId,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    on: bool,
+    locked: bool,
+) -> Response {
     let mut res = interact(id, hit_rect(rect), true, !locked);
     if locked {
         res.clicked = false;

@@ -118,7 +118,9 @@ impl AppState {
         // No job can still be running: fail and refund what a stop left behind.
         match transcribe::recover_leftovers(&conn, now()) {
             Ok(0) => {}
-            Ok(n) => log::warn!("{n} unfinished transcription job(s) failed and refunded at startup"),
+            Ok(n) => {
+                log::warn!("{n} unfinished transcription job(s) failed and refunded at startup")
+            }
             Err(e) => log::error!("startup job recovery failed: {e}"),
         }
         // After recovery no job needs its audio, so any file left in the folder is an orphan.
@@ -178,10 +180,14 @@ pub async fn serve(config: Config) -> Result<(), String> {
             cleaner.cleanup_results();
         }
     });
-    let listener = tokio::net::TcpListener::bind(bind).await.map_err(|e| e.to_string())?;
-    log::info!("community server listening on {bind}");
-    axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
+    let listener = tokio::net::TcpListener::bind(bind)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    log::info!("community server listening on {bind}");
+    axum::serve(
+        listener,
+        app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
-

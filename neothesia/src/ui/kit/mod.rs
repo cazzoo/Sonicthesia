@@ -16,9 +16,9 @@ pub mod icon;
 pub mod id;
 pub mod images;
 pub mod input;
+pub mod interact;
 pub mod media;
 pub mod overlay;
-pub mod interact;
 pub mod progress;
 pub mod segmented;
 pub mod settings;
@@ -128,15 +128,25 @@ pub(crate) mod testing {
 
     /// Texts that straddle the edge of one of `containers`: a text that touches a container
     /// must lie fully inside it. (Text outside every container is not checked.)
-    pub fn texts_crossing(texts: &[crate::gfx::record::Drawn], containers: &[(&str, crate::ui::layout::Rect)]) -> Vec<String> {
+    pub fn texts_crossing(
+        texts: &[crate::gfx::record::Drawn],
+        containers: &[(&str, crate::ui::layout::Rect)],
+    ) -> Vec<String> {
         const EPS: f32 = 0.6;
         let mut found = Vec::new();
         for t in texts {
             for (name, c) in containers {
-                let overlaps = t.x < c.right() && t.x + t.w > c.x && t.y < c.bottom() && t.y + t.h > c.y;
-                let inside = t.x >= c.x - EPS && t.x + t.w <= c.right() + EPS && t.y >= c.y - EPS && t.y + t.h <= c.bottom() + EPS;
+                let overlaps =
+                    t.x < c.right() && t.x + t.w > c.x && t.y < c.bottom() && t.y + t.h > c.y;
+                let inside = t.x >= c.x - EPS
+                    && t.x + t.w <= c.right() + EPS
+                    && t.y >= c.y - EPS
+                    && t.y + t.h <= c.bottom() + EPS;
                 if overlaps && !inside {
-                    found.push(format!("{:?} ({:.0},{:.0} {:.0}x{:.0}) leaves {name} ({:.0},{:.0} {:.0}x{:.0})", t.text, t.x, t.y, t.w, t.h, c.x, c.y, c.w, c.h));
+                    found.push(format!(
+                        "{:?} ({:.0},{:.0} {:.0}x{:.0}) leaves {name} ({:.0},{:.0} {:.0}x{:.0})",
+                        t.text, t.x, t.y, t.w, t.h, c.x, c.y, c.w, c.h
+                    ));
                 }
             }
         }
@@ -184,23 +194,37 @@ pub(crate) mod testing {
                 if COPY_WITH_ELLIPSIS.iter().any(|c| lower(c) == shown) {
                     return false;
                 }
-                let head = shown.split('\u{2026}').next().unwrap_or("").trim_end().to_string();
+                let head = shown
+                    .split('\u{2026}')
+                    .next()
+                    .unwrap_or("")
+                    .trim_end()
+                    .to_string();
                 !(!head.is_empty() && allowed.iter().any(|a| lower(a).starts_with(&head)))
             })
-            .map(|t| format!("{:?} ({:.0},{:.0} {:.0}x{:.0}) is cut", t.text, t.x, t.y, t.w, t.h))
+            .map(|t| {
+                format!(
+                    "{:?} ({:.0},{:.0} {:.0}x{:.0}) is cut",
+                    t.text, t.x, t.y, t.w, t.h
+                )
+            })
             .collect()
     }
 
     /// Pairs of texts that overlap (their glyph boxes: the line box less a margin top and bottom).
     pub fn texts_overlapping(texts: &[crate::gfx::record::Drawn]) -> Vec<String> {
-        let glyphs = |t: &crate::gfx::record::Drawn| (t.x, t.x + t.w, t.y + t.h * 0.15, t.y + t.h * 0.85);
+        let glyphs =
+            |t: &crate::gfx::record::Drawn| (t.x, t.x + t.w, t.y + t.h * 0.15, t.y + t.h * 0.85);
         let mut found = Vec::new();
         for (i, a) in texts.iter().enumerate() {
             for b in &texts[i + 1..] {
                 let (a0, a1, at, ab) = glyphs(a);
                 let (b0, b1, bt, bb) = glyphs(b);
                 if a0.max(b0) < a1.min(b1) - 1.0 && at.max(bt) < ab.min(bb) - 1.0 {
-                    found.push(format!("{:?} ({:.0},{:.0}) overlaps {:?} ({:.0},{:.0})", a.text, a.x, a.y, b.text, b.x, b.y));
+                    found.push(format!(
+                        "{:?} ({:.0},{:.0}) overlaps {:?} ({:.0},{:.0})",
+                        a.text, a.x, a.y, b.text, b.x, b.y
+                    ));
                 }
             }
         }

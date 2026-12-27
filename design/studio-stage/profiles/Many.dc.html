@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Launch - many profiles</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141416}
+button{font-family:inherit;color:inherit;cursor:pointer}
+.app{width:1920px;height:1080px;display:flex;flex-direction:column;background:#141416;color:#F2F0EC;font:400 20px/28px Inter,system-ui,sans-serif;overflow:hidden}
+.muted{color:#A3A09A}
+.sm{font-size:18px;line-height:24px;font-weight:500}
+.cap{font-size:16px;line-height:20px;font-weight:600}
+.card{box-sizing:border-box;border:0;border-radius:24px;background:#1E1E22;padding:0 24px 20px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.name{font:700 26px/32px Sora,sans-serif;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbd{padding:4px 10px;border-radius:8px;background:#25252A;color:#F2F0EC;font-size:16px;line-height:20px;font-weight:600}
+</style>
+</helmet>
+<div class="app">
+<header style="height:96px;flex-shrink:0;display:flex;align-items:center;padding:0 56px;gap:14px;font:700 26px Sora,sans-serif;letter-spacing:-.02em"><svg width="32" height="32" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="6" width="5" height="18" rx="1.5" fill="#F2A93B"/><rect x="10.5" y="2" width="5" height="22" rx="1.5" fill="#F2F0EC"/><rect x="19" y="10" width="5" height="14" rx="1.5" fill="#F2F0EC" opacity=".55"/></svg>Sonicthesia</header>
+<main style="flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:36px">
+<h1 style="margin:0;font:800 72px/74px Sora,sans-serif;letter-spacing:-.04em">Who’s playing?</h1>
+<div style="width:1300px;display:flex;flex-wrap:wrap;justify-content:center;gap:24px">
+<button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:2px;width:28px;top:0px;height:40px;border-radius:7px;background:#F2A93B;opacity:0.45"></span><span style="position:absolute;left:34px;width:28px;top:29px;height:35px;border-radius:7px;background:#F2A93B;opacity:0.45"></span><span style="position:absolute;left:98px;width:28px;top:12px;height:48px;border-radius:7px;background:#F2A93B;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#3A3226;color:#F2A93B;font:700 40px/96px Sora,sans-serif">D</span>
+<span class="name">Default</span>
+<span class="sm muted">Level 3</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;box-shadow:0 0 0 4px #141416,0 0 0 6px #F2A93B;background:#2B2B31;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:66px;width:28px;top:0px;height:36px;border-radius:7px;background:#7AA7FF;opacity:1"></span><span style="position:absolute;left:2px;width:28px;top:15px;height:48px;border-radius:7px;background:#7AA7FF;opacity:1"></span><span style="position:absolute;left:98px;width:28px;top:42px;height:40px;border-radius:7px;background:#7AA7FF;opacity:1"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#232D3D;color:#7AA7FF;font:700 40px/96px Sora,sans-serif">A</span>
+<span class="name">Alex</span>
+<span class="sm muted">Level 7</span>
+<span style="height:28px;display:flex"><span class="cap" style="height:28px;display:flex;align-items:center;padding:0 12px;border-radius:8px;background:#3A3226;color:#F2A93B">Last used</span></span>
+</button><button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:34px;width:28px;top:0px;height:48px;border-radius:7px;background:#4FD1C5;opacity:0.45"></span><span style="position:absolute;left:98px;width:28px;top:25px;height:33px;border-radius:7px;background:#4FD1C5;opacity:0.45"></span><span style="position:absolute;left:2px;width:28px;top:48px;height:35px;border-radius:7px;background:#4FD1C5;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#1F3533;color:#4FD1C5;font:700 40px/96px Sora,sans-serif">N</span>
+<span class="name">Noa</span>
+<span class="sm muted">Level 12</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:98px;width:28px;top:0px;height:35px;border-radius:7px;background:#FF7A59;opacity:0.45"></span><span style="position:absolute;left:34px;width:28px;top:19px;height:44px;border-radius:7px;background:#FF7A59;opacity:0.45"></span><span style="position:absolute;left:66px;width:28px;top:48px;height:36px;border-radius:7px;background:#FF7A59;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#3D2823;color:#FF7A59;font:700 40px/96px Sora,sans-serif">S</span>
+<span class="name">Sam</span>
+<span class="sm muted">Level 1</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:98px;width:28px;top:0px;height:35px;border-radius:7px;background:#B49CFF;opacity:0.45"></span><span style="position:absolute;left:34px;width:28px;top:19px;height:44px;border-radius:7px;background:#B49CFF;opacity:0.45"></span><span style="position:absolute;left:66px;width:28px;top:48px;height:36px;border-radius:7px;background:#B49CFF;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#2F2A40;color:#B49CFF;font:700 40px/96px Sora,sans-serif">C</span>
+<span class="name">Charlie</span>
+<span class="sm muted">Level 5</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:34px;width:28px;top:0px;height:48px;border-radius:7px;background:#B8E05A;opacity:0.45"></span><span style="position:absolute;left:98px;width:28px;top:25px;height:33px;border-radius:7px;background:#B8E05A;opacity:0.45"></span><span style="position:absolute;left:2px;width:28px;top:48px;height:35px;border-radius:7px;background:#B8E05A;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#2E3620;color:#B8E05A;font:700 40px/96px Sora,sans-serif">R</span>
+<span class="name">Robin</span>
+<span class="sm muted">Level 2</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;">
+<span aria-hidden="true" style="position:relative;width:128px;flex:1;min-height:0;overflow:hidden"><span style="position:absolute;left:98px;width:28px;top:0px;height:35px;border-radius:7px;background:#FF8FB1;opacity:0.45"></span><span style="position:absolute;left:34px;width:28px;top:19px;height:44px;border-radius:7px;background:#FF8FB1;opacity:0.45"></span><span style="position:absolute;left:66px;width:28px;top:48px;height:36px;border-radius:7px;background:#FF8FB1;opacity:0.45"></span></span>
+<span style="width:96px;height:96px;border-radius:50%;background:#3D2630;color:#FF8FB1;font:700 40px/96px Sora,sans-serif">C</span>
+<span class="name">Camille</span>
+<span class="sm muted">Level 9</span>
+<span style="height:28px;display:flex"></span>
+</button><button class="card" style="width:300px;height:344px;background:none;border:2px dashed #3A3A41;justify-content:center">
+<span style="width:96px;height:96px;border-radius:50%;background:#25252A;display:flex;align-items:center;justify-content:center"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+<span class="name">New player</span><span class="sm muted">Starts with setup</span></button>
+</div>
+</main>
+<footer class="sm muted" style="height:96px;flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:12px"><span class="kbd">←</span><span class="kbd">→</span>Choose<span style="width:16px"></span><span class="kbd">Enter</span>Play</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

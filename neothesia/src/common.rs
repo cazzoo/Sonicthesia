@@ -173,7 +173,9 @@ pub enum NeothesiaEvent {
     ShowMicCalibration,
     ShowProfile,
     /// Show the Create page, opening this recording when given.
-    ShowCreate { open: Option<std::path::PathBuf> },
+    ShowCreate {
+        open: Option<std::path::PathBuf>,
+    },
     /// Show the Community page.
     ShowCommunity,
     /// Open the Community page on this player's profile.

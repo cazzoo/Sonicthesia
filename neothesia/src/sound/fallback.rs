@@ -95,20 +95,38 @@ mod tests {
 
     #[test]
     fn the_selected_bank_plays_when_it_exists() {
-        let got = plan(Some(Path::new("/a.sf2")), only(&["/a.sf2"]), Some(Path::new("/def.sf2")), &[], &[]);
+        let got = plan(
+            Some(Path::new("/a.sf2")),
+            only(&["/a.sf2"]),
+            Some(Path::new("/def.sf2")),
+            &[],
+            &[],
+        );
         assert_eq!(got, Plan::Load(p("/a.sf2")));
     }
 
     #[test]
     fn a_missing_selection_falls_back_to_the_bundled_bank() {
-        let got = plan(Some(Path::new("/a.sf2")), only(&[]), Some(Path::new("/def.sf2")), &[p("/b.sf2")], &[]);
+        let got = plan(
+            Some(Path::new("/a.sf2")),
+            only(&[]),
+            Some(Path::new("/def.sf2")),
+            &[p("/b.sf2")],
+            &[],
+        );
         assert_eq!(got, Plan::Bundled);
     }
 
     #[test]
     fn without_a_bundled_bank_the_first_existing_available_one_plays() {
         let available = [p("/missing.sf2"), p("/b.sf2"), p("/c.sf2")];
-        let got = plan(Some(Path::new("/a.sf2")), only(&["/b.sf2", "/c.sf2"]), None, &available, &[]);
+        let got = plan(
+            Some(Path::new("/a.sf2")),
+            only(&["/b.sf2", "/c.sf2"]),
+            None,
+            &available,
+            &[],
+        );
         assert_eq!(got, Plan::Load(p("/b.sf2")));
         let got = plan(None, only(&["/b.sf2", "/c.sf2"]), None, &available, &[]);
         assert_eq!(got, Plan::Load(p("/b.sf2")));
@@ -117,31 +135,73 @@ mod tests {
     #[test]
     fn failed_banks_are_skipped() {
         let a = p("/a.sf2");
-        let got = plan(Some(&a), only(&["/a.sf2"]), Some(Path::new("/def.sf2")), &[], std::slice::from_ref(&a));
+        let got = plan(
+            Some(&a),
+            only(&["/a.sf2"]),
+            Some(Path::new("/def.sf2")),
+            &[],
+            std::slice::from_ref(&a),
+        );
         assert_eq!(got, Plan::Bundled);
         let failed = [p("/def.sf2")];
-        let got = plan(None, only(&["/b.sf2"]), Some(Path::new("/def.sf2")), &[p("/def.sf2"), p("/b.sf2")], &failed);
+        let got = plan(
+            None,
+            only(&["/b.sf2"]),
+            Some(Path::new("/def.sf2")),
+            &[p("/def.sf2"), p("/b.sf2")],
+            &failed,
+        );
         assert_eq!(got, Plan::Load(p("/b.sf2")));
         let failed = [p("/a.sf2"), p("/b.sf2")];
-        let got = plan(Some(Path::new("/a.sf2")), only(&["/a.sf2", "/b.sf2"]), None, &[p("/b.sf2")], &failed);
+        let got = plan(
+            Some(Path::new("/a.sf2")),
+            only(&["/a.sf2", "/b.sf2"]),
+            None,
+            &[p("/b.sf2")],
+            &failed,
+        );
         assert_eq!(got, Plan::Nothing);
     }
 
     #[test]
     fn selecting_the_bundled_bank_is_the_bundled_plan() {
-        let got = plan(Some(Path::new("/def.sf2")), only(&["/def.sf2"]), Some(Path::new("/def.sf2")), &[], &[]);
+        let got = plan(
+            Some(Path::new("/def.sf2")),
+            only(&["/def.sf2"]),
+            Some(Path::new("/def.sf2")),
+            &[],
+            &[],
+        );
         assert_eq!(got, Plan::Bundled);
     }
 
     #[test]
     fn no_bank_anywhere_is_nothing() {
         assert_eq!(plan(None, only(&[]), None, &[], &[]), Plan::Nothing);
-        assert_eq!(plan(Some(Path::new("/a.sf2")), only(&[]), None, &[p("/b.sf2")], &[]), Plan::Nothing);
+        assert_eq!(
+            plan(
+                Some(Path::new("/a.sf2")),
+                only(&[]),
+                None,
+                &[p("/b.sf2")],
+                &[]
+            ),
+            Plan::Nothing
+        );
     }
 
     #[test]
     fn no_selection_plays_the_bundled_bank() {
-        assert_eq!(plan(None, only(&[]), Some(Path::new("/def.sf2")), &[p("/b.sf2")], &[]), Plan::Bundled);
+        assert_eq!(
+            plan(
+                None,
+                only(&[]),
+                Some(Path::new("/def.sf2")),
+                &[p("/b.sf2")],
+                &[]
+            ),
+            Plan::Bundled
+        );
     }
 
     #[test]
@@ -152,7 +212,11 @@ mod tests {
             "“Felt Upright” was not found. Playing the built-in piano instead."
         );
         assert_eq!(
-            notice_text(wanted, Reason::Unreadable, Some(Playing::Bank(Path::new("/x/Grand.sf2")))),
+            notice_text(
+                wanted,
+                Reason::Unreadable,
+                Some(Playing::Bank(Path::new("/x/Grand.sf2")))
+            ),
             "“Felt Upright” could not be loaded. Playing “Grand” instead."
         );
         assert_eq!(

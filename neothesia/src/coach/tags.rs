@@ -54,7 +54,10 @@ pub fn tag_notes(notes: &[(f32, u8, Hand)], bars: &BarMap) -> Vec<Vec<&'static s
         for w in groups.windows(2) {
             let interval = w[1]
                 .iter()
-                .flat_map(|&a| w[0].iter().map(move |&b| (notes[a].1 as i32 - notes[b].1 as i32).abs()))
+                .flat_map(|&a| {
+                    w[0].iter()
+                        .map(move |&b| (notes[a].1 as i32 - notes[b].1 as i32).abs())
+                })
                 .min()
                 .unwrap_or(0);
             if interval > 7 {
@@ -126,7 +129,11 @@ pub fn tag_notes(notes: &[(f32, u8, Hand)], bars: &BarMap) -> Vec<Vec<&'static s
         .map(|(i, (t, pitch, hand))| {
             let f = flags[i];
             let mut tags = Vec::new();
-            tags.push(if matches!(hand, Hand::Left) { "left_hand" } else { "right_hand" });
+            tags.push(if matches!(hand, Hand::Left) {
+                "left_hand"
+            } else {
+                "right_hand"
+            });
             if hands_together[i] {
                 tags.push("hands_together");
             }
@@ -202,19 +209,37 @@ mod tests {
 
     #[test]
     fn tag_fast_run() {
-        let notes: Vec<_> = (0..8).map(|i| (i as f32 * 0.1, 60 + i as u8, Hand::Right)).collect();
+        let notes: Vec<_> = (0..8)
+            .map(|i| (i as f32 * 0.1, 60 + i as u8, Hand::Right))
+            .collect();
         let tags = tag_notes(&notes, &bars());
         assert!(tags.iter().all(|t| t.contains(&"fast_run")));
-        let slow: Vec<_> = (0..8).map(|i| (i as f32 * 0.5, 60 + i as u8, Hand::Right)).collect();
-        assert!(tag_notes(&slow, &bars()).iter().all(|t| !t.contains(&"fast_run")));
-        let short: Vec<_> = (0..3).map(|i| (i as f32 * 0.1, 60 + i as u8, Hand::Right)).collect();
-        assert!(tag_notes(&short, &bars()).iter().all(|t| !t.contains(&"fast_run")));
+        let slow: Vec<_> = (0..8)
+            .map(|i| (i as f32 * 0.5, 60 + i as u8, Hand::Right))
+            .collect();
+        assert!(
+            tag_notes(&slow, &bars())
+                .iter()
+                .all(|t| !t.contains(&"fast_run"))
+        );
+        let short: Vec<_> = (0..3)
+            .map(|i| (i as f32 * 0.1, 60 + i as u8, Hand::Right))
+            .collect();
+        assert!(
+            tag_notes(&short, &bars())
+                .iter()
+                .all(|t| !t.contains(&"fast_run"))
+        );
     }
 
     #[test]
     fn tag_syncopation_off_grid() {
         // 120 BPM: eighth = 0.25 s.
-        let notes = [(0.0, 60, Hand::Right), (0.5, 62, Hand::Right), (0.6, 64, Hand::Right)];
+        let notes = [
+            (0.0, 60, Hand::Right),
+            (0.5, 62, Hand::Right),
+            (0.6, 64, Hand::Right),
+        ];
         let tags = tag_notes(&notes, &bars());
         assert!(!has(&tags, 0, "syncopation") && !has(&tags, 1, "syncopation"));
         assert!(has(&tags, 2, "syncopation"));
@@ -222,7 +247,11 @@ mod tests {
 
     #[test]
     fn tag_black_keys() {
-        let notes = [(0.0, 61, Hand::Right), (1.0, 60, Hand::Right), (2.0, 70, Hand::Left)];
+        let notes = [
+            (0.0, 61, Hand::Right),
+            (1.0, 60, Hand::Right),
+            (2.0, 70, Hand::Left),
+        ];
         let tags = tag_notes(&notes, &bars());
         assert!(has(&tags, 0, "black_keys") && has(&tags, 2, "black_keys"));
         assert!(!has(&tags, 1, "black_keys"));

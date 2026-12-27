@@ -46,7 +46,6 @@ pub fn parse_course(text: &str) -> Result<Course, String> {
     Ok(course)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

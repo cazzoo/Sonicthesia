@@ -5,32 +5,40 @@ use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::containers::{paint_nav_item, paint_page_header, paint_scroll_chrome, paint_tabs};
 
-use super::toast::{TOAST_W, ToastKind, paint_toast, toast_height};
 use super::button::{
-    ButtonKind, with_alpha, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button,
-    paint_play_button,
+    ButtonKind, ButtonProps, ButtonSize, button_width, paint_button, paint_icon_button,
+    paint_play_button, with_alpha,
 };
-use super::stage::{paint_floating_panel, paint_popover_panel, paint_toggle_chip, toggle_chip_width};
 use super::display::{
-    ChipTone, Leading, ListRowProps, avatar, badge_count, badge_label, chip, chip_width,
-    NoticeLead, NoticeProps, empty_state, keys_highlight, level_meter, logo_mark, notice, notice_height, nickname_avatar, paint_list_row, skeleton_row, star_picker, star_rating,
+    ChipTone, Leading, ListRowProps, NoticeLead, NoticeProps, avatar, badge_count, badge_label,
+    chip, chip_width, empty_state, keys_highlight, level_meter, logo_mark, nickname_avatar, notice,
+    notice_height, paint_list_row, skeleton_row, star_picker, star_rating,
 };
-use super::form::{form_modal_body, form_modal_rect, paint_form_modal, FormModal};
+use super::form::{FormModal, form_modal_body, form_modal_rect, paint_form_modal};
 use super::icon::{Icon, draw_icon};
-use super::settings::{LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra, setting_row_height, setting_row_lead, settings_card, step_strip, step_strip_idle};
-use super::overlay::{
-    DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
-    paint_select, paint_tooltip, paint_tooltip_at, tooltip_rect,
-};
 use super::id::WidgetId;
 use super::images::{CoverState, paint_generated_cover};
 use super::interact::Visual;
 use super::media::{MediaCardProps, media_card_height, paint_media_card};
+use super::overlay::{
+    DialogSpec, MENU_MIN_W, MenuItem, dialog_rect, menu_height, paint_dialog, paint_menu,
+    paint_select, paint_tooltip, paint_tooltip_at, tooltip_rect,
+};
 use super::progress::{bar_chart_week, progress_bar, progress_ring};
 use super::segmented::{paint_segmented, paint_slider, paint_slider_row, paint_stepper_body};
+use super::settings::{
+    LeadStyle, SettingRow, choice_tile_height, paint_choice_tile, setting_row, setting_row_extra,
+    setting_row_height, setting_row_lead, settings_card, step_strip, step_strip_idle,
+};
+use super::stage::{
+    paint_floating_panel, paint_popover_panel, paint_toggle_chip, toggle_chip_width,
+};
 use super::text_input::{TextFieldProps, paint_search_field, paint_text_field};
+use super::toast::{TOAST_W, ToastKind, paint_toast, toast_height};
 use super::toggle::{Check, paint_checkbox, paint_radio, paint_toggle};
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width};
+use crate::gfx::{
+    draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, draw_wrapped, text_width,
+};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
@@ -101,7 +109,11 @@ impl GalleryPage {
                 "Page header and tabs",
                 "Sidebar items and scroll",
             ],
-            GalleryPage::Settings => &["Setting rows", "Choice tiles and step strip", "Settings icons"],
+            GalleryPage::Settings => &[
+                "Setting rows",
+                "Choice tiles and step strip",
+                "Settings icons",
+            ],
             GalleryPage::Stage => &["Toggle chips and transport", "Panels and tooltip"],
         }
     }
@@ -288,8 +300,14 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
 
 /// The play stage's toggle chip in each state, and the transport painters it sits beside.
 fn stage_chips_section(body: Rect) {
-    let hover = Visual { hover: 1.0, ..Visual::default() };
-    let focus = Visual { focused: true, ..Visual::default() };
+    let hover = Visual {
+        hover: 1.0,
+        ..Visual::default()
+    };
+    let focus = Visual {
+        focused: true,
+        ..Visual::default()
+    };
     let chips: [(&str, bool, bool, Visual, &str); 5] = [
         ("Wait", false, false, Visual::default(), "Off"),
         ("Wait", false, false, hover, "Hover"),
@@ -299,10 +317,27 @@ fn stage_chips_section(body: Rect) {
     ];
     let mut y = body.y;
     for (label, on, locked, visual, state) in chips {
-        let icon = if label == "Wait" { Icon::Clock } else { Icon::Loop };
+        let icon = if label == "Wait" {
+            Icon::Clock
+        } else {
+            Icon::Loop
+        };
         let w = toggle_chip_width(label);
-        paint_toggle_chip(Rect::new(body.x, y, w, 48.0), icon, label, on, locked, visual);
-        draw_styled(state, body.x + w + space::S24, y + 12.0, TextStyle::Caption, c(theme().text_muted));
+        paint_toggle_chip(
+            Rect::new(body.x, y, w, 48.0),
+            icon,
+            label,
+            on,
+            locked,
+            visual,
+        );
+        draw_styled(
+            state,
+            body.x + w + space::S24,
+            y + 12.0,
+            TextStyle::Caption,
+            c(theme().text_muted),
+        );
         y += 48.0 + space::S16;
     }
     heading("Transport", body.x, y);
@@ -310,8 +345,17 @@ fn stage_chips_section(body: Rect) {
     let idle = Visual::default();
     paint_play_button(body.x + 28.0, y + 28.0, 56.0, false, idle);
     paint_play_button(body.x + 28.0 + 72.0, y + 28.0, 56.0, true, idle);
-    paint_icon_button(Rect::new(body.x + 160.0, y + 4.0, 48.0, 48.0), Icon::Loop, ButtonKind::Secondary, idle);
-    paint_slider(Rect::new(body.x + 224.0, y - 8.0, body.w - 224.0, 64.0), 0.62, idle);
+    paint_icon_button(
+        Rect::new(body.x + 160.0, y + 4.0, 48.0, 48.0),
+        Icon::Loop,
+        ButtonKind::Secondary,
+        idle,
+    );
+    paint_slider(
+        Rect::new(body.x + 224.0, y - 8.0, body.w - 224.0, 64.0),
+        0.62,
+        idle,
+    );
 }
 
 /// The two stage panels, a keyed tooltip and the dialog panel with its scrim.
@@ -321,13 +365,25 @@ fn stage_panels_section(body: Rect) {
     let notes = Rect::new(body.x, body.y + 30.0, body.w, 120.0);
     draw_rounded_rectangle(notes.x, notes.y, notes.w, notes.h, radius::CONTROL, c(p.bg));
     paint_floating_panel(notes.inset(space::S16), radius::CARD);
-    draw_styled("Score card", notes.x + 36.0, notes.y + 48.0, TextStyle::BodyStrong, c(p.text));
+    draw_styled(
+        "Score card",
+        notes.x + 36.0,
+        notes.y + 48.0,
+        TextStyle::BodyStrong,
+        c(p.text),
+    );
 
     let y = notes.bottom() + space::S24;
     heading("Popover panel", body.x, y);
     let pop = Rect::new(body.x, y + 30.0, body.w / 2.0 - space::S12, 96.0);
     paint_popover_panel(pop);
-    draw_styled("Fall speed", pop.x + 20.0, pop.y + 36.0, TextStyle::Body, c(p.text));
+    draw_styled(
+        "Fall speed",
+        pop.x + 20.0,
+        pop.y + 36.0,
+        TextStyle::Body,
+        c(p.text),
+    );
 
     let x2 = pop.right() + space::S24;
     heading("Tooltip with key", x2, y);
@@ -342,12 +398,68 @@ fn setting_rows_section(card: Rect) {
     let p = theme();
     let body = settings_card(card, "Settings card \u{b7} rows and notices");
     let rows = [
-        SettingRow { title: "Output", help: Some("Where the piano sound comes out."), leading: Some(Icon::Speaker), lead: LeadStyle::Accent, control_w: 240.0, first: true, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Microphone", help: Some("Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow."), leading: Some(Icon::Mic), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "Headphones", help: Some("Turned off while no device is connected."), leading: Some(Icon::Headphones), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: false, extra_h: 0.0 },
-        SettingRow { title: "Text size", help: Some("Content under the help is painted by the caller."), leading: Some(Icon::TextSize), lead: LeadStyle::Accent, control_w: 240.0, first: false, enabled: true, extra_h: 48.0 },
-        SettingRow { title: "Community downloads", help: Some("A neutral lead, for what is not the player's own."), leading: Some(Icon::Download), lead: LeadStyle::Neutral, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
-        SettingRow { title: "moonlit_keys", help: Some("A reserved lead: the caller paints an avatar in its box."), leading: Some(Icon::Profile), lead: LeadStyle::Reserved, control_w: 120.0, first: false, enabled: true, extra_h: 0.0 },
+        SettingRow {
+            title: "Output",
+            help: Some("Where the piano sound comes out."),
+            leading: Some(Icon::Speaker),
+            lead: LeadStyle::Accent,
+            control_w: 240.0,
+            first: true,
+            enabled: true,
+            extra_h: 0.0,
+        },
+        SettingRow {
+            title: "Microphone",
+            help: Some(
+                "Calibrate it to hear an acoustic piano. The long hint wraps onto a second line when the row is narrow.",
+            ),
+            leading: Some(Icon::Mic),
+            lead: LeadStyle::Accent,
+            control_w: 240.0,
+            first: false,
+            enabled: true,
+            extra_h: 0.0,
+        },
+        SettingRow {
+            title: "Headphones",
+            help: Some("Turned off while no device is connected."),
+            leading: Some(Icon::Headphones),
+            lead: LeadStyle::Accent,
+            control_w: 240.0,
+            first: false,
+            enabled: false,
+            extra_h: 0.0,
+        },
+        SettingRow {
+            title: "Text size",
+            help: Some("Content under the help is painted by the caller."),
+            leading: Some(Icon::TextSize),
+            lead: LeadStyle::Accent,
+            control_w: 240.0,
+            first: false,
+            enabled: true,
+            extra_h: 48.0,
+        },
+        SettingRow {
+            title: "Community downloads",
+            help: Some("A neutral lead, for what is not the player's own."),
+            leading: Some(Icon::Download),
+            lead: LeadStyle::Neutral,
+            control_w: 120.0,
+            first: false,
+            enabled: true,
+            extra_h: 0.0,
+        },
+        SettingRow {
+            title: "moonlit_keys",
+            help: Some("A reserved lead: the caller paints an avatar in its box."),
+            leading: Some(Icon::Profile),
+            lead: LeadStyle::Reserved,
+            control_w: 120.0,
+            first: false,
+            enabled: true,
+            extra_h: 0.0,
+        },
     ];
     let mut y = body.y;
     for (i, props) in rows.iter().enumerate() {
@@ -355,10 +467,23 @@ fn setting_rows_section(card: Rect) {
         let r = Rect::new(body.x, y, body.w, h);
         let ctl = setting_row(WidgetId::new("gallery-setting-row").with(i), r, props);
         let ctl = ctl.centered(ctl.w, 44.0);
-        draw_rounded_rectangle(ctl.x, ctl.y, ctl.w, ctl.h, radius::CONTROL, with_alpha(c(p.surface_raised), if props.enabled { 1.0 } else { 0.4 }));
+        draw_rounded_rectangle(
+            ctl.x,
+            ctl.y,
+            ctl.w,
+            ctl.h,
+            radius::CONTROL,
+            with_alpha(c(p.surface_raised), if props.enabled { 1.0 } else { 0.4 }),
+        );
         if props.lead == LeadStyle::Reserved {
             let lead = setting_row_lead(r);
-            nickname_avatar(lead.x + lead.w / 2.0, lead.y + lead.h / 2.0, lead.w, props.title, None);
+            nickname_avatar(
+                lead.x + lead.w / 2.0,
+                lead.y + lead.h / 2.0,
+                lead.w,
+                props.title,
+                None,
+            );
         }
         if props.extra_h > 0.0 {
             let e = setting_row_extra(r, props);
@@ -369,9 +494,24 @@ fn setting_rows_section(card: Rect) {
     // Notices under the rows: info, danger with a title, and a neutral one that is busy.
     y += space::S24;
     let notices = [
-        NoticeProps { tone: ChipTone::Info, lead: NoticeLead::Icon(Icon::Info), title: None, body: "These volumes are for the built-in synth. Your sound output is IAC Bus 1, a MIDI output." },
-        NoticeProps { tone: ChipTone::Danger, lead: NoticeLead::Icon(Icon::Warning), title: Some("Microphone unavailable"), body: "No input device was found. Connect a microphone, then turn it off and on again." },
-        NoticeProps { tone: ChipTone::Neutral, lead: NoticeLead::Spinner, title: None, body: "Starting the microphone\u{2026}" },
+        NoticeProps {
+            tone: ChipTone::Info,
+            lead: NoticeLead::Icon(Icon::Info),
+            title: None,
+            body: "These volumes are for the built-in synth. Your sound output is IAC Bus 1, a MIDI output.",
+        },
+        NoticeProps {
+            tone: ChipTone::Danger,
+            lead: NoticeLead::Icon(Icon::Warning),
+            title: Some("Microphone unavailable"),
+            body: "No input device was found. Connect a microphone, then turn it off and on again.",
+        },
+        NoticeProps {
+            tone: ChipTone::Neutral,
+            lead: NoticeLead::Spinner,
+            title: None,
+            body: "Starting the microphone\u{2026}",
+        },
     ];
     for props in &notices {
         let h = notice_height(body.w, props);
@@ -386,8 +526,24 @@ fn tiles_section(body: Rect) {
     let h = choice_tile_height(110.0);
     let tiles = [
         ("Dark", None, true, Visual::default()),
-        ("Light", Some("Default"), false, Visual { hover: 1.0, ..Visual::default() }),
-        ("High contrast", None, false, Visual { focused: true, ..Visual::default() }),
+        (
+            "Light",
+            Some("Default"),
+            false,
+            Visual {
+                hover: 1.0,
+                ..Visual::default()
+            },
+        ),
+        (
+            "High contrast",
+            None,
+            false,
+            Visual {
+                focused: true,
+                ..Visual::default()
+            },
+        ),
     ];
     let cols = Rect::new(body.x, body.y, body.w, h).columns(&[1.0, 1.0, 1.0], space::S16);
     for ((label, tag, selected, visual), r) in tiles.into_iter().zip(cols) {
@@ -411,10 +567,20 @@ fn tiles_section(body: Rect) {
 fn settings_icons_section(body: Rect) {
     let p = theme();
     const ICONS: [(Icon, &str); 14] = [
-        (Icon::Mic, "Mic"), (Icon::Palette, "Palette"), (Icon::Plug, "Plug"), (Icon::Speaker, "Speaker"),
-        (Icon::SpeakerOff, "SpeakerOff"), (Icon::Accessibility, "Accessibility"), (Icon::TextSize, "TextSize"),
-        (Icon::Motion, "Motion"), (Icon::Headphones, "Headphones"), (Icon::Monitor, "Monitor"),
-        (Icon::Logout, "Logout"), (Icon::External, "External"), (Icon::Upload, "Upload"), (Icon::Contrast, "Contrast"),
+        (Icon::Mic, "Mic"),
+        (Icon::Palette, "Palette"),
+        (Icon::Plug, "Plug"),
+        (Icon::Speaker, "Speaker"),
+        (Icon::SpeakerOff, "SpeakerOff"),
+        (Icon::Accessibility, "Accessibility"),
+        (Icon::TextSize, "TextSize"),
+        (Icon::Motion, "Motion"),
+        (Icon::Headphones, "Headphones"),
+        (Icon::Monitor, "Monitor"),
+        (Icon::Logout, "Logout"),
+        (Icon::External, "External"),
+        (Icon::Upload, "Upload"),
+        (Icon::Contrast, "Contrast"),
     ];
     let cell_w = body.w / 5.0;
     for (i, (icon, name)) in ICONS.into_iter().enumerate() {
@@ -429,7 +595,13 @@ fn settings_icons_section(body: Rect) {
     let y = body.y + 3.0 * 104.0;
     logo_mark(body.x, y, 32.0);
     logo_mark(body.x + 56.0, y - 10.0, 52.0);
-    draw_styled("Logo mark", body.x + 132.0, y + 4.0, TextStyle::Caption, c(p.text_muted));
+    draw_styled(
+        "Logo mark",
+        body.x + 132.0,
+        y + 4.0,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
 }
 
 /// A destructive-action dialog over a faux page and the scrim, as in the mockup. `card` is
@@ -459,7 +631,10 @@ fn dialogs_section(card: Rect, body: Rect) {
         icon: Some(Icon::Trash),
     };
     let panel = dialog_rect(card, &spec);
-    let focused = Visual { focused: true, ..Visual::default() };
+    let focused = Visual {
+        focused: true,
+        ..Visual::default()
+    };
     paint_dialog(panel, &spec, Visual::default(), focused);
 }
 
@@ -468,10 +643,21 @@ fn form_modal_section(card: Rect, body: Rect) {
     let p = theme();
     for i in 0..3 {
         let y = body.y + i as f32 * (64.0 + 14.0);
-        draw_rounded_rectangle(body.x, y, body.w, 64.0, radius::CONTROL, with_alpha(c(p.surface_raised), 0.5));
+        draw_rounded_rectangle(
+            body.x,
+            y,
+            body.w,
+            64.0,
+            radius::CONTROL,
+            with_alpha(c(p.surface_raised), 0.5),
+        );
     }
     draw_rounded_rectangle(card.x, card.y, card.w, card.h, radius::CARD, c(p.scrim));
-    let spec = FormModal { title: "Share to Community".into(), width: 440.0, dismissable: true };
+    let spec = FormModal {
+        title: "Share to Community".into(),
+        width: 440.0,
+        dismissable: true,
+    };
     let form_h = 150.0;
     let panel = form_modal_rect(card, &spec, form_h);
     paint_form_modal(panel, &spec.title);
@@ -480,10 +666,23 @@ fn form_modal_section(card: Rect, body: Rect) {
     paint_text_field(
         fields.split_top(size::CONTROL).0,
         Visual::default(),
-        &TextFieldProps { text: "Gymnop\u{e9}die No. 1", placeholder: "Title", caret: false, error: None },
+        &TextFieldProps {
+            text: "Gymnop\u{e9}die No. 1",
+            placeholder: "Title",
+            caret: false,
+            error: None,
+        },
     );
-    let props = |label, kind| ButtonProps { label, kind, size: ButtonSize::Medium, ..ButtonProps::default() };
-    let (cancel_p, share_p) = (props("Cancel", ButtonKind::Secondary), props("Share", ButtonKind::Primary));
+    let props = |label, kind| ButtonProps {
+        label,
+        kind,
+        size: ButtonSize::Medium,
+        ..ButtonProps::default()
+    };
+    let (cancel_p, share_p) = (
+        props("Cancel", ButtonKind::Secondary),
+        props("Share", ButtonKind::Primary),
+    );
     let (cw, sw) = (button_width(&cancel_p), button_width(&share_p));
     let share = Rect::new(buttons.right() - sw, buttons.y, sw, size::CONTROL);
     let cancel = Rect::new(share.x - space::S12 - cw, buttons.y, cw, size::CONTROL);
@@ -494,7 +693,13 @@ fn form_modal_section(card: Rect, body: Rect) {
 /// A page header with a back button and an action, and tabs below it.
 fn header_section(body: Rect) {
     let head = Rect::new(body.x, body.y, body.w, 56.0);
-    paint_page_header(head, "Learn", None, true, &[("Filter", ButtonKind::Secondary)]);
+    paint_page_header(
+        head,
+        "Learn",
+        None,
+        true,
+        &[("Filter", ButtonKind::Secondary)],
+    );
     let strip = Rect::new(body.x, head.bottom() + space::S16, body.w, 44.0);
     paint_tabs(strip, &["Today", "Courses", "Achievements"], 0, false);
 }
@@ -502,10 +707,58 @@ fn header_section(body: Rect) {
 /// Sidebar items in each state, one in the rail, and a part-way scrolled list.
 fn sidebar_section(body: Rect) {
     const STATES: [(&str, Icon, bool, Visual, &str); 4] = [
-        ("Home", Icon::Play, true, Visual { hover: 0.0, pressed: false, focused: false, disabled: false, selected: true }, "Active"),
-        ("Library", Icon::Folder, false, Visual { hover: 1.0, pressed: false, focused: false, disabled: false, selected: false }, "Hover"),
-        ("Learn", Icon::Music, false, Visual { hover: 0.0, pressed: false, focused: true, disabled: false, selected: false }, "Focus"),
-        ("Create", Icon::Plus, false, Visual { hover: 0.0, pressed: false, focused: false, disabled: false, selected: false }, ""),
+        (
+            "Home",
+            Icon::Play,
+            true,
+            Visual {
+                hover: 0.0,
+                pressed: false,
+                focused: false,
+                disabled: false,
+                selected: true,
+            },
+            "Active",
+        ),
+        (
+            "Library",
+            Icon::Folder,
+            false,
+            Visual {
+                hover: 1.0,
+                pressed: false,
+                focused: false,
+                disabled: false,
+                selected: false,
+            },
+            "Hover",
+        ),
+        (
+            "Learn",
+            Icon::Music,
+            false,
+            Visual {
+                hover: 0.0,
+                pressed: false,
+                focused: true,
+                disabled: false,
+                selected: false,
+            },
+            "Focus",
+        ),
+        (
+            "Create",
+            Icon::Plus,
+            false,
+            Visual {
+                hover: 0.0,
+                pressed: false,
+                focused: false,
+                disabled: false,
+                selected: false,
+            },
+            "",
+        ),
     ];
     let p = theme();
     let left = Rect::new(body.x, body.y, body.w - 160.0 - space::S24, body.h);
@@ -516,17 +769,37 @@ fn sidebar_section(body: Rect) {
         let r = Rect::new(left.x, y, left.w, 52.0);
         paint_nav_item(r, visual, icon, label, active, None);
         let w = crate::gfx::text_width(state, TextStyle::Caption);
-        draw_styled(state, r.right() - 14.0 - w, r.y + 16.0, TextStyle::Caption, c(p.text_muted));
+        draw_styled(
+            state,
+            r.right() - 14.0 - w,
+            r.y + 16.0,
+            TextStyle::Caption,
+            c(p.text_muted),
+        );
         y += 52.0 + 6.0;
     }
     y += space::S16;
     heading("Rail", left.x, y);
     let rail = Rect::new(left.x, y + 40.0, size::SIDEBAR_RAIL, 52.0);
-    paint_nav_item(rail, Visual::default(), Icon::Folder, "Library", false, Some(3));
+    paint_nav_item(
+        rail,
+        Visual::default(),
+        Icon::Folder,
+        "Library",
+        false,
+        Some(3),
+    );
 
     heading("Scroll", right.x, right.y);
     let view = Rect::new(right.x, right.y + 40.0, right.w, right.h - 40.0 - 36.0);
-    draw_rounded_rectangle(view.x, view.y, view.w, view.h, radius::CONTROL, c(p.surface_raised));
+    draw_rounded_rectangle(
+        view.x,
+        view.y,
+        view.w,
+        view.h,
+        radius::CONTROL,
+        c(p.surface_raised),
+    );
     const ROWS: usize = 12;
     let content_h = 8.0 + ROWS as f32 * 44.0;
     let max = content_h - view.h;
@@ -534,11 +807,24 @@ fn sidebar_section(body: Rect) {
     crate::gfx::push_clip(view.x, view.y, view.w, view.h);
     for i in 0..ROWS {
         let y = view.y + 8.0 + i as f32 * 44.0 - offset;
-        draw_rounded_rectangle(view.x + 8.0, y, view.w - 26.0, 36.0, radius::CHIP, c(p.surface_hover));
+        draw_rounded_rectangle(
+            view.x + 8.0,
+            y,
+            view.w - 26.0,
+            36.0,
+            radius::CHIP,
+            c(p.surface_hover),
+        );
     }
     paint_scroll_chrome(view, offset, max, content_h, 1.0, p.surface_raised);
     crate::gfx::pop_clip();
-    draw_styled("Fade hints more", right.x, view.bottom() + 8.0, TextStyle::Caption, c(p.text_muted));
+    draw_styled(
+        "Fade hints more",
+        right.x,
+        view.bottom() + 8.0,
+        TextStyle::Caption,
+        c(p.text_muted),
+    );
 }
 
 /// The four toast kinds, statically, as in the mockup.
@@ -547,7 +833,11 @@ fn toasts_section(body: Rect) {
         (ToastKind::Success, "Saved to your library", "Undo"),
         (ToastKind::Info, "New lesson unlocked", "Open"),
         (ToastKind::Warning, "Piano disconnected", "Reconnect"),
-        (ToastKind::Error, "Couldn\u{2019}t read this file", "Details"),
+        (
+            ToastKind::Error,
+            "Couldn\u{2019}t read this file",
+            "Details",
+        ),
     ];
     let mut y = body.y;
     for (kind, text, action) in TOASTS {
@@ -566,7 +856,10 @@ fn menus_section(body: Rect) {
         MenuItem::new("Practice hands").shortcut("P"),
         MenuItem::new("Add to playlist"),
         MenuItem::new("Show in folder"),
-        MenuItem::new("Remove\u{2026}").shortcut("Del").danger().separator(),
+        MenuItem::new("Remove\u{2026}")
+            .shortcut("Del")
+            .danger()
+            .separator(),
     ];
     let menu = Rect::new(body.x, body.y + 30.0, MENU_MIN_W, menu_height(&items));
     paint_menu(menu, &items, Some(0));
@@ -627,7 +920,12 @@ fn cover_cards_section(body: Rect) {
     let image = GRADIENT
         .with_borrow_mut(|g| {
             if g.is_none() {
-                *g = crate::gfx::upload_image("kit gallery gradient", &gradient_rgba(256, 160), 256, 160);
+                *g = crate::gfx::upload_image(
+                    "kit gallery gradient",
+                    &gradient_rgba(256, 160),
+                    256,
+                    160,
+                );
             }
             g.clone()
         })
@@ -670,13 +968,23 @@ fn cover_cards_section(body: Rect) {
             seed: "Nocturne",
             title: "Nocturne in E-flat major, Op. 9 No. 2 \u{2014} Chopin",
             subtitle: Some("Frederic Chopin, arranged for solo piano"),
-            meta: &[("Intermediate", ChipTone::Warning), ("Piano", ChipTone::Neutral), ("Romantic", ChipTone::Info)],
+            meta: &[
+                ("Intermediate", ChipTone::Warning),
+                ("Piano", ChipTone::Neutral),
+                ("Romantic", ChipTone::Info),
+            ],
             trailing: Some("4:31"),
             ..MediaCardProps::default()
         },
     ];
     let cols = body.columns(&[1.0; 4], space::CARD_GAP);
-    for (col, (props, state)) in cols.iter().zip(cards.iter().zip(["Ready", "Loading", "Missing", "Long title"])) {
+    for (col, (props, state)) in
+        cols.iter().zip(
+            cards
+                .iter()
+                .zip(["Ready", "Loading", "Missing", "Long title"]),
+        )
+    {
         draw_styled(state, col.x, col.y, TextStyle::Small, c(theme().text_muted));
         let top = col.y + TextStyle::Small.spec().line_height + space::S8;
         let rect = Rect::new(col.x, top, col.w, media_card_height(col.w, props));
@@ -846,7 +1154,14 @@ fn text_fields_section(body: Rect) {
     let r = cell("Nickname", body.x, body.y);
     paint_text_field(r, Visual::default(), &field("Midnight Keys"));
     let r = cell("Nickname \u{b7} focused", x2, body.y);
-    paint_text_field(r, focus, &TextFieldProps { caret: true, ..field("Midnight Ke") });
+    paint_text_field(
+        r,
+        focus,
+        &TextFieldProps {
+            caret: true,
+            ..field("Midnight Ke")
+        },
+    );
     let y2 = body.y + 128.0;
     let r = cell("Song folder \u{b7} error", body.x, y2);
     paint_text_field(
@@ -862,10 +1177,24 @@ fn text_fields_section(body: Rect) {
     paint_search_field(r, Visual::default(), &field(""));
     let r = cell("Search \u{b7} with text", body.x, y2 + 128.0);
     let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
-    paint_search_field(r, focus, &TextFieldProps { caret: true, ..field("piano") });
+    paint_search_field(
+        r,
+        focus,
+        &TextFieldProps {
+            caret: true,
+            ..field("piano")
+        },
+    );
     let r = cell("Search \u{b7} disabled", x2, y2 + 128.0);
     let r = Rect::new(r.x, r.y + 2.0, r.w, 44.0);
-    paint_search_field(r, Visual { disabled: true, ..Visual::default() }, &field("piano"));
+    paint_search_field(
+        r,
+        Visual {
+            disabled: true,
+            ..Visual::default()
+        },
+        &field("piano"),
+    );
 }
 
 /// The Selection section: checkbox and radio columns, then the segmented control, speed
@@ -878,7 +1207,14 @@ fn selection_section(body: Rect) {
         ("Left hand", Check::Off, Visual::default()),
         ("Right hand", Check::On, Visual::default()),
         ("Some tracks", Check::Mixed, Visual::default()),
-        ("Disabled", Check::On, Visual { disabled: true, ..Visual::default() }),
+        (
+            "Disabled",
+            Check::On,
+            Visual {
+                disabled: true,
+                ..Visual::default()
+            },
+        ),
     ];
     let mut y = body.y + 32.0;
     for (label, state, visual) in checks {
@@ -890,14 +1226,26 @@ fn selection_section(body: Rect) {
         ("Both hands", true, Visual::default()),
         ("Left only", false, Visual::default()),
         ("Right only", false, Visual::default()),
-        ("Disabled", false, Visual { disabled: true, ..Visual::default() }),
+        (
+            "Disabled",
+            false,
+            Visual {
+                disabled: true,
+                ..Visual::default()
+            },
+        ),
     ];
     let mut y = body.y + 32.0;
     for (label, selected, visual) in radios {
         paint_radio(Rect::new(x2, y, col_w, 44.0), visual, selected, label);
         y += 44.0;
     }
-    controls_row(Rect::new(body.x, body.y + 32.0 + 4.0 * 44.0 + space::S16, body.w, 0.0));
+    controls_row(Rect::new(
+        body.x,
+        body.y + 32.0 + 4.0 * 44.0 + space::S16,
+        body.w,
+        0.0,
+    ));
 }
 
 /// Segmented control, slider and stepper, side by side, as in the mockup.
@@ -928,7 +1276,15 @@ fn controls_row(at: Rect) {
 /// Four list rows (default, hover, selected, disabled) and a caption.
 fn list_rows_section(body: Rect) {
     let rows = [
-        ("Gymnop\u{e9}die No. 1", "Erik Satie \u{b7} Easy \u{b7} 3:05", "92 %", 0, false, 0.0, true),
+        (
+            "Gymnop\u{e9}die No. 1",
+            "Erik Satie \u{b7} Easy \u{b7} 3:05",
+            "92 %",
+            0,
+            false,
+            0.0,
+            true,
+        ),
         (
             "Prelude in C major, BWV 846 \u{2014} The Well-Tempered Clavier",
             "J. S. Bach \u{b7} Medium \u{b7} 2:20",
@@ -938,8 +1294,24 @@ fn list_rows_section(body: Rect) {
             1.0,
             true,
         ),
-        ("F\u{fc}r Elise", "Beethoven \u{b7} Medium \u{b7} 2:55", "74 %", 2, true, 0.0, true),
-        ("Canon in D", "Pachelbel \u{b7} Hard \u{b7} 5:10", "New", 3, false, 0.0, false),
+        (
+            "F\u{fc}r Elise",
+            "Beethoven \u{b7} Medium \u{b7} 2:55",
+            "74 %",
+            2,
+            true,
+            0.0,
+            true,
+        ),
+        (
+            "Canon in D",
+            "Pachelbel \u{b7} Hard \u{b7} 5:10",
+            "New",
+            3,
+            false,
+            0.0,
+            false,
+        ),
     ];
     let mut y = body.y;
     for (title, sub, trail, idx, selected, hover, enabled) in rows {
@@ -951,7 +1323,12 @@ fn list_rows_section(body: Rect) {
             selected,
             enabled,
         };
-        let visual = Visual { hover, selected, disabled: !enabled, ..Visual::default() };
+        let visual = Visual {
+            hover,
+            selected,
+            disabled: !enabled,
+            ..Visual::default()
+        };
         paint_list_row(Rect::new(body.x, y, body.w, 64.0), visual, &props);
         y += 64.0 + space::S12;
     }
@@ -991,18 +1368,43 @@ fn chips_section(body: Rect) {
     badge_count(body.x + 14.0 + 56.0, y + 24.0, 128);
     let r = badge_label(body.x + 130.0, y + 10.0, "NEW");
     avatar(r.right() + 40.0, y + 24.0, 48.0, "MK", 0, None);
-    avatar(r.right() + 40.0 + 80.0, y + 24.0, 48.0, "AL", 1, Some(ChipTone::Success));
+    avatar(
+        r.right() + 40.0 + 80.0,
+        y + 24.0,
+        48.0,
+        "AL",
+        1,
+        Some(ChipTone::Success),
+    );
     nickname_avatar(r.right() + 40.0 + 160.0, y + 24.0, 48.0, "PianoFox", None);
-    nickname_avatar(r.right() + 40.0 + 240.0, y + 24.0, 48.0, "moonlit_keys", Some(ChipTone::Accent));
+    nickname_avatar(
+        r.right() + 40.0 + 240.0,
+        y + 24.0,
+        48.0,
+        "moonlit_keys",
+        Some(ChipTone::Accent),
+    );
     y += 48.0 + space::S16;
     star_rating(body.x, y, 24.0, 2, 3);
     star_rating(body.x + 140.0, y, 24.0, 5, 5);
     star_rating(body.x + 340.0, y, 24.0, 0, 3);
     y += 24.0 + space::S12;
     let mut rating = 3;
-    star_picker(WidgetId::new("gallery.stars"), Rect::new(body.x, y, 5.0 * 44.0, 44.0), &mut rating, 5, true);
+    star_picker(
+        WidgetId::new("gallery.stars"),
+        Rect::new(body.x, y, 5.0 * 44.0, 44.0),
+        &mut rating,
+        5,
+        true,
+    );
     let mut off = 0;
-    star_picker(WidgetId::new("gallery.stars.off"), Rect::new(body.x + 280.0, y, 5.0 * 44.0, 44.0), &mut off, 5, false);
+    star_picker(
+        WidgetId::new("gallery.stars.off"),
+        Rect::new(body.x + 280.0, y, 5.0 * 44.0, 44.0),
+        &mut off,
+        5,
+        false,
+    );
     y += 44.0 + space::S12;
     let half = (body.w - space::S24) / 2.0;
     level_meter(Rect::new(body.x, y, half, 22.0), 0.5);
@@ -1049,16 +1451,36 @@ fn progress_section(body: Rect) {
         ("9/15", 9.0 / 15.0, ChipTone::Success, "Goal"),
     ];
     for (i, (text, value, tone, caption)) in rings.into_iter().enumerate() {
-        progress_ring(body.x + cell * (i as f32 + 0.5), cy, d, value, tone, text, Some(caption));
+        progress_ring(
+            body.x + cell * (i as f32 + 0.5),
+            cy,
+            d,
+            value,
+            tone,
+            text,
+            Some(caption),
+        );
     }
 }
 
 fn chart_section(body: Rect) {
     let p = theme();
-    draw_styled("This week", body.x, body.y, TextStyle::Body, c(p.text_muted));
+    draw_styled(
+        "This week",
+        body.x,
+        body.y,
+        TextStyle::Body,
+        c(p.text_muted),
+    );
     let total = "62 min";
     let w = text_width(total, TextStyle::Body);
-    draw_styled(total, body.right() - w, body.y, TextStyle::Body, c(p.text_muted));
+    draw_styled(
+        total,
+        body.right() - w,
+        body.y,
+        TextStyle::Body,
+        c(p.text_muted),
+    );
     let top = TextStyle::Body.spec().line_height + space::S12;
     bar_chart_week(
         Rect::new(body.x, body.y + top, body.w, body.h - top),
@@ -1092,7 +1514,12 @@ mod tests {
     #[test]
     fn page_ids_and_sections_fit_the_canvas() {
         let ids: Vec<_> = GalleryPage::ALL.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["controls", "display", "media", "overlays", "settings", "stage"]);
+        assert_eq!(
+            ids,
+            [
+                "controls", "display", "media", "overlays", "settings", "stage"
+            ]
+        );
         let area = Rect::new(0.0, 0.0, crate::gfx::VIRTUAL_W, crate::gfx::VIRTUAL_H);
         for page in GalleryPage::ALL {
             for r in section_rects(page, area) {
@@ -1136,10 +1563,7 @@ mod headless {
                             gfx::begin_frame(ui.ctx());
                             gfx::set_virtual_camera(crate::gfx::VIRTUAL_W);
                             kit::begin_frame_with(FrameInput::default());
-                            draw_gallery(
-                                page,
-                                Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H),
-                            );
+                            draw_gallery(page, Rect::new(0.0, 0.0, gfx::VIRTUAL_W, gfx::VIRTUAL_H));
                             kit::end_frame();
                             gfx::end_frame();
                         })

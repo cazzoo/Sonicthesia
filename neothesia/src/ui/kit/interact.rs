@@ -8,7 +8,7 @@ use super::anim::tween;
 use super::focus;
 use super::id::WidgetId;
 use super::input;
-use crate::gfx::{draw_rounded_rectangle_lines, Color, KeyCode};
+use crate::gfx::{Color, KeyCode, draw_rounded_rectangle_lines};
 use crate::ui::layout::Rect;
 use crate::ui::theme::theme;
 
@@ -304,7 +304,9 @@ mod tests {
     #[test]
     fn page_pointer_blocked_under_previous_frame_toast_block() {
         frame(at(0.0, 0.0), || {
-            with_layer(Layer::Toast, || block_rect(Rect::new(100.0, 100.0, 50.0, 50.0)));
+            with_layer(Layer::Toast, || {
+                block_rect(Rect::new(100.0, 100.0, 50.0, 50.0))
+            });
             // Registered this frame: takes effect next frame.
             assert!(!super::page_pointer_blocked((120.0, 120.0)));
         });
@@ -319,7 +321,10 @@ mod tests {
     #[test]
     fn press_on_non_focusable_widget_keeps_page_focus() {
         let (page, toast) = (WidgetId::new("page"), WidgetId::new("toast-x"));
-        let (pr, tr) = (Rect::new(0.0, 0.0, 100.0, 48.0), Rect::new(200.0, 0.0, 100.0, 48.0));
+        let (pr, tr) = (
+            Rect::new(0.0, 0.0, 100.0, 48.0),
+            Rect::new(200.0, 0.0, 100.0, 48.0),
+        );
         let draw = || {
             interact(page, pr, true, true);
             interact(toast, tr, true, false);
@@ -327,7 +332,11 @@ mod tests {
         frame(press(10.0, 10.0), draw);
         assert_eq!(focused(), Some(page));
         frame(press(210.0, 10.0), draw);
-        assert_eq!(focused(), Some(page), "a toast button press does not blur the page");
+        assert_eq!(
+            focused(),
+            Some(page),
+            "a toast button press does not blur the page"
+        );
         frame(press(500.0, 500.0), draw);
         assert_eq!(focused(), None, "blank space still blurs");
     }

@@ -139,7 +139,9 @@ pub(super) fn capture(ctx: &egui::Context) {
                     repeat: false,
                     modifiers,
                 } = event
-                    && let Some(layout) = s.layout_detector.observe_press(*physical_key, *key, *modifiers)
+                    && let Some(layout) =
+                        s.layout_detector
+                            .observe_press(*physical_key, *key, *modifiers)
                 {
                     s.detected_layout = Some(layout);
                 }
@@ -375,7 +377,13 @@ mod piano_tests {
             })
             .collect();
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| capture(ui.ctx()),
+        );
         out.textures_delta.clear();
     }
 
@@ -421,7 +429,10 @@ mod piano_tests {
         let (pressed, _) = piano_keys(true);
         assert_eq!(pressed, [Key::Y]);
         assert_eq!(crate::computer_keyboard::key_note(pressed[0], 0), Some(68));
-        assert!(!is_key_pressed(KeyCode::Z), "the letter it types is hidden too");
+        assert!(
+            !is_key_pressed(KeyCode::Z),
+            "the letter it types is hidden too"
+        );
     }
 
     #[test]
@@ -463,7 +474,10 @@ mod piano_tests {
     #[test]
     fn azerty_keys_play_by_position_not_by_letter() {
         // On AZERTY the key at the QWERTY Q position types A, the one at A types Q.
-        assert!(sounds(&[], Key::A, Key::Q).is_empty(), "the A letter is not a piano key");
+        assert!(
+            sounds(&[], Key::A, Key::Q).is_empty(),
+            "the A letter is not a piano key"
+        );
         assert_eq!(sounds(&[], Key::Q, Key::A), [60]);
         assert_eq!(sounds(&[], Key::Z, Key::W), [61]);
         // The key at the Z position types W: the octave key.
@@ -476,7 +490,11 @@ mod piano_tests {
         // The key at the Y position types Z on QWERTZ; the one at Z types Y.
         assert_eq!(sounds(&[], Key::Z, Key::Y), [68]);
         assert!(sounds(&[], Key::Y, Key::Z).is_empty());
-        assert_eq!(sounds(&[Key::Z], Key::A, Key::A), [48], "the key at Z is the octave-down key");
+        assert_eq!(
+            sounds(&[Key::Z], Key::A, Key::A),
+            [48],
+            "the key at Z is the octave-down key"
+        );
     }
 
     #[test]
@@ -489,21 +507,56 @@ mod piano_tests {
         use crate::computer_keyboard::key_labels;
         use neothesia_core::config::ComputerKeyboardLayout::{Azerty, Qwerty, Qwertz};
         let piano = [
-            Key::A, Key::W, Key::S, Key::E, Key::D, Key::F, Key::T, Key::G, Key::Y, Key::H, Key::U, Key::J, Key::K,
+            Key::A,
+            Key::W,
+            Key::S,
+            Key::E,
+            Key::D,
+            Key::F,
+            Key::T,
+            Key::G,
+            Key::Y,
+            Key::H,
+            Key::U,
+            Key::J,
+            Key::K,
         ];
         for (layout, swaps) in [
             (Qwerty, &[][..]),
-            (Azerty, &[(Key::Q, Key::A), (Key::A, Key::Q), (Key::W, Key::Z), (Key::Z, Key::W)][..]),
+            (
+                Azerty,
+                &[
+                    (Key::Q, Key::A),
+                    (Key::A, Key::Q),
+                    (Key::W, Key::Z),
+                    (Key::Z, Key::W),
+                ][..],
+            ),
             (Qwertz, &[(Key::Y, Key::Z), (Key::Z, Key::Y)][..]),
         ] {
             // The letter the layout types at a position.
-            let typed = |pos: Key| swaps.iter().find(|(p, _)| *p == pos).map_or(pos, |(_, l)| *l);
+            let typed = |pos: Key| {
+                swaps
+                    .iter()
+                    .find(|(p, _)| *p == pos)
+                    .map_or(pos, |(_, l)| *l)
+            };
             let (labels, octave) = key_labels(layout);
             for (i, pos) in piano.into_iter().enumerate() {
-                assert_eq!(labels[i], format!("{:?}", typed(pos)), "{layout:?} at {pos:?}");
+                assert_eq!(
+                    labels[i],
+                    format!("{:?}", typed(pos)),
+                    "{layout:?} at {pos:?}"
+                );
                 assert_eq!(sounds(&[], typed(pos), pos), [60 + i as u8]);
             }
-            assert_eq!(octave, [format!("{:?}", typed(Key::Z)), format!("{:?}", typed(Key::X))]);
+            assert_eq!(
+                octave,
+                [
+                    format!("{:?}", typed(Key::Z)),
+                    format!("{:?}", typed(Key::X))
+                ]
+            );
         }
     }
 
@@ -521,7 +574,13 @@ mod piano_tests {
             })
             .collect();
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| capture(ui.ctx()));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| capture(ui.ctx()),
+        );
         out.textures_delta.clear();
     }
 
@@ -540,7 +599,10 @@ mod piano_tests {
     #[test]
     fn releases_shortcuts_and_keys_without_a_position_do_not_feed_the_detector() {
         let cmd = egui::Modifiers::COMMAND;
-        feed_with(&[(Key::A, Some(Key::Q), cmd), (Key::A, Some(Key::Q), egui::Modifiers::ALT)]);
+        feed_with(&[
+            (Key::A, Some(Key::Q), cmd),
+            (Key::A, Some(Key::Q), egui::Modifiers::ALT),
+        ]);
         feed_with(&[(Key::A, None, egui::Modifiers::NONE)]);
         let release = Event::Key {
             key: Key::A,
@@ -551,7 +613,10 @@ mod piano_tests {
         };
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(
-            egui::RawInput { events: vec![release], ..Default::default() },
+            egui::RawInput {
+                events: vec![release],
+                ..Default::default()
+            },
             |ui| capture(ui.ctx()),
         );
         out.textures_delta.clear();

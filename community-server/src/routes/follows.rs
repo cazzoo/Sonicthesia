@@ -14,7 +14,10 @@ pub const MAX_FOLLOWS: i64 = 500;
 fn live_caller(c: &Connection, key: &str) -> ApiResult<()> {
     match db::account_by_key(c, key)? {
         Some(a) if a.deleted_at.is_none() && !a.banned => Ok(()),
-        _ => Err(ApiFail::new(ApiErrorCode::NotFound, "create an account first")),
+        _ => Err(ApiFail::new(
+            ApiErrorCode::NotFound,
+            "create an account first",
+        )),
     }
 }
 
@@ -36,7 +39,10 @@ pub async fn follow(
         live_caller(c, &s.key)?;
         let target = target_key(c, &nickname)?;
         if target == s.key {
-            return Err(ApiFail::new(ApiErrorCode::NotOwner, "you cannot follow yourself"));
+            return Err(ApiFail::new(
+                ApiErrorCode::NotOwner,
+                "you cannot follow yourself",
+            ));
         }
         let tx = c.unchecked_transaction()?;
         let already: bool = tx.query_row(
@@ -51,7 +57,10 @@ pub async fn follow(
                 |r| r.get(0),
             )?;
             if n >= MAX_FOLLOWS {
-                return Err(ApiFail::new(ApiErrorCode::RateLimited, "you follow too many players"));
+                return Err(ApiFail::new(
+                    ApiErrorCode::RateLimited,
+                    "you follow too many players",
+                ));
             }
             tx.execute(
                 "INSERT INTO follows(follower_key, followee_key, created_at) VALUES (?1, ?2, ?3)",
@@ -88,7 +97,10 @@ pub async fn list(State(state): State<AppState>, s: Signed) -> ApiResult<Json<Ve
              ORDER BY a.nickname COLLATE NOCASE",
         )?;
         let rows = st.query_map(params![s.key], |r| {
-            Ok(PlayerSummary { nickname: r.get(0)?, followed: true })
+            Ok(PlayerSummary {
+                nickname: r.get(0)?,
+                followed: true,
+            })
         })?;
         Ok(Json(rows.collect::<rusqlite::Result<_>>()?))
     })

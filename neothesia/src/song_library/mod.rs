@@ -5,12 +5,9 @@ pub mod parser;
 pub mod results;
 pub mod scanner;
 
-pub use database::{SongRepository, SqliteSongRepository, DatabaseError};
-pub use models::{
-    DifficultyBand, FilterState, LengthBucket, Played,
-    SongEntry, SortPreference,
-};
 pub use background_scan::{BackgroundScan, ScanProgress};
+pub use database::{DatabaseError, SongRepository, SqliteSongRepository};
+pub use models::{DifficultyBand, FilterState, LengthBucket, Played, SongEntry, SortPreference};
 pub use scanner::SongScanner;
 
 // Re-export commonly used types
@@ -28,6 +25,6 @@ pub fn default_db_path() -> PathBuf {
 /// Initialize the song library with default settings
 pub fn init_song_library() -> Result<SongLibraryDatabase, DatabaseError> {
     let db_path = default_db_path();
-    
+
     SongLibraryDatabase::new(db_path)
 }

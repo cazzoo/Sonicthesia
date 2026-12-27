@@ -1,6 +1,8 @@
 //! MIDI: where the notes go, how key pressure shapes the sound, and the piano range.
 
-use super::controls::{SLIDER_W, TOGGLE_W, as_strs, select_row, slider_row, stack_rows, toggle_row};
+use super::controls::{
+    SLIDER_W, TOGGLE_W, as_strs, select_row, slider_row, stack_rows, toggle_row,
+};
 use super::data::{RANGE_PRESETS, Values, output_options, range_caption, range_preset};
 use super::view::{Cards, Outcome, SettingsUi, id};
 use crate::gfx::{draw_styled, text_width};
@@ -9,20 +11,25 @@ use neothesia_core::design::studio::{TextStyle, space};
 
 use crate::ui::kit::segmented::segmented_fit_pick;
 use crate::ui::kit::settings::{
-    SettingRow, setting_row, setting_row_control, setting_row_height, settings_card, settings_card_content, settings_card_content_w,
-    settings_card_height,
+    SettingRow, setting_row, setting_row_control, setting_row_height, settings_card,
+    settings_card_content, settings_card_content_w, settings_card_height,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
-const OUTPUT_HELP: &str =
-    "Built-in synth plays the sound chosen in Piano sound. A MIDI output sends your notes to another instrument or app.";
+const OUTPUT_HELP: &str = "Built-in synth plays the sound chosen in Piano sound. A MIDI output sends your notes to another instrument or app.";
 const SELECT_W: f32 = 340.0;
 const SEGMENT_W: f32 = 260.0;
 const CAPTION_GAP: f32 = space::S8;
 
 fn output_row() -> SettingRow<'static> {
-    SettingRow { title: "Sound output", help: Some(OUTPUT_HELP), control_w: SELECT_W, first: true, ..Default::default() }
+    SettingRow {
+        title: "Sound output",
+        help: Some(OUTPUT_HELP),
+        control_w: SELECT_W,
+        first: true,
+        ..Default::default()
+    }
 }
 
 fn pressure_row() -> SettingRow<'static> {
@@ -36,7 +43,13 @@ fn pressure_row() -> SettingRow<'static> {
 }
 
 fn base_row(enabled: bool) -> SettingRow<'static> {
-    SettingRow { title: "Base volume", help: Some("The volume of the softest note."), control_w: SLIDER_W, enabled, ..Default::default() }
+    SettingRow {
+        title: "Base volume",
+        help: Some("The volume of the softest note."),
+        control_w: SLIDER_W,
+        enabled,
+        ..Default::default()
+    }
 }
 
 fn sensitivity_row(enabled: bool) -> SettingRow<'static> {
@@ -102,7 +115,12 @@ pub(super) fn layout(rect: Rect) -> Layout {
         sensitivity: pressure[2],
         range,
         segments: slot,
-        caption: Rect::new(slot.x, range.bottom() + CAPTION_GAP, slot.w, TextStyle::Caption.spec().line_height),
+        caption: Rect::new(
+            slot.x,
+            range.bottom() + CAPTION_GAP,
+            slot.w,
+            TextStyle::Caption.spec().line_height,
+        ),
     }
 }
 
@@ -121,23 +139,56 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
 
     settings_card(l.cards[0], "Output");
     let (labels, selected) = output_options(&values.outputs, values.output.as_deref());
-    if let Some(i) = select_row(&mut ui.overlays, id("output"), l.output, &output_row(), &as_strs(&labels), selected)
-        && let Some(stored) = values.outputs.get(i)
+    if let Some(i) = select_row(
+        &mut ui.overlays,
+        id("output"),
+        l.output,
+        &output_row(),
+        &as_strs(&labels),
+        selected,
+    ) && let Some(stored) = values.outputs.get(i)
     {
-        out.interactions.push(SettingsInteraction::OutputDeviceSelected(stored.clone()));
+        out.interactions
+            .push(SettingsInteraction::OutputDeviceSelected(stored.clone()));
     }
 
     settings_card(l.cards[1], "Key pressure");
-    if let Some(on) = toggle_row(id("pressure"), l.pressure, &pressure_row(), values.velocity_enabled) {
-        out.interactions.push(SettingsInteraction::VelocityEnabledToggled(on));
+    if let Some(on) = toggle_row(
+        id("pressure"),
+        l.pressure,
+        &pressure_row(),
+        values.velocity_enabled,
+    ) {
+        out.interactions
+            .push(SettingsInteraction::VelocityEnabledToggled(on));
     }
     let on = values.velocity_enabled;
-    if let Some(v) = slider_row(id("base_volume"), l.base, &base_row(on), values.velocity_min, 0.0..=1.0, 0.05, percent).changed {
-        out.interactions.push(SettingsInteraction::VelocityMinChanged(v));
+    if let Some(v) = slider_row(
+        id("base_volume"),
+        l.base,
+        &base_row(on),
+        values.velocity_min,
+        0.0..=1.0,
+        0.05,
+        percent,
+    )
+    .changed
+    {
+        out.interactions
+            .push(SettingsInteraction::VelocityMinChanged(v));
     }
-    let sensitivity = slider_row(id("sensitivity"), l.sensitivity, &sensitivity_row(on), values.pressure_sensitivity, 0.0..=2.0, 0.05, percent);
+    let sensitivity = slider_row(
+        id("sensitivity"),
+        l.sensitivity,
+        &sensitivity_row(on),
+        values.pressure_sensitivity,
+        0.0..=2.0,
+        0.05,
+        percent,
+    );
     if let Some(v) = sensitivity.changed {
-        out.interactions.push(SettingsInteraction::PressureSensitivityChanged(v));
+        out.interactions
+            .push(SettingsInteraction::PressureSensitivityChanged(v));
     }
 
     settings_card(l.cards[2], "Piano range");
@@ -149,7 +200,8 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
         && current != Some(i)
     {
         let (lo, hi, _) = RANGE_PRESETS[i];
-        out.interactions.push(SettingsInteraction::PianoRangeChanged(lo, hi));
+        out.interactions
+            .push(SettingsInteraction::PianoRangeChanged(lo, hi));
     }
     let caption = range_caption(&range);
     draw_styled(
