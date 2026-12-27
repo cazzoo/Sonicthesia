@@ -1,0 +1,433 @@
+//! The light plug-in editor: the boxes of the message or their code, a test, and "Find the
+//! colours". The model is pure ([`model`]); [`view`] draws it; this scene carries out what
+//! the player did, saves and drives the keyboard.
+
+mod colours;
+mod demo;
+mod graph;
+mod model;
+mod view;
+
+use std::time::{Duration, Instant};
+
+use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
+use light_plugins::{LightPlugin, Template};
+
+use self::colours::{FindColours, KEYS};
+use self::model::{Autosave, Due, Editor, Mode, Move};
+use self::view::{Action, Ask, Buttons, ViewState};
+use crate::NeothesiaEvent;
+use crate::context::Context;
+use crate::gfx;
+use crate::light_plugins::store;
+use crate::scene::ply_scene::{PlyScene, SceneLayout};
+
+/// The connected, enabled keyboards a plug-in can light (the LUMI lights itself).
+pub fn keyboards(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> Vec<(DeviceId, String)> {
+    devices
+        .iter()
+        .filter(|(i, s, connected)| i.kind == DeviceKind::Midi && s.enabled && *connected)
+        .map(|(i, _, _)| (i.id.clone(), i.name.clone()))
+        .collect()
+}
+
+pub struct LightPluginEditorScene {
+    editor: Editor,
+    /// The file's name once saved.
+    key: Option<String>,
+    buttons: Buttons,
+    autosave: Autosave,
+    view: ViewState,
+    keyboards: Vec<(DeviceId, String)>,
+    /// The keyboard chosen with "Use on my keyboard".
+    picked: Option<DeviceId>,
+    /// When "Play a test" was pressed.
+    playing: Option<Instant>,
+    colours: Option<FindColours>,
+    /// The keyboard shows a preview that must be stopped.
+    previewing: bool,
+    actions: Vec<Action>,
+    /// The player asked to leave and there is nothing to save or ask.
+    leaving: bool,
+    started: Instant,
+}
+
+impl LightPluginEditorScene {
+    /// Opens the plug-in `key`, or a new one.
+    pub fn new(ctx: &mut Context, key: Option<String>) -> Self {
+        let keyboards = keyboards(&ctx.midi_input.devices());
+        let loaded = key.as_deref().map(store::load);
+        match loaded {
+            Some(Ok(plugin)) => {
+                // A community plug-in is kept under its uploader's name.
+                let community = key.as_deref().is_some_and(|k| k.contains('@'));
+                let buttons = if community {
+                    Buttons::Community
+                } else {
+                    Buttons::Own
+                };
+                let picked = key.as_deref().and_then(|key| {
+                    keyboards
+                        .iter()
+                        .find(|(id, _)| {
+                            ctx.config
+                                .light_plugins()
+                                .get(&id.0)
+                                .is_some_and(|k| k == key)
+                        })
+                        .map(|(id, _)| id.clone())
+                });
+                let mut scene = Self::with(Editor::open(plugin, community), key, buttons);
+                scene.picked = picked;
+                scene.keyboards = keyboards;
+                scene
+            }
+            other => {
+                if let Some(Err(e)) = other {
+                    ctx.toast
+                        .warning(format!("Could not open the plug-in: {e}"));
+                }
+                let device = match keyboards.as_slice() {
+                    [(_, name)] => name.clone(),
+                    _ => String::new(),
+                };
+                let editor = Editor::new(Template::SeveralColours, &device, &device);
+                let mut scene = Self::with(editor, None, Buttons::Own);
+                scene.keyboards = keyboards;
+                scene
+            }
+        }
+    }
+
+    /// The read-only view of a plug-in that is not installed (the community's "See the code").
+    /// Text that is not a plug-in shows as an empty script with the reason under it.
+    pub fn preview_text(text: String) -> Self {
+        let plugin = LightPlugin::parse(&text).unwrap_or_else(|reason| LightPlugin {
+            format: 1,
+            id: "plugin".into(),
+            name: "Not a light plug-in".into(),
+            keyboard: String::new(),
+            body: light_plugins::Body::Code {
+                source: format!("// {reason}"),
+                blocks: None,
+            },
+        });
+        let mut editor = Editor::open(plugin, true);
+        // "See the code".
+        editor.set_mode(Mode::Code);
+        Self::with(editor, None, Buttons::Preview)
+    }
+
+    fn with(editor: Editor, key: Option<String>, buttons: Buttons) -> Self {
+        let autosave = Autosave::new(editor.check().err());
+        let mut view = ViewState::default();
+        view.code.set_text(&editor.code_text());
+        Self {
+            editor,
+            key,
+            buttons,
+            autosave,
+            view,
+            keyboards: Vec::new(),
+            picked: None,
+            playing: None,
+            colours: None,
+            previewing: false,
+            actions: Vec::new(),
+            leaving: false,
+            started: Instant::now(),
+        }
+    }
+
+    /// Write the plug-in if it passes the check. Errors are said in a toast.
+    fn save(&mut self, ctx: &mut Context) -> bool {
+        if self.editor.read_only {
+            return self.key.is_some();
+        }
+        if let Err(e) = self.editor.check() {
+            self.autosave.checked(self.editor.revision(), Err(e));
+            return false;
+        }
+        match store::save(self.key.as_deref(), &self.editor.plugin()) {
+            Ok(key) => {
+                // A new plug-in takes its id from the file.
+                self.editor.id = key.clone();
+                self.key = Some(key);
+                self.autosave.checked(self.editor.revision(), Ok(()));
+                self.autosave.saved(self.editor.revision());
+                true
+            }
+            Err(e) => {
+                ctx.toast.error(format!("Could not save the plug-in: {e}"));
+                // Not tried again until the next change.
+                self.autosave.saved(self.editor.revision());
+                false
+            }
+        }
+    }
+
+    /// The last good version, or nothing for an untouched plug-in.
+    fn leave(&mut self, ctx: &mut Context) {
+        if !self.autosave.unsaved(self.editor.revision()) || self.save(ctx) {
+            self.leaving = true;
+        } else {
+            self.view.ask(Ask::Leave);
+        }
+    }
+
+    /// The saved key, for actions that need a file.
+    fn saved_key(&mut self, ctx: &mut Context) -> Option<String> {
+        let ready = if self.key.is_none() || self.autosave.unsaved(self.editor.revision()) {
+            self.save(ctx)
+        } else {
+            true
+        };
+        if !ready {
+            ctx.toast.warning("Fix the mistake in the plug-in first");
+        }
+        ready.then(|| self.key.clone()).flatten()
+    }
+
+    fn use_on(&mut self, ctx: &mut Context, device: DeviceId) {
+        let Some(key) = self.saved_key(ctx) else {
+            return;
+        };
+        // The keyboard it is made for, unless one is already named.
+        if let Some((_, name)) = self.keyboards.iter().find(|(id, _)| *id == device) {
+            if self.editor.keyboard.is_empty() && !self.editor.read_only {
+                self.editor.keyboard = name.chars().take(model::MAX_NAME_CHARS).collect();
+                if let Err(e) = store::save(Some(&key), &self.editor.plugin()) {
+                    log::warn!("Plug-in keyboard name not saved: {e}");
+                }
+            }
+            ctx.toast.success(format!(
+                "\u{201c}{}\u{201d} now lights {name}",
+                self.editor.name
+            ));
+        }
+        ctx.config.set_light_plugin(&device.0, Some(&key));
+        ctx.config.save();
+        self.picked = Some(device);
+    }
+
+    fn handle(&mut self, ctx: &mut Context, action: Action) -> Option<NeothesiaEvent> {
+        let editor = &mut self.editor;
+        match action {
+            Action::Back => self.leave(ctx),
+            Action::LeaveAnyway => self.leaving = true,
+            Action::Rename(name) => editor.set_name(&name),
+            Action::SetMode(mode) => match editor.set_mode(mode) {
+                Move::Done => {}
+                Move::Ask => self.view.ask(Ask::Blocks),
+                Move::NoBlocks => ctx
+                    .toast
+                    .show("This plug-in was written as code, so it has no blocks"),
+            },
+            Action::BackToBlocks => editor.back_to_blocks(),
+            Action::PickTemplate(t) => {
+                if editor.pick_template(t) == Move::Ask {
+                    self.view.ask(Ask::Template(t));
+                }
+            }
+            Action::ApplyTemplate(t) => editor.apply_template(t),
+            Action::Select(i) => editor.select(i),
+            Action::Choose(choice) => editor.choose(choice),
+            Action::SetNumber(n) => editor.set_number(n),
+            Action::StepNumber(by) => editor.step_number(by),
+            Action::AddBox => editor.add_box(),
+            Action::RemoveBox => editor.remove_box(),
+            Action::DarkOwn(own) => editor.set_dark_own(own),
+            Action::EditMessage(message) => editor.edit_message(message),
+            Action::Source(text) => editor.set_source(&text),
+            Action::TogglePlay => {
+                self.playing = match self.playing {
+                    Some(_) => None,
+                    None => Some(Instant::now()),
+                };
+            }
+            Action::FindColours => {
+                self.playing = None;
+                self.colours = Some(FindColours::default());
+            }
+            Action::Answer(colour) => {
+                if let Some(c) = &mut self.colours {
+                    c.answer(colour);
+                }
+            }
+            Action::AnswerBack => {
+                if let Some(c) = &mut self.colours {
+                    c.go_back();
+                }
+            }
+            Action::UseColours => {
+                if let Some(c) = self.colours.take() {
+                    editor.use_colours(c.found());
+                }
+            }
+            Action::CloseColours => self.colours = None,
+            Action::Share => return self.saved_key(ctx).map(NeothesiaEvent::ShareLightPlugin),
+            Action::UseOnKeyboard => match self.keyboards.as_slice() {
+                [] => ctx.toast.warning("Connect your keyboard first"),
+                [(device, _)] => {
+                    let device = device.clone();
+                    self.use_on(ctx, device);
+                }
+                several => {
+                    let width = gfx::virtual_size().0;
+                    self.view.choose_keyboard(several, width);
+                }
+            },
+            Action::UseOn(device) => self.use_on(ctx, device),
+            Action::MakeCopy => {
+                let mut plugin = self.editor.plugin();
+                plugin.name = format!("{} (copy)", plugin.name)
+                    .chars()
+                    .take(model::MAX_NAME_CHARS)
+                    .collect();
+                match store::save(None, &plugin) {
+                    Ok(key) => {
+                        plugin.id = key.clone();
+                        self.editor = Editor::open(plugin, false);
+                        self.key = Some(key);
+                        self.buttons = Buttons::Own;
+                        self.autosave = Autosave::new(self.editor.check().err());
+                        self.picked = None;
+                    }
+                    Err(e) => ctx.toast.error(format!("Could not copy the plug-in: {e}")),
+                }
+            }
+        }
+        None
+    }
+
+    /// The keyboard the test and "Find the colours" play on: one that uses this plug-in, else
+    /// the one picked here.
+    fn target(&self, ctx: &Context) -> Option<DeviceId> {
+        let uses = |id: &DeviceId| {
+            self.key
+                .as_ref()
+                .is_some_and(|key| ctx.config.light_plugins().get(&id.0) == Some(key))
+        };
+        self.keyboards
+            .iter()
+            .find(|(id, _)| uses(id))
+            .or_else(|| {
+                self.keyboards
+                    .iter()
+                    .find(|(id, _)| self.picked.as_ref() == Some(id))
+            })
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The keyboard "Find the colours" tries numbers on: the target, else the only one.
+    fn colour_target(&self, ctx: &Context) -> Option<DeviceId> {
+        self.target(ctx)
+            .or_else(|| match self.keyboards.as_slice() {
+                [(id, _)] => Some(id.clone()),
+                _ => None,
+            })
+    }
+
+    /// Show on the keyboard what the test or "Find the colours" wants, or stop doing so.
+    fn drive_preview(&mut self, ctx: &mut Context) {
+        let mut wanted = [None; 128];
+        let shown = if let Some(colours) = &self.colours {
+            for key in KEYS {
+                wanted[usize::from(key)] = Some([0xFF; 3]);
+            }
+            self.colour_target(ctx).map(|d| {
+                (
+                    d,
+                    colours.trial(&self.editor.plugin(), self.editor.blocks()),
+                )
+            })
+        } else if let Some(since) = self.playing {
+            let note = demo::note_at(since.elapsed().as_secs_f64());
+            wanted[usize::from(note.key)] = Some(note.colour);
+            self.target(ctx)
+                .filter(|_| self.autosave.error.is_none())
+                .map(|d| (d, self.editor.plugin()))
+        } else {
+            None
+        };
+        match shown {
+            Some((device, plugin)) => {
+                let devices = ctx.midi_input.devices();
+                ctx.light_plugins.sync(&devices, &ctx.config);
+                ctx.light_plugins.preview(&device, &plugin, wanted);
+                self.previewing = true;
+            }
+            None => self.stop_preview(ctx),
+        }
+    }
+
+    fn stop_preview(&mut self, ctx: &mut Context) {
+        if std::mem::take(&mut self.previewing) {
+            ctx.light_plugins.stop_preview();
+        }
+    }
+
+    fn autosave(&mut self, ctx: &mut Context) {
+        let revision = self.editor.revision();
+        match self
+            .autosave
+            .poll(revision, self.started.elapsed().as_secs_f64())
+        {
+            Due::Nothing => {}
+            Due::Check => {
+                let result = self.editor.check();
+                self.autosave.checked(revision, result);
+            }
+            Due::Save => {
+                self.save(ctx);
+            }
+        }
+    }
+}
+
+impl PlyScene for LightPluginEditorScene {
+    fn layout(&self) -> SceneLayout {
+        SceneLayout::FullFlex
+    }
+
+    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+        self.keyboards = keyboards(&ctx.midi_input.devices());
+        let mut event = None;
+        for action in std::mem::take(&mut self.actions) {
+            event = self.handle(ctx, action).or(event);
+        }
+        self.autosave(ctx);
+        if self.leaving {
+            self.stop_preview(ctx);
+            return Some(NeothesiaEvent::Back);
+        }
+        self.drive_preview(ctx);
+        event
+    }
+
+    fn render(&mut self, ctx: &mut Context) {
+        let actions = if let Some(colours) = &self.colours {
+            let connected = self.colour_target(ctx).is_some();
+            view::draw_colours(&mut self.view, colours, connected)
+        } else {
+            let props = view::Props {
+                editor: &self.editor,
+                status: self.autosave.status(self.editor.revision()),
+                error_line: self.autosave.error.as_ref().and_then(|e| e.line),
+                playing: self
+                    .playing
+                    .map(|since| demo::note_at(since.elapsed().as_secs_f64())),
+                buttons: self.buttons,
+            };
+            view::draw(&mut self.view, &props)
+        };
+        self.actions.extend(actions);
+    }
+
+    fn on_window_close(&mut self, ctx: &mut Context) {
+        if self.autosave.unsaved(self.editor.revision()) && self.editor.check().is_ok() {
+            self.save(ctx);
+        }
+        self.stop_preview(ctx);
+    }
+}

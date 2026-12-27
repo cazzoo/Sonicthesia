@@ -68,11 +68,15 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::StartLessonRung { .. }
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
+        | E::ShowLightPluginEditor { .. }
+        | E::PreviewLightPlugin(_)
         | E::ShowScore { .. } => None,
         E::Back
         | E::ResumeFromSettings
         | E::FinishFirstRun
         | E::ShowFirstRun
+        | E::ShareLightPlugin(_)
+        | E::GetLightPlugins
         | E::MidiInput { .. } => return None,
     })
 }
@@ -692,7 +696,12 @@ impl Sonicthesia {
         } else {
             crate::ui::shell::transition::Direction::Forward
         };
-        self.sync_lumi_lifecycle(&event);
+        if !matches!(
+            event,
+            NeothesiaEvent::ShareLightPlugin(_) | NeothesiaEvent::GetLightPlugins
+        ) {
+            self.sync_lumi_lifecycle(&event);
+        }
         if !matches!(event, NeothesiaEvent::MidiInput { .. }) {
             // Day rollover: streak evaluation and new daily challenges.
             self.context.progress_touch();
@@ -806,6 +815,26 @@ impl Sonicthesia {
                 let scene =
                     crate::scene::community::CommunityScene::new(&mut self.context, Some(target));
                 self.set_scene(Box::new(scene));
+            }
+            NeothesiaEvent::ShowLightPluginEditor { key } => {
+                let scene = crate::scene::light_plugin_editor::LightPluginEditorScene::new(
+                    &mut self.context,
+                    key,
+                );
+                self.set_scene(Box::new(scene));
+            }
+            NeothesiaEvent::PreviewLightPlugin(text) => {
+                let scene =
+                    crate::scene::light_plugin_editor::LightPluginEditorScene::preview_text(text);
+                self.set_scene(Box::new(scene));
+            }
+            // TODO(community): open the Share dialog for this plug-in.
+            NeothesiaEvent::ShareLightPlugin(key) => {
+                log::info!("Share light plug-in {key}: not built yet");
+            }
+            // TODO(community): open the community's light plug-ins.
+            NeothesiaEvent::GetLightPlugins => {
+                log::info!("Get light plug-ins: not built yet");
             }
             NeothesiaEvent::ShowMicCalibration => {
                 let scene = crate::scene::MicCalibrationScene::new(&self.context);

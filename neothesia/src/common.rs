@@ -183,6 +183,17 @@ pub enum NeothesiaEvent {
     /// Open the Community page on the Share form for a song or course.
     ShareToCommunity(crate::community::share::ShareTarget),
     ResumeFromSettings,
+    /// Open the light plug-in editor on this plug-in, or on a new one.
+    ShowLightPluginEditor {
+        key: Option<String>,
+    },
+    /// See a light plug-in's code without installing it (the community's "See the code").
+    #[allow(dead_code)] // sent by the community page, built in another branch
+    PreviewLightPlugin(String),
+    /// Share this light plug-in with the community.
+    ShareLightPlugin(String),
+    /// Look for light plug-ins in the community.
+    GetLightPlugins,
     ShowSongLibrary(Option<crate::Song>),
     ShowSongSelected {
         song: crate::Song,
