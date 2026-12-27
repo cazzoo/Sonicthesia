@@ -10,9 +10,15 @@ use std::sync::Arc;
 
 pub use lesson_scene::LessonScene;
 
-/// Render a lesson's notes; community songs resolve to the files that were downloaded.
-pub fn lesson_notes(lesson: &Lesson) -> Result<Vec<crate::course::LessonNote>, String> {
-    crate::course::lesson_notes_with(lesson, &crate::community::local::song_path)
+/// Render a lesson's notes; community songs resolve to the files that were downloaded, and a
+/// song's passage is split between the hands as the player chose on its page.
+pub fn lesson_notes(
+    lesson: &Lesson,
+    db: &crate::song_library::SongLibraryDatabase,
+) -> Result<Vec<crate::course::LessonNote>, String> {
+    crate::course::lesson_notes_with_roles(lesson, &crate::community::local::song_path, &|path| {
+        db.track_roles(path)
+    })
 }
 
 /// A hit counts when it lands this close (real seconds) to the expected note.

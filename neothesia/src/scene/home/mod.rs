@@ -53,6 +53,7 @@ fn load_song(ctx: &Context, path: &Path) -> Option<crate::Song> {
     };
     let mut song = crate::Song::new(file);
     song.path = Some(path.to_path_buf());
+    ctx.song_library_db.apply_hand_roles(&mut song);
     song.song_id = ctx
         .song_library_db
         .find_song_id_by_path(path)
@@ -130,7 +131,7 @@ fn event_for(ctx: &mut Context, action: HomeAction) -> Option<NeothesiaEvent> {
             song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
             ctx.resume_song = Some(song);
             ctx.resume_playback_time = Some(position_secs);
-            ctx.resume_hands_switched = false;
+            ctx.resume_counted_from = None;
             Some(NeothesiaEvent::ResumeFromSettings)
         }
         HomeAction::OpenSong(path) => match load_song(ctx, &path) {

@@ -63,8 +63,9 @@ pub struct Context {
     pub lumi_excuse: bool,
 
     pub resume_playback_time: Option<f32>,
-    /// The paused run's hands changed, so it stays unranked after a visit to Settings.
-    pub resume_hands_switched: bool,
+    /// The paused run's hands changed, so it stays unranked after a visit to Settings and
+    /// counts the notes from this song time on.
+    pub resume_counted_from: Option<f32>,
 
     /// Song to resume when returning from settings
     pub resume_song: Option<crate::Song>,
@@ -235,7 +236,7 @@ impl Context {
             lumi_view: None,
             lumi_excuse: false,
             resume_playback_time: None,
-            resume_hands_switched: false,
+            resume_counted_from: None,
             resume_song: None,
             pending_library_query: None,
             pending_library_source: None,
@@ -432,6 +433,7 @@ impl Context {
         let mut song = crate::Song::new(midi);
         song.song_id = Some(song_id);
         song.path = Some(entry.file_path.clone());
+        self.song_library_db.apply_hand_roles(&mut song);
         Some(song)
     }
 }

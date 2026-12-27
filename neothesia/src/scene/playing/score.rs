@@ -57,20 +57,9 @@ impl PlyPlayingScene {
             (None, Some(path)) => path.to_string_lossy().into_owned(),
             (None, None) => return None,
         };
-        let hands = self
-            .lesson
-            .as_ref()
-            .map_or(&self.song.hands, |l| &l.focus.hands);
         // A drill's time 0 is the start of its passage in the song.
         let offset = self.lesson.as_ref().map_or(0.0, |l| l.play.time_offset);
-        let expected = crate::coach::recorder::expected_notes(
-            &self.song.file.tracks,
-            &self.song.config,
-            &ctx.config.piano_range(),
-            |n| self.is_scored(n),
-            hands,
-            offset,
-        );
+        let expected = self.run_expected(&ctx.config.piano_range(), offset);
         let presses: Vec<(u8, f32)> = self
             .presses
             .iter()
@@ -97,6 +86,26 @@ impl PlyPlayingScene {
         Some(run)
     }
 
+    /// The notes the run is measured against (after a hand switch, those due since).
+    pub(super) fn run_expected(
+        &self,
+        range: &std::ops::RangeInclusive<u8>,
+        offset: f32,
+    ) -> Vec<(f32, u8, crate::course::smf::Hand)> {
+        let hands = self
+            .lesson
+            .as_ref()
+            .map_or(&self.song.hands, |l| &l.focus.hands);
+        crate::coach::recorder::expected_notes(
+            &self.song.file.tracks,
+            &self.song.config,
+            range,
+            |n| self.is_counted(n),
+            hands,
+            offset,
+        )
+    }
+
     /// Keep the run for the coach, unless the hands changed during it.
     pub(super) fn keep_run(
         &self,
@@ -115,8 +124,13 @@ impl PlyPlayingScene {
 
     /// The reason a run is not ranked that only the scene knows.
     pub(super) fn switched_verdict(&self) -> Option<crate::community::ranked::NotRanked> {
-        self.hands_switched
-            .then_some(crate::community::ranked::NotRanked::HandsChanged)
+        use crate::community::ranked::{NotRanked, leaves_out_notes};
+        if self.hands_switched {
+            return Some(NotRanked::HandsChanged);
+        }
+        // A lesson has its own reason, and its own hands.
+        (self.lesson.is_none() && leaves_out_notes(&self.song.file, &self.song.hands))
+            .then_some(NotRanked::TracksChanged)
     }
 
     /// Mode, hands and speed stored with the run. A hand counts only when the song has both

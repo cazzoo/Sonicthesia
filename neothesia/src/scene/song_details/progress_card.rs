@@ -4,8 +4,8 @@
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
 use super::progress::{
-    ProgressView, RUNS_NEEDED, Trend, passage_label, percent, speed_text, trend, trend_text,
-    trend_text_short, why_text,
+    Passage, ProgressView, RUNS_NEEDED, Trend, passage_label, percent, speed_text, trend,
+    trend_text, trend_text_short, why_text,
 };
 use crate::coach::analysis::RunPoint;
 use crate::gfx::{
@@ -45,6 +45,74 @@ fn line_h(style: TextStyle) -> f32 {
     style.spec().line_height
 }
 
+/// The body height a view needs: without its chart, and the least with the chart drawn
+/// (`None` when it has no chart to draw).
+pub struct Heights {
+    pub content: f32,
+    pub with_chart: Option<f32>,
+}
+
+/// The least height [`chart`] draws in.
+fn chart_min_h() -> f32 {
+    2.0 * line_h(TextStyle::Caption) + space::S4 + BAR_MIN_ROOM
+}
+
+/// What `view` needs in a body `width` wide. Whichever passage is chosen: `content` holds
+/// the tallest, `with_chart` is for the one that leaves the chart the most room.
+pub fn heights(view: &ProgressView, width: f32) -> Heights {
+    let body = Rect::new(0.0, 0.0, width, 0.0);
+    match view {
+        ProgressView::Locked { .. } => Heights {
+            content: locked_h(width),
+            with_chart: None,
+        },
+        ProgressView::Clean { points } => {
+            let content = clean_text_h(width);
+            Heights {
+                content,
+                with_chart: (!points.is_empty()).then(|| content + space::S16 + chart_min_h()),
+            }
+        }
+        ProgressView::Tricky { passages } => {
+            let bottoms: Vec<f32> = (0..passages.len())
+                .map(|i| {
+                    let (leads, why) = passage_texts(passages, i);
+                    let area = Rect::new(0.0, chips_h(passages), width, 0.0);
+                    trend_layout(&leads, &why, area).bottom - body.y
+                })
+                .collect();
+            Heights {
+                content: bottoms.iter().copied().fold(0.0, f32::max),
+                with_chart: bottoms
+                    .iter()
+                    .copied()
+                    .reduce(f32::min)
+                    .map(|b| b + space::S12 + chart_min_h()),
+            }
+        }
+    }
+}
+
+/// The row of passage chips, when there is a choice to make.
+fn chips_h(passages: &[Passage]) -> f32 {
+    if passages.len() > 1 {
+        CHIP_H + space::S12
+    } else {
+        0.0
+    }
+}
+
+/// The trend (in full and in short) and the reason of passage `i`.
+fn passage_texts(passages: &[Passage], i: usize) -> ([String; 2], String) {
+    let chosen = &passages[i];
+    let mut leads = [trend_text(&chosen.points), trend_text_short(&chosen.points)];
+    if passages.len() == 1 {
+        let label = passage_label(&chosen.section);
+        leads = leads.map(|lead| format!("{label} \u{b7} {lead}"));
+    }
+    (leads, why_text(&chosen.section))
+}
+
 /// Draw `view` in `body`; `passage` is the selected one. Returns the passage the player asked
 /// to practise.
 pub fn paint(view: &ProgressView, passage: &mut usize, body: Rect) -> Option<usize> {
@@ -65,18 +133,14 @@ pub fn paint(view: &ProgressView, passage: &mut usize, body: Rect) -> Option<usi
                         *passage = i;
                     }
                 }
-                y += CHIP_H + space::S12;
             }
+            y += chips_h(passages);
             let chosen = &passages[*passage];
-            let mut leads = [trend_text(&chosen.points), trend_text_short(&chosen.points)];
-            if passages.len() == 1 {
-                let label = passage_label(&chosen.section);
-                leads = leads.map(|lead| format!("{label} \u{b7} {lead}"));
-            }
+            let (leads, why) = passage_texts(passages, *passage);
             let better = trend(&chosen.points) == Trend::Better;
             let row = trend_row(
                 &leads,
-                &why_text(&chosen.section),
+                &why,
                 Rect::new(body.x, y, body.w, (body.bottom() - y).max(0.0)),
                 better,
             );
@@ -164,10 +228,20 @@ struct TrendRow {
     bottom: f32,
 }
 
+/// Where the trend, its reason and the button go.
+struct TrendLayout {
+    lead: Vec<String>,
+    /// The reason under the trend, beside the button when there is room.
+    why: Vec<String>,
+    /// A long reason, under the button: its lines and their top.
+    why_below: Option<(Vec<String>, f32)>,
+    button: Rect,
+    bottom: f32,
+}
+
 /// The trend and its reason on the left, room for the button on the right (or under them).
 /// `leads` is the trend in full and in short: the short one shows when the full one would wrap.
-fn trend_row([full, short]: &[String; 2], why: &str, area: Rect, better: bool) -> TrendRow {
-    let p = theme();
+fn trend_layout([full, short]: &[String; 2], why: &str, area: Rect) -> TrendLayout {
     let props = ButtonProps {
         label: DRILL_LABEL,
         size: ButtonSize::Medium,
@@ -179,29 +253,24 @@ fn trend_row([full, short]: &[String; 2], why: &str, area: Rect, better: bool) -
     let stacked = beside < TEXT_MIN;
     let text_w = if stacked { area.w } else { beside };
 
-    let color = c(if better { p.success } else { p.text });
-    let muted = c(p.text_muted);
-    let draw = |lines: Vec<String>, y: &mut f32, style: TextStyle, color| {
-        for line in lines {
-            draw_styled(&line, area.x, *y, style, color);
-            *y += line_h(style);
-        }
-    };
     let mut lead = wrap_lines(full, TextStyle::BodyStrong, text_w, None);
     if lead.len() > 1 {
         lead = wrap_lines(short, TextStyle::BodyStrong, text_w, None);
     }
-    let mut y = area.y;
-    draw(lead, &mut y, TextStyle::BodyStrong, color);
+    let mut y = area.y + lead.len() as f32 * line_h(TextStyle::BodyStrong);
     // A long reason takes the whole width, under the button.
-    let beside_why = wrap_lines(why, TextStyle::Small, text_w, None);
-    let below = !stacked && beside_why.len() > 2;
-    if !below {
-        draw(beside_why, &mut y, TextStyle::Small, muted);
+    let mut reason = wrap_lines(why, TextStyle::Small, text_w, None);
+    let below = !stacked && reason.len() > 2;
+    if below {
+        reason.clear();
     }
+    y += reason.len() as f32 * line_h(TextStyle::Small);
     if stacked {
         y += space::S8;
-        return TrendRow {
+        return TrendLayout {
+            lead,
+            why: reason,
+            why_below: None,
             button: Rect::new(area.x, y, bw, bh),
             bottom: y + bh,
         };
@@ -209,16 +278,43 @@ fn trend_row([full, short]: &[String; 2], why: &str, area: Rect, better: bool) -
     let h = (y - area.y).max(bh);
     let button = Rect::new(area.right() - bw, area.y + (h - bh) / 2.0, bw, bh);
     let mut bottom = area.y + h;
-    if below {
-        bottom += space::S4;
-        draw(
-            wrap_lines(why, TextStyle::Small, area.w, None),
-            &mut bottom,
-            TextStyle::Small,
-            muted,
-        );
+    let why_below = below.then(|| {
+        let top = bottom + space::S4;
+        let lines = wrap_lines(why, TextStyle::Small, area.w, None);
+        bottom = top + lines.len() as f32 * line_h(TextStyle::Small);
+        (lines, top)
+    });
+    TrendLayout {
+        lead,
+        why: reason,
+        why_below,
+        button,
+        bottom,
     }
-    TrendRow { button, bottom }
+}
+
+/// Paint [`trend_layout`]'s text.
+fn trend_row(leads: &[String; 2], why: &str, area: Rect, better: bool) -> TrendRow {
+    let p = theme();
+    let l = trend_layout(leads, why, area);
+    let color = c(if better { p.success } else { p.text });
+    let muted = c(p.text_muted);
+    let draw = |lines: &[String], y: &mut f32, style: TextStyle, color| {
+        for line in lines {
+            draw_styled(line, area.x, *y, style, color);
+            *y += line_h(style);
+        }
+    };
+    let mut y = area.y;
+    draw(&l.lead, &mut y, TextStyle::BodyStrong, color);
+    draw(&l.why, &mut y, TextStyle::Small, muted);
+    if let Some((lines, mut top)) = l.why_below {
+        draw(&lines, &mut top, TextStyle::Small, muted);
+    }
+    TrendRow {
+        button: l.button,
+        bottom: l.bottom,
+    }
 }
 
 /// One bar per run, scaled to the largest value shown: the share of notes missed above it, the
@@ -227,7 +323,7 @@ pub fn chart(points: &[RunPoint], better: bool, area: Rect) {
     let cap = TextStyle::Caption;
     let cap_h = line_h(cap);
     let bar_room = area.h - 2.0 * cap_h - space::S4;
-    if points.is_empty() || bar_room < BAR_MIN_ROOM {
+    if points.is_empty() || area.h < chart_min_h() {
         return;
     }
     let p = theme();
@@ -286,6 +382,18 @@ pub fn chart(points: &[RunPoint], better: bool, area: Rect) {
     }
 }
 
+/// The height of the clean state's title and copy, in a body `width` wide.
+fn clean_text_h(width: f32) -> f32 {
+    let w = (width - ICON - space::S12).max(0.0);
+    [
+        (CLEAN_TITLE, TextStyle::BodyStrong),
+        (CLEAN_COPY, TextStyle::Small),
+    ]
+    .iter()
+    .map(|(text, style)| wrap_lines(text, *style, w, None).len() as f32 * line_h(*style))
+    .sum()
+}
+
 fn clean(points: &[RunPoint], body: Rect) {
     let p = theme();
     let x = body.x + ICON + space::S12;
@@ -315,20 +423,27 @@ fn clean(points: &[RunPoint], body: Rect) {
     );
 }
 
+const SEG_H: f32 = 8.0;
+
+/// The height of the locked state's group, in a body `width` wide.
+fn locked_h(width: f32) -> f32 {
+    let title = wrap_lines(LOCKED_TITLE, TextStyle::BodyStrong, width, None);
+    let copy = wrap_lines(LOCKED_COPY, TextStyle::Small, width, None);
+    title.len() as f32 * line_h(TextStyle::BodyStrong)
+        + space::S8
+        + copy.len() as f32 * line_h(TextStyle::Small)
+        + space::S16
+        + SEG_H
+        + space::S8
+        + line_h(TextStyle::Caption)
+}
+
 fn locked(runs: usize, body: Rect) {
     let p = theme();
     let title = wrap_lines(LOCKED_TITLE, TextStyle::BodyStrong, body.w, None);
     let copy = wrap_lines(LOCKED_COPY, TextStyle::Small, body.w, None);
     let count = format!("{runs} of {RUNS_NEEDED} runs");
-    let seg_h = 8.0;
-    let total = title.len() as f32 * line_h(TextStyle::BodyStrong)
-        + space::S8
-        + copy.len() as f32 * line_h(TextStyle::Small)
-        + space::S16
-        + seg_h
-        + space::S8
-        + line_h(TextStyle::Caption);
-    let mut y = body.y + ((body.h - total) / 2.0).max(0.0);
+    let mut y = body.y + ((body.h - locked_h(body.w)) / 2.0).max(0.0);
     let centred = |text: &str, y: f32, style: TextStyle, color| {
         let x = body.x + (body.w - text_width(text, style)) / 2.0;
         draw_styled(text, x, y, style, color);
@@ -353,8 +468,8 @@ fn locked(runs: usize, body: Rect) {
             lerp(c(p.surface), c(p.text_muted), 0.35)
         };
         let x = x0 + i as f32 * (seg_w + space::S8);
-        draw_rounded_rectangle(x, y, seg_w, seg_h, seg_h / 2.0, fill);
+        draw_rounded_rectangle(x, y, seg_w, SEG_H, SEG_H / 2.0, fill);
     }
-    y += seg_h + space::S8;
+    y += SEG_H + space::S8;
     centred(&count, y, TextStyle::Caption, c(p.text_muted));
 }
