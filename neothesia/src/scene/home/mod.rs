@@ -53,6 +53,7 @@ fn load_song(ctx: &Context, path: &Path) -> Option<crate::Song> {
     };
     let mut song = crate::Song::new(file);
     song.path = Some(path.to_path_buf());
+    ctx.song_library_db.apply_hand_roles(&mut song);
     song.song_id = ctx
         .song_library_db
         .find_song_id_by_path(path)

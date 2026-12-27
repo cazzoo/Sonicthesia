@@ -249,7 +249,7 @@ pub fn section_label(selection: Option<(u32, u32)>, bars: &BarMap) -> String {
 // ---------------------------------------------------------------- tracks
 
 /// One row of the Tracks card.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackRow {
     /// Index into the song's tracks (`MidiTrack::track_id`).
     pub track_id: usize,
@@ -260,6 +260,50 @@ pub struct TrackRow {
     pub visible: bool,
     /// A drum-only track: never played by the player, so it can always be hidden.
     pub drums: bool,
+    /// When its first note starts, in seconds.
+    pub starts_at: f32,
+    /// Where it has notes, as stretches of the song from 0.0 to 1.0.
+    pub spans: Vec<(f32, f32)>,
+}
+
+impl TrackRow {
+    /// "Acoustic Grand Piano \u{b7} starts at 0:01"
+    pub fn subtitle(&self) -> String {
+        format!(
+            "{} \u{b7} starts at {}",
+            self.instrument,
+            clock(self.starts_at)
+        )
+    }
+}
+
+/// The columns a track's strip is cut into.
+const STRIP_COLUMNS: usize = 120;
+
+/// The stretches of a song `length` seconds long where `notes` sound, as fractions of it.
+fn note_spans(notes: &[midi_file::MidiNote], length: f32) -> Vec<(f32, f32)> {
+    let length = length.max(1e-3);
+    let mut used = [false; STRIP_COLUMNS];
+    let column = |secs: f32| (secs / length * STRIP_COLUMNS as f32) as usize;
+    for note in notes {
+        let first = column(note.start.as_secs_f32()).min(STRIP_COLUMNS - 1);
+        let last = column(note.end.as_secs_f32()).clamp(first, STRIP_COLUMNS - 1);
+        used[first..=last].fill(true);
+    }
+    let mut spans = Vec::new();
+    let mut from = None;
+    for (i, on) in used.iter().copied().chain([false]).enumerate() {
+        match (on, from) {
+            (true, None) => from = Some(i),
+            (false, Some(a)) => {
+                let width = STRIP_COLUMNS as f32;
+                spans.push((a as f32 / width, i as f32 / width));
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    spans
 }
 
 /// The song's note tracks for the Tracks card, and who plays them.
@@ -267,11 +311,19 @@ pub struct TrackRow {
 pub struct TracksData {
     pub rows: Vec<TrackRow>,
     pub hands: Arc<HandMap>,
+    /// The roles detection gives, to say when the player's differ.
+    pub detected: Vec<TrackRole>,
 }
 
 impl TracksData {
     pub fn new(song: &Song) -> Self {
         let (file, config) = (&song.file, &song.config);
+        let length = file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter())
+            .map(|n| n.end.as_secs_f32())
+            .fold(0.0, f32::max);
         let rows = file
             .tracks
             .iter()
@@ -287,12 +339,38 @@ impl TracksData {
                     .find(|c| c.track_id == t.track_id)
                     .is_none_or(|c| c.visible),
                 drums: t.has_drums && !t.has_other_than_drums,
+                starts_at: t
+                    .notes
+                    .iter()
+                    .map(|n| n.start.as_secs_f32())
+                    .reduce(f32::min)
+                    .unwrap_or(0.0),
+                spans: note_spans(&t.notes, length),
             })
             .collect();
         Self {
             rows,
             hands: song.hands.clone(),
+            detected: HandMap::detect(file).roles().to_vec(),
         }
+    }
+
+    /// Whether the player changed a track's hand.
+    pub fn changed(&self) -> bool {
+        self.hands.roles() != self.detected
+    }
+
+    /// Whether `track_id` is the only track left with a hand: it cannot be given to the game,
+    /// which would leave nothing to play.
+    pub fn only_hand_track(&self, track_id: usize) -> bool {
+        self.hands.role(track_id) != TrackRole::Auto
+            && self
+                .hands
+                .roles()
+                .iter()
+                .filter(|r| **r != TrackRole::Auto)
+                .count()
+                == 1
     }
 
     /// Hands only make sense with both hands in the song; else the control is hidden.
@@ -692,6 +770,21 @@ pub(crate) mod tests {
         rows_of(&[(None, &[72]), (None, &[40])]).hands
     }
 
+    /// A right hand, a left hand and violins.
+    pub fn violin_file() -> MidiFile {
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 3, 0x01, 0xE0]);
+        for (channel, program, pitch) in [(0u8, 0u8, 72u8), (1, 0, 40), (2, 40, 67)] {
+            let mut t = vec![0, 0xC0 | channel, program];
+            t.extend([0, 0x90 | channel, pitch, 80, 0x60, 0x80 | channel, pitch, 0]);
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        MidiFile::from_bytes("Violins", &bytes).unwrap()
+    }
+
     pub fn entry() -> SongEntry {
         SongEntry {
             id: 7,
@@ -902,6 +995,31 @@ pub(crate) mod tests {
         t.rows[0].visible = true;
         sync_visibility(&mut song.config, &t);
         assert!(song.config.tracks[0].visible);
+    }
+
+    #[test]
+    fn a_row_says_when_its_track_starts_and_where_it_plays() {
+        let note = |start: u64, end: u64| midi_file::MidiNote {
+            start: std::time::Duration::from_secs(start),
+            end: std::time::Duration::from_secs(end),
+            duration: std::time::Duration::from_secs(end - start),
+            note: 60,
+            velocity: 80,
+            channel: 0,
+            track_id: 0,
+            track_color_id: 0,
+        };
+        assert_eq!(
+            note_spans(&[note(0, 30), note(60, 120)], 120.0),
+            vec![(0.0, 31.0 / 120.0), (0.5, 1.0)]
+        );
+        assert!(note_spans(&[], 120.0).is_empty());
+        let row = TrackRow {
+            instrument: "Violin".into(),
+            starts_at: 62.0,
+            ..Default::default()
+        };
+        assert_eq!(row.subtitle(), "Violin \u{b7} starts at 1:02");
     }
 
     #[test]

@@ -433,6 +433,7 @@ impl Context {
         let mut song = crate::Song::new(midi);
         song.song_id = Some(song_id);
         song.path = Some(entry.file_path.clone());
+        self.song_library_db.apply_hand_roles(&mut song);
         Some(song)
     }
 }

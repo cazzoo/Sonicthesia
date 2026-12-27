@@ -117,6 +117,7 @@ impl Song {
 
         let mut song = Self::new(midi_file?);
         song.path = path.clone();
+        ctx.song_library_db.apply_hand_roles(&mut song);
         if let Some(path) = path {
             use crate::song_library::SongRepository;
             song.song_id = ctx

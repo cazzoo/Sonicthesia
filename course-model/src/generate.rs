@@ -191,18 +191,23 @@ pub fn rhythm(
 }
 
 /// Notes of bars `start_bar..=end_bar` of a MIDI file, shifted so the first bar starts at 0
-/// and expressed in beats at `bpm` (the tempo of the first bar), hands as `HandMap` finds them.
+/// and expressed in beats at `bpm` (the tempo of the first bar), hands as `HandMap` finds them
+/// (`roles`, one per track, instead when the player chose them).
 /// Drums and the accompaniment are left out: the player never plays them.
 fn song_file_notes(
     path: &std::path::Path,
     start_bar: u32,
     end_bar: u32,
     bpm: f32,
+    roles: Option<Vec<midi_file::TrackRole>>,
 ) -> Result<Vec<LessonNote>, String> {
     let file = midi_file::MidiFile::new(path)?;
     let bars = crate::bars::BarMap::from_file(&file);
     let (t0, t1) = bars.bar_range_secs(start_bar, end_bar);
-    let hands = midi_file::HandMap::detect(&file);
+    let hands = match roles.filter(|r| r.len() == file.tracks.len()) {
+        Some(roles) => midi_file::HandMap::with_roles(&file, &roles),
+        None => midi_file::HandMap::detect(&file),
+    };
     let mut out: Vec<LessonNote> = file
         .tracks
         .iter()
@@ -240,6 +245,16 @@ pub fn lesson_notes(lesson: &Lesson) -> Result<Vec<LessonNote>, String> {
 pub fn lesson_notes_with(
     lesson: &Lesson,
     resolve: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<Vec<LessonNote>, String> {
+    lesson_notes_with_roles(lesson, resolve, &|_| None)
+}
+
+/// [`lesson_notes_with`] for a player who chose the hands of some songs: `roles` gives the
+/// role of each track of the file at a path.
+pub fn lesson_notes_with_roles(
+    lesson: &Lesson,
+    resolve: &dyn Fn(&str) -> Option<PathBuf>,
+    roles: &dyn Fn(&std::path::Path) -> Option<Vec<midi_file::TrackRole>>,
 ) -> Result<Vec<LessonNote>, String> {
     match &lesson.source {
         NoteSource::Melody { right, left } => {
@@ -285,14 +300,14 @@ pub fn lesson_notes_with(
             path,
             start_bar,
             end_bar,
-        } => song_file_notes(path, *start_bar, *end_bar, lesson.bpm),
+        } => song_file_notes(path, *start_bar, *end_bar, lesson.bpm, roles(path)),
         NoteSource::CommunitySong {
             id,
             start_bar,
             end_bar,
         } => {
             let path = resolve(id).ok_or_else(|| format!("song {id} is not downloaded"))?;
-            song_file_notes(&path, *start_bar, *end_bar, lesson.bpm)
+            song_file_notes(&path, *start_bar, *end_bar, lesson.bpm, roles(&path))
         }
     }
 }
@@ -363,7 +378,7 @@ mod tests {
                 &[(9, 36), (9, 81)],
             ],
         );
-        let notes = song_file_notes(&path, 1, 1, 120.0).unwrap();
+        let notes = song_file_notes(&path, 1, 1, 120.0, None).unwrap();
         assert_eq!(pitches(&notes), [40, 55, 41, 57]);
         assert!(
             notes
@@ -372,7 +387,27 @@ mod tests {
             "the higher part is the right hand, though it sits under middle C"
         );
         let only_drums = write_tracks(dir.path(), &[&[(9, 36)]]);
-        assert!(song_file_notes(&only_drums, 1, 1, 120.0).is_err());
+        assert!(song_file_notes(&only_drums, 1, 1, 120.0, None).is_err());
+    }
+
+    #[test]
+    fn a_drill_uses_the_hands_the_player_chose() {
+        use midi_file::TrackRole::{Auto, Left};
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_tracks(dir.path(), &[&[(0, 72)], &[(1, 40)]]);
+        let song = base_lesson(NoteSource::SongFile {
+            path: path.clone(),
+            start_bar: 1,
+            end_bar: 1,
+        });
+        let notes = |roles: Option<Vec<midi_file::TrackRole>>| {
+            let notes = lesson_notes_with_roles(&song, &|_| None, &|_| roles.clone()).unwrap();
+            notes.iter().map(|n| (n.pitch, n.hand)).collect::<Vec<_>>()
+        };
+        assert_eq!(notes(None), [(40, Hand::Left), (72, Hand::Right)]);
+        assert_eq!(notes(Some(vec![Left, Auto])), [(72, Hand::Left)]);
+        // Roles for another number of tracks are ignored.
+        assert_eq!(notes(Some(vec![Auto])), notes(None));
     }
 
     #[test]
@@ -389,7 +424,7 @@ mod tests {
                 &[(4, 67)],
             ],
         );
-        let notes = song_file_notes(&path, 1, 1, 120.0).unwrap();
+        let notes = song_file_notes(&path, 1, 1, 120.0, None).unwrap();
         assert_eq!(pitches(&notes), [40, 72, 41, 74]);
     }
 

@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use neothesia_core::design::studio::shadow::Shadow;
-use neothesia_core::design::studio::{TextStyle, motion, radius, size, space};
+use neothesia_core::design::studio::{Rgba, TextStyle, motion, radius, size, space};
 
 use super::anim::tween;
 use super::button::{
@@ -26,8 +26,9 @@ use super::interact::{
     pointer_over, prev_modal_layer, with_layer,
 };
 use crate::gfx::{
-    KeyCode, draw_line, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width, wrap_lines,
+    KeyCode, draw_circle, draw_line, draw_rectangle, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_wrapped, ellipsize, text_width,
+    wrap_lines,
 };
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
@@ -50,6 +51,7 @@ const SEPARATOR_H: f32 = 9.0;
 const DISABLED_ALPHA: f32 = 0.4;
 /// Room kept at a menu row's right end for its checkmark.
 const CHECK_W: f32 = 28.0;
+const DOT_W: f32 = 20.0;
 
 pub const TOOLTIP_MAX_W: f32 = 320.0;
 const TOOLTIP_PAD_X: f32 = 12.0;
@@ -90,6 +92,8 @@ pub struct MenuItem {
     pub enabled: bool,
     /// `Some` shows a checkmark when true (a chosen option, or a ticked one in a multi-choice menu).
     pub checked: Option<bool>,
+    /// A coloured dot before the label.
+    pub dot: Option<Rgba>,
 }
 
 impl MenuItem {
@@ -101,12 +105,18 @@ impl MenuItem {
             separator_before: false,
             enabled: true,
             checked: None,
+            dot: None,
         }
     }
 
     /// Show a checkmark when `on`.
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
+        self
+    }
+
+    pub fn dot(mut self, color: Rgba) -> Self {
+        self.dot = Some(color);
         self
     }
 
@@ -345,6 +355,7 @@ fn menu_content_width(items: &[MenuItem]) -> f32 {
             text_width(&i.label, TextStyle::Small)
                 + sc
                 + if i.checked.is_some() { CHECK_W } else { 0.0 }
+                + if i.dot.is_some() { DOT_W } else { 0.0 }
         })
         .fold(0.0, f32::max);
     widest + 2.0 * MENU_ITEM_PAD + 2.0 * MENU_PAD
@@ -430,13 +441,17 @@ pub fn paint_menu(rect: Rect, items: &[MenuItem], active: Option<usize>) {
         let fg = if item.danger { p.danger } else { p.text };
         let (label, shortcut) = menu_label_text(item, row.w);
         let ty = row.y + (row.h - TextStyle::Small.spec().line_height) / 2.0;
-        draw_styled(
-            &label,
-            row.x + MENU_ITEM_PAD,
-            ty,
-            TextStyle::Small,
-            with_alpha(c(fg), a),
-        );
+        let mut label_x = row.x + MENU_ITEM_PAD;
+        if let Some(dot) = item.dot {
+            draw_circle(
+                label_x + 4.5,
+                row.y + row.h / 2.0,
+                4.5,
+                with_alpha(c(dot), a),
+            );
+            label_x += DOT_W;
+        }
+        draw_styled(&label, label_x, ty, TextStyle::Small, with_alpha(c(fg), a));
         if item.checked == Some(true) {
             draw_icon(
                 Icon::Check,
@@ -574,6 +589,35 @@ impl Overlays {
 
     pub fn open_menu(&mut self, spec: MenuSpec) {
         self.open_menu_for(None, spec, MENU_MIN_W);
+    }
+
+    /// Open a menu that belongs to the widget `owner` (a button drawn by the scene), with item
+    /// `active` highlighted. The choice comes back from [`Overlays::take_chosen`].
+    pub fn open_owned_menu(&mut self, owner: WidgetId, spec: MenuSpec, active: usize) {
+        let active = active.min(spec.items.len().saturating_sub(1));
+        self.open_menu_for(Some(owner), spec, MENU_MIN_W);
+        if let Some(open) = self.stack.last_mut()
+            && let Kind::Menu { active: at, .. } = &mut open.kind
+        {
+            *at = active;
+            focus::focus(open.item_id(active));
+        }
+    }
+
+    /// Whether `owner`'s menu is open.
+    pub fn is_open_for(&self, owner: WidgetId) -> bool {
+        self.stack.iter().any(|o| o.owner == Some(owner))
+    }
+
+    /// The item chosen in `owner`'s menu, once.
+    pub fn take_chosen(&mut self, owner: WidgetId) -> Option<usize> {
+        match self.chosen {
+            Some((id, k)) if id == owner => {
+                self.chosen = None;
+                Some(k)
+            }
+            _ => None,
+        }
     }
 
     fn open_menu_for(&mut self, owner: Option<WidgetId>, spec: MenuSpec, min_width: f32) {
@@ -867,7 +911,7 @@ pub fn select(
     enabled: bool,
 ) -> Option<usize> {
     let res = interact(id, rect, enabled, true);
-    let open = overlays.stack.iter().any(|o| o.owner == Some(id));
+    let open = overlays.is_open_for(id);
     let label = options.get(selected).copied().unwrap_or("");
     paint_select(rect, res.visual, label, open);
     if res.clicked && !open {
@@ -892,13 +936,7 @@ pub fn select(
             focus::focus(last.item_id(selected.min(options.len().saturating_sub(1))));
         }
     }
-    match overlays.chosen {
-        Some((owner, k)) if owner == id => {
-            overlays.chosen = None;
-            Some(k)
-        }
-        _ => None,
-    }
+    overlays.take_chosen(id)
 }
 
 // ---------------------------------------------------------------- filter select
@@ -1078,7 +1116,7 @@ pub fn filter_select(
     let clear = active
         && enabled
         && interact(id.with("clear"), filter_clear_rect(rect), true, false).clicked;
-    let open = overlays.stack.iter().any(|o| o.owner == Some(id));
+    let open = overlays.is_open_for(id);
     paint_filter_select(rect, res.visual, name, value, open, active, look);
     if clear || (active && res.focused && !open && focus::consume(KeyCode::Delete)) {
         return Some(FilterPick::Clear);
