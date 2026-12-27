@@ -78,7 +78,9 @@ fn list_line(before: &str, items: impl Iterator<Item = String>, after: &str) -> 
         line += item;
         line += comma;
     }
-    out + &line + &format!("\n  ]{after}\n")
+    out += line.as_str();
+    out += format!("\n  ]{after}\n").as_str();
+    out
 }
 
 #[cfg(test)]

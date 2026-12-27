@@ -3,8 +3,14 @@
 
 pub mod codegen;
 pub mod colour;
+pub mod engine;
+mod explain;
+pub mod message;
 pub mod model;
+mod script;
 
 pub use codegen::*;
 pub use colour::*;
+pub use engine::*;
+pub use message::*;
 pub use model::*;
