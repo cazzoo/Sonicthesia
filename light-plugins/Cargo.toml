@@ -1,0 +1,10 @@
+[package]
+name = "light-plugins"
+version = "0.1.0"
+edition.workspace = true
+description = "Player-made descriptions of how a light-up keyboard is lit, as blocks or a sandboxed script"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+ron.workspace = true
+rhai = { version = "1.27", default-features = false, features = ["std"] }
