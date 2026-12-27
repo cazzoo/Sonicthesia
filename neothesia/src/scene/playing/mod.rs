@@ -10,6 +10,7 @@ use crate::{
 use std::time::Duration;
 
 use crate::gfx::prelude::*;
+use crate::note_style::NoteStyle;
 use crate::render::ply::PianoKeyboardRenderer;
 use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::logic::{self, Modal};
@@ -34,6 +35,8 @@ pub struct PlyPlayingScene {
     paused: bool,
     piano_keyboard: PianoKeyboardRenderer,
     mouse_was_pressed: bool,
+    /// How notes are named and coloured.
+    note_style: NoteStyle,
     waterfall: Option<crate::render::ply::waterfall::PlyWaterfallRenderer>,
     playback_time: f32,
 
@@ -189,6 +192,7 @@ impl PlyPlayingScene {
             paused: false,
             piano_keyboard,
             mouse_was_pressed: false,
+            note_style: NoteStyle::from_config(config),
             waterfall: None,
             playback_time: -lead_in,
             speed_multiplier: logic::clamp_speed(playback.speed),
@@ -343,6 +347,7 @@ impl PlyPlayingScene {
     /// Dim the notes the player does not play, and leave out the hidden tracks.
     fn apply_waterfall_focus(&mut self) {
         let focus = self.focus().cloned();
+        let hand_map = self.hand_map().clone();
         // Tracks the player turned off on the song's page are not drawn.
         let hidden: Vec<usize> = self
             .song
@@ -360,6 +365,25 @@ impl PlyPlayingScene {
                 as crate::render::ply::waterfall::DimNote
         }));
         waterfall.set_hidden_tracks(hidden);
+        waterfall.set_hands(Some(Box::new(move |n: &midi_file::MidiNote| {
+            hand_map.hand_of(n)
+        })));
+    }
+
+    /// Who plays what: the lesson rung's hands, else the song's.
+    fn hand_map(&self) -> &std::sync::Arc<midi_file::HandMap> {
+        self.lesson
+            .as_ref()
+            .map_or(&self.song.hands, |l| &l.focus.hands)
+    }
+
+    /// The note settings changed: names and colours follow at once.
+    pub fn apply_note_style(&mut self, config: &Config) {
+        self.note_style = NoteStyle::from_config(config);
+        if let Some(waterfall) = &mut self.waterfall {
+            waterfall.set_note_style(self.note_style);
+            waterfall.set_note_labels(config.note_labels());
+        }
     }
 
     /// The hand focus in force: the lesson rung's, else the one chosen for the song.
@@ -513,6 +537,7 @@ impl PlyPlayingScene {
         );
         self.waterfall = Some(waterfall);
         self.apply_waterfall_focus();
+        self.apply_note_style(config);
     }
 
     /// What the HUD needs to know this frame.
@@ -578,10 +603,7 @@ impl PlyPlayingScene {
         let focus = self.focus();
         MapSource {
             tracks: &self.song.file.tracks,
-            hands: self
-                .lesson
-                .as_ref()
-                .map_or(&self.song.hands, |l| &l.focus.hands),
+            hands: self.hand_map(),
             active: focus.map_or(crate::course::Hands::Both, |f| f.active),
         }
     }

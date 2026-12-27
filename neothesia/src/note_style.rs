@@ -118,12 +118,28 @@ fn pitch_colour(class: usize) -> [u8; 3] {
     }
 }
 
+/// English names, sharps, coloured by hand: the settings' defaults.
+impl Default for NoteStyle {
+    fn default() -> Self {
+        Self {
+            naming: NoteNaming::default(),
+            accidentals: Accidentals::default(),
+            colours: NoteColours::ByHand,
+            theme: theme_colours("Modern"),
+        }
+    }
+}
+
+fn theme_colours(name: &str) -> [[u8; 3]; 12] {
+    KeyboardTheme::get_theme(name)
+        .unwrap_or_else(KeyboardTheme::modern)
+        .pressed_colors()
+        .map(|(r, g, b)| [r, g, b])
+}
+
 impl NoteStyle {
     pub fn from_config(config: &Config) -> Self {
-        let theme = KeyboardTheme::get_theme(config.piano_theme_name())
-            .unwrap_or_else(KeyboardTheme::modern)
-            .pressed_colors()
-            .map(|(r, g, b)| [r, g, b]);
+        let theme = theme_colours(config.piano_theme_name());
         Self {
             naming: config.note_naming(),
             accidentals: config.accidentals(),
@@ -365,6 +381,7 @@ mod tests {
         let from_config = NoteStyle::from_config(&config);
         assert_eq!(from_config.colours, NoteColours::ByHand);
         assert_eq!(from_config.theme[0], [76, 175, 80]);
+        assert_eq!(from_config, NoteStyle::default());
     }
 
     #[test]
