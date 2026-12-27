@@ -152,24 +152,25 @@ Course(
             format!(r#"Unit(id: "{id}", title: "U", lessons: [{lessons}]),"#)
         };
 
-        let ok = course(unit("u1", lesson("l1")) + &unit("u2", lesson("l2")));
+        let ok = course([unit("u1", lesson("l1")), unit("u2", lesson("l2"))].concat());
         assert!(parse_course(&ok).is_ok());
 
-        let dup_lesson = course(unit("u1", lesson("l1") + &lesson("l1")));
+        let dup_lesson = course(unit("u1", [lesson("l1"), lesson("l1")].concat()));
         assert!(
             parse_course(&dup_lesson)
                 .unwrap_err()
                 .contains("duplicate lesson")
         );
 
-        let dup_lesson_across = course(unit("u1", lesson("l1")) + &unit("u2", lesson("l1")));
+        let dup_lesson_across =
+            course([unit("u1", lesson("l1")), unit("u2", lesson("l1"))].concat());
         assert!(
             parse_course(&dup_lesson_across)
                 .unwrap_err()
                 .contains("duplicate lesson")
         );
 
-        let dup_unit = course(unit("u1", lesson("l1")) + &unit("u1", lesson("l2")));
+        let dup_unit = course([unit("u1", lesson("l1")), unit("u1", lesson("l2"))].concat());
         assert!(
             parse_course(&dup_unit)
                 .unwrap_err()
