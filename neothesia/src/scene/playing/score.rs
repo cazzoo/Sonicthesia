@@ -124,8 +124,13 @@ impl PlyPlayingScene {
 
     /// The reason a run is not ranked that only the scene knows.
     pub(super) fn switched_verdict(&self) -> Option<crate::community::ranked::NotRanked> {
-        self.hands_switched
-            .then_some(crate::community::ranked::NotRanked::HandsChanged)
+        use crate::community::ranked::{NotRanked, leaves_out_notes};
+        if self.hands_switched {
+            return Some(NotRanked::HandsChanged);
+        }
+        // A lesson has its own reason, and its own hands.
+        (self.lesson.is_none() && leaves_out_notes(&self.song.file, &self.song.hands))
+            .then_some(NotRanked::TracksChanged)
     }
 
     /// Mode, hands and speed stored with the run. A hand counts only when the song has both

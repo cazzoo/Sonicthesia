@@ -1,6 +1,7 @@
 //! Which runs count for the leaderboards.
 
 use crate::common::{HandSelection, PlayMode};
+use midi_file::{HandMap, MidiFile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotRanked {
@@ -11,6 +12,7 @@ pub enum NotRanked {
     WaitMode,
     OneHand,
     HandsChanged,
+    TracksChanged,
     LearnMode,
     NoHits,
 }
@@ -22,6 +24,7 @@ impl NotRanked {
             NotRanked::WaitMode => "Wait mode",
             NotRanked::OneHand => "one hand only",
             NotRanked::HandsChanged => "hands changed during the song",
+            NotRanked::TracksChanged => "tracks changed by you",
             NotRanked::LearnMode => "Learn mode",
             NotRanked::Disturbed => "speed changed or resumed",
             NotRanked::Lesson => "lessons are not ranked",
@@ -29,6 +32,18 @@ impl NotRanked {
             NotRanked::NoHits => "no notes hit",
         }
     }
+}
+
+/// Whether the player's track roles (`hands`) give the game notes that detection gives to a
+/// hand. Moving a track to the other hand, or giving a hand more tracks, leaves none out.
+pub fn leaves_out_notes(file: &MidiFile, hands: &HandMap) -> bool {
+    let detected = HandMap::detect(file);
+    detected.roles() != hands.roles()
+        && file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter())
+            .any(|n| detected.hand_of(n).is_some() && hands.hand_of(n).is_none())
 }
 
 /// Learn mode plays untimed.
@@ -285,6 +300,7 @@ mod tests {
             (WaitMode, "Wait mode"),
             (OneHand, "one hand only"),
             (HandsChanged, "hands changed during the song"),
+            (TracksChanged, "tracks changed by you"),
             (LearnMode, "Learn mode"),
             (Disturbed, "speed changed or resumed"),
             (Lesson, "lessons are not ranked"),

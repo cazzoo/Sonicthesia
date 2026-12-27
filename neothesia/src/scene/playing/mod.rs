@@ -1742,6 +1742,31 @@ mod switch_tests {
     }
 
     #[test]
+    fn only_a_changed_map_that_leaves_notes_out_is_not_ranked() {
+        use crate::community::ranked::NotRanked;
+        use midi_file::{HandMap, TrackRole::*};
+        let verdict = |mut song: Song, roles: &[midi_file::TrackRole]| {
+            song.hands = std::sync::Arc::new(HandMap::with_roles(&song.file, roles));
+            PlyPlayingScene::with_config(song, &SessionConfig::default(), &Config::for_tests())
+                .switched_verdict()
+        };
+        assert_eq!(two_hand_song().hands.roles(), [Right, Left]);
+        assert_eq!(violin_song().hands.roles(), [Right, Left, Auto]);
+
+        // As detected.
+        assert_eq!(verdict(two_hand_song(), &[Right, Left]), None);
+        // Another hand for a track, or both, or one more track: every note is still played.
+        assert_eq!(verdict(two_hand_song(), &[Left, Right]), None);
+        assert_eq!(verdict(two_hand_song(), &[Right, Right]), None);
+        assert_eq!(verdict(two_hand_song(), &[Both, Left]), None);
+        assert_eq!(verdict(violin_song(), &[Right, Left, Right]), None);
+        // A track given to the game, even with another one taken instead.
+        let changed = Some(NotRanked::TracksChanged);
+        assert_eq!(verdict(two_hand_song(), &[Right, Auto]), changed);
+        assert_eq!(verdict(violin_song(), &[Right, Auto, Left]), changed);
+    }
+
+    #[test]
     fn a_run_with_a_switch_is_not_ranked_kept_or_a_best() {
         use crate::community::ranked::NotRanked;
         use crate::song_library::database::SqliteSongRepository;

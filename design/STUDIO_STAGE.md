@@ -312,6 +312,7 @@ Queries run only when the query changes, never in `render`. Only visible cards r
 - Play locks the speed at 100 % and turns the loop off.
 - Hands come from the song's `HandMap` (`midi-file/src/hands.rs`), not from whole tracks. Hands is hidden unless there are notes for both hands. Left and Right use `courses::HandFocus`.
 - One-hand runs are not ranked and do not save high scores (`community/ranked.rs`).
+- A run whose track roles, changed by the player, give the game notes that detection gives to a hand is not ranked ("tracks changed by you"); it can still be a best score.
 
 Tracks card
 
