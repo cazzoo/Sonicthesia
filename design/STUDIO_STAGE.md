@@ -542,7 +542,7 @@ The game
 
 The learning path
 
-- The fourth door (brown, ringed in amber) leads to six stones on a dotted path: low and high sounds, do, do-ré-mi, the two phrases of Au clair de la lune, then its start whole. A stone opens when the one before has a mark; closed stones are grey; a star marks a stone played alone. The blue character stands beside the next one.
+- The fourth door (brown) leads to six stones on a dotted path: low and high sounds, do, do-ré-mi, the two phrases of Au clair de la lune, then its start whole. A stone opens when the one before has a mark; closed stones are grey; a star marks a stone played alone. The blue character stands beside the next one.
 - A lesson goes listen (ear), play with the light (bulb), play without it (star). In the last part the key lights only after a wrong key or 4 s of waiting. The ear mark is a button that plays it again. The dots under the marks are coloured while the notes may be shown, grey until played after that.
 - The first stone asks who sang, the tall or the small one: the other characters sleep, no key lights, and nothing moves while the note sounds. A C below the C above middle C is the tall one.
 - Characters jump lower in a lesson, so that they never cover the dots.

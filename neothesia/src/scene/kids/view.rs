@@ -463,34 +463,35 @@ fn doors_home(l: &Layout) {
     let [free, wake, song, learn] = l.home_doors;
     let s = l.home_scale;
     let unit = CQW * s;
-    let fill = |r: Rect, grow: f32, color: Color| {
-        draw_rounded_rectangle(
-            r.x - grow,
-            r.y - grow,
-            r.w + 2.0 * grow,
-            r.h + 2.0 * grow,
-            3.0 * unit + grow,
-            color,
-        );
+    let fill = |r: Rect, color: Color| {
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, 3.0 * unit, color);
     };
 
-    fill(free, 0.0, art::NIGHT_BLUE);
+    fill(free, art::NIGHT_BLUE);
     resident(free, s, 0, 2.3, 0.0, 17.0, true, art::NIGHT_BLUE);
     resident(free, s, 2, 11.2, 6.0, 15.0, true, art::NIGHT_BLUE);
+    for (i, left, bottom) in [(2, 13.5, 25.5), (0, 4.6, 21.5)] {
+        let d = 3.0 * unit;
+        draw_rounded_rectangle(
+            free.x + left * unit,
+            free.bottom() - bottom * unit - d,
+            d,
+            d,
+            unit,
+            art::note_color(i),
+        );
+    }
 
-    fill(wake, 0.0, art::PLUM);
+    fill(wake, art::PLUM);
     resident(wake, s, 3, 2.3, 0.0, 14.0, false, art::PLUM);
     resident(wake, s, 4, 11.2, 0.0, 13.0, false, art::PLUM);
 
-    fill(song, 0.0, art::PINE);
+    fill(song, art::PINE);
     art::moon(song.x + 10.0 * unit, song.y + 2.5 * unit, 9.0 * unit);
     resident(song, s, 6, 2.3, 0.0, 11.0, true, art::PINE);
     resident(song, s, 5, 11.2, 0.0, 12.0, true, art::PINE);
 
-    // The path's door wears an amber ring.
-    fill(learn, unit, c(theme().accent));
-    fill(learn, 0.5 * unit, c(theme().surface));
-    fill(learn, 0.0, art::BROWN);
+    fill(learn, art::BROWN);
     art::door_path(learn.x, learn.y, learn.w / 210.0);
     resident(learn, s, 1, 2.3, 0.0, 11.0, true, art::BROWN);
 }
