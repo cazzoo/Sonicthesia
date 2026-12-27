@@ -200,14 +200,19 @@ impl Timeline {
         );
 
         // What is on screen: from the playhead up, under the notes.
-        if view.fall_speed != 0.0 {
-            let seconds = view.keyboard_top / view.fall_speed.abs();
-            let until = time_to_y(track, song_len, view.playback_time + seconds);
+        let (behind, ahead) = view.window;
+        if behind + ahead > 0.0 {
+            let until = time_to_y(track, song_len, view.playback_time + ahead);
+            let from = if behind > 0.0 {
+                time_to_y(track, song_len, (view.playback_time - behind).max(0.0))
+            } else {
+                now_y
+            };
             draw_rectangle(
                 head_x,
                 until,
                 head_w,
-                now_y - until,
+                from - until,
                 with_alpha(c(pal.text), SCREEN_ALPHA),
             );
         }

@@ -12,6 +12,7 @@ use crate::gfx::{
     ACCIDENTAL_W, draw_accidental, draw_note_name, draw_styled_centred, note_name_width, text_width,
 };
 use crate::note_style::{Accidental, NoteStyle, hand_or_split, ink_on, takes_dark_ink};
+use crate::render::note_view::KeySpan;
 use crate::virtual_resolution::{vh, vw};
 use midi_file::Hand;
 use neothesia_core::config::{Config, KeyNames, NoteColours};
@@ -1672,6 +1673,25 @@ impl PianoKeyboardRenderer {
             .iter()
             .find(|k| k.note == note)
             .map(|k| (k.x + k.width / 2.0, self.position.1))
+    }
+
+    /// Where the keys are drawn, lowest first.
+    pub fn key_spans(&self) -> Vec<KeySpan> {
+        self.keys
+            .iter()
+            .map(|k| KeySpan {
+                note: k.note,
+                x: k.x,
+                w: k.width,
+                sharp: k.is_sharp,
+            })
+            .collect()
+    }
+
+    /// The area the keyboard is drawn in.
+    pub fn rect(&self) -> crate::ui::layout::Rect {
+        let ((x, y), (w, h)) = (self.position, self.size);
+        crate::ui::layout::Rect::new(x, y, w, h)
     }
 
     /// Get current position

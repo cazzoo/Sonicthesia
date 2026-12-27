@@ -14,7 +14,7 @@ pub mod popovers;
 pub mod timeline;
 
 use crate::note_style::NoteStyle;
-use neothesia_core::config::{NoteColours, NoteNaming};
+use neothesia_core::config::{NoteColours, NoteNaming, NoteView};
 use std::time::Duration;
 
 use crate::common::HandSelection;
@@ -74,6 +74,11 @@ pub struct HudView<'a> {
     pub note_style: NoteStyle,
     /// Names are shown on the keyboard or on the falling notes.
     pub names_on: bool,
+    /// The chosen note view, and those that can be chosen.
+    pub note_view: NoteView,
+    pub views: &'a [NoteView],
+    /// The seconds of the song the note view shows, behind and ahead.
+    pub window: (f32, f32),
 }
 
 /// What the player asked for; the scene applies it.
@@ -89,6 +94,7 @@ pub enum HudAction {
     /// Note names in this naming, or (`None`) none.
     SetNoteNames(Option<NoteNaming>),
     SetNoteColours(NoteColours),
+    SetNoteView(NoteView),
     ToggleMute,
     ToggleWait,
     ToggleLoop,
@@ -218,7 +224,8 @@ impl Hud {
         // A press outside an open popover closes it (unless it already switched popovers).
         let canvas = (vw(), vh());
         if p.just_pressed && matches!(view.modal, Modal::Volume | Modal::Settings) {
-            let on_panel = pop_layout(view.modal, &layout, view.locked, canvas.0, canvas.1)
+            let views = view.views.len();
+            let on_panel = pop_layout(view.modal, &layout, view.locked, views, canvas.0, canvas.1)
                 .is_some_and(|pl| pl.panel.contains(p.x, p.y));
             if !on_panel && !actions.iter().any(|a| matches!(a, HudAction::SetModal(_))) {
                 actions.push(HudAction::SetModal(Modal::None));

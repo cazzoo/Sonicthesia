@@ -9,8 +9,10 @@ use crate::{
 };
 use std::time::Duration;
 
+use crate::coach::bars::BarMap;
 use crate::gfx::prelude::*;
 use crate::note_style::NoteStyle;
+use crate::render::note_view::{self, KeySpan, ViewFrame};
 use crate::render::ply::PianoKeyboardRenderer;
 use crate::scene::play_hud::feedback::Feedback;
 use crate::scene::play_hud::logic::{self, Modal};
@@ -19,7 +21,7 @@ use crate::scene::play_hud::{Hud, HudAction, HudView};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::theme::reduce_motion;
 use crate::virtual_resolution::{vh, vmouse, vw};
-use neothesia_core::config::{Config, KeyNames, NoteNaming};
+use neothesia_core::config::{Config, KeyNames, NoteNaming, NoteView};
 use piano_layout::KeyboardLayout;
 
 mod score;
@@ -42,6 +44,10 @@ pub struct PlyPlayingScene {
     /// Names are shown on the keyboard or on the falling notes.
     names_on: bool,
     waterfall: Option<crate::render::ply::waterfall::PlyWaterfallRenderer>,
+    /// The chosen way to show the notes.
+    note_view: NoteView,
+    /// The song's bars, which some views draw.
+    bars: BarMap,
     playback_time: f32,
 
     // Top bar state
@@ -211,6 +217,7 @@ impl PlyPlayingScene {
 
         let playback = crate::common::PlaybackSettings::from(session);
         let mut song = song;
+        let bars = BarMap::from_file(&song.file);
         song.config.wait_mode = playback.wait_mode;
 
         // Initialize gain from config
@@ -224,6 +231,8 @@ impl PlyPlayingScene {
             note_style: NoteStyle::from_config(config),
             names_on: names_on(config),
             waterfall: None,
+            note_view: config.note_view(),
+            bars,
             playback_time: -lead_in,
             speed_multiplier: logic::clamp_speed(playback.speed),
             runtime_gain,
@@ -450,6 +459,7 @@ impl PlyPlayingScene {
     pub fn apply_note_style(&mut self, config: &Config) {
         self.note_style = NoteStyle::from_config(config);
         self.names_on = names_on(config);
+        self.note_view = config.note_view();
         self.piano_keyboard
             .set_note_style(self.note_style, config.key_names());
         if let Some(waterfall) = &mut self.waterfall {
@@ -659,7 +669,36 @@ impl PlyPlayingScene {
             map: Some(self.map_source()),
             note_style: self.note_style,
             names_on: self.names_on,
+            note_view: self.note_view,
+            views: NoteView::BUILT,
+            window: self.window_secs(),
         }
+    }
+
+    /// What the note view draws from, once the song's notes are loaded.
+    fn view_frame<'a>(&'a self, keys: &'a [KeySpan]) -> Option<ViewFrame<'a>> {
+        let song = self.waterfall.as_ref().filter(|w| w.is_initialized())?;
+        Some(ViewFrame {
+            song,
+            canvas: (vw(), vh()),
+            keyboard: self.piano_keyboard.rect(),
+            keys,
+            bars: &self.bars,
+            reduce_motion: reduce_motion(),
+        })
+    }
+
+    /// The seconds of the song the note view shows, behind and ahead.
+    fn window_secs(&self) -> (f32, f32) {
+        self.view_frame(&[])
+            .map_or((0.0, 0.0), |f| note_view::window_secs(self.note_view, &f))
+    }
+
+    /// Another way to show the notes: the song, its pause and the score stay as they are.
+    fn set_note_view(&mut self, config: &mut Config, view: NoteView) {
+        config.set_note_view(view);
+        self.note_view = view;
+        self.settings_dirty = true;
     }
 
     /// What the Hands control shows: the chosen hands, a lesson rung's in a lesson.
@@ -821,6 +860,7 @@ impl PlyPlayingScene {
                 self.settings_dirty = true;
                 self.apply_note_style(&ctx.config);
             }
+            HudAction::SetNoteView(view) => self.set_note_view(&mut ctx.config, view),
             HudAction::ToggleMute => {
                 self.muted = !self.muted;
                 self.apply_gain(ctx);
@@ -1326,10 +1366,9 @@ impl PlyPlayingScene {
         let (shake_x, shake_y) = self.effects.shake().offset();
         crate::gfx::set_shake(shake_x * 5.0, shake_y * 5.0);
 
-        if let Some(waterfall) = &self.waterfall {
-            let sw = vw();
-            let sh = vh();
-            waterfall.render_ply(0.0, 0.0, sw, sh);
+        let keys = self.piano_keyboard.key_spans();
+        if let Some(frame) = self.view_frame(&keys) {
+            note_view::render(self.note_view, &frame);
         }
         self.piano_keyboard.render();
         let (range, shift, hint) = self.lumi_overlay;
@@ -2007,6 +2046,53 @@ mod behaviour_tests {
         // The left hand's notes (on the second track) are at full colour.
         let left = scene.note_style.look(40, Some(midi_file::Hand::Left)).fill;
         assert!(colours(LumiSongColours::ByHand).contains(&(40, left)));
+    }
+
+    #[test]
+    fn changing_the_view_leaves_the_run_as_it_is() {
+        let mut config = Config::for_tests();
+        let mut scene = scene_with_notes();
+        scene.playback_time = 0.05;
+        scene.process_note_hit(72, 0.0);
+        let before = |s: &PlyPlayingScene| {
+            (
+                s.playback_time,
+                s.paused,
+                s.run_disturbed,
+                s.modal,
+                s.live_score.score(),
+                s.consumed_notes.len(),
+                s.presses.len(),
+            )
+        };
+        let was = before(&scene);
+        for paused in [false, true] {
+            scene.paused = paused;
+            scene.set_note_view(&mut config, NoteView::Highway);
+            scene.set_note_view(&mut config, NoteView::Falling);
+            scene.set_note_view(&mut config, NoteView::Highway);
+            assert_eq!(scene.paused, paused);
+        }
+        scene.paused = false;
+        assert_eq!(before(&scene), was);
+        assert_eq!(config.note_view(), NoteView::Highway);
+        assert_eq!(scene.hud_view().note_view, NoteView::Highway);
+        assert!(scene.settings_dirty, "saved like the other choices there");
+    }
+
+    #[test]
+    fn the_note_maps_band_follows_the_view() {
+        let mut config = Config::for_tests();
+        let mut scene = scene_with_notes();
+        let speed = scene.fall_speed;
+        assert_eq!(scene.window_secs(), (0.0, scene.keyboard_top() / speed));
+        scene.set_note_view(&mut config, NoteView::Highway);
+        let (behind, ahead) = scene.window_secs();
+        assert_eq!(behind, 0.0);
+        assert!(ahead > scene.keyboard_top() / speed, "the road shows more");
+        // A view that is not built yet draws as Falling.
+        scene.set_note_view(&mut config, NoteView::Sheet);
+        assert_eq!(scene.window_secs(), (0.0, scene.keyboard_top() / speed));
     }
 
     #[test]

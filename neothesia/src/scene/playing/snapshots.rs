@@ -161,6 +161,10 @@ enum State {
     Solfege,
     /// One colour per note, the left hand's bars hollow.
     PerNote,
+    /// The road in perspective.
+    Highway,
+    /// The road with names, one colour per note.
+    HighwayNotes,
 }
 
 impl State {
@@ -176,6 +180,8 @@ impl State {
             State::RightHand => "right-hand",
             State::Solfege => "solfege",
             State::PerNote => "per_note",
+            State::Highway => "highway",
+            State::HighwayNotes => "highway-notes",
         }
     }
 }
@@ -250,7 +256,26 @@ fn shots() -> Vec<Shot> {
         width: 1920.0,
         pct: 100,
     });
-    for state in [State::Solfege, State::PerNote] {
+    for (kind, width) in [
+        (ThemeKind::Dark, 1920.0),
+        (ThemeKind::Dark, 1440.0),
+        (ThemeKind::Light, 1920.0),
+        (ThemeKind::HighContrast, 1920.0),
+    ] {
+        out.push(Shot {
+            state: State::Highway,
+            kind,
+            width,
+            pct: 100,
+        });
+    }
+    out.push(Shot {
+        state: State::Settings,
+        kind: ThemeKind::Dark,
+        width: 1440.0,
+        pct: 130,
+    });
+    for state in [State::Solfege, State::PerNote, State::HighwayNotes] {
         out.push(Shot {
             state,
             kind: ThemeKind::Dark,
@@ -275,14 +300,17 @@ fn lesson_play() -> crate::scene::courses::LessonPlay {
 }
 
 fn scene_for(state: State) -> PlyPlayingScene {
-    use neothesia_core::config::{KeyNames, NoteColours, NoteNaming};
+    use neothesia_core::config::{KeyNames, NoteColours, NoteNaming, NoteView};
     let mut config = Config::for_tests();
-    if matches!(state, State::Solfege | State::PerNote) {
+    if matches!(state, State::Highway | State::HighwayNotes) {
+        config.set_note_view(NoteView::Highway);
+    }
+    if matches!(state, State::Solfege | State::PerNote | State::HighwayNotes) {
         config.set_note_naming(NoteNaming::Solfege);
         config.set_key_names(KeyNames::All);
         config.set_note_labels(true);
     }
-    if state == State::PerNote {
+    if matches!(state, State::PerNote | State::HighwayNotes) {
         config.set_note_colours(NoteColours::PerNote);
     }
     let mut scene = if state == State::Lesson {
@@ -318,7 +346,13 @@ fn pose(view: &mut HudView, state: State) {
     view.accuracy = 96.4;
     view.gain = 0.8;
     match state {
-        State::Play | State::Idle | State::RightHand | State::Solfege | State::PerNote => {}
+        State::Play
+        | State::Idle
+        | State::RightHand
+        | State::Solfege
+        | State::PerNote
+        | State::Highway
+        | State::HighwayNotes => {}
         State::Paused => {
             view.paused = true;
             view.modal = Modal::Pause;

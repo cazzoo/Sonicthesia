@@ -271,6 +271,39 @@ impl PlyWaterfallRenderer {
         }
     }
 
+    /// The notes a view draws: on the keyboard's range, without drums and hidden tracks.
+    pub fn drawn_notes(&self) -> impl Iterator<Item = &MidiNote> {
+        let range = self.layout.as_ref().map(|l| l.range.clone());
+        self.notes
+            .inner()
+            .iter()
+            .filter(move |n| self.is_drawn(n) && range.as_ref().is_some_and(|r| r.contains(n.note)))
+    }
+
+    /// The colours of a note, as the settings and its hand say.
+    pub fn look_of(&self, note: &MidiNote) -> NoteLook {
+        self.style.look(note.note, self.hand_of(note))
+    }
+
+    /// How opaque a note is drawn: faint when the player does not play it.
+    pub fn opacity_of(&self, note: &MidiNote) -> f32 {
+        if self.is_bright(note) {
+            1.0
+        } else {
+            DIMMED_OPACITY
+        }
+    }
+
+    /// The name of a pitch in the player's naming.
+    pub fn name_of(&self, pitch: u8) -> NoteName {
+        self.style.name(pitch)
+    }
+
+    /// Whether names are written on the notes.
+    pub fn labels(&self) -> bool {
+        self.labels
+    }
+
     pub fn initialize(
         &mut self,
         tracks: &[MidiTrack],
@@ -501,15 +534,11 @@ impl PlyWaterfallRenderer {
                     continue;
                 }
 
-                let look = self.style.look(note.note, self.hand_of(note));
-                let opacity = if self.is_bright(note) {
-                    1.0
-                } else {
-                    DIMMED_OPACITY
-                };
+                let look = self.look_of(note);
+                let opacity = self.opacity_of(note);
                 gfx::with_opacity(opacity, || draw_note_bar(x, y, w, h, &look));
                 if self.labels {
-                    labels.push((self.style.name(note.note), x, y, w, h, look, opacity));
+                    labels.push((self.name_of(note.note), x, y, w, h, look, opacity));
                 }
             }
         }
