@@ -53,7 +53,36 @@ pub(crate) fn render_png(
     image
 }
 
-/// A format-1 file named `name`: a right hand and a left hand, three bars of 3/4 at 120 bpm.
+/// Beats in the four-bar phrase the fixture repeats, and how many times it is played.
+const PHRASE_BEATS: u32 = 12;
+const PHRASES: u32 = 18;
+
+/// The phrase played over the whole song, so the note map has something to show: the first
+/// time as written, then moved up or down and, in the middle and near the end, much busier.
+/// The right hand rests for two phrases.
+fn over_the_song(notes: &[(u32, u8, u32)], right: bool) -> Vec<(u32, u8, u32)> {
+    const SHIFT: [i8; 6] = [0, 2, 5, -3, 7, 0];
+    (0..PHRASES)
+        .filter(|&i| !(right && (i == 5 || i == 6)))
+        .flat_map(|i| {
+            let shift = SHIFT[i as usize % SHIFT.len()];
+            let busy = matches!(i, 8..=10 | 15..=16);
+            notes.iter().flat_map(move |&(start, pitch, len)| {
+                let at = i * PHRASE_BEATS + start;
+                let pitch = pitch.saturating_add_signed(shift);
+                // Busy phrases turn each long note into a wide chord.
+                let more = (busy && len > 1)
+                    .then(|| [-9, -5, 7].map(|by| (at, pitch.saturating_add_signed(by), 1)));
+                [(at, pitch, if busy { 1 } else { len })]
+                    .into_iter()
+                    .chain(more.into_iter().flatten())
+            })
+        })
+        .collect()
+}
+
+/// A format-1 file named `name`: a right hand and a left hand in 3/4 at 120 bpm, about two
+/// minutes long.
 fn phrase_song(name: &str) -> Song {
     const BEAT: u32 = 480;
     // (start beat, pitch, beats)
@@ -108,6 +137,7 @@ fn phrase_song(name: &str) -> Song {
     let mut bytes = b"MThd".to_vec();
     bytes.extend([0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0]);
     let time_signature = [0, 0xFF, 0x58, 4, 3, 2, 24, 8];
+    let (right, left) = (over_the_song(&right, true), over_the_song(&left, false));
     for t in [track(&right, 0, &time_signature), track(&left, 1, &[])] {
         bytes.extend(b"MTrk");
         bytes.extend((t.len() as u32).to_be_bytes());
@@ -235,7 +265,12 @@ fn scene_for(state: State) -> PlyPlayingScene {
             &SessionConfig::default(),
             &config,
         );
-        scene.set_hands(HandSelection::Right);
+        // Practice shows a right-hand choice: the map and the notes of the left are faint.
+        scene.set_hands(if state == State::Practice {
+            HandSelection::Right
+        } else {
+            HandSelection::Both
+        });
         scene
     };
     scene.build_waterfall(&config);
