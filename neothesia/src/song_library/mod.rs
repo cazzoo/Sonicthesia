@@ -1,5 +1,6 @@
 pub mod background_scan;
 pub mod database;
+pub mod hand_roles;
 pub mod models;
 pub mod parser;
 pub mod results;

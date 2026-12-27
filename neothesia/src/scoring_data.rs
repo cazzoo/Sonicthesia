@@ -19,6 +19,8 @@ pub struct ScoreData {
     pub summary: crate::scoring::run_summary::RunSummary,
     /// Whether the run counts for the leaderboards (`None`: not a library run).
     pub ranked: Option<Result<(), crate::community::ranked::NotRanked>>,
+    /// The hands changed during the run: it is never a best score.
+    pub hands_switched: bool,
 }
 
 impl Default for ScoreData {
@@ -40,6 +42,7 @@ impl Default for ScoreData {
             okay_count: 0,
             summary: Default::default(),
             ranked: None,
+            hands_switched: false,
         }
     }
 }

@@ -118,14 +118,18 @@ impl Waterfall {
     }
 }
 
+/// Says whether a note is drawn dimmed.
+pub type DimNote = Box<dyn Fn(&MidiNote) -> bool>;
+
 pub struct PlyWaterfallRenderer {
     notes: NoteList,
     config: RenderConfig,
     layout: Option<KeyboardLayout>,
     current_time: f32,
     initialized: bool,
-    /// Lessons: tracks drawn dimmed instead of the default channel-based dimming.
-    dimmed_tracks: Option<Vec<usize>>,
+    /// With a song's hands: which notes are drawn dimmed, instead of the default
+    /// channel-based dimming.
+    dimmed: Option<DimNote>,
     /// Tracks the player hid on the song's page: not drawn (they still sound and still count).
     hidden_tracks: Vec<usize>,
 }
@@ -138,7 +142,7 @@ impl PlyWaterfallRenderer {
             layout: None,
             current_time: 0.0,
             initialized: false,
-            dimmed_tracks: None,
+            dimmed: None,
             hidden_tracks: Vec::new(),
         }
     }
@@ -152,8 +156,16 @@ impl PlyWaterfallRenderer {
         self.hidden_tracks = tracks;
     }
 
-    pub fn set_dimmed_tracks(&mut self, tracks: Option<Vec<usize>>) {
-        self.dimmed_tracks = tracks;
+    pub fn set_dimmed_notes(&mut self, dimmed: Option<DimNote>) {
+        self.dimmed = dimmed;
+    }
+
+    /// Whether a note is drawn bright.
+    pub(crate) fn is_bright(&self, note: &MidiNote) -> bool {
+        match &self.dimmed {
+            Some(dimmed) => !dimmed(note),
+            None => note.channel == 0,
+        }
     }
 
     pub fn initialize(
@@ -271,7 +283,7 @@ impl PlyWaterfallRenderer {
     }
 
     /// Notes still sounding or starting before `until`, coloured like the waterfall bars
-    /// (theme colour by pitch class, dimmed for the non-right-hand channel).
+    /// (theme colour by pitch class, dimmed as the bars are).
     pub fn lumi_notes(&self, from: f32, until: f32) -> Vec<crate::lumi_driver::UpcomingNote> {
         self.lumi_notes_where(from, until, |_| true)
     }
@@ -298,7 +310,7 @@ impl PlyWaterfallRenderer {
                 }
                 let c = &self.config.color_scheme
                     [(n.note % 12) as usize % self.config.color_scheme.len()];
-                let k = if n.channel == 0 { 1.0 } else { 0.5 };
+                let k = if self.is_bright(n) { 1.0 } else { 0.5 };
                 let ch = |v: f32| (v * k).clamp(0.0, 255.0) as u8;
                 Some(crate::lumi_driver::UpcomingNote {
                     note: n.note,
@@ -373,12 +385,9 @@ impl PlyWaterfallRenderer {
                     continue;
                 }
 
-                let is_right_hand = match &self.dimmed_tracks {
-                    Some(dimmed) => !dimmed.contains(&note.track_id),
-                    None => note.channel == 0,
-                };
-                let brightness = if is_right_hand { 1.0 } else { 0.5 };
-                let alpha: u8 = if is_right_hand { 255 } else { 180 };
+                let bright = self.is_bright(note);
+                let brightness = if bright { 1.0 } else { 0.5 };
+                let alpha: u8 = if bright { 255 } else { 180 };
 
                 let r = ((ply_color.r / 255.0) * brightness * 255.0) as u8;
                 let g = ((ply_color.g / 255.0) * brightness * 255.0) as u8;
@@ -488,6 +497,20 @@ mod hidden_tests {
             track_id,
             track_color_id: 0,
         }
+    }
+
+    #[test]
+    fn a_focus_dims_by_note_else_the_channel_does() {
+        let mut w = PlyWaterfallRenderer::new();
+        assert!(w.is_bright(&note(1, 0)) && !w.is_bright(&note(0, 1)));
+        // Two notes of one track, one dimmed.
+        w.set_dimmed_notes(Some(Box::new(|n| n.note < 60)));
+        let low = MidiNote {
+            note: 40,
+            ..note(0, 0)
+        };
+        assert!(w.is_bright(&note(0, 1)));
+        assert!(!w.is_bright(&low));
     }
 
     #[test]

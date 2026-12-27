@@ -1,5 +1,6 @@
 use midi_file::MidiTrack;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crate::context::Context;
 
@@ -84,12 +85,16 @@ pub struct Song {
     pub song_id: Option<i64>,
     /// File this song was loaded from, used to resolve its library id lazily.
     pub path: Option<std::path::PathBuf>,
+    /// Which hand plays which note.
+    pub hands: Arc<midi_file::HandMap>,
 }
 
 impl Song {
     pub fn new(file: midi_file::MidiFile) -> Self {
         let config = SongConfig::new(&file.tracks);
+        let hands = Arc::new(midi_file::HandMap::detect(&file));
         Self {
+            hands,
             file,
             config,
             song_id: None,
@@ -112,6 +117,7 @@ impl Song {
 
         let mut song = Self::new(midi_file?);
         song.path = path.clone();
+        ctx.song_library_db.apply_hand_roles(&mut song);
         if let Some(path) = path {
             use crate::song_library::SongRepository;
             song.song_id = ctx

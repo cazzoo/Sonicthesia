@@ -29,7 +29,8 @@ pub fn record_result(
     score: &ScoreData,
     save_score: bool,
 ) -> Result<()> {
-    if save_score {
+    // A run whose hands changed is no one hand's score: a play, never a best.
+    if save_score && !score.hands_switched {
         repo.save_high_score(
             song_id,
             score.score,
@@ -42,7 +43,8 @@ pub fn record_result(
             score.missed_notes as u32,
         )?;
     }
-    repo.update_stats(song_id, Some(score.accuracy as f32))
+    let accuracy = (!score.hands_switched).then_some(score.accuracy as f32);
+    repo.update_stats(song_id, accuracy)
 }
 
 #[cfg(test)]
@@ -102,6 +104,20 @@ mod tests {
             max_streak: 20,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_run_with_a_hand_switch_is_a_play_and_never_a_best() {
+        let (_dir, repo, id) = repo_with_song();
+        let score = ScoreData {
+            hands_switched: true,
+            ..sample_score()
+        };
+        record_result(&repo, id, &score, true).unwrap();
+        assert!(repo.get_best_score(id).unwrap().is_none());
+        let entry = repo.get_song(id).unwrap().unwrap();
+        assert_eq!(entry.play_count, 1);
+        assert_eq!(entry.best_score, None);
     }
 
     #[test]

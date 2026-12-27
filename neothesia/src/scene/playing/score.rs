@@ -57,20 +57,9 @@ impl PlyPlayingScene {
             (None, Some(path)) => path.to_string_lossy().into_owned(),
             (None, None) => return None,
         };
-        let map = match &self.lesson {
-            Some(l) => Some((l.play.rh_track, l.play.lh_track)),
-            None => crate::coach::two_part_map(&self.song.file.tracks),
-        };
         // A drill's time 0 is the start of its passage in the song.
         let offset = self.lesson.as_ref().map_or(0.0, |l| l.play.time_offset);
-        let expected = crate::coach::recorder::expected_notes(
-            &self.song.file.tracks,
-            &self.song.config,
-            &ctx.config.piano_range(),
-            |n| self.is_scored(n),
-            map,
-            offset,
-        );
+        let expected = self.run_expected(&ctx.config.piano_range(), offset);
         let presses: Vec<(u8, f32)> = self
             .presses
             .iter()
@@ -84,10 +73,7 @@ impl PlyPlayingScene {
             &expected,
             &presses,
         );
-        let meta = self.lesson.is_none().then(|| self.run_meta(&ctx.session));
-        if let Err(e) = ctx.song_library_db.save_run_with_meta(&run, meta.as_ref()) {
-            log::warn!("Could not save run: {e}");
-        }
+        self.keep_run(&ctx.song_library_db, &run, &ctx.session);
         self.run_reported = true;
         let ev = crate::progress::events::run_event_from_record(
             &run,
@@ -100,8 +86,55 @@ impl PlyPlayingScene {
         Some(run)
     }
 
-    /// Mode, hands and speed stored with the run. A hand counts only when the song has two
-    /// hand tracks, as for scoring.
+    /// The notes the run is measured against (after a hand switch, those due since).
+    pub(super) fn run_expected(
+        &self,
+        range: &std::ops::RangeInclusive<u8>,
+        offset: f32,
+    ) -> Vec<(f32, u8, crate::course::smf::Hand)> {
+        let hands = self
+            .lesson
+            .as_ref()
+            .map_or(&self.song.hands, |l| &l.focus.hands);
+        crate::coach::recorder::expected_notes(
+            &self.song.file.tracks,
+            &self.song.config,
+            range,
+            |n| self.is_counted(n),
+            hands,
+            offset,
+        )
+    }
+
+    /// Keep the run for the coach, unless the hands changed during it.
+    pub(super) fn keep_run(
+        &self,
+        db: &crate::song_library::database::SqliteSongRepository,
+        run: &crate::coach::recorder::RunRecord,
+        session: &crate::common::SessionConfig,
+    ) {
+        if self.hands_switched {
+            return;
+        }
+        let meta = self.lesson.is_none().then(|| self.run_meta(session));
+        if let Err(e) = db.save_run_with_meta(run, meta.as_ref()) {
+            log::warn!("Could not save run: {e}");
+        }
+    }
+
+    /// The reason a run is not ranked that only the scene knows.
+    pub(super) fn switched_verdict(&self) -> Option<crate::community::ranked::NotRanked> {
+        use crate::community::ranked::{NotRanked, leaves_out_notes};
+        if self.hands_switched {
+            return Some(NotRanked::HandsChanged);
+        }
+        // A lesson has its own reason, and its own hands.
+        (self.lesson.is_none() && leaves_out_notes(&self.song.file, &self.song.hands))
+            .then_some(NotRanked::TracksChanged)
+    }
+
+    /// Mode, hands and speed stored with the run. A hand counts only when the song has both
+    /// hands, as for scoring.
     fn run_meta(
         &self,
         session: &crate::common::SessionConfig,
@@ -109,7 +142,7 @@ impl PlyPlayingScene {
         use crate::common::PlayMode;
         let focus = crate::scene::courses::HandFocus::for_selection(
             session.hand_selection,
-            midi_file::hand_tracks(&self.song.file),
+            &self.song.hands,
         );
         let hands = match focus.map(|f| f.active) {
             Some(crate::course::Hands::Left) => "left",
@@ -166,6 +199,7 @@ impl PlyPlayingScene {
             okay_count: result.okay_count,
             summary: Default::default(),
             ranked: None,
+            hands_switched: self.hands_switched,
         }
     }
 
@@ -179,6 +213,9 @@ impl PlyPlayingScene {
     ) -> Option<Result<(), crate::community::ranked::NotRanked>> {
         use crate::community::{ranked::*, scores};
         let (run, path) = (run?, self.song.path.clone()?);
+        if let Some(reason) = self.switched_verdict() {
+            return Some(Err(reason));
+        }
         let notes_total = run.notes.len() as u32;
         let notes_hit = run.notes.iter().filter(|n| !n.outcome.is_error()).count() as u32;
         let input = RankInput {

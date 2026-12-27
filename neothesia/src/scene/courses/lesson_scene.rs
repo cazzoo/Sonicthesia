@@ -171,8 +171,9 @@ impl LessonScene {
         song_path: &std::path::Path,
         section: &crate::coach::analysis::WeakSection,
     ) -> Option<Self> {
-        let lesson = crate::course::drill_lesson(song_path, section);
-        if let Err(e) = super::lesson_notes(&lesson) {
+        let roles = ctx.song_library_db.track_roles(song_path);
+        let lesson = crate::course::drill_lesson(song_path, section, roles);
+        if let Err(e) = super::lesson_notes(&lesson, &ctx.song_library_db) {
             log::error!("Cannot drill {song_path:?}: {e}");
             ctx.toast
                 .show("This passage cannot be practiced".to_string());
@@ -410,7 +411,7 @@ impl LessonScene {
         let s = ctx.lesson.as_ref()?;
         let lesson = s.lesson()?;
         let rung = s.ladder.current()?;
-        let notes = match super::lesson_notes(lesson) {
+        let notes = match super::lesson_notes(lesson, &ctx.song_library_db) {
             Ok(n) => n,
             Err(e) => {
                 log::error!("Lesson '{}' cannot be played: {e}", lesson.id);

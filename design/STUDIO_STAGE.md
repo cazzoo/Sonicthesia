@@ -310,8 +310,17 @@ Queries run only when the query changes, never in `render`. Only visible cards r
 `PlanState` (`song_details/data.rs`) holds the mode (Learn, Practice or Play), hands, speed (50–150 %, step 5), and loop bars.
 
 - Play locks the speed at 100 % and turns the loop off.
-- Hands is hidden when there are fewer than two note tracks. Left and Right use `hand_tracks`, then `courses::HandFocus`.
+- Hands come from the song's `HandMap` (`midi-file/src/hands.rs`), not from whole tracks. Hands is hidden unless there are notes for both hands. Left and Right use `courses::HandFocus`.
 - One-hand runs are not ranked and do not save high scores (`community/ranked.rs`).
+- A run whose track roles, changed by the player, give the game notes that detection gives to a hand is not ranked ("tracks changed by you"); it can still be a best score.
+
+Tracks card
+
+- One row per note track: name, instrument with `starts at m:ss`, a 6 px strip of where the track has notes (in the role's colour) and a role menu button (about 186 x 44: dot, role, chevron). A track that plays for you also has the eye, left of the button. Drum rows have no menu, only "Plays for you".
+- Menu: Right hand, Left hand, Both hands (the track is split note by note), Plays for you. Dot colours: right amber, left blue, both `success`, plays for you `text_muted`. "Plays for you" is disabled on the only track left with a hand.
+- The title row says "Hands found automatically", or "Changed by you" with a Reset link.
+- A change rebuilds `Song::hands` at once and is saved per song and per player in `track_roles` (`song_library/hand_roles.rs`), keyed by the file path, one letter per file track. Saved roles are ignored when the file's track count has changed. Every place that loads a song applies them, coach drills included.
+- Rows that do not fit scroll, so the card below keeps its room; a caption counts the hidden tracks. When that card is too low for its chart anyway, it first gives up the empty room (`page_side_layout`): down to its Progress content without the chart, or what its board tab needs if more (one ranking row over the player count, the whole signed-out group, or every local run).
 
 Progress and board card
 
@@ -390,6 +399,8 @@ Schema v10 (`song_library/database.rs`)
 
 - `runs` gains `mode`, `hands` and `speed_pct`. The migration ALTERs the columns in. Runs saved before
   v10 keep NULL, so they list with only the time ago and no mode.
+
+Schema v11 adds the `track_roles` table (the hand of each track, per song).
 
 ## Learn
 
@@ -520,6 +531,18 @@ The HUD's input model
 - The HUD keeps its own pointer model (`play_hud/pointer.rs`): it hit-tests its layout rectangles itself and paints with the kit's `paint_*` functions. The kit's immediate widgets are not used there, because the HUD fades, and a faded control must still answer the pointer. The pause card is painted with `paint_dialog_panel` and `paint_button` for the same reason, and keeps `pause_layout` and `pause_action_at`.
 - Every clickable rect is at least 44 px. The timeline stays 40 px wide, and its handles grab within 14 px.
 - Shortcuts, modal rules and Escape are unchanged: Escape resumes from the pause card, and the scene handles it itself.
+
+Hands
+
+- With both hands the waterfall lights every note of either hand and dims only what the game alone plays (accompaniment, drums). With one hand chosen, the other hand is dimmed too and the game plays it. Free Play keeps its own look.
+- The Hands control (`L`, `L+R`, `R`, 156 x 48 times the text scale) sits under the score card and fades with the timeline. It is hidden unless the song has notes for both hands, and locked in a lesson.
+- A switch keeps the position and the pause state. After a switch mid-song the score, the score screen's summary, the hardest bars and the progression figures count only the notes due since the last switch, and the run is not ranked, not a best score and not kept by the coach. Restart gives a clean run.
+
+Note map
+
+- The timeline is a map of the song (`play_hud/note_map.rs`): a 16 px lane per hand (left, then right), low pitches on the left, the start at the bottom. Each note is a short dash, so busy passages look fuller. Accompaniment and drums are not drawn.
+- Notes to come are at 95 % opacity and notes played at 35 %; the hand not being played at 20 % and 10 %.
+- The playhead is a 2 px line with a faint band over the stretch on screen. The loop is a bracket with two handles on the right of the lanes.
 
 Text scale
 
