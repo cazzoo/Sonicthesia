@@ -677,7 +677,7 @@ pub fn draw_triangle(v1: Vec2, v2: Vec2, v3: Vec2, color: Color) {
     });
 }
 
-/// A filled convex polygon, its corners in order. Fewer than three draw nothing.
+/// A filled convex polygon, anti-aliased. Points run clockwise on screen.
 pub fn draw_convex(points: &[Vec2], color: Color) {
     if points.len() < 3 || color.a <= 0.0 {
         return;
@@ -706,6 +706,25 @@ pub fn draw_gradient_rect(area: crate::ui::layout::Rect, top: Color, bottom: Col
         mesh.colored_vertex(r.left_bottom(), bottom);
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
+        s.push(Shape::mesh(mesh));
+    });
+}
+
+/// Triangles sharing edges, with no anti-aliasing so no seam shows between them. For a
+/// concave shape; smooth its outline with lines of the same colour.
+pub fn draw_triangles(points: &[Vec2], triangles: &[[u32; 3]], color: Color) {
+    if color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        let fill = color.to_egui();
+        let mut mesh = egui::Mesh::default();
+        for p in points {
+            mesh.colored_vertex(t.apply(p.x, p.y), fill);
+        }
+        for &[a, b, c] in triangles {
+            mesh.add_triangle(a, b, c);
+        }
         s.push(Shape::mesh(mesh));
     });
 }
@@ -838,6 +857,22 @@ pub fn draw_convex_ring(points: &[Vec2], width: f32, color: Color) {
             (width + soft, clear),
         ];
         s.push(draw_rings(points, &rings, false, t));
+    });
+}
+
+/// A soft coloured glow around a rounded rectangle.
+pub fn draw_glow([x, y, w, h]: [f32; 4], radius: f32, blur: f32, spread: f32, color: Color) {
+    if w <= 0.0 || h <= 0.0 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, shapes| {
+        let glow = egui::epaint::Shadow {
+            offset: [0, 0],
+            blur: (blur * t.scale).round().clamp(0.0, 255.0) as u8,
+            spread: (spread * t.scale).round().clamp(0.0, 255.0) as u8,
+            color: color.to_egui(),
+        };
+        shapes.push(glow.as_shape(rect(t, x, y, w, h), corner(t, radius)).into());
     });
 }
 

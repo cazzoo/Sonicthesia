@@ -124,6 +124,9 @@ pub struct Context {
     /// A change of player was asked for; the app carries it out after the frame.
     pub profile_request: Option<ProfileRequest>,
 
+    /// A grown-up left kids mode; the app goes back to "Who's playing?" after the frame.
+    pub leave_kids: bool,
+
     /// The local players, read at start and after the list changes.
     pub players: Players,
 
@@ -261,6 +264,7 @@ impl Context {
             reduce_motion_env,
             library_scan: None,
             profile_request: None,
+            leave_kids: false,
             players: read_players(),
 
             #[cfg(debug_assertions)]

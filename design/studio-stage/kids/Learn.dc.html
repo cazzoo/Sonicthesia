@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Le jeu pour apprendre</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141416}a{color:#F2A93B}a:hover{color:#FFC46B}
+.page{max-width:960px;margin:0 auto;padding:32px 16px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:56px;color:#F2F0EC;font:400 17px/26px Inter,system-ui,sans-serif}
+h1{margin:0 0 12px;font:800 40px/44px Sora,sans-serif;letter-spacing:-.03em}h2{margin:0 0 6px;font:700 24px/30px Sora,sans-serif}p{margin:0 0 16px;color:#C2BFB8;max-width:64ch}
+section{container-type:inline-size;scroll-margin-top:16px}button{font:inherit;color:inherit;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+.stage{position:relative;height:56.25cqw;overflow:hidden;border-radius:2.4cqw;background:#1E1E22}
+.cr{position:absolute;width:7.6cqw;display:flex;flex-direction:column;transition:transform .16s ease-out,opacity .3s}
+.top{display:block;width:100%;height:3.5cqw;margin-bottom:-.4cqw;flex-shrink:0}.body{flex:1;border-radius:2.6cqw 2.6cqw 1.2cqw 1.2cqw;padding-top:1cqw;display:block}.body svg{display:block;width:100%}
+.keys{position:absolute;left:0;right:0;bottom:0;height:21cqw;display:flex;gap:.4cqw;background:#141416;padding-top:.4cqw}
+.wk{flex:1;border-radius:0 0 1.4cqw 1.4cqw;display:flex;align-items:flex-end;justify-content:center;padding-bottom:1.6cqw}
+.bk{position:absolute;top:.4cqw;width:6.4cqw;height:11.5cqw;margin-left:-3.2cqw;border-radius:0 0 1cqw 1cqw;background:#25252A}
+.rnd{position:absolute;top:2.5cqw;width:9cqw;height:9cqw;box-sizing:border-box;padding:2.2cqw;border-radius:50%;background:#2B2B31}.rnd svg,.pic svg{display:block;width:100%}
+.row{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:3cqw}
+.door{position:relative;width:27cqw;height:33cqw;border-radius:3cqw;overflow:hidden}.door i{position:absolute;width:3.6cqw;height:3.6cqw;border-radius:1cqw}.pic{display:block;width:17cqw;margin:0 auto}
+.card{width:25cqw;height:33cqw;box-sizing:border-box;border-radius:2.4cqw;background:#25252A;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.4cqw;font:700 3.7cqw/4.6cqw Sora,sans-serif}.card small{font:500 3.2cqw/4cqw Inter,sans-serif;color:#A3A09A}.av{width:12cqw;height:12cqw;border-radius:50%;text-align:center;font:700 6cqw/12cqw Sora,sans-serif}
+.trail{position:absolute;top:2.5cqw;left:13cqw;right:13cqw;height:9cqw;display:flex;align-items:center;justify-content:center;gap:1.3cqw}
+.panel{background:#1E1E22;border-radius:20px;padding:20px}.set{margin-top:20px;padding-top:20px;border-top:1px solid #3A3A41;display:flex;flex-direction:column;gap:24px}.hold{position:relative;width:80px;height:80px;border-radius:50%;background:#2B2B31;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;flex-shrink:0}
+.seg{min-height:48px;padding:0 18px;border-radius:12px;background:#2E2E34;font-weight:600}input[type=range]{width:100%;height:44px;margin:0;accent-color:#F2A93B}
+.four{gap:2cqw}.four .door{width:21cqw;height:30cqw}.phase{position:absolute;top:2.2cqw;left:0;right:0;display:flex;justify-content:center;gap:2cqw;pointer-events:none}.phase span,.phase button{width:6.6cqw;height:6.6cqw;box-sizing:border-box;padding:1.4cqw;border-radius:50%}.phase svg{display:block;width:100%}
+.dots{position:absolute;top:9.8cqw;left:0;right:0;height:3cqw;display:flex;align-items:center;justify-content:center;gap:1.2cqw}.stone{position:absolute;width:13cqw;height:13cqw;border-radius:50%;display:flex;align-items:center;justify-content:center}.stone svg{width:7cqw;height:7cqw}
+@keyframes glow{50%{filter:brightness(1.14)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="page">
+<header><h1>Le jeu pour apprendre</h1><p>L’enfant suit un chemin de six pierres. À chaque pierre, il écoute, il joue avec la lumière, puis il joue sans elle. Au bout, il joue seul le début d’une vraie chanson.</p></header>
+<section id="accueil">
+<h2>Une quatrième porte</h2>
+<p>Les trois autres jeux restent là pour découvrir et s’amuser.</p>
+<div class="stage"><div class="row four">
+<div class="door" style="background:#25365C"><span class="cr" aria-hidden="true" style="left:2.3cqw;bottom:0;height:17cqw"><svg class="top" viewBox="0 0 70 32"><path d="M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z" fill="#F2A93B"/></svg><span class="body" style="background:#F2A93B"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span><span class="cr" aria-hidden="true" style="left:11.2cqw;bottom:6cqw;height:15cqw"><svg class="top" viewBox="0 0 70 32"><path d="M8 30L14 6 32 26zM62 30L56 6 38 26z" fill="#FF7A59"/></svg><span class="body" style="background:#FF7A59"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></div>
+<div class="door" style="background:#4A2740"><span class="cr" aria-hidden="true" style="left:2.3cqw;bottom:0;height:14cqw"><svg class="top" viewBox="0 0 70 32"><path d="M17 30L22 10 30 22 35 4 40 22 48 10 53 30z" fill="#4FD1C5"/></svg><span class="body" style="background:#4FD1C5"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M15 12q7 6 14 0M41 12q7 6 14 0" stroke-width="4"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span><span class="cr" aria-hidden="true" style="left:11.2cqw;bottom:0;height:13cqw"><svg class="top" viewBox="0 0 70 32"><path d="M20 30L35 2 50 30z" fill="#B49CFF"/></svg><span class="body" style="background:#B49CFF"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M15 12q7 6 14 0M41 12q7 6 14 0" stroke-width="4"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></div>
+<div class="door" style="background:#1F4A46"><span style="position:absolute;left:10cqw;top:2.5cqw;width:9cqw"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M62 10A42 42 0 1 0 90 66 34 34 0 0 1 62 10z" fill="#F2F0EC"/></svg></span><span class="cr" aria-hidden="true" style="left:2.3cqw;bottom:0;height:11cqw"><svg class="top" viewBox="0 0 70 32"><path d="M35 20L12 8V32zM35 20L58 8V32z" fill="#FF8FB1"/></svg><span class="body" style="background:#FF8FB1"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span><span class="cr" aria-hidden="true" style="left:11.2cqw;bottom:0;height:12cqw"><svg class="top" viewBox="0 0 70 32"><path d="M33 30V18C18 18 14 8 14 4C28 4 34 10 35 16C36 10 42 4 56 4C56 8 52 18 37 18V30z" fill="#B8E05A"/></svg><span class="body" style="background:#B8E05A"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></div>
+<a class="door" href="#chemin" aria-label="Apprendre" style="background:#6B3A1E;box-shadow:0 0 0 .5cqw #1E1E22,0 0 0 1cqw #F2A93B"><svg viewBox="0 0 210 300" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%"><path d="M30 262C90 262 60 190 110 180S190 150 170 100" fill="none" stroke="#F2F0EC" stroke-width="9" stroke-linecap="round" stroke-dasharray="1 24"/><path d="M168 26l9 19 21 3-15 14 4 21-19-10-19 10 4-21-15-14 21-3z" fill="#F2A93B"/></svg><span class="cr" aria-hidden="true" style="left:2.3cqw;bottom:0;height:11cqw"><svg class="top" viewBox="0 0 70 32"><path d="M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z" fill="#7AA7FF"/></svg><span class="body" style="background:#7AA7FF"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></a>
+</div><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a></div>
+</section>
+<section id="chemin">
+<h2>Le chemin, à essayer</h2>
+<p>Touche une pierre, son activé. Dans la maquette, toutes les pierres sont ouvertes.</p>
+<div class="stage">
+<sc-if value="{{onMap}}" hint-placeholder-val="{{true}}">
+<svg viewBox="0 0 1000 562" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%"><path d="M130 420C210 420 200 250 290 250S390 420 470 420 560 230 640 230 730 400 800 400 870 300 870 200" fill="none" stroke="#4A4A53" stroke-width="16" stroke-linecap="round" stroke-dasharray="1 34"/></svg>
+<sc-for list="{{stones}}" as="s" hint-placeholder-count="6"><button class="stone" onClick="{{s.go}}" aria-label="{{s.label}}" style="{{s.style}}"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="{{s.icon}}" fill="{{s.ink}}" stroke="{{s.ink}}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/></svg></button></sc-for>
+<sc-for list="{{stars}}" as="s" hint-placeholder-count="2"><span style="{{s.style}}"><svg viewBox="0 0 24 24" aria-hidden="true" style="display:block"><path d="M12 2l3 6.500 7 .8-5.200 4.800 1.500 7L12 17.600 5.700 21l1.500-7L2 9.300l7-.8z" fill="#F2A93B" stroke="#1E1E22" stroke-width="1.500" stroke-linejoin="round"/></svg></span></sc-for>
+<sc-for list="{{walker}}" as="n" hint-placeholder-count="1"><span class="cr" aria-hidden="true" style="{{n.style}}"><svg class="top" viewBox="0 0 70 32"><path d="M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z" fill="#7AA7FF"/></svg><span class="body" style="background:#7AA7FF"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></sc-for>
+</sc-if>
+<sc-if value="{{inGame}}" hint-placeholder-val="{{false}}">
+<div class="phase"><sc-if value="{{isEar}}" hint-placeholder-val="{{false}}"><button onClick="{{again}}" aria-label="Réécouter" style="background:#F2A93B;pointer-events:auto"><svg viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9a5 5 0 0 1 10 0c0 4-4 4-4 8a3 3 0 0 1-5.500 1.500M10 9a2 2 0 0 1 4 0"/></svg></button></sc-if>
+<sc-if value="{{isPhrase}}" hint-placeholder-val="{{true}}"><button onClick="{{again}}" aria-label="Réécouter" style="{{p0}}"><svg viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9a5 5 0 0 1 10 0c0 4-4 4-4 8a3 3 0 0 1-5.500 1.500M10 9a2 2 0 0 1 4 0"/></svg></button><span style="{{p1}}"><svg viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.800V15h7v-1.200A6 6 0 0 0 12 3z"/></svg></span><span style="{{p2}}"><svg viewBox="0 0 24 24" fill="none" stroke="#1A1200" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.700 5.800 6.300.7-4.700 4.300 1.300 6.200L12 17l-5.600 3 1.300-6.200L3 9.500l6.300-.7z"/></svg></span></sc-if></div>
+<div class="dots"><sc-for list="{{dots}}" as="t" hint-placeholder-count="5"><span style="{{t.style}}"></span></sc-for></div>
+<sc-for list="{{g.notes}}" as="n" hint-placeholder-count="8"><span class="cr" aria-hidden="true" style="{{n.style}}"><svg class="top" viewBox="0 0 70 32"><path d="{{n.top}}" fill="{{n.color}}"/></svg><span class="body" style="{{n.fill}}"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="{{n.eyes}}" stroke-width="{{n.eyesW}}"/><path d="{{n.mouth}}" stroke-width="{{n.mouthW}}"/></svg></span></span></sc-for>
+<div class="keys"><sc-for list="{{g.whites}}" as="k" hint-placeholder-count="8"><button class="wk" onClick="{{k.press}}" aria-label="{{k.label}}" style="{{k.style}}"><span style="{{k.dot}}"></span></button></sc-for>
+<sc-for list="{{g.blacks}}" as="k" hint-placeholder-count="5"><button class="bk" onClick="{{k.press}}" aria-label="Touche noire" style="{{k.style}}"></button></sc-for></div>
+
+<button class="rnd" onClick="{{toMap}}" aria-label="Retour au chemin" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></button></sc-if>
+<sc-if value="{{onMap}}" hint-placeholder-val="{{true}}"><a class="rnd" href="#accueil" aria-label="Accueil" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></a></sc-if><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a>
+</div>
+<p style="margin:14px 0 0;color:#F2F0EC;font-weight:600;min-height:52px" aria-live="polite">{{say}}</p>
+</section>
+<section id="lumiere">
+<h2>Comment la lumière s’efface</h2>
+<p style="display:block"><strong style="color:#F2F0EC">L’oreille :</strong> les personnages chantent, l’enfant regarde et écoute.<br><strong style="color:#F2F0EC">L’ampoule :</strong> la touche suivante brille, l’enfant répète.<br><strong style="color:#F2F0EC">L’étoile :</strong> plus de lumière, l’enfant joue de mémoire. S’il hésite quatre secondes ou se trompe, la lumière revient pour cette note.</p>
+
+</section>
+<section id="etapes">
+<h2>Les six pierres</h2>
+<p>Une pierre jouée sans aide gagne une étoile. Avec de l’aide, la suivante s’ouvre quand même, et l’enfant peut revenir quand il veut.</p>
+<ol style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:14px"><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#F2A93B;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">1</span><div><strong style="font-weight:600">Qui chante, le grand ou le petit ?</strong><br><span style="color:#C2BFB8">L’oreille : reconnaître un son grave et un son aigu.</span></div></li><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#7AA7FF;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">2</span><div><strong style="font-weight:600">Do</strong><br><span style="color:#C2BFB8">Trouver do et le jouer trois fois.</span></div></li><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#FF7A59;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">3</span><div><strong style="font-weight:600">Do, ré, mi</strong><br><span style="color:#C2BFB8">Trois touches voisines, dans l’ordre.</span></div></li><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#4FD1C5;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">4</span><div><strong style="font-weight:600">La première phrase</strong><br><span style="color:#C2BFB8">Do do do ré mi ré.</span></div></li><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#B49CFF;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">5</span><div><strong style="font-weight:600">La deuxième phrase</strong><br><span style="color:#C2BFB8">Do mi ré ré do, avec un saut.</span></div></li><li style="display:flex;gap:14px"><span style="flex-shrink:0;width:34px;height:34px;border-radius:50%;background:#B8E05A;color:#1A1200;font:700 18px/34px Sora,sans-serif;text-align:center">6</span><div><strong style="font-weight:600">Toute la mélodie</strong><br><span style="color:#C2BFB8">Le début d’Au clair de la lune, joué seul.</span></div></li></ol>
+</section>
+<section id="adultes">
+<h2>Ce que voit l’adulte</h2>
+<p>Dans l’espace derrière le cadenas : ce que l’enfant sait jouer seul.</p>
+<div class="panel"><div style="font:700 24px/30px Sora,sans-serif">Learning</div><div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;justify-content:space-between;gap:16px"><span>Low and high sounds</span><strong style="color:#5FD08A;font-weight:600">On their own</strong></div>
+<div style="display:flex;justify-content:space-between;gap:16px"><span>Do</span><strong style="color:#5FD08A;font-weight:600">On their own</strong></div>
+<div style="display:flex;justify-content:space-between;gap:16px"><span>Do, ré, mi</span><strong style="color:#F2A93B;font-weight:600">With help</strong></div>
+<div style="display:flex;justify-content:space-between;gap:16px"><span>First phrase</span><span style="color:#A3A09A">Not yet</span></div></div></div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":2680}}'>
+const COLORS = ["#F2A93B", "#7AA7FF", "#FF7A59", "#4FD1C5", "#B49CFF", "#B8E05A", "#FF8FB1", "#F2A93B"], TOPS = ["M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z", "M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z", "M8 30L14 6 32 26zM62 30L56 6 38 26z", "M17 30L22 10 30 22 35 4 40 22 48 10 53 30z", "M20 30L35 2 50 30z", "M33 30V18C18 18 14 8 14 4C28 4 34 10 35 16C36 10 42 4 56 4C56 8 52 18 37 18V30z", "M35 20L12 8V32zM35 20L58 8V32z", "M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z"], HEIGHTS = [17, 16, 15, 14, 13, 12, 11, 10], NAMES = ["do", "ré", "mi", "fa", "sol", "la", "si", "do aigu"], SEMI = [0, 2, 4, 5, 7, 9, 11, 12];
+const OPEN = "M22 12h.1M48 12h.1", SHUT = "M15 12q7 6 14 0M41 12q7 6 14 0", SMILE = "M27 25q8 8 16 0", SING = "M35 27h.1";
+const PHRASES = [null, [0, 0, 0], [0, 1, 2], [0, 0, 0, 1, 2, 1], [0, 2, 1, 1, 0], [0, 0, 0, 1, 2, 1, 0, 2, 1, 1, 0]], EARS = [0, 7, 7, 0];
+const LABELS = ['Le grand et le petit', 'Do', 'Do, ré, mi', 'La première phrase', 'La deuxième phrase', 'Toute la mélodie'];
+const SPOTS = [[13, 42], [29, 25], [47, 42], [64, 23], [80, 40], [87, 20]];
+const ICONS = ['M30 88V30M68 88V62', 'M50 50h.1', 'M20 72h.1M50 50h.1M80 28h.1', 'M14 60h.1M38 60h.1M62 40h.1M86 22h.1', 'M14 60h.1M38 22h.1M62 40h.1M86 60h.1', 'M58 14A38 38 0 1 0 84 64 31 31 0 0 1 58 14z'];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.timers = []; this.run = 0;
+    this.state = { step: null, phase: 0, pos: 0, help: false, helped: false, hit: null, off: null, dance: false, beat: 0, vol: 70, marks: [2, 2, 0, 0, 0, 0], at: 2 }; }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); if (this.ac) this.ac.close(); }
+  later(f, ms) { const run = this.run; this.timers.push(setTimeout(() => { if (run === this.run) f(); }, ms)); }
+  sound(semi) {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext;
+      this.ac = this.ac || new A(); if (this.ac.state === 'suspended') this.ac.resume();
+      const t = this.ac.currentTime, g = this.ac.createGain(), v = this.state.vol / 100 * 0.35;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+      g.connect(this.ac.destination);
+      [[1, 'triangle'], [2, 'sine']].forEach(([m, type]) => { const o = this.ac.createOscillator(); o.type = type; o.frequency.value = 261.63 * m * Math.pow(2, semi / 12); o.connect(g); o.start(t); o.stop(t + 1.2); });
+    } catch (e) {}
+  }
+  sing(i) { this.sound(SEMI[i]); this.setState({ hit: i }); this.later(() => this.setState((s) => (s.hit === i ? { hit: null } : null)), 300); }
+  notes() { return this.state.step === 0 ? EARS : PHRASES[this.state.step]; }
+  start(step) { this.run++; this.setState({ step, phase: 0, pos: 0, help: false, helped: false, hit: null, off: null, dance: false }); this.later(() => this.listen(), 500); }
+  listen() {
+    if (this.state.step === 0) { this.sound(SEMI[EARS[this.state.pos]]); return; }
+    const notes = this.notes(); this.setState({ phase: 0, pos: 0, help: false });
+    notes.forEach((n, i) => this.later(() => { this.sing(n); this.setState({ pos: i + 1 }); }, 300 + i * 520));
+    this.later(() => this.setState({ phase: 1, pos: 0 }), 700 + notes.length * 520);
+  }
+  again() { if (this.state.dance) return; this.run++; this.setState({ hit: null, off: null }); this.listen(); }
+  wait() { const pos = this.state.pos, phase = this.state.phase; clearTimeout(this.idle); if (phase !== 2) return;
+    const run = this.run; this.idle = setTimeout(() => { if (run === this.run && this.state.phase === 2 && this.state.pos === pos && !this.state.dance) this.setState({ help: true, helped: true }); }, 4000); this.timers.push(this.idle); }
+  press(i) {
+    const s = this.state; if (s.dance) return;
+    if (s.step !== 0 && s.phase === 0) return;
+    const notes = this.notes();
+    if (notes[s.pos] !== i) { this.sound(SEMI[i]); this.setState({ off: i }); this.later(() => this.setState({ off: null }), 300);
+      if (s.step === 0) { this.setState({ helped: true }); this.later(() => this.listen(), 900); } else if (s.phase === 2) this.setState({ help: true, helped: true });
+      return; }
+    this.sing(i); const pos = s.pos + 1; this.setState({ pos, help: false });
+    if (pos < notes.length) { if (s.step === 0) this.later(() => this.listen(), 1000); else this.wait(); return; }
+    if (s.step !== 0 && s.phase === 1) { this.later(() => { this.setState({ phase: 2, pos: 0 }); this.wait(); }, 900); return; }
+    this.finish();
+  }
+  finish() {
+    const { step, helped } = this.state, marks = this.state.marks.slice(); marks[step] = Math.max(marks[step], helped ? 1 : 2);
+    this.setState({ marks, dance: true });
+    [0, 2, 4, 7].forEach((n, b) => this.later(() => { this.sound(SEMI[n]); this.setState({ beat: b }); }, 700 + b * 260));
+    this.later(() => this.toMap(Math.min(step + 1, 5)), 2600);
+  }
+  toMap(at) { const to = typeof at === 'number' ? at : this.state.step; this.run++; this.setState({ step: null, hit: null, off: null, dance: false, at: to }); }
+  renderVals() {
+    const s = this.state, ear = s.step === 0, game = s.step !== null, notes = game ? this.notes() : [];
+    const tgt = game && !ear && !s.dance && (s.phase === 1 || (s.phase === 2 && s.help)) ? notes[s.pos] : null;
+    const chars = COLORS.map((color, i) => { const up = s.hit === i || (s.dance && i % 2 === s.beat % 2), quiet = ear && !s.dance && i !== 0 && i !== 7;
+      return { color, top: TOPS[i], fill: 'background:' + color, eyes: quiet ? SHUT : OPEN, eyesW: quiet ? 4 : 10, mouth: up ? SING : SMILE, mouthW: up ? 13 : 4,
+        style: `left:${i * 12.5 + 2.45}cqw;bottom:21cqw;height:${HEIGHTS[i]}cqw;opacity:${quiet ? 0.35 : 1};transform:${up ? 'translateY(-4cqw)' : s.off === i ? 'rotate(8deg)' : 'none'}` }; });
+    const whites = COLORS.map((c, i) => { const on = tgt === i || s.hit === i;
+      return { label: 'Touche ' + NAMES[i], press: () => this.press(i), style: `background:${on ? c : '#F2F0EC'};` + (tgt === i ? `box-shadow:0 0 3cqw .6cqw ${c};z-index:1;animation:glow 1.2s ease-in-out infinite` : ''), dot: `width:4.6cqw;height:4.6cqw;border-radius:50%;background:${on ? '#FFFFFF' : c}` }; });
+    const blacks = [[1, 1], [2, 3], [4, 6], [5, 8], [6, 10]].map(([x, semi]) => ({ style: `left:${x * 12.5}cqw;z-index:2`, press: () => { if (!s.dance && (ear || s.phase > 0)) this.sound(semi); } }));
+    const ph = (i) => `background:${s.phase === i ? '#F2A93B' : '#6B6B74'};transform:scale(${s.phase === i ? 1 : 0.8})`;
+    const says = game ? (s.dance ? 'Bravo ! La pierre est gagnée.' : ear ? 'Écoute, puis touche celui qui a chanté : le grand à gauche ou le petit à droite.' : ['Écoute les personnages.', 'À toi, avec la lumière.', s.help ? 'La lumière revient pour aider.' : 'À toi, sans la lumière.'][s.phase]) : 'Touche une pierre pour commencer.';
+    return { g: { notes: chars, whites, blacks }, say: says, onMap: !game, inGame: game, isEar: ear, isPhrase: game && !ear, again: () => this.again(), toMap: () => this.toMap(),
+      p0: ph(0) + ';pointer-events:auto', p1: ph(1), p2: ph(2),
+      dots: notes.map((n, i) => { const done = i < s.pos, now = i === s.pos, show = done || (!ear && s.phase < 2); const col = show ? COLORS[n] : '#8A8A94', d = now ? 3 : 2.2; return { style: `width:${d}cqw;height:${d}cqw;border-radius:50%;box-sizing:border-box;flex-shrink:0;border:.5cqw solid ${col};background:${done ? col : 'none'}` }; }),
+      stones: SPOTS.map(([x, y], i) => { const open = i <= s.at || s.marks[i] > 0; return { label: LABELS[i], go: () => this.start(i), icon: ICONS[i], ink: open ? '#1A1200' : '#C2BFB8', style: `left:${x - 6.5}cqw;top:${y - 6.5}cqw;background:${open ? COLORS[i] : '#3A3A41'}` }; }),
+      stars: SPOTS.filter((_, i) => s.marks[i] === 2).map(([x, y]) => ({ style: `position:absolute;left:${x + 2.2}cqw;top:${y - 8.5}cqw;width:6cqw;pointer-events:none` })),
+      walker: [{ style: `left:${SPOTS[s.at][0] - 13.4}cqw;top:${SPOTS[s.at][1] - 11}cqw;width:6cqw;height:12cqw;pointer-events:none` }] };
+  }
+}
+</script>
+</body>
+</html>

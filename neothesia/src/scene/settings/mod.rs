@@ -85,6 +85,15 @@ fn profile_action(root: Option<&Path>, interaction: &SettingsInteraction) -> Opt
                 .rename(id, name)
                 .map(|()| "Profile renamed".to_string())
         }),
+        I::SetLocalProfileKids(id, on) => ("change", &move |store| {
+            store.set_kids(id, *on).map(|()| {
+                match on {
+                    true => "Kids mode turned on",
+                    false => "Kids mode turned off",
+                }
+                .to_string()
+            })
+        }),
         I::DeleteLocalProfile(id) => ("remove", &move |store| {
             store
                 .delete(id)
@@ -345,7 +354,8 @@ impl SettingsScene {
             SettingsInteraction::CreateLocalProfile(_)
             | SettingsInteraction::SwitchLocalProfile(_)
             | SettingsInteraction::RenameLocalProfile(..)
-            | SettingsInteraction::DeleteLocalProfile(_) => {
+            | SettingsInteraction::DeleteLocalProfile(_)
+            | SettingsInteraction::SetLocalProfileKids(..) => {
                 let root = neothesia_core::utils::resources::installation_data_dir();
                 match profile_action(root.as_deref(), &interaction) {
                     Some(ProfileAction::Request(request)) => ctx.profile_request = Some(request),
@@ -704,6 +714,20 @@ mod tests {
             ProfileAction::Changed(_)
         ));
         assert_eq!(names(), ["Default", "Robin"]);
+        assert_eq!(
+            act(I::SetLocalProfileKids("nova".into(), true)),
+            ProfileAction::Changed("Kids mode turned on".into())
+        );
+        assert!(crate::profiles::Players::read(dir.path()).list[1].kids);
+        assert_eq!(
+            act(I::SetLocalProfileKids("nova".into(), false)),
+            ProfileAction::Changed("Kids mode turned off".into())
+        );
+        assert!(!crate::profiles::Players::read(dir.path()).list[1].kids);
+        assert!(matches!(
+            act(I::SetLocalProfileKids("default".into(), true)),
+            ProfileAction::Failed(m) if m.starts_with("Could not change profile: ")
+        ));
         assert!(matches!(
             act(I::DeleteLocalProfile("nova".into())),
             ProfileAction::Changed(_)

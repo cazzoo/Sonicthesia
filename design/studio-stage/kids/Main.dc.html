@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Le mode enfant</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141416}a{color:#F2A93B}a:hover{color:#FFC46B}
+.page{max-width:960px;margin:0 auto;padding:32px 16px 64px;box-sizing:border-box;display:flex;flex-direction:column;gap:56px;color:#F2F0EC;font:400 17px/26px Inter,system-ui,sans-serif}
+h1{margin:0 0 12px;font:800 40px/44px Sora,sans-serif;letter-spacing:-.03em}h2{margin:0 0 6px;font:700 24px/30px Sora,sans-serif}p{margin:0 0 16px;color:#C2BFB8;max-width:64ch}
+section{container-type:inline-size;scroll-margin-top:16px}button{font:inherit;color:inherit;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+.stage{position:relative;height:56.25cqw;overflow:hidden;border-radius:2.4cqw;background:#1E1E22}
+.cr{position:absolute;width:7.6cqw;display:flex;flex-direction:column;transition:transform .16s ease-out,opacity .3s}
+.top{display:block;width:100%;height:3.5cqw;margin-bottom:-.4cqw;flex-shrink:0}.body{flex:1;border-radius:2.6cqw 2.6cqw 1.2cqw 1.2cqw;padding-top:1cqw;display:block}.body svg{display:block;width:100%}
+.keys{position:absolute;left:0;right:0;bottom:0;height:21cqw;display:flex;gap:.4cqw;background:#141416;padding-top:.4cqw}
+.wk{flex:1;border-radius:0 0 1.4cqw 1.4cqw;display:flex;align-items:flex-end;justify-content:center;padding-bottom:1.6cqw}
+.bk{position:absolute;top:.4cqw;width:6.4cqw;height:11.5cqw;margin-left:-3.2cqw;border-radius:0 0 1cqw 1cqw;background:#25252A}
+.rnd{position:absolute;top:2.5cqw;width:9cqw;height:9cqw;box-sizing:border-box;padding:2.2cqw;border-radius:50%;background:#2B2B31}.rnd svg,.pic svg{display:block;width:100%}
+.row{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:3cqw}
+.door{position:relative;width:27cqw;height:33cqw;border-radius:3cqw;overflow:hidden}.door i{position:absolute;width:3.6cqw;height:3.6cqw;border-radius:1cqw}.pic{display:block;width:17cqw;margin:0 auto}
+.card{width:25cqw;height:33cqw;box-sizing:border-box;border-radius:2.4cqw;background:#25252A;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.4cqw;font:700 3.7cqw/4.6cqw Sora,sans-serif}.card small{font:500 3.2cqw/4cqw Inter,sans-serif;color:#A3A09A}.av{width:12cqw;height:12cqw;border-radius:50%;text-align:center;font:700 6cqw/12cqw Sora,sans-serif}
+.trail{position:absolute;top:2.5cqw;left:13cqw;right:13cqw;height:9cqw;display:flex;align-items:center;justify-content:center;gap:1.3cqw}
+.panel{background:#1E1E22;border-radius:20px;padding:20px}.set{margin-top:20px;padding-top:20px;border-top:1px solid #3A3A41;display:flex;flex-direction:column;gap:24px}.hold{position:relative;width:80px;height:80px;border-radius:50%;background:#2B2B31;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;flex-shrink:0}
+.seg{min-height:48px;padding:0 18px;border-radius:12px;background:#2E2E34;font-weight:600}input[type=range]{width:100%;height:44px;margin:0;accent-color:#F2A93B}
+@keyframes glow{50%{filter:brightness(1.14)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="page">
+<header><h1>Le mode enfant</h1><p>Chaque note est un petit personnage. Rien à lire, rien à rater, aucun score. Les trois jeux ci-dessous marchent : active le son et touche les touches.</p></header>
+<section id="entrer">
+<h2>L’enfant choisit son personnage</h2>
+<p>Un adulte crée un joueur « enfant ». Sa carte porte un personnage au lieu d’une lettre, et ouvre directement son univers.</p>
+<div class="stage"><div style="position:absolute;top:6cqw;width:100%;text-align:center;font:800 5cqw/6cqw Sora,sans-serif">Who’s playing?</div>
+<div class="row" style="padding-top:10cqw">
+<div class="card"><span class="av" style="background:#3A3226;color:#F2A93B">A</span>Alex<small>Level 7</small></div>
+<div class="card" style="background:#25365C;box-shadow:0 0 0 .4cqw #141416,0 0 0 .9cqw #F2A93B"><span style="position:relative;width:7cqw;height:17cqw"><span class="cr" aria-hidden="true" style="left:0;bottom:0;height:16cqw"><svg class="top" viewBox="0 0 70 32"><path d="M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z" fill="#7AA7FF"/></svg><span class="body" style="background:#7AA7FF"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></span>Noa</div>
+<div class="card" style="background:none;border:.3cqw dashed #6B6B74"><span class="av" style="background:#25252A;color:#F2F0EC">+</span>New player</div>
+</div></div>
+</section>
+<section id="accueil">
+<h2>Trois portes, sans texte</h2>
+<p>Jouer librement, réveiller les notes, première chanson. Touche une porte pour voir le jeu.</p>
+<div class="stage"><div class="row">
+<a class="door" href="#jouer" aria-label="Jouer librement" style="background:#25365C"><span class="cr" aria-hidden="true" style="left:4cqw;bottom:0;height:17cqw"><svg class="top" viewBox="0 0 70 32"><path d="M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z" fill="#F2A93B"/></svg><span class="body" style="background:#F2A93B"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span><span class="cr" aria-hidden="true" style="left:15cqw;bottom:7cqw;height:15cqw"><svg class="top" viewBox="0 0 70 32"><path d="M8 30L14 6 32 26zM62 30L56 6 38 26z" fill="#FF7A59"/></svg><span class="body" style="background:#FF7A59"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M35 27h.1" stroke-width="13"/></svg></span></span><i style="left:16.8cqw;bottom:27cqw;background:#FF7A59"></i><i style="left:6cqw;bottom:24cqw;background:#F2A93B"></i></a>
+<a class="door" href="#reveiller" aria-label="Réveiller les notes" style="background:#4A2740"><span class="cr" aria-hidden="true" style="left:4cqw;bottom:0;height:14cqw"><svg class="top" viewBox="0 0 70 32"><path d="M17 30L22 10 30 22 35 4 40 22 48 10 53 30z" fill="#4FD1C5"/></svg><span class="body" style="background:#4FD1C5"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M15 12q7 6 14 0M41 12q7 6 14 0" stroke-width="4"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span><span class="cr" aria-hidden="true" style="left:15cqw;bottom:0;height:13cqw"><svg class="top" viewBox="0 0 70 32"><path d="M20 30L35 2 50 30z" fill="#B49CFF"/></svg><span class="body" style="background:#B49CFF"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M15 12q7 6 14 0M41 12q7 6 14 0" stroke-width="4"/><path d="M27 25q8 8 16 0" stroke-width="4"/></svg></span></span></a>
+<a class="door" href="#chanson" aria-label="Première chanson" style="background:#1F4A46"><span style="position:absolute;left:12cqw;top:3cqw;width:11cqw"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M62 10A42 42 0 1 0 90 66 34 34 0 0 1 62 10z" fill="#F2F0EC"/></svg></span><span class="cr" aria-hidden="true" style="left:4cqw;bottom:0;height:11cqw"><svg class="top" viewBox="0 0 70 32"><path d="M35 20L12 8V32zM35 20L58 8V32z" fill="#FF8FB1"/></svg><span class="body" style="background:#FF8FB1"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M35 27h.1" stroke-width="13"/></svg></span></span><span class="cr" aria-hidden="true" style="left:15cqw;bottom:0;height:12cqw"><svg class="top" viewBox="0 0 70 32"><path d="M33 30V18C18 18 14 8 14 4C28 4 34 10 35 16C36 10 42 4 56 4C56 8 52 18 37 18V30z" fill="#B8E05A"/></svg><span class="body" style="background:#B8E05A"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="M22 12h.1M48 12h.1" stroke-width="10"/><path d="M35 27h.1" stroke-width="13"/></svg></span></span></a>
+</div><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a></div>
+</section>
+<section id="jouer">
+<h2>Jouer librement</h2>
+<p>Chaque touche fait chanter son personnage et envoie une note dans le ciel. Les graves sont grands, les aigus petits.</p>
+<div class="stage">
+<sc-for list="{{bars}}" as="b" hint-placeholder-count="5"><i style="{{b.style}}"></i></sc-for>
+<sc-for list="{{free.notes}}" as="n" hint-placeholder-count="8"><span class="cr" aria-hidden="true" style="{{n.style}}"><svg class="top" viewBox="0 0 70 32"><path d="{{n.top}}" fill="{{n.color}}"/></svg><span class="body" style="{{n.fill}}"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="{{n.eyes}}" stroke-width="{{n.eyesW}}"/><path d="{{n.mouth}}" stroke-width="{{n.mouthW}}"/></svg></span></span></sc-for>
+<div class="keys"><sc-for list="{{free.whites}}" as="k" hint-placeholder-count="8"><button class="wk" onClick="{{k.press}}" aria-label="{{k.label}}" style="{{k.style}}"><span style="{{k.dot}}"></span></button></sc-for>
+<sc-for list="{{free.blacks}}" as="k" hint-placeholder-count="5"><button class="bk" onClick="{{k.press}}" aria-label="Touche noire" style="{{k.style}}"></button></sc-for></div>
+<a class="rnd" href="#accueil" aria-label="Accueil" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></a><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a>
+</div>
+</section>
+<section id="reveiller">
+<h2>Réveiller les notes</h2>
+<p>Une touche brille : l’enfant la trouve et le personnage se réveille. Une autre touche sonne aussi, sans signal d’erreur. Quand tous sont réveillés, ils dansent.</p>
+<div class="stage">
+<sc-for list="{{wake.notes}}" as="n" hint-placeholder-count="8"><span class="cr" aria-hidden="true" style="{{n.style}}"><svg class="top" viewBox="0 0 70 32"><path d="{{n.top}}" fill="{{n.color}}"/></svg><span class="body" style="{{n.fill}}"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="{{n.eyes}}" stroke-width="{{n.eyesW}}"/><path d="{{n.mouth}}" stroke-width="{{n.mouthW}}"/></svg></span></span></sc-for>
+<div class="keys"><sc-for list="{{wake.whites}}" as="k" hint-placeholder-count="8"><button class="wk" onClick="{{k.press}}" aria-label="{{k.label}}" style="{{k.style}}"><span style="{{k.dot}}"></span></button></sc-for>
+<sc-for list="{{wake.blacks}}" as="k" hint-placeholder-count="5"><button class="bk" onClick="{{k.press}}" aria-label="Touche noire" style="{{k.style}}"></button></sc-for></div>
+<a class="rnd" href="#accueil" aria-label="Accueil" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></a><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a>
+</div>
+</section>
+<section id="chanson">
+<h2>Première chanson</h2>
+<p>L’enfant choisit une image, puis suit la lumière. La chanson attend chaque note, aussi longtemps qu’il faut. Au clair de la lune commence avec trois notes seulement.</p>
+<sc-if value="{{picking}}" hint-placeholder-val="{{true}}"><div class="stage"><div class="row">
+<button class="door" onClick="{{pickMoon}}" aria-label="Au clair de la lune" style="background:#25365C"><span class="pic"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M62 10A42 42 0 1 0 90 66 34 34 0 0 1 62 10z" fill="#F2F0EC"/></svg></span></button>
+<button class="door" onClick="{{pickLamb}}" aria-label="Mary Had a Little Lamb" style="background:#2F6B45"><span class="pic"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M34 66v24M62 66v24" stroke="#1A1200" stroke-width="8" stroke-linecap="round"/><g fill="#F2F0EC"><circle cx="32" cy="50" r="18"/><circle cx="48" cy="40" r="19"/><circle cx="64" cy="50" r="18"/><circle cx="48" cy="60" r="19"/></g><rect x="66" y="26" width="24" height="32" rx="12" fill="#1A1200"/><path d="M78 38h.1" stroke="#F2F0EC" stroke-width="6" stroke-linecap="round"/></svg></span></button>
+<button class="door" onClick="{{pickStar}}" aria-label="Twinkle Twinkle Little Star" style="background:#4A3A78"><span class="pic"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 10l12 26 28 3-21 19 6 28-25-14-25 14 6-28-21-19 28-3z" fill="#F2F0EC" stroke="#F2F0EC" stroke-width="6" stroke-linejoin="round"/></svg></span></button>
+</div><a class="rnd" href="#accueil" aria-label="Accueil" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></a><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a></div></sc-if>
+<sc-if value="{{singing}}" hint-placeholder-val="{{false}}"><div class="stage">
+<div class="trail"><sc-for list="{{trail}}" as="t" hint-placeholder-count="11"><span style="{{t.style}}"></span></sc-for></div>
+<sc-for list="{{song.notes}}" as="n" hint-placeholder-count="8"><span class="cr" aria-hidden="true" style="{{n.style}}"><svg class="top" viewBox="0 0 70 32"><path d="{{n.top}}" fill="{{n.color}}"/></svg><span class="body" style="{{n.fill}}"><svg viewBox="0 0 70 40" fill="none" stroke="#1A1200" stroke-linecap="round"><path d="{{n.eyes}}" stroke-width="{{n.eyesW}}"/><path d="{{n.mouth}}" stroke-width="{{n.mouthW}}"/></svg></span></span></sc-for>
+<div class="keys"><sc-for list="{{song.whites}}" as="k" hint-placeholder-count="8"><button class="wk" onClick="{{k.press}}" aria-label="{{k.label}}" style="{{k.style}}"><span style="{{k.dot}}"></span></button></sc-for>
+<sc-for list="{{song.blacks}}" as="k" hint-placeholder-count="5"><button class="bk" onClick="{{k.press}}" aria-label="Touche noire" style="{{k.style}}"></button></sc-for></div>
+<a class="rnd" href="#accueil" aria-label="Accueil" style="left:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#F2F0EC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M6 9v11h12V9"/></svg></a><a class="rnd" href="#adultes" aria-label="Cadenas des adultes" style="right:2.5cqw"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></a>
+</div></sc-if>
+</section>
+<section id="adultes">
+<h2>Sortir : un geste d’adulte</h2>
+<p>Garde le cadenas appuyé trois secondes. La touche Échap maintenue fera pareil. Cet espace reste en anglais, comme le reste de l’application.</p>
+<div class="panel">
+<div style="display:flex;align-items:center;gap:16px"><button class="hold" onPointerDown="{{holdOn}}" onPointerUp="{{holdOff}}" onPointerLeave="{{holdOff}}" onPointerCancel="{{holdOff}}" onKeyDown="{{holdKey}}" onKeyUp="{{holdOff}}" aria-label="Maintenir trois secondes"><svg viewBox="0 0 80 80" aria-hidden="true" style="position:absolute;inset:0"><circle cx="40" cy="40" r="36" fill="none" stroke="#3A3A41" stroke-width="6"/><circle cx="40" cy="40" r="36" fill="none" stroke="#F2A93B" stroke-width="6" stroke-linecap="round" transform="rotate(-90 40 40)" stroke-dasharray="227" style="{{ring}}"/></svg><span style="width:34px;height:34px"><svg viewBox="0 0 24 24" fill="none" stroke="#A3A09A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg></span></button>
+<div style="flex:1;font-weight:600">{{holdText}}</div></div>
+<sc-if value="{{open}}" hint-placeholder-val="{{true}}">
+<div class="set"><div style="font:700 24px/30px Sora,sans-serif">Grown-ups</div>
+<label style="display:flex;flex-direction:column;gap:10px">Loudest volume<input type="range" min="20" max="100" value="{{vol}}" onChange="{{setVol}}"></label>
+<div>Play time<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><sc-for list="{{times}}" as="t" hint-placeholder-count="3"><button class="seg" onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="{{t.style}}">{{t.label}}</button></sc-for></div></div>
+<div style="display:flex;flex-wrap:wrap;gap:12px"><button class="seg" onClick="{{close}}" style="background:#F2A93B;color:#1A1200">Back to the game</button><button class="seg">Leave kids mode</button></div></div>
+</sc-if></div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":4240}}'>
+const COLORS = ["#F2A93B", "#7AA7FF", "#FF7A59", "#4FD1C5", "#B49CFF", "#B8E05A", "#FF8FB1", "#F2A93B"], TOPS = ["M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z", "M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z", "M8 30L14 6 32 26zM62 30L56 6 38 26z", "M17 30L22 10 30 22 35 4 40 22 48 10 53 30z", "M20 30L35 2 50 30z", "M33 30V18C18 18 14 8 14 4C28 4 34 10 35 16C36 10 42 4 56 4C56 8 52 18 37 18V30z", "M35 20L12 8V32zM35 20L58 8V32z", "M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z"], HEIGHTS = [17, 16, 15, 14, 13, 12, 11, 10], NAMES = ["do", "ré", "mi", "fa", "sol", "la", "si", "do aigu"], SEMI = [0, 2, 4, 5, 7, 9, 11, 12], ORDER = [0, 2, 4, 1, 3, 5, 6, 7];
+const OPEN = "M22 12h.1M48 12h.1", SHUT = "M15 12q7 6 14 0M41 12q7 6 14 0", SMILE = "M27 25q8 8 16 0", SING = "M35 27h.1";
+const SONGS = { moon: [0, 0, 0, 1, 2, 1, 0, 2, 1, 1, 0], lamb: [2, 1, 0, 1, 2, 2, 2, 1, 1, 1, 2, 4, 4], star: [0, 0, 4, 4, 5, 5, 4, 3, 3, 2, 2, 1, 1, 0] };
+class Component extends DCLogic {
+  constructor(p) { super(p); this.timers = [];
+    this.state = { hit: { free: 2 }, off: {}, bars: [2, 4, 2, 0, 1], awake: [0, 2], song: null, pos: 0, dance: null, beat: 0, hold: false, open: true, vol: 70, time: 2 }; }
+  componentWillUnmount() { this.timers.forEach(clearTimeout); clearTimeout(this.holdT); if (this.ac) this.ac.close(); }
+  later(f, ms) { this.timers.push(setTimeout(f, ms)); }
+  sound(semi) {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext;
+      this.ac = this.ac || new A(); if (this.ac.state === 'suspended') this.ac.resume();
+      const t = this.ac.currentTime, g = this.ac.createGain(), v = this.state.vol / 100 * 0.35;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+      g.connect(this.ac.destination);
+      [[1, 'triangle'], [2, 'sine']].forEach(([m, type]) => { const o = this.ac.createOscillator(); o.type = type; o.frequency.value = 261.63 * m * Math.pow(2, semi / 12); o.connect(g); o.start(t); o.stop(t + 1.2); });
+    } catch (e) {}
+  }
+  bump(stage, i, wrong) {
+    const key = wrong ? 'off' : 'hit';
+    this.setState((s) => ({ [key]: { ...s[key], [stage]: i } }));
+    this.later(() => this.setState((s) => s[key][stage] === i ? { [key]: { ...s[key], [stage]: null } } : null), 280);
+  }
+  target(stage) {
+    const s = this.state; if (s.dance) return null;
+    if (stage === 'wake') return ORDER.find((i) => !s.awake.includes(i));
+    if (stage === 'song' && s.song) return SONGS[s.song][s.pos];
+    return null;
+  }
+  press(stage, i) {
+    if (this.state.dance === stage) return;
+    this.sound(SEMI[i]);
+    if (stage === 'free') { this.bump(stage, i); this.setState((s) => ({ bars: [i, ...s.bars].slice(0, 6) })); return; }
+    const good = this.target(stage) === i;
+    this.bump(stage, i, !good);
+    if (!good) return;
+    if (stage === 'wake') { const awake = [...this.state.awake, i]; this.setState({ awake }); if (awake.length === 8) this.party(stage); }
+    else { const pos = this.state.pos + 1; this.setState({ pos }); if (pos === SONGS[this.state.song].length) this.party(stage); }
+  }
+  party(stage) {
+    this.later(() => this.setState({ dance: stage }), 500);
+    [0, 2, 4, 7, 4, 7].forEach((n, b) => this.later(() => { this.sound(SEMI[n]); this.setState({ beat: b }); }, 700 + b * 260));
+    this.later(() => this.setState(stage === 'wake' ? { dance: null, awake: [] } : { dance: null, song: null, pos: 0 }), 3200);
+  }
+  view(stage) {
+    const s = this.state, tgt = this.target(stage), dance = s.dance === stage;
+    const notes = COLORS.map((color, i) => {
+      const asleep = stage === 'wake' && !s.awake.includes(i), up = s.hit[stage] === i || (dance && i % 2 === s.beat % 2), wob = s.off[stage] === i;
+      return { color, top: TOPS[i], fill: 'background:' + color,
+        style: `left:${i * 12.5 + 2.45}cqw;bottom:21cqw;height:${HEIGHTS[i]}cqw;opacity:${asleep ? 0.6 : 1};transform:${up ? 'translateY(-6cqw)' : wob ? 'rotate(8deg)' : 'none'}`,
+        eyes: asleep ? SHUT : OPEN, eyesW: asleep ? 4 : 10, mouth: up ? SING : SMILE, mouthW: up ? 13 : 4 };
+    });
+    const whites = COLORS.map((c, i) => { const on = tgt === i || s.hit[stage] === i;
+      return { label: 'Touche ' + NAMES[i], press: () => this.press(stage, i),
+        style: `background:${on ? c : '#F2F0EC'};` + (tgt === i ? `box-shadow:0 0 3cqw .6cqw ${c};z-index:1;animation:glow 1.2s ease-in-out infinite` : ''),
+        dot: `width:4.6cqw;height:4.6cqw;border-radius:50%;background:${on ? '#FFFFFF' : c}` }; });
+    const blacks = [[1, 1], [2, 3], [4, 6], [5, 8], [6, 10]].map(([x, semi]) => ({ style: `left:${x * 12.5}cqw;z-index:2`, press: () => { if (s.dance !== stage) this.sound(semi); } }));
+    return { notes, whites, blacks };
+  }
+  renderVals() {
+    const s = this.state, song = s.song ? SONGS[s.song] : [];
+    const pick = (id) => () => this.setState({ song: id, pos: 0 });
+    const holdOn = () => { if (s.open) return; clearTimeout(this.holdT); this.setState({ hold: true }); this.holdT = setTimeout(() => this.setState({ hold: false, open: true }), 3000); };
+    return { free: this.view('free'), wake: this.view('wake'), song: this.view('song'),
+      bars: s.bars.map((n, a) => ({ style: `position:absolute;left:${n * 12.5 + 4.35}cqw;bottom:${27 + a * 4.6}cqw;width:3.8cqw;height:3.8cqw;border-radius:1cqw;background:${COLORS[n]};opacity:${1 - a * 0.09}` })),
+      trail: song.map((n, i) => { const d = i === s.pos ? 4.2 : 2.8; return { style: `width:${d}cqw;height:${d}cqw;border-radius:50%;box-sizing:border-box;flex-shrink:0;border:.7cqw solid ${COLORS[n]};background:${i < s.pos ? COLORS[n] : 'none'}` }; }),
+      picking: !s.song, singing: !!s.song, pickMoon: pick('moon'), pickLamb: pick('lamb'), pickStar: pick('star'),
+      holdOn, holdKey: (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); holdOn(); } }, holdOff: () => { clearTimeout(this.holdT); if (this.state.hold) this.setState({ hold: false }); },
+      ring: `stroke-dashoffset:${s.hold || s.open ? 0 : 227};transition:stroke-dashoffset ${s.hold ? 3 : 0.2}s linear`,
+      holdText: s.open ? 'Espace adulte ouvert' : s.hold ? 'Encore un peu…' : 'Garde appuyé trois secondes',
+      open: s.open, close: () => this.setState({ open: false }), vol: s.vol, setVol: (e) => this.setState({ vol: +e.target.value }),
+      times: ['10 min', '20 min', 'No limit'].map((label, i) => ({ label, on: s.time === i, pick: () => this.setState({ time: i }), style: s.time === i ? 'background:#3A3226;color:#F2A93B' : '' })) };
+  }
+}
+</script>
+</body>
+</html>
