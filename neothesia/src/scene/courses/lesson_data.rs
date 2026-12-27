@@ -26,22 +26,19 @@ pub enum Leave {
 }
 
 impl Leave {
-    /// A drill returns to its song; a lesson to the page it was started from.
+    /// The page it was started from; with none, a drill names its song.
     pub fn resolve(drill: bool, origin: Option<Leave>) -> Self {
-        if drill {
-            Leave::Song
-        } else {
-            origin.unwrap_or(Leave::Back)
-        }
+        origin.unwrap_or(if drill { Leave::Song } else { Leave::Back })
     }
 
-    /// The button for the page Back really returns to: the page the lesson was started from.
+    /// The button for the page Back really returns to: the page the run was started from.
     pub fn from_origin(origin: Option<&crate::nav::Route>) -> Self {
         use crate::nav::Route;
         match origin {
             Some(Route::Courses { course: Some(_) }) => Leave::Course,
             Some(Route::Courses { course: None } | Route::Practice) => Leave::Learn,
             Some(Route::Home) => Leave::Home,
+            Some(Route::Song(_)) => Leave::Song,
             _ => Leave::Back,
         }
     }
@@ -672,8 +669,10 @@ mod tests {
     }
 
     #[test]
-    fn a_drill_always_goes_back_to_its_song() {
-        assert_eq!(Leave::resolve(true, Some(Leave::Learn)), Leave::Song);
+    fn a_run_goes_back_to_the_page_it_was_started_from() {
+        assert_eq!(Leave::resolve(true, Some(Leave::Home)), Leave::Home);
+        assert_eq!(Leave::resolve(true, Some(Leave::Song)), Leave::Song);
+        assert_eq!(Leave::resolve(true, None), Leave::Song);
         assert_eq!(Leave::resolve(false, Some(Leave::Home)), Leave::Home);
         assert_eq!(Leave::resolve(false, None), Leave::Back);
     }
@@ -695,6 +694,11 @@ mod tests {
         assert_eq!(Leave::from_origin(Some(&Route::Home)), Leave::Home);
         assert_eq!(Leave::from_origin(Some(&Route::Library)), Leave::Back);
         assert_eq!(Leave::from_origin(None), Leave::Back);
+        let file =
+            midi_file::MidiFile::from_bytes("t", &crate::course::smf::render_smf(&[], 120.0, 4))
+                .unwrap();
+        let song = Route::Song(Box::new(crate::Song::new(file)));
+        assert_eq!(Leave::from_origin(Some(&song)), Leave::Song);
     }
 
     #[test]

@@ -5,13 +5,20 @@ pub mod lesson_scene;
 pub mod lesson_view;
 
 use crate::course::{Course, Hands, Ladder, Lesson};
-use midi_file::MidiNote;
+use midi_file::{Hand, HandMap, MidiFile, MidiNote, TrackRole};
+use std::sync::Arc;
 
 pub use lesson_scene::LessonScene;
 
-/// Render a lesson's notes; community songs resolve to the files that were downloaded.
-pub fn lesson_notes(lesson: &Lesson) -> Result<Vec<crate::course::LessonNote>, String> {
-    crate::course::lesson_notes_with(lesson, &crate::community::local::song_path)
+/// Render a lesson's notes; community songs resolve to the files that were downloaded, and a
+/// song's passage is split between the hands as the player chose on its page.
+pub fn lesson_notes(
+    lesson: &Lesson,
+    db: &crate::song_library::SongLibraryDatabase,
+) -> Result<Vec<crate::course::LessonNote>, String> {
+    crate::course::lesson_notes_with_roles(lesson, &crate::community::local::song_path, &|path| {
+        db.track_roles(path)
+    })
 }
 
 /// A hit counts when it lands this close (real seconds) to the expected note.
@@ -20,63 +27,71 @@ pub const HIT_WINDOW_SECS: f32 = 0.2;
 
 pub use crate::coach::recorder::hit_window_song_secs;
 
-fn track_active(active: Hands, rh_track: usize, lh_track: usize, track_id: usize) -> bool {
-    match active {
-        Hands::Right => track_id == rh_track,
-        Hands::Left => track_id == lh_track,
-        Hands::Both => track_id == rh_track || track_id == lh_track,
-    }
-}
-
-/// Which hand the player plays and the tracks that carry the hands. Lesson rungs use it, and
-/// so does a song played with one hand (Left or Right chosen on the song's page).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which hands the player plays, and which notes those are. Lesson rungs use it, and so
+/// does a song with one hand chosen or with parts the game plays.
+#[derive(Debug, Clone, PartialEq)]
 pub struct HandFocus {
+    pub hands: Arc<HandMap>,
     pub active: Hands,
-    pub rh_track: usize,
-    pub lh_track: usize,
 }
 
 impl HandFocus {
-    /// The focus for the hands chosen on the song's page. `None` (everything counts) for Both
-    /// or for a song without two hand tracks, `tracks` being `midi_file::hand_tracks`.
+    /// The focus for the hands chosen on the song's page. `None` (everything counts) when
+    /// there is nothing to leave to the game: a song without any hand note, or Both on a
+    /// song whose every note is a hand's. A song without both hands reads as Both.
     pub fn for_selection(
         selection: crate::common::HandSelection,
-        tracks: Option<(usize, usize)>,
+        hands: &Arc<HandMap>,
     ) -> Option<Self> {
         use crate::common::HandSelection;
-        let (rh_track, lh_track) = tracks?;
+        if !hands.has_hand_notes() {
+            return None;
+        }
+        let selection = if hands.has_both_hands() {
+            selection
+        } else {
+            HandSelection::Both
+        };
         let active = match selection {
-            HandSelection::Both => return None,
+            HandSelection::Both if !hands.has_auto_notes() => return None,
+            HandSelection::Both => Hands::Both,
             HandSelection::Left => Hands::Left,
             HandSelection::Right => Hands::Right,
         };
         Some(Self {
+            hands: hands.clone(),
             active,
-            rh_track,
-            lh_track,
         })
     }
 
-    /// Does the player play this track?
-    pub fn plays(&self, track_id: usize) -> bool {
-        track_active(self.active, self.rh_track, self.lh_track, track_id)
+    /// Does the player play this hand?
+    pub fn plays(&self, hand: Hand) -> bool {
+        match self.active {
+            Hands::Right => hand == Hand::Right,
+            Hands::Left => hand == Hand::Left,
+            Hands::Both => true,
+        }
     }
 
+    /// The note's hand is one the player plays. A map without any hand note counts all.
     pub fn is_scored(&self, note: &MidiNote) -> bool {
-        self.plays(note.track_id)
+        match self.hands.hand_of(note) {
+            Some(hand) => self.plays(hand),
+            None => !self.hands.has_hand_notes(),
+        }
     }
 }
 
-/// The notes the player is expected to play in a rung: only the active hand's track.
-pub fn scored_notes(
-    all: &[MidiNote],
-    active: Hands,
-    rh_track: usize,
-    lh_track: usize,
-) -> Vec<&MidiNote> {
+/// The notes the player is expected to play in a rung: only the active hand's, and only
+/// the keys inside the player's keyboard `range`.
+pub fn scored_notes<'a>(
+    all: &'a [MidiNote],
+    focus: &HandFocus,
+    range: &std::ops::RangeInclusive<u8>,
+) -> Vec<&'a MidiNote> {
     all.iter()
-        .filter(|n| track_active(active, rh_track, lh_track, n.track_id))
+        .filter(|n| focus.is_scored(n))
+        .filter(|n| range.contains(&n.note))
         .collect()
 }
 
@@ -161,16 +176,19 @@ impl LessonPlay {
             .starts_with(crate::coach::recorder::DRILL_PREFIX)
     }
 
-    pub fn focus(&self) -> HandFocus {
+    /// The rung's hands: the right and left tracks as the lesson names them.
+    pub fn focus(&self, file: &MidiFile) -> HandFocus {
+        let roles: Vec<TrackRole> = (0..file.tracks.len())
+            .map(|id| match id {
+                id if id == self.rh_track => TrackRole::Right,
+                id if id == self.lh_track => TrackRole::Left,
+                _ => TrackRole::Auto,
+            })
+            .collect();
         HandFocus {
+            hands: Arc::new(HandMap::with_roles(file, &roles)),
             active: self.active,
-            rh_track: self.rh_track,
-            lh_track: self.lh_track,
         }
-    }
-
-    pub fn is_scored(&self, note: &MidiNote) -> bool {
-        self.focus().is_scored(note)
     }
 }
 
@@ -274,6 +292,27 @@ mod tests {
         }
     }
 
+    /// A focus with `active` hands on a song whose track 1 is the right hand and track 2
+    /// the left one.
+    fn focus(active: Hands) -> HandFocus {
+        let quarter = |pitch| vec![0, 0x90, pitch, 80, 0x60, 0x80, pitch, 0];
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, 3, 0x01, 0xE0]);
+        for mut t in [Vec::new(), quarter(72), quarter(48)] {
+            t.extend([0, 0xFF, 0x2F, 0]);
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        let file = MidiFile::from_bytes("t", &bytes).unwrap();
+        let hands =
+            HandMap::with_roles(&file, &[TrackRole::Auto, TrackRole::Right, TrackRole::Left]);
+        HandFocus {
+            hands: Arc::new(hands),
+            active,
+        }
+    }
+
     fn lesson(tags: &[&str]) -> Lesson {
         Lesson {
             id: "l".into(),
@@ -299,12 +338,15 @@ mod tests {
             note(62, 1.0, 1),
             note(50, 1.0, 2),
         ];
-        let rh = scored_notes(&all, Hands::Right, 1, 2);
+        let rh = scored_notes(&all, &focus(Hands::Right), &(21..=108));
         assert_eq!(rh.len(), 2);
         assert!(rh.iter().all(|n| n.track_id == 1));
-        let lh = scored_notes(&all, Hands::Left, 1, 2);
+        let lh = scored_notes(&all, &focus(Hands::Left), &(21..=108));
         assert!(lh.iter().all(|n| n.track_id == 2) && lh.len() == 2);
-        assert_eq!(scored_notes(&all, Hands::Both, 1, 2).len(), 4);
+        assert_eq!(
+            scored_notes(&all, &focus(Hands::Both), &(21..=108)).len(),
+            4
+        );
     }
 
     #[test]
@@ -315,7 +357,7 @@ mod tests {
             note(48, 0.0, 2),
             note(50, 1.0, 2),
         ];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, &focus(Hands::Right), &(21..=108));
         let right_only = [(60u8, 0.02f32), (62, 1.0)];
         let with_left = [(60u8, 0.02f32), (48, 0.0), (62, 1.0), (50, 1.0), (48, 0.5)];
         assert_eq!(rung_accuracy(&expected, &right_only, 1.0), 1.0);
@@ -325,9 +367,19 @@ mod tests {
     }
 
     #[test]
+    fn keys_outside_the_keyboard_are_not_expected() {
+        let all = vec![note(36, 0.0, 1), note(60, 1.0, 1)];
+        let expected = scored_notes(&all, &focus(Hands::Right), &(48..=72));
+        assert_eq!(rung_accuracy(&expected, &[(60, 1.0)], 1.0), 1.0);
+        // Nothing left to play: the rung counts as played, like an empty one.
+        let none = scored_notes(&all, &focus(Hands::Right), &(72..=96));
+        assert_eq!(rung_accuracy(&none, &[], 1.0), 1.0);
+    }
+
+    #[test]
     fn rung_accuracy_edges() {
         let all = vec![note(60, 0.0, 1), note(60, 1.0, 1)];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, &focus(Hands::Right), &(21..=108));
         // One press cannot satisfy two notes; far-off press does not count.
         assert_eq!(rung_accuracy(&expected, &[(60, 0.5)], 1.0), 0.0);
         assert_eq!(rung_accuracy(&expected, &[(60, 0.1), (60, 0.1)], 1.0), 0.5);
@@ -341,7 +393,7 @@ mod tests {
         assert_eq!(hit_window_song_secs(0.0), HIT_WINDOW_SECS); // degenerate speed
         // A press 0.15 song-seconds late is 0.25 real seconds at 60 % speed: a miss.
         let all = vec![note(60, 1.0, 1)];
-        let expected = scored_notes(&all, Hands::Right, 1, 2);
+        let expected = scored_notes(&all, &focus(Hands::Right), &(21..=108));
         let late = [(60u8, 1.15f32)];
         assert_eq!(rung_accuracy(&expected, &late, 1.0), 1.0);
         assert_eq!(rung_accuracy(&expected, &late, 0.6), 0.0);

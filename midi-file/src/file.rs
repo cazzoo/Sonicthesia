@@ -125,7 +125,16 @@ impl MidiFile {
             masures
         };
 
+        // Built before the split below: the program map accumulates in time order only
+        // within one track.
         let program_track = ProgramTrack::new(&tracks);
+        // A format-0 file holds every part in one track: give each channel its own.
+        let tracks = match (smf.header.format, smf.tracks.as_slice()) {
+            (Format::SingleTrack, [only]) => {
+                MidiTrack::split_by_channel(&tempo_track, only).unwrap_or(tracks)
+            }
+            _ => tracks,
+        };
         let time_signatures = parse_time_signatures(&smf.tracks);
 
         Ok(Self {
@@ -172,6 +181,97 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A format-0 file of `events`: (delta ticks < 128, status, data1, data2).
+    fn format_0(events: &[(u8, u8, u8, Option<u8>)]) -> MidiFile {
+        let mut track: Vec<u8> = vec![0x00, 0xff, 0x03, 4, b'S', b'o', b'n', b'g'];
+        for &(delta, status, a, b) in events {
+            track.extend([delta, status, a]);
+            track.extend(b);
+        }
+        track.extend([0x00, 0xff, 0x2f, 0x00]);
+        let mut data = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0".to_vec();
+        data.extend_from_slice(b"MTrk");
+        data.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        data.extend_from_slice(&track);
+        MidiFile::from_bytes("x", &data).unwrap()
+    }
+
+    #[test]
+    fn a_format_0_file_gets_one_track_per_channel() {
+        // Program 40 (violin) on channel 1, 0 on channel 0, a controller on channel 5 which
+        // has no notes. Middle C is held on both channels at once.
+        let f = format_0(&[
+            (0, 0xC1, 40, None),
+            (0, 0xC0, 0, None),
+            (0, 0xB5, 7, Some(100)),
+            (0, 0x91, 60, Some(70)),
+            (10, 0x90, 60, Some(80)),
+            (10, 0x80, 60, Some(0)),
+            (10, 0x81, 60, Some(0)),
+            (0, 0x91, 67, Some(70)),
+            (10, 0x81, 67, Some(0)),
+        ]);
+        assert_eq!(f.tracks.len(), 2);
+        let pitches = |t: &MidiTrack| t.notes.iter().map(|n| n.note).collect::<Vec<_>>();
+        assert_eq!(pitches(&f.tracks[0]), [60]);
+        assert_eq!(pitches(&f.tracks[1]), [60, 67]);
+        assert!(f.tracks[1].notes[0].duration > f.tracks[0].notes[0].duration);
+        for (id, t) in f.tracks.iter().enumerate() {
+            assert_eq!((t.track_id, t.track_color_id, &t.name), (id, id, &None));
+            assert!(
+                t.notes
+                    .iter()
+                    .all(|n| n.track_id == id && n.channel == id as u8)
+            );
+            assert!(t.events.iter().all(|e| e.track_id == id));
+        }
+        assert_eq!(
+            crate::track_instrument(&f.tracks[0]),
+            "Acoustic Grand Piano"
+        );
+        assert_eq!(crate::track_instrument(&f.tracks[1]), "Violin");
+        assert_eq!(f.tracks[1].programs.len(), 1);
+        assert_eq!(f.tracks.iter().map(|t| t.events.len()).sum::<usize>(), 9);
+        assert!(f.tracks[0].events.iter().any(|e| e.channel == 5));
+    }
+
+    #[test]
+    fn only_channel_10_is_drums() {
+        let drums = |channel: u8| {
+            let f = format_0(&[
+                (0, 0x90 | channel, 60, Some(80)),
+                (10, 0x80 | channel, 60, Some(0)),
+            ]);
+            (f.tracks[0].has_drums, f.tracks[0].has_other_than_drums)
+        };
+        assert_eq!(drums(9), (true, false));
+        assert_eq!(drums(15), (false, true));
+    }
+
+    #[test]
+    fn a_one_channel_format_0_file_is_unchanged() {
+        let f = format_0(&[(0, 0x90, 60, Some(80)), (10, 0x80, 60, Some(0))]);
+        assert_eq!(f.tracks.len(), 1);
+        assert_eq!(f.tracks[0].name.as_deref(), Some("Song"));
+    }
+
+    #[test]
+    fn splitting_leaves_the_measures_as_they_were() {
+        // The same notes on two channels, then on one.
+        let events = |second: u8| {
+            let mut e = vec![(0u8, 0x90, 60, Some(80u8))];
+            e.extend(std::iter::repeat_n((127u8, 0xB0u8, 1u8, Some(0u8)), 40));
+            e.push((0, 0x80, 60, Some(0)));
+            e.push((0, 0x90 | second, 62, Some(80)));
+            e.push((100, 0x80 | second, 62, Some(0)));
+            e
+        };
+        let (split, whole) = (format_0(&events(1)), format_0(&events(0)));
+        assert_eq!((split.tracks.len(), whole.tracks.len()), (2, 1));
+        assert!(split.measures.len() > 2);
+        assert_eq!(split.measures, whole.measures);
     }
 
     #[test]

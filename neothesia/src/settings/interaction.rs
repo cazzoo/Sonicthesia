@@ -53,6 +53,15 @@ pub enum SettingsInteraction {
     TextScale(u16),
     /// A piano theme by name.
     PianoThemeSelected(String),
+    /// The names notes are written with.
+    NoteNamingSelected(neothesia_core::config::NoteNaming),
+    /// Whether black keys are sharps or flats.
+    AccidentalsSelected(neothesia_core::config::Accidentals),
+    /// Which keys of the on-screen keyboard carry their name.
+    KeyNamesSelected(neothesia_core::config::KeyNames),
+    /// Names on the falling notes, or not.
+    FallingNoteNames(bool),
+    NoteColoursSelected(neothesia_core::config::NoteColours),
     /// Open a web page. Sent from `render` and carried out in `update`.
     OpenUrl(&'static str),
     /// Show another section of the page.

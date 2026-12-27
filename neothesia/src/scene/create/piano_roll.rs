@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use course_model::smf::{Hand, LessonNote};
-use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, ThemeKind, radius};
+use neothesia_core::design::studio::{TextStyle, ThemeKind, radius};
 
 use crate::create::doc::{Command, EditDoc, Editor, Grid};
 use crate::gfx::prelude::*;
@@ -19,7 +19,7 @@ use crate::scene::courses::ui::hit;
 use crate::ui::kit::button::with_alpha;
 use crate::ui::kit::display::{ChipTone, tone_color, tone_fill};
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme, theme_kind, with_theme};
+use crate::ui::theme::{c, hand_color, theme, theme_kind, with_theme};
 
 /// Width of the keyboard strip left of the grid.
 pub const KEY_W: f32 = 64.0;
@@ -38,14 +38,6 @@ pub fn roll_theme(app: ThemeKind) -> ThemeKind {
         ThemeKind::HighContrast
     } else {
         ThemeKind::Dark
-    }
-}
-
-/// The note palette entry of a hand: amber for the right hand, blue for the left.
-pub fn hand_color(hand: Hand) -> neothesia_core::design::studio::Rgba {
-    match hand {
-        Hand::Right => NOTE_PALETTE[0],
-        Hand::Left => NOTE_PALETTE[1],
     }
 }
 

@@ -1,25 +1,28 @@
 //! Song details' painting and widgets. Pure of `Context`: it reads a [`SongDetailsData`],
 //! edits the [`PlanState`] and says what the player chose, so tests can drive it headless.
 
-use neothesia_core::design::studio::{TextStyle, radius, size, space};
+use neothesia_core::design::studio::{Rgba, TextStyle, radius, size, space};
 
 use super::data::{
     BoardMode, LocalRun, Overflow, PlanState, SPEED_MAX, SPEED_MIN, SPEED_STEP, ScoreLine,
     SongDetailsData, TracksData, bar_at_x, bar_density, best_line, bucket_density, bucketing,
     drag_select, fit_rows, players_line, section_label, selection_columns, snap_to_columns,
 };
+use super::progress::ProgressView;
+use super::progress_card;
 use crate::coach::bars::BarMap;
 use crate::common::{HandSelection, PlayMode};
 use crate::gfx::{
-    KeyCode, WHITE, draw_image_cover_corners, draw_rounded_rectangle, draw_rounded_rectangle_lines,
-    draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped, drop_parts, text_width,
-    wrap_lines,
+    KeyCode, WHITE, draw_circle, draw_image_cover_corners, draw_rectangle, draw_rounded_rectangle,
+    draw_rounded_rectangle_lines, draw_shadow, draw_styled, draw_styled_ellipsized, draw_wrapped,
+    drop_parts, text_width, wrap_lines,
 };
 use crate::scene::leaderboard_panel::{LeaderboardPanel, PanelRow, SIGN_IN_TEXT};
 use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, icon_button, lerp,
 };
+use crate::ui::kit::containers::{BAR_GUTTER, scroll_area_on};
 use crate::ui::kit::display::{
     CHIP_H, ChipTone, avatar, card_shadow, chip, chip_width, initials, nickname_avatar, paint_card,
     star_rating,
@@ -31,8 +34,9 @@ use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::segmented::{segmented, segmented_fit, segmented_fit_width, slider};
 use crate::ui::kit::{focus, input};
 use crate::ui::layout::Rect;
-use crate::ui::theme::{c, theme, theme_kind};
+use crate::ui::theme::{c, hand_color, theme, theme_kind};
 use community_proto::api::Scope;
+use midi_file::{Hand, TrackRole};
 use neothesia_core::design::studio::ThemeKind;
 
 const BACK_H: f32 = 44.0;
@@ -70,6 +74,28 @@ pub struct Outcome {
     pub board_scope: Option<Scope>,
     /// "Sign in" on the signed-out Leaderboard.
     pub sign_in: bool,
+    /// "Step by step": the passage of the Progress tab to practise.
+    pub drill: Option<usize>,
+    /// A track's hand was chosen, or Reset.
+    pub hands: Option<HandChange>,
+}
+
+/// What the player asked for on the Tracks card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandChange {
+    /// Give the track (`MidiTrack::track_id`) this role.
+    Role(usize, TrackRole),
+    /// Back to the detected hands.
+    Reset,
+}
+
+/// The tabs of the card under Tracks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CardTab {
+    #[default]
+    Progress,
+    /// The leaderboard, or the player's own runs.
+    Board,
 }
 
 /// State the page keeps between frames.
@@ -78,9 +104,12 @@ pub struct DetailsUi {
     pub overlays: Overlays,
     /// The bar a section drag started on.
     drag_from: Option<u32>,
+    pub tab: CardTab,
+    /// The passage chosen on the Progress tab.
+    pub passage: usize,
 }
 
-/// What the Tracks and Leaderboard cards show.
+/// What the Tracks and Progress/Leaderboard cards show.
 pub struct SideData {
     pub tracks: TracksData,
     pub board_mode: BoardMode,
@@ -88,6 +117,8 @@ pub struct SideData {
     pub runs: Vec<LocalRun>,
     /// The ranking, polled by the scene; present with a community server.
     pub panel: Option<LeaderboardPanel>,
+    /// The Progress tab, read once when the page opens.
+    pub progress: ProgressView,
 }
 
 /// What the section strip draws: the notes in each bar, and the bar map for its times.
@@ -286,13 +317,20 @@ pub fn layout(content: Rect, rail: bool, locked: bool, show_hands: bool) -> Layo
     }
 }
 
-const TRACK_ROW_H: f32 = 64.0;
+const TRACK_ROW_H: f32 = 72.0;
 const TRACK_GAP: f32 = 10.0;
 const CARD_HEAD_GAP: f32 = 16.0;
 const MORE_H: f32 = 20.0;
 /// The least height the Leaderboard card keeps; the Tracks card shows fewer rows before
 /// it takes less.
 const BOARD_MIN_H: f32 = 300.0;
+
+/// The room kept under the Tracks card: more with larger text on the narrow layout, so the
+/// Progress tab still fits there.
+fn board_min_h(rail: bool) -> f32 {
+    let larger = (TextStyle::BodyStrong.spec().line_height - 28.0).max(0.0);
+    BOARD_MIN_H + if rail { 6.0 * larger } else { 0.0 }
+}
 const BOARD_ROW_H: f32 = 48.0;
 const BOARD_ROW_GAP: f32 = 8.0;
 const BOARD_SEP_H: f32 = 16.0;
@@ -319,11 +357,64 @@ pub fn side_layout(col: Rect, rail: bool, tracks: usize) -> SideLayout {
 
 /// `side_layout` with each track row's own height.
 pub fn side_layout_with(col: Rect, rail: bool, row_hs: &[f32]) -> SideLayout {
+    split_side(col, rail, row_hs, board_min_h(rail))
+}
+
+/// The page's right column. As [`side_layout_with`], but when the track rows do not all fit
+/// and the card under them is too low for the Progress chart anyway, that card gives up the
+/// room down to what its tabs need without the chart.
+pub fn page_side_layout(col: Rect, rail: bool, side: &SideData) -> SideLayout {
+    let row_hs = track_heights(col, &side.tracks.rows);
+    let sl = side_layout_with(col, rail, &row_hs);
+    if sl.more.is_none() {
+        return sl;
+    }
+    let body = board_parts(sl.board_card).1;
+    let progress = progress_card::heights(&side.progress, body.w);
+    if progress.with_chart.is_some_and(|h| h <= body.h) {
+        return sl;
+    }
+    let least = card_h_for(progress.content).max(board_need_h(side, col.w));
+    split_side(col, rail, &row_hs, least.min(board_min_h(rail)))
+}
+
+/// The height of the card under Tracks whose body is `body_h` high.
+fn card_h_for(body_h: f32) -> f32 {
+    2.0 * space::CARD_PAD + BOARD_HEAD_H + 14.0 + body_h
+}
+
+/// The height the card under Tracks, `w` wide, needs for its second tab to be usable: one
+/// ranking row (the player's own, when ranked) over the player count, the whole signed-out
+/// group, or every local run.
+fn board_need_h(side: &SideData, w: f32) -> f32 {
+    let probe = Rect::new(0.0, 0.0, w, 0.0);
+    let body_w = board_parts(probe).1.w;
+    match side.board_mode {
+        BoardMode::Ranked => {
+            let tall = Rect::new(0.0, 0.0, w, 1000.0);
+            let (_, list) = scope_parts(tall, side.board_mode.title());
+            let footer = TextStyle::Caption.spec().line_height;
+            list.y + BOARD_ROW_H + space::S8 + footer + space::CARD_PAD
+        }
+        BoardMode::SignedOut => card_h_for(signed_out_h(body_w, best_line(&side.runs).is_some())),
+        BoardMode::Local => {
+            let runs = side.runs.len() as f32;
+            card_h_for(if side.runs.is_empty() {
+                TextStyle::Body.spec().line_height
+            } else {
+                runs * BOARD_ROW_H + (runs - 1.0) * BOARD_ROW_GAP
+            })
+        }
+    }
+}
+
+/// Split the column, keeping at least `board_min` for the card under Tracks.
+fn split_side(col: Rect, rail: bool, row_hs: &[f32], board_min: f32) -> SideLayout {
     let tracks = row_hs.len();
     let gap = if rail { 22.0 } else { space::CARD_GAP };
     let head_h = TextStyle::H2.spec().line_height;
     let fixed = 2.0 * space::CARD_PAD + head_h + CARD_HEAD_GAP;
-    let room = (col.h - gap - BOARD_MIN_H - fixed).max(0.0);
+    let room = (col.h - gap - board_min - fixed).max(0.0);
     let height_of = |k: usize, more: bool| {
         let rows = if k == 0 {
             0.0
@@ -453,14 +544,16 @@ pub fn draw(
         });
     }
 
-    how_youll_play(ui, plan, section, &l);
-    let sl = side_layout_with(
-        l.right_col,
-        rail,
-        &track_heights(l.right_col, &side.tracks.rows),
-    );
-    tracks_card(&sl, plan, &mut side.tracks);
-    leaderboard_card(sl.board_card, side, &mut out);
+    let weak: Vec<(u32, u32)> = side
+        .progress
+        .passages()
+        .iter()
+        .map(|p| (p.section.first_bar, p.section.last_bar))
+        .collect();
+    how_youll_play(ui, plan, section, &weak, &l);
+    let sl = page_side_layout(l.right_col, rail, side);
+    out.hands = tracks_card(&sl, ui, plan, &mut side.tracks);
+    side_card(sl.board_card, ui, side, &mut out);
     if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
         out.overflow = overflow.get(i).copied();
     }
@@ -653,7 +746,13 @@ fn hands_of(i: usize) -> HandSelection {
     }
 }
 
-fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData, l: &Layout) {
+fn how_youll_play(
+    ui: &mut DetailsUi,
+    plan: &mut PlanState,
+    section: &SectionData,
+    weak: &[(u32, u32)],
+    l: &Layout,
+) {
     let p = theme();
     card_chrome(l.left_card);
     draw_styled_ellipsized(
@@ -733,51 +832,107 @@ fn how_youll_play(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionDat
             None,
         );
     }
-    section_strip(ui, plan, section, l.strip);
+    section_strip(ui, plan, section, weak, l.strip);
 }
 
 // ---------------------------------------------------------------- tracks
 
-const TRACK_TEXT_X: f32 = 16.0 + 36.0 + 14.0;
+/// Left of a row's text.
+const TRACK_PAD: f32 = 14.0;
 const TRACK_EYE_GAP: f32 = 8.0;
+/// Between the text, the eye and the hand button.
+const TRACK_COL_GAP: f32 = 8.0;
+/// The hand button's width at the normal text size.
+const ROLE_W: f32 = 186.0;
+const ROLE_PAD: f32 = 14.0;
+const ROLE_DOT: f32 = 9.0;
+const ROLE_GAP: f32 = 9.0;
+const ROLE_CHEVRON: f32 = 14.0;
+const STRIP_H_TRACK: f32 = 6.0;
 
-/// The two chips that say who plays a track.
-const TRACK_CHIPS: [&str; 2] = ["You play", "Plays for you"];
+/// The roles the menu offers, in its order.
+const ROLES: [TrackRole; 4] = [
+    TrackRole::Right,
+    TrackRole::Left,
+    TrackRole::Both,
+    TrackRole::Auto,
+];
 
-/// The width left for the text of a row `w` wide: beside the chip `label`, or, when `stacked`,
-/// the chip is under the text and only the number badge and the eye take room.
-fn track_text_w(w: f32, stacked: bool, label: &str) -> f32 {
-    let chip = if stacked {
-        0.0
-    } else {
-        chip_width(label, false) + 12.0
-    };
-    (w - TRACK_EYE_GAP - size::HIT_MIN - TRACK_EYE_GAP - chip - TRACK_TEXT_X).max(0.0)
-}
-
-/// Whether a row `w` wide shows its name and instrument whole beside the wider of the two
-/// "who plays it" chips (so the choice does not change with the hands). When it does not, the chip
-/// goes under the text and the row grows.
-fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
-    let beside = TRACK_CHIPS
-        .iter()
-        .map(|l| track_text_w(w, false, l))
-        .fold(f32::MAX, f32::min);
-    text_width(&row.name, TextStyle::BodyStrong) > beside
-        || text_width(&row.instrument, TextStyle::Caption) > beside
-}
-
-/// The lines of the instrument name: one, or more when a stacked row is still too narrow.
-fn track_instrument_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
-    if !track_stacked(w, row) {
-        return vec![row.instrument.clone()];
+fn role_label(role: TrackRole) -> &'static str {
+    match role {
+        TrackRole::Right => "Right hand",
+        TrackRole::Left => "Left hand",
+        TrackRole::Both => "Both hands",
+        TrackRole::Auto => "Plays for you",
     }
-    let lines = wrap_lines(
-        &row.instrument,
-        TextStyle::Caption,
-        track_text_w(w, true, ""),
-        None,
+}
+
+fn role_color(role: TrackRole) -> Rgba {
+    let p = theme();
+    match role {
+        TrackRole::Right => hand_color(Hand::Right),
+        TrackRole::Left => hand_color(Hand::Left),
+        TrackRole::Both => p.success,
+        TrackRole::Auto => p.text_muted,
+    }
+}
+
+/// Wide enough for the longest role at the active text size.
+fn role_w() -> f32 {
+    let widest = ROLES
+        .iter()
+        .map(|r| text_width(role_label(*r), TextStyle::Small))
+        .fold(0.0, f32::max);
+    ROLE_W.max(2.0 * ROLE_PAD + ROLE_DOT + 2.0 * ROLE_GAP + ROLE_CHEVRON + widest)
+}
+
+/// The width of a row's first line beside the hand button, and beside the eye too on a row
+/// that has one. The hand buttons line up at the right edge.
+fn track_text_w(w: f32, eye: bool) -> f32 {
+    let eye = if eye {
+        size::HIT_MIN + TRACK_COL_GAP
+    } else {
+        0.0
+    };
+    (w - TRACK_PAD - TRACK_COL_GAP - eye - role_w() - TRACK_EYE_GAP).max(0.0)
+}
+
+/// Where a row's hand button and eye go, `y` being their top.
+fn track_controls(rect: Rect, y: f32) -> (Rect, Rect) {
+    let button = Rect::new(
+        rect.right() - TRACK_EYE_GAP - role_w(),
+        y,
+        role_w(),
+        size::HIT_MIN,
     );
+    let eye = Rect::new(
+        button.x - TRACK_COL_GAP - size::HIT_MIN,
+        y,
+        size::HIT_MIN,
+        size::HIT_MIN,
+    );
+    (button, eye)
+}
+
+/// The width of a line that runs under the button.
+fn track_full_w(w: f32) -> f32 {
+    (w - 2.0 * TRACK_PAD).max(0.0)
+}
+
+/// Whether a row `w` wide shows its name and subtitle whole beside the button and the eye
+/// (so the choice does not change with the hands). When it does not, the subtitle and the strip run across the row, under the button.
+fn track_stacked(w: f32, row: &super::data::TrackRow) -> bool {
+    let beside = track_text_w(w, true);
+    text_width(&row.name, TextStyle::BodyStrong) > beside
+        || text_width(&row.subtitle(), TextStyle::Caption) > beside
+}
+
+/// The lines of the subtitle: one, or more when a stacked row is still too narrow.
+fn track_subtitle_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
+    if !track_stacked(w, row) {
+        return vec![row.subtitle()];
+    }
+    let lines = wrap_lines(&row.subtitle(), TextStyle::Caption, track_full_w(w), None);
     if lines.is_empty() {
         vec![String::new()]
     } else {
@@ -788,28 +943,89 @@ fn track_instrument_lines(w: f32, row: &super::data::TrackRow) -> Vec<String> {
 /// The heights of the track rows in a column `col` wide.
 fn track_heights(col: Rect, rows: &[super::data::TrackRow]) -> Vec<f32> {
     let w = (col.w - 2.0 * space::CARD_PAD).max(0.0);
+    let name_h = TextStyle::BodyStrong.spec().line_height;
+    let cap_h = TextStyle::Caption.spec().line_height;
     rows.iter()
         .map(|row| {
-            if track_stacked(w, row) {
-                let text = TextStyle::BodyStrong.spec().line_height
-                    + track_instrument_lines(w, row).len() as f32
-                        * TextStyle::Caption.spec().line_height;
-                TRACK_ROW_H.max(12.0 + text + 6.0 + CHIP_H + 12.0)
+            let cap = track_subtitle_lines(w, row).len() as f32 * cap_h;
+            let needed = if track_stacked(w, row) {
+                name_h.max(size::HIT_MIN) + cap + STRIP_H_TRACK + 2.0
             } else {
-                TRACK_ROW_H
-            }
+                8.0 + name_h + cap + 2.0 + STRIP_H_TRACK + 8.0
+            };
+            TRACK_ROW_H.max(needed)
         })
         .collect()
 }
 
-/// A row of the Tracks card: swatch, name and instrument, who plays it, the visibility toggle.
+/// Where the notes of a track are over the song, on a faint line.
+fn track_strip(rect: Rect, spans: &[(f32, f32)], color: crate::gfx::Color) {
+    draw_rectangle(rect.x, rect.y + 2.0, rect.w, 2.0, c(theme().border));
+    for (from, to) in spans {
+        let x = rect.x + from * rect.w;
+        draw_rectangle(x, rect.y, ((to - from) * rect.w).max(2.0), rect.h, color);
+    }
+}
+
+/// The button that names a track's hand. Returns true when clicked.
+fn role_button(wid: WidgetId, rect: Rect, role: TrackRole, open: bool) -> bool {
+    let p = theme();
+    let res = interact(wid, rect, true, true);
+    let fill = if open {
+        c(p.accent_soft)
+    } else {
+        lerp(c(p.surface_raised), c(p.surface_hover), res.visual.hover)
+    };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::CONTROL, fill);
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        1.0,
+        c(p.border),
+    );
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+    let mid = rect.y + rect.h / 2.0;
+    draw_circle(
+        rect.x + ROLE_PAD + ROLE_DOT / 2.0,
+        mid,
+        ROLE_DOT / 2.0,
+        c(role_color(role)),
+    );
+    let text_x = rect.x + ROLE_PAD + ROLE_DOT + ROLE_GAP;
+    draw_styled_ellipsized(
+        role_label(role),
+        text_x,
+        mid - TextStyle::Small.spec().line_height / 2.0,
+        (rect.right() - ROLE_PAD - ROLE_CHEVRON - ROLE_GAP - text_x).max(0.0),
+        TextStyle::Small,
+        c(p.text),
+    );
+    draw_icon(
+        Icon::ChevronDown,
+        rect.right() - ROLE_PAD - ROLE_CHEVRON / 2.0,
+        mid,
+        ROLE_CHEVRON,
+        c(p.text_muted),
+    );
+    res.clicked
+}
+
+/// A row of the Tracks card: name, subtitle and strip, the hand button, the visibility toggle.
+/// Returns the role chosen in its menu.
 fn track_row(
     rect: Rect,
     wid: WidgetId,
-    number: usize,
+    overlays: &mut Overlays,
     row: &mut super::data::TrackRow,
+    role: TrackRole,
+    only_hand: bool,
     you_play: bool,
-) {
+) -> Option<TrackRole> {
     let p = theme();
     draw_rounded_rectangle(
         rect.x,
@@ -830,63 +1046,29 @@ fn track_row(
             c(p.border),
         );
     }
-    // A neutral numbered badge: the track's number, in surface and text tokens only.
-    let badge = Rect::new(rect.x + 16.0, rect.y + (rect.h - 36.0) / 2.0, 36.0, 36.0);
-    draw_rounded_rectangle(
-        badge.x,
-        badge.y,
-        badge.w,
-        badge.h,
-        radius::CHIP,
-        c(p.surface_hover),
-    );
-    let num = number.to_string();
-    let badge_color = if row.visible {
-        c(p.text)
-    } else {
-        c(p.text_muted)
-    };
-    let nw = text_width(&num, TextStyle::Caption);
-    draw_styled(
-        &num,
-        badge.x + (badge.w - nw) / 2.0,
-        badge.y + (badge.h - TextStyle::Caption.spec().line_height) / 2.0,
-        TextStyle::Caption,
-        badge_color,
-    );
-
-    let eye = Rect::new(
-        rect.right() - TRACK_EYE_GAP - size::HIT_MIN,
-        rect.y + (rect.h - size::HIT_MIN) / 2.0,
-        size::HIT_MIN,
-        size::HIT_MIN,
-    );
-    let (label, tone) = if you_play {
-        ("You play", ChipTone::Accent)
-    } else {
-        ("Plays for you", ChipTone::Neutral)
-    };
-    let text_x = rect.x + TRACK_TEXT_X;
     let name_h = TextStyle::BodyStrong.spec().line_height;
     let cap_h = TextStyle::Caption.spec().line_height;
-    let lines = track_instrument_lines(rect.w, row);
-    let (text_w, top) = if track_stacked(rect.w, row) {
-        let text_h = name_h + lines.len() as f32 * cap_h;
-        let top = rect.y + (rect.h - text_h - 6.0 - CHIP_H) / 2.0;
-        chip((text_x, top + text_h + 6.0), label, tone, false);
-        (track_text_w(rect.w, true, label), top)
+    let stacked = track_stacked(rect.w, row);
+    let lines = track_subtitle_lines(rect.w, row);
+    let head_h = name_h.max(size::HIT_MIN);
+    // The button and the eye: centred, or beside the name when the text runs under them.
+    let control_y = if stacked {
+        rect.y + 1.0
     } else {
-        let chip_x = eye.x - TRACK_EYE_GAP - chip_width(label, false);
-        chip(
-            (chip_x, rect.y + (rect.h - CHIP_H) / 2.0),
-            label,
-            tone,
-            false,
-        );
+        rect.y + (rect.h - size::HIT_MIN) / 2.0
+    };
+    let (button, eye) = track_controls(rect, control_y);
+    let text_x = rect.x + TRACK_PAD;
+    let name_w = track_text_w(rect.w, !you_play);
+    let (name_y, sub_y, line_w) = if stacked {
         (
-            track_text_w(rect.w, false, label),
-            rect.y + (rect.h - name_h - cap_h) / 2.0,
+            rect.y + 1.0 + (head_h - name_h) / 2.0,
+            rect.y + head_h,
+            track_full_w(rect.w),
         )
+    } else {
+        let top = rect.y + (rect.h - name_h - cap_h - 2.0 - STRIP_H_TRACK) / 2.0;
+        (top, top + name_h, name_w)
     };
     let name_color = if row.visible {
         c(p.text)
@@ -896,8 +1078,8 @@ fn track_row(
     draw_styled_ellipsized(
         &row.name,
         text_x,
-        top,
-        text_w,
+        name_y,
+        name_w,
         TextStyle::BodyStrong,
         name_color,
     );
@@ -905,11 +1087,61 @@ fn track_row(
         draw_styled_ellipsized(
             line,
             text_x,
-            top + name_h + i as f32 * cap_h,
-            text_w,
+            sub_y + i as f32 * cap_h,
+            line_w,
             TextStyle::Caption,
             c(p.text_muted),
         );
+    }
+    let strip_y = sub_y + lines.len() as f32 * cap_h + if stacked { 0.0 } else { 2.0 };
+    track_strip(
+        Rect::new(text_x, strip_y, line_w, STRIP_H_TRACK),
+        &row.spans,
+        c(role_color(role)),
+    );
+
+    let mut chosen = None;
+    if row.drums {
+        // Never the player's: nothing to choose.
+        let label = role_label(TrackRole::Auto);
+        draw_styled_ellipsized(
+            label,
+            button.x + ROLE_PAD,
+            button.y + (button.h - TextStyle::Small.spec().line_height) / 2.0,
+            (button.w - ROLE_PAD).max(0.0),
+            TextStyle::Small,
+            c(p.text_muted),
+        );
+    } else {
+        let id = wid.with("role");
+        let at = ROLES.iter().position(|r| *r == role).unwrap_or(0);
+        if role_button(id, button, role, overlays.is_open_for(id)) && !overlays.is_open_for(id) {
+            let items = ROLES
+                .iter()
+                .map(|r| {
+                    let item = MenuItem::new(role_label(*r))
+                        .dot(role_color(*r))
+                        .checked(*r == role);
+                    if *r == TrackRole::Auto && only_hand {
+                        item.disabled()
+                    } else {
+                        item
+                    }
+                })
+                .collect();
+            overlays.open_owned_menu(
+                id,
+                MenuSpec {
+                    anchor: button,
+                    items,
+                },
+                at,
+            );
+        }
+        chosen = overlays
+            .take_chosen(id)
+            .and_then(|k| ROLES.get(k).copied())
+            .filter(|r| *r != role);
     }
 
     let (icon, tip) = if row.visible {
@@ -917,22 +1149,62 @@ fn track_row(
     } else {
         (Icon::EyeOff, format!("Show {}", row.name))
     };
-    // Only a track that plays for you can be hidden: on a "You play" row the eye is disabled.
-    if icon_button(
-        wid.with("eye"),
-        eye,
-        icon,
-        &tip,
-        ButtonKind::Ghost,
-        !you_play,
-    )
-    .clicked
-    {
+    // Only a track that plays for you can be hidden: a "You play" row has no eye.
+    if !you_play && icon_button(wid.with("eye"), eye, icon, &tip, ButtonKind::Ghost, true).clicked {
         row.visible = !row.visible;
     }
+    chosen
 }
 
-fn tracks_card(sl: &SideLayout, plan: &PlanState, tracks: &mut TracksData) {
+/// The words at the right of the card's title, and the Reset link once hands were changed.
+/// Returns true when Reset was clicked.
+fn hands_note(heading: Rect, changed: bool) -> bool {
+    let p = theme();
+    let style = TextStyle::Caption;
+    let y = heading.y + (heading.h - style.spec().line_height) / 2.0;
+    let text = if changed {
+        "Changed by you"
+    } else {
+        "Hands found automatically"
+    };
+    let mut right = heading.right();
+    let mut reset = false;
+    if changed {
+        let w = text_width("Reset", style);
+        let hit = Rect::new(
+            right - w - 16.0,
+            heading.y + (heading.h - size::HIT_MIN) / 2.0,
+            w + 16.0,
+            size::HIT_MIN,
+        );
+        let res = interact(id("hands-reset"), hit, true, true);
+        let color = if res.hovered {
+            c(p.text)
+        } else {
+            c(p.accent_text)
+        };
+        draw_styled("Reset", right - w, y, style, color);
+        if res.visual.focused {
+            paint_focus_ring(
+                Rect::new(right - w - 4.0, y, w + 8.0, style.spec().line_height),
+                radius::CHIP,
+                c(p.surface),
+            );
+        }
+        reset = res.clicked;
+        right -= w + space::S16;
+    }
+    let tw = text_width(text, style);
+    draw_styled(text, right - tw, y, style, c(p.text_muted));
+    reset
+}
+
+fn tracks_card(
+    sl: &SideLayout,
+    ui: &mut DetailsUi,
+    plan: &PlanState,
+    tracks: &mut TracksData,
+) -> Option<HandChange> {
     let p = theme();
     card_chrome(sl.tracks_card);
     let h = sl.tracks_heading;
@@ -945,26 +1217,59 @@ fn tracks_card(sl: &SideLayout, plan: &PlanState, tracks: &mut TracksData) {
             TextStyle::Small,
             c(p.text_muted),
         );
-        return;
+        return None;
     }
-    for (i, rect) in sl.rows.iter().enumerate() {
-        let you_play = tracks.you_play(tracks.rows[i].track_id, plan.hands);
+    let mut change = None;
+    if tracks.rows.iter().any(|r| !r.drums) && hands_note(h, tracks.changed()) {
+        change = Some(HandChange::Reset);
+    }
+    let first = *sl.rows.first()?;
+    let row = |i: usize, rect: Rect, ui: &mut DetailsUi, tracks: &mut TracksData| {
+        let track_id = tracks.rows[i].track_id;
+        let role = tracks.hands.role(track_id);
+        let only_hand = tracks.only_hand_track(track_id);
+        let you_play = tracks.you_play(track_id, plan.hands);
         track_row(
-            *rect,
+            rect,
             id("track").with(i),
-            i + 1,
+            &mut ui.overlays,
             &mut tracks.rows[i],
+            role,
+            only_hand,
             you_play,
-        );
-    }
-    if let Some(more) = sl.more {
-        let hidden = tracks.rows.len() - sl.rows.len();
-        let text = format!(
-            "+{hidden} more {}",
-            if hidden == 1 { "track" } else { "tracks" }
-        );
-        draw_styled(&text, more.x, more.y, TextStyle::Caption, c(p.text_muted));
-    }
+        )
+        .map(|role| HandChange::Role(track_id, role))
+    };
+    let Some(more) = sl.more else {
+        for (i, rect) in sl.rows.iter().enumerate() {
+            change = row(i, *rect, ui, tracks).or(change);
+        }
+        return change;
+    };
+    // Too many to fit: the rows scroll. No edge fade, which would wash out a whole row in a
+    // viewport this short; the line under them says there are more.
+    let view = Rect::new(first.x, first.y, first.w, more.y - TRACK_GAP - first.y);
+    let narrow = Rect::new(0.0, 0.0, view.w - BAR_GUTTER + 2.0 * space::CARD_PAD, 0.0);
+    let heights = track_heights(narrow, &tracks.rows);
+    let content_h = heights.iter().sum::<f32>() + (heights.len() - 1) as f32 * TRACK_GAP;
+    let no_fade = p.surface.alpha(0);
+    scroll_area_on(id("tracks-scroll"), view, content_h, no_fade, |content| {
+        let mut y = content.y;
+        for (i, height) in heights.iter().enumerate() {
+            let rect = Rect::new(content.x, y, content.w, *height);
+            y += height + TRACK_GAP;
+            if rect.bottom() >= view.y && rect.y <= view.bottom() {
+                change = row(i, rect, ui, tracks).or(change);
+            }
+        }
+    });
+    let hidden = tracks.rows.len() - sl.rows.len();
+    let text = format!(
+        "+{hidden} more {}: scroll",
+        if hidden == 1 { "track" } else { "tracks" }
+    );
+    draw_styled(&text, more.x, more.y, TextStyle::Caption, c(p.text_muted));
+    change
 }
 
 // ---------------------------------------------------------------- leaderboard
@@ -1081,24 +1386,57 @@ fn board_parts(card: Rect) -> (Rect, Rect) {
 
 const SCOPE_OPTIONS: [&str; 2] = ["All", "Following"];
 
-/// The All / Following control in the header.
-fn scope_rect(head: Rect) -> Rect {
+/// The two tabs, at the left of the header.
+fn tabs_rect(head: Rect, board_title: &str) -> Rect {
+    let w = segmented_fit_width(&["Progress", board_title], true).min(head.w);
+    Rect::new(head.x, head.y, w, BOARD_HEAD_H)
+}
+
+/// The All / Following control and the board under it. The control sits at the right of the
+/// header, or on a row of its own when it does not fit beside the tabs.
+fn scope_parts(card: Rect, board_title: &str) -> (Rect, Rect) {
+    let (head, body) = board_parts(card);
     let sw = segmented_fit_width(&SCOPE_OPTIONS, true).min(head.w);
-    Rect::new(head.right() - sw, head.y, sw, BOARD_HEAD_H)
+    if tabs_rect(head, board_title).w + space::S12 + sw <= head.w {
+        return (Rect::new(head.right() - sw, head.y, sw, BOARD_HEAD_H), body);
+    }
+    let scope = Rect::new(head.x, head.bottom() + space::S8, sw, BOARD_HEAD_H);
+    let y = scope.bottom() + 14.0;
+    let bottom = body.bottom();
+    (scope, Rect::new(body.x, y, body.w, (bottom - y).max(0.0)))
+}
+
+const SIGN_IN_ICON: f32 = 40.0;
+
+fn sign_in_title_h(w: f32) -> f32 {
+    wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, w, None).len() as f32
+        * TextStyle::BodyStrong.spec().line_height
+}
+
+fn best_line_h(has_best: bool) -> f32 {
+    if has_best {
+        6.0 + TextStyle::Small.spec().line_height
+    } else {
+        0.0
+    }
+}
+
+/// The height of the signed-out group in a body `w` wide.
+fn signed_out_h(w: f32, has_best: bool) -> f32 {
+    SIGN_IN_ICON
+        + 12.0
+        + sign_in_title_h(w)
+        + best_line_h(has_best)
+        + 16.0
+        + ButtonSize::Medium.height()
 }
 
 /// The signed-out group's pieces: trophy centre y, title y, best-line y, the Sign in button.
 fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
-    let icon = 40.0;
-    let title_h = wrap_lines(SIGN_IN_TEXT, TextStyle::BodyStrong, body.w, None).len() as f32
-        * TextStyle::BodyStrong.spec().line_height;
-    let best_h = if has_best {
-        6.0 + TextStyle::Small.spec().line_height
-    } else {
-        0.0
-    };
-    let total = icon + 12.0 + title_h + best_h + 16.0 + ButtonSize::Medium.height();
-    let top = body.y + ((body.h - total) / 2.0).max(0.0);
+    let icon = SIGN_IN_ICON;
+    let title_h = sign_in_title_h(body.w);
+    let best_h = best_line_h(has_best);
+    let top = body.y + ((body.h - signed_out_h(body.w, has_best)) / 2.0).max(0.0);
     let title_y = top + icon + 12.0;
     let best_y = title_y + title_h + 6.0;
     let button_y = title_y + title_h + best_h + 16.0;
@@ -1121,33 +1459,69 @@ fn signed_out_parts(body: Rect, has_best: bool) -> (f32, f32, f32, Rect) {
     )
 }
 
-fn leaderboard_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
+/// The card under Tracks: the Progress tab and the board.
+fn side_card(card: Rect, ui: &mut DetailsUi, side: &mut SideData, out: &mut Outcome) {
     let p = theme();
     card_chrome(card);
     if card.inset(space::CARD_PAD).h <= 0.0 {
         return;
     }
+    let (head, body) = board_parts(card);
+    let title = side.board_mode.title();
+    let tabs = tabs_rect(head, title);
+    let mut idx = usize::from(ui.tab == CardTab::Board);
+    if segmented_fit(
+        id("card-tab"),
+        tabs,
+        &["Progress", title],
+        &mut idx,
+        true,
+        true,
+    )
+    .clicked
+    {
+        ui.tab = if idx == 1 {
+            CardTab::Board
+        } else {
+            CardTab::Progress
+        };
+    }
+    if ui.tab == CardTab::Board {
+        board_card(card, side, out);
+        return;
+    }
+    let caption = progress_card::CHART_CAPTION;
+    let cw = text_width(caption, TextStyle::Caption);
+    let locked = matches!(side.progress, ProgressView::Locked { .. });
+    if !locked && cw <= head.w - tabs.w - space::S12 {
+        draw_styled(
+            caption,
+            head.right() - cw,
+            head.y + (head.h - TextStyle::Caption.spec().line_height) / 2.0,
+            TextStyle::Caption,
+            c(p.text_muted),
+        );
+    }
+    out.drill = progress_card::paint(&side.progress, &mut ui.passage, body);
+}
+
+/// The Leaderboard or the player's own runs, under the tabs.
+fn board_card(card: Rect, side: &mut SideData, out: &mut Outcome) {
+    let p = theme();
     let inner = card.inset(space::CARD_PAD);
     let mode = side.board_mode;
-    let (head, body) = board_parts(card);
-    let title_h = TextStyle::H2.spec().line_height;
-    draw_styled(
-        mode.title(),
-        head.x,
-        head.y + (head.h - title_h) / 2.0,
-        TextStyle::H2,
-        c(p.text),
-    );
+    let (_, body) = board_parts(card);
 
     match mode {
         BoardMode::Ranked => {
             let Some(panel) = side.panel.as_ref() else {
                 return;
             };
+            let (scope, body) = scope_parts(card, mode.title());
             let mut idx = usize::from(panel.scope == Scope::Following);
             if segmented_fit(
                 id("board-scope"),
-                scope_rect(head),
+                scope,
                 &SCOPE_OPTIONS,
                 &mut idx,
                 true,
@@ -1327,7 +1701,20 @@ fn strip_label(plan: &PlanState, section: &SectionData) -> String {
     )
 }
 
-fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: bool, focused: bool) {
+/// Whether column `i` (of `per` bars) holds a bar of one of the `weak` passages.
+fn column_is_weak(i: usize, per: u32, weak: &[(u32, u32)]) -> bool {
+    let (from, to) = (i as u32 * per + 1, (i as u32 + 1) * per);
+    weak.iter().any(|&(a, b)| a <= to && b >= from)
+}
+
+fn paint_strip(
+    plan: &PlanState,
+    section: &SectionData,
+    weak: &[(u32, u32)],
+    r: &StripRects,
+    dim: bool,
+    focused: bool,
+) {
     let p = theme();
     let total = section.total();
     // A dimmed strip (Play mode) shows no section: nothing loops there.
@@ -1383,6 +1770,8 @@ fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: boo
         let inside = col_range.is_some_and(|(a, b)| (a..=b).contains(&(i as u32)));
         let color = if inside {
             c(p.accent)
+        } else if column_is_weak(i, per, weak) {
+            c(p.danger)
         } else {
             lerp(c(p.bg), c(p.text_muted), 0.55)
         };
@@ -1415,7 +1804,13 @@ fn paint_strip(plan: &PlanState, section: &SectionData, r: &StripRects, dim: boo
 
 /// "Practice a section": label and Clear link, the bar strip and its caption. Drag to pick
 /// bars; with the strip focused, Shift+Left/Right extend the section and Escape clears it.
-fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData, strip: Rect) {
+fn section_strip(
+    ui: &mut DetailsUi,
+    plan: &mut PlanState,
+    section: &SectionData,
+    weak: &[(u32, u32)],
+    strip: Rect,
+) {
     if strip.w <= 0.0 || strip.h < STRIP_H {
         return;
     }
@@ -1531,7 +1926,7 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
             .loop_bars
             .map(|s| snap_to_columns(drag_select(s.0, s.1, total), total));
     }
-    paint_strip(plan, section, &r, !enabled, res.visual.focused);
+    paint_strip(plan, section, weak, &r, !enabled, res.visual.focused);
 
     // Captions under the plot.
     let muted = c(p.text_muted);
@@ -1545,6 +1940,29 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
     let ew = text_width(&end, cap);
     draw_styled(&end, r.caption.right() - ew, r.caption.y, cap, muted);
     let room = (r.caption.w - text_width(&left, cap) - ew - 2.0 * space::S16).max(0.0);
+    let (per, cols) = bucketing(total);
+    let has_weak = (0..cols as usize).any(|i| column_is_weak(i, per, weak));
+    let square = 8.0;
+    let weak_w = square + space::S8 + text_width(WEAK_CAPTION, cap);
+    if enabled && has_weak && weak_w <= room {
+        let x = r.caption.x + (r.caption.w - weak_w) / 2.0;
+        draw_rounded_rectangle(
+            x,
+            r.caption.y + (cap.spec().line_height - square) / 2.0,
+            square,
+            square,
+            2.0,
+            c(p.danger),
+        );
+        draw_styled(
+            WEAK_CAPTION,
+            x + square + space::S8,
+            r.caption.y,
+            cap,
+            muted,
+        );
+        return;
+    }
     let mid = crate::gfx::ellipsize(mid, cap, room);
     let mw = text_width(&mid, cap);
     draw_styled(
@@ -1555,6 +1973,9 @@ fn section_strip(ui: &mut DetailsUi, plan: &mut PlanState, section: &SectionData
         muted,
     );
 }
+
+/// The strip's caption when it marks the weak passages.
+const WEAK_CAPTION: &str = "Red bars are the ones you miss most. Drag to loop.";
 
 fn centre_caption(enabled: bool) -> &'static str {
     if enabled {
@@ -1642,7 +2063,7 @@ fn mode_card(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::coach::bars::BarMap;
     use crate::common::PlayMode;
@@ -1664,6 +2085,8 @@ mod tests {
             instrument: "Acoustic Grand Piano".into(),
             visible: true,
             drums: false,
+            spans: vec![(0.0, 0.4), (0.5, 1.0)],
+            ..TrackRow::default()
         };
         let entry = |rank: u32, nick: &str, acc: f32| BoardEntry {
             rank,
@@ -1691,7 +2114,18 @@ mod tests {
         SideData {
             tracks: TracksData {
                 rows: vec![row(0, "Melody"), row(1, "Accompaniment")],
-                hand_tracks: hands.then_some((0, 1)),
+                hands: if hands {
+                    crate::scene::song_details::data::tests::two_hand_map()
+                } else {
+                    Default::default()
+                },
+                detected: if hands {
+                    crate::scene::song_details::data::tests::two_hand_map()
+                        .roles()
+                        .to_vec()
+                } else {
+                    Vec::new()
+                },
             },
             board_mode: mode,
             runs: vec![
@@ -1707,7 +2141,38 @@ mod tests {
                 },
             ],
             panel: (mode == BoardMode::Ranked).then_some(panel),
+            progress: tricky(3),
         }
+    }
+
+    /// The mockup's passages (the first `n` of them), improving from 55 % to 28 % missed.
+    pub(crate) fn tricky(n: usize) -> ProgressView {
+        use crate::coach::analysis::{RunPoint, WeakSection};
+        use crate::scene::song_details::progress::Passage;
+        let rates = [55.0, 50.0, 52.0, 46.0, 44.0, 38.0, 34.0, 28.0];
+        let speeds = [0.6, 0.6, 0.75, 0.75, 0.75, 1.0, 1.0, 1.0];
+        let passages = [(12, 16), (24, 24), (31, 34)]
+            .into_iter()
+            .take(n)
+            .map(|(first_bar, last_bar)| Passage {
+                section: WeakSection {
+                    first_bar,
+                    last_bar,
+                    error_rate: 0.4,
+                    main_tags: vec!["leap"],
+                    mostly_hand: Some(crate::course::smf::Hand::Left),
+                },
+                points: rates
+                    .iter()
+                    .zip(speeds)
+                    .map(|(r, speed)| RunPoint {
+                        error_rate: r / 100.0,
+                        speed,
+                    })
+                    .collect(),
+            })
+            .collect();
+        ProgressView::Tricky { passages }
     }
 
     pub(crate) fn section_of() -> SectionData {
@@ -1844,11 +2309,7 @@ mod tests {
                             plan.speed_locked(),
                             side.tracks.show_hands(),
                         );
-                        let sl = side_layout_with(
-                            l.right_col,
-                            shell.rail,
-                            &track_heights(l.right_col, &side.tracks.rows),
-                        );
+                        let sl = page_side_layout(l.right_col, shell.rail, &side);
                         boxes = vec![
                             ("learn card", l.modes[0]),
                             ("practice card", l.modes[1]),
@@ -1895,8 +2356,45 @@ mod tests {
         assert_no_problems("Song details", problems);
     }
 
-    /// Every General MIDI instrument name is whole in a track row, beside either chip or under
-    /// the text, and the row is tall enough for the lines it wraps to.
+    /// The narrow layout with two track rows still has room for the bar of each run.
+    #[test]
+    fn the_progress_chart_is_drawn_on_a_narrow_window() {
+        for passages in [1, 3] {
+            let shell = shell_layout(1440.0);
+            let mut side = side_of(true, BoardMode::Ranked);
+            side.progress = tricky(passages);
+            let d = data(true, true);
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let mut images = ImageCache::new(4);
+            let texts = drawn_at_scale(100, || {
+                let summary = plan.summary();
+                draw(
+                    &mut ui,
+                    &d,
+                    &mut plan,
+                    &super::snapshot::mockup_section(),
+                    &summary,
+                    "Library",
+                    &[Overflow::Share],
+                    &mut images,
+                    shell.content,
+                    shell.rail,
+                    &mut side,
+                );
+            });
+            // The speed under the first bar is only ever drawn by the chart.
+            assert!(
+                texts.iter().any(|t| t.text == "\u{d7}0.6"),
+                "no chart with {passages} passages"
+            );
+            assert_no_problems("Progress tab", texts_overlapping(&texts));
+        }
+    }
+
+    /// Every General MIDI instrument name, with the time its track starts, is whole in a
+    /// track row (beside the hand button or under it), the row is tall enough for the lines,
+    /// and at the normal text size it is at most 72 px high.
     #[test]
     fn every_instrument_name_fits_its_track_row() {
         let mut problems = Vec::new();
@@ -1910,34 +2408,37 @@ mod tests {
                     let row_w = l.right_col.w - 2.0 * space::CARD_PAD;
                     for name in &names {
                         let row = crate::scene::song_details::data::TrackRow {
-                            track_id: 0,
                             name: "Melody".into(),
                             instrument: (*name).into(),
+                            starts_at: 600.0,
                             visible: true,
-                            drums: false,
+                            ..Default::default()
                         };
                         let stacked = track_stacked(row_w, &row);
-                        let lines = track_instrument_lines(row_w, &row);
-                        for label in TRACK_CHIPS {
-                            let avail = track_text_w(row_w, stacked, label);
-                            for line in &lines {
-                                if text_width(line, TextStyle::Caption) > avail {
-                                    problems.push(format!("{name:?} line {line:?} is wider than {avail:.0} ({label}, stacked {stacked}) at {pct}% and {w}"));
-                                }
+                        let lines = track_subtitle_lines(row_w, &row);
+                        let avail = if stacked {
+                            track_full_w(row_w)
+                        } else {
+                            track_text_w(row_w, true)
+                        };
+                        for line in &lines {
+                            if text_width(line, TextStyle::Caption) > avail {
+                                problems.push(format!("{name:?} line {line:?} is wider than {avail:.0} (stacked {stacked}) at {pct}% and {w}"));
                             }
                         }
                         let h = track_heights(l.right_col, std::slice::from_ref(&row))[0];
-                        let needed = TextStyle::BodyStrong.spec().line_height
-                            + lines.len() as f32 * TextStyle::Caption.spec().line_height;
-                        let needed = if stacked {
-                            12.0 + needed + 6.0 + CHIP_H + 12.0
-                        } else {
-                            0.0
-                        };
+                        let cap = lines.len() as f32 * TextStyle::Caption.spec().line_height;
+                        let top = TextStyle::BodyStrong.spec().line_height;
+                        let needed = cap
+                            + STRIP_H_TRACK
+                            + if stacked { top.max(size::HIT_MIN) } else { top };
                         if h + 0.01 < needed {
                             problems.push(format!(
                                 "{name:?} row is {h:.0} high, needs {needed:.0} at {pct}% and {w}"
                             ));
+                        }
+                        if pct == 100 && h > TRACK_ROW_H {
+                            problems.push(format!("{name:?} row is {h:.0} high at {w}"));
                         }
                     }
                 });
@@ -2233,12 +2734,7 @@ mod tests {
 
     fn eye_rect(sl: &SideLayout, i: usize) -> Rect {
         let r = sl.rows[i];
-        Rect::new(
-            r.right() - 8.0 - size::HIT_MIN,
-            r.y + (r.h - size::HIT_MIN) / 2.0,
-            size::HIT_MIN,
-            size::HIT_MIN,
-        )
+        track_controls(r, r.y + (r.h - size::HIT_MIN) / 2.0).1
     }
 
     /// Frames with one persistent side, for tests that click in the cards.
@@ -2248,8 +2744,25 @@ mod tests {
         plan: &mut PlanState,
         w: f32,
     ) -> Vec<Outcome> {
+        ui_frames(inputs, &mut DetailsUi::default(), side, plan, w)
+    }
+
+    /// A page already on the board tab.
+    fn on_board() -> DetailsUi {
+        DetailsUi {
+            tab: CardTab::Board,
+            ..DetailsUi::default()
+        }
+    }
+
+    fn ui_frames(
+        inputs: &[FrameInput],
+        ui: &mut DetailsUi,
+        side: &mut SideData,
+        plan: &mut PlanState,
+        w: f32,
+    ) -> Vec<Outcome> {
         let layout = shell_layout(w);
-        let mut ui = DetailsUi::default();
         let mut images = ImageCache::new(4);
         kit::reset();
         let mut outs = Vec::new();
@@ -2257,7 +2770,7 @@ mod tests {
             frame(input.clone(), || {
                 let summary = plan.summary();
                 outs.push(draw(
-                    &mut ui,
+                    ui,
                     &data(false, true),
                     plan,
                     &section_of(),
@@ -2273,6 +2786,131 @@ mod tests {
         }
         kit::reset();
         outs
+    }
+
+    /// The hand button of row `i`.
+    fn role_rect(sl: &SideLayout, i: usize) -> Rect {
+        let r = sl.rows[i];
+        track_controls(r, r.y + (r.h - size::HIT_MIN) / 2.0).0
+    }
+
+    #[test]
+    fn a_hand_is_chosen_through_the_menu_and_reset_brings_the_detected_ones_back() {
+        use crate::ui::kit::overlay::{MENU_MIN_W, menu_item_rects, menu_rect};
+        for w in [1440.0, 1920.0] {
+            let rail = w < 1600.0;
+            let mut side = side_of(true, BoardMode::Ranked);
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let l = layout(shell_layout(w).content, rail, false, true);
+            let sl = page_side_layout(l.right_col, rail, &side);
+            // A tall row has its controls at the top.
+            let mut button = role_rect(&sl, 1);
+            if track_stacked(sl.rows[1].w, &side.tracks.rows[1]) {
+                button.y = sl.rows[1].y + 1.0;
+            }
+            assert!(button.x > sl.rows[1].x && button.h >= size::HIT_MIN);
+            let outs = ui_frames(&click_at(centre(button)), &mut ui, &mut side, &mut plan, w);
+            assert!(ui.overlays.is_open(), "the menu opens at {w}");
+            assert!(outs.iter().all(|o| o.hands.is_none()));
+
+            // "Plays for you", the fourth item.
+            let items: Vec<MenuItem> = ROLES
+                .iter()
+                .map(|r| MenuItem::new(role_label(*r)))
+                .collect();
+            let items: Vec<MenuItem> = items
+                .into_iter()
+                .zip(ROLES)
+                .map(|(i, r)| i.dot(role_color(r)).checked(false))
+                .collect();
+            let rows = menu_item_rects(menu_rect(button, &items, MENU_MIN_W), &items);
+            let mut inputs = click_at(centre(rows[3])).to_vec();
+            inputs.push(at(0.0, 0.0));
+            let outs = ui_frames(&inputs, &mut ui, &mut side, &mut plan, w);
+            let chosen: Vec<HandChange> = outs.iter().filter_map(|o| o.hands).collect();
+            assert_eq!(chosen, vec![HandChange::Role(1, TrackRole::Auto)], "at {w}");
+            assert!(!ui.overlays.is_open());
+
+            // Once the hands differ from the detected ones, Reset is offered.
+            side.tracks.detected = vec![TrackRole::Auto; side.tracks.hands.roles().len()];
+            let link = text_at(&mut side, &mut ui, w, "Reset");
+            let outs = ui_frames(&click_at(link), &mut ui, &mut side, &mut plan, w);
+            assert!(outs.iter().any(|o| o.hands == Some(HandChange::Reset)));
+        }
+    }
+
+    #[test]
+    fn a_track_that_does_not_fit_is_reached_by_scrolling() {
+        use crate::scene::song_details::data::TrackRow;
+        for w in [1440.0, 1920.0] {
+            let mut side = side_of(true, BoardMode::Ranked);
+            let row = side.tracks.rows[1].clone();
+            side.tracks.rows.extend((2..6).map(|track_id| TrackRow {
+                track_id,
+                name: format!("Track {}", track_id + 1),
+                ..row.clone()
+            }));
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let l = layout(shell_layout(w).content, w < 1600.0, false, true);
+            let sl = page_side_layout(l.right_col, w < 1600.0, &side);
+            assert!(sl.more.is_some() && sl.rows.len() < 6, "at {w}");
+            let over = centre(sl.rows[0]);
+            let wheel = FrameInput {
+                wheel: (0.0, -100.0),
+                ..at(over.0, over.1)
+            };
+            let mut images = ImageCache::new(4);
+            let shell = shell_layout(w);
+            let drawn = crate::ui::theme::with_reduce_motion(true, || {
+                kit::reset();
+                let drawn = [at(over.0, over.1), wheel, at(0.0, 0.0)].map(|input| {
+                    crate::gfx::record::capture(|| {
+                        frame(input, || {
+                            draw(
+                                &mut ui,
+                                &data(false, true),
+                                &mut plan,
+                                &section_of(),
+                                "",
+                                "Library",
+                                &[],
+                                &mut images,
+                                shell.content,
+                                shell.rail,
+                                &mut side,
+                            );
+                        });
+                    })
+                });
+                kit::reset();
+                drawn
+            });
+            let last = &side.tracks.rows[5].name;
+            let shows = |i: usize| drawn[i].iter().any(|t| &t.text == last);
+            assert!(!shows(0), "out of sight at first, at {w}");
+            assert!(shows(2), "scrolled into sight at {w}");
+        }
+    }
+
+    #[test]
+    fn a_drum_row_has_no_menu() {
+        let mut side = side_of(true, BoardMode::Ranked);
+        side.tracks.rows[1].drums = true;
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let mut ui = DetailsUi::default();
+        let l = layout(shell_layout(1920.0).content, false, false, true);
+        let sl = side_layout(l.right_col, false, 2);
+        let button = role_rect(&sl, 1);
+        ui_frames(
+            &click_at(centre(button)),
+            &mut ui,
+            &mut side,
+            &mut plan,
+            1920.0,
+        );
+        assert!(!ui.overlays.is_open());
     }
 
     #[test]
@@ -2342,16 +2980,12 @@ mod tests {
         let mut side = side_of(true, BoardMode::Ranked);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1920.0).content, false, false, true);
-        let sl = side_layout_with(
-            l.right_col,
-            false,
-            &track_heights(l.right_col, &side.tracks.rows),
-        );
-        let (head, _) = board_parts(sl.board_card);
-        let seg = scope_rect(head);
+        let sl = page_side_layout(l.right_col, false, &side);
+        let (seg, _) = scope_parts(sl.board_card, side.board_mode.title());
         let (x, y) = (seg.x + seg.w * 0.85, seg.y + seg.h / 2.0);
-        let outs = side_frames(
+        let outs = ui_frames(
             &[at(x, y), press(x, y), release(x, y)],
+            &mut on_board(),
             &mut side,
             &mut plan,
             1920.0,
@@ -2367,17 +3001,14 @@ mod tests {
         let mut side = side_of(true, BoardMode::SignedOut);
         let mut plan = PlanState::new(PlayMode::Learn);
         let l = layout(shell_layout(1440.0).content, true, false, true);
-        let sl = side_layout_with(
-            l.right_col,
-            true,
-            &track_heights(l.right_col, &side.tracks.rows),
-        );
+        let sl = page_side_layout(l.right_col, true, &side);
         let (_, body) = board_parts(sl.board_card);
         let (_, _, _, button) = signed_out_parts(body, true);
         assert!(button.h >= size::HIT_MIN && button.w >= size::HIT_MIN);
         let (x, y) = centre(button);
-        let outs = side_frames(
+        let outs = ui_frames(
             &[at(x, y), press(x, y), release(x, y)],
+            &mut on_board(),
             &mut side,
             &mut plan,
             1440.0,
@@ -2393,8 +3024,9 @@ mod tests {
         let l = layout(shell_layout(1920.0).content, false, false, true);
         let sl = side_layout(l.right_col, false, 2);
         let (x, y) = centre(sl.board_card);
-        let outs = side_frames(
+        let outs = ui_frames(
             &[at(x, y), press(x, y), release(x, y)],
+            &mut on_board(),
             &mut side,
             &mut plan,
             1920.0,
@@ -2413,6 +3045,326 @@ mod tests {
             .iter()
             .find(|o| **o != Outcome::default())
             .unwrap_or(&Outcome::default())
+    }
+
+    fn board_of(side: &SideData, w: f32) -> Rect {
+        let rail = w < 1600.0;
+        let l = layout(shell_layout(w).content, rail, false, true);
+        page_side_layout(l.right_col, rail, side).board_card
+    }
+
+    fn click_at(at_: (f32, f32)) -> [FrameInput; 3] {
+        let (x, y) = at_;
+        [at(x, y), press(x, y), release(x, y)]
+    }
+
+    #[test]
+    fn the_tabs_switch_between_progress_and_the_board() {
+        let mut side = side_of(true, BoardMode::Ranked);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let mut ui = DetailsUi::default();
+        assert_eq!(ui.tab, CardTab::Progress);
+        let (head, _) = board_parts(board_of(&side, 1920.0));
+        let tabs = tabs_rect(head, side.board_mode.title());
+        let board = (tabs.right() - 20.0, tabs.y + tabs.h / 2.0);
+        let progress = (tabs.x + 20.0, board.1);
+        ui_frames(&click_at(board), &mut ui, &mut side, &mut plan, 1920.0);
+        assert_eq!(ui.tab, CardTab::Board);
+        ui_frames(&click_at(progress), &mut ui, &mut side, &mut plan, 1920.0);
+        assert_eq!(ui.tab, CardTab::Progress);
+    }
+
+    /// The centre of the drawn text `text` on a page showing `side` at `w`.
+    fn text_at(side: &mut SideData, ui: &mut DetailsUi, w: f32, text: &str) -> (f32, f32) {
+        let shell = shell_layout(w);
+        let mut plan = PlanState::new(PlayMode::Learn);
+        let mut images = ImageCache::new(4);
+        let drawn = drawn_at_scale(100, || {
+            let summary = plan.summary();
+            draw(
+                ui,
+                &data(false, true),
+                &mut plan,
+                &section_of(),
+                &summary,
+                "Library",
+                &[],
+                &mut images,
+                shell.content,
+                shell.rail,
+                side,
+            );
+        });
+        let t = drawn
+            .iter()
+            .find(|t| t.text == text)
+            .unwrap_or_else(|| panic!("{text:?} is not drawn"));
+        (t.x + t.w / 2.0, t.y + t.h / 2.0)
+    }
+
+    #[test]
+    fn the_chosen_passage_is_what_step_by_step_practises() {
+        for w in [1440.0, 1920.0] {
+            let mut side = side_of(true, BoardMode::Ranked);
+            let mut plan = PlanState::new(PlayMode::Learn);
+            let mut ui = DetailsUi::default();
+            let button = text_at(&mut side, &mut ui, w, progress_card::DRILL_LABEL);
+            let outs = ui_frames(&click_at(button), &mut ui, &mut side, &mut plan, w);
+            assert_eq!(outs.iter().find_map(|o| o.drill), Some(0));
+            let chip = text_at(&mut side, &mut ui, w, "Bar 24");
+            let outs = ui_frames(&click_at(chip), &mut ui, &mut side, &mut plan, w);
+            assert!(outs.iter().all(|o| o.drill.is_none()));
+            assert_eq!(ui.passage, 1);
+            let button = text_at(&mut side, &mut ui, w, progress_card::DRILL_LABEL);
+            let outs = ui_frames(&click_at(button), &mut ui, &mut side, &mut plan, w);
+            assert_eq!(outs.iter().find_map(|o| o.drill), Some(1));
+        }
+    }
+
+    /// Every view of the card, on both tabs, stays whole inside it.
+    #[test]
+    fn the_progress_card_keeps_everything_inside() {
+        use crate::coach::analysis::RunPoint;
+        let points: Vec<RunPoint> = (0..8)
+            .map(|i| RunPoint {
+                error_rate: 1.0 - i as f32 * 0.1,
+                speed: 0.75,
+            })
+            .collect();
+        let mut one = tricky(1);
+        if let ProgressView::Tricky { passages } = &mut one {
+            // The longest reason the coach words.
+            passages[0].section.main_tags = vec!["sustained_left_hand", "hands_together"];
+            passages[0].points.reverse();
+        }
+        let views = [
+            ("three passages", tricky(3)),
+            ("one passage", one),
+            ("clean", ProgressView::Clean { points }),
+            ("locked", ProgressView::Locked { runs: 1 }),
+        ];
+        let mut problems = Vec::new();
+        for pct in [100, 130] {
+            for w in [1920.0, 1440.0] {
+                for tracks in [1, 2, 6] {
+                    for (name, view) in &views {
+                        for (tab, mode) in [
+                            (CardTab::Progress, BoardMode::Ranked),
+                            (CardTab::Progress, BoardMode::Local),
+                            (CardTab::Board, BoardMode::Ranked),
+                        ] {
+                            let mut side = side_of(true, mode);
+                            side.progress = view.clone();
+                            let row = side.tracks.rows[0].clone();
+                            side.tracks.rows = vec![row; tracks];
+                            let mut ui = DetailsUi {
+                                tab,
+                                ..DetailsUi::default()
+                            };
+                            let mut plan = PlanState::new(PlayMode::Learn);
+                            let mut images = ImageCache::new(4);
+                            let shell = shell_layout(w);
+                            let mut card = Rect::new(0.0, 0.0, 0.0, 0.0);
+                            let texts = drawn_at_scale(pct, || {
+                                card = board_of(&side, w);
+                                let summary = plan.summary();
+                                draw(
+                                    &mut ui,
+                                    &data(false, true),
+                                    &mut plan,
+                                    &super::snapshot::mockup_section(),
+                                    &summary,
+                                    "Library",
+                                    &[],
+                                    &mut images,
+                                    shell.content,
+                                    shell.rail,
+                                    &mut side,
+                                );
+                            });
+                            let inner = card.inset(space::CARD_PAD - 1.0);
+                            let inside: Vec<_> = texts
+                                .into_iter()
+                                .filter(|t| t.x >= card.x && t.y >= card.y)
+                                .collect();
+                            let allowed = [
+                                "Melody",
+                                "tempo_quill",
+                                "ArpeggioRay",
+                                "PianoFox",
+                                "MeloMouse",
+                            ];
+                            for p in texts_crossing(&inside, &[("card", inner)])
+                                .into_iter()
+                                .chain(texts_cut(&inside, &allowed))
+                                .chain(texts_overlapping(&inside))
+                                .chain(
+                                    inside
+                                        .iter()
+                                        .filter(|t| t.y + t.h > inner.bottom())
+                                        .map(|t| format!("{:?} is under the card", t.text)),
+                                )
+                            {
+                                problems.push(format!(
+                                    "{name} {tab:?} {mode:?} {tracks} tracks at {pct}% and {w}: {p}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Progress card", problems);
+    }
+
+    /// A song with more tracks than fit: the card under Tracks gives up the room of a chart it
+    /// could not draw anyway, and everything in both cards stays whole, apart and on the page.
+    #[test]
+    fn a_long_track_list_takes_the_room_of_a_chart_that_does_not_fit() {
+        let many = |mode: BoardMode, tracks: usize, view: &ProgressView| {
+            let mut side = side_of(true, mode);
+            side.progress = view.clone();
+            let row = side.tracks.rows[0].clone();
+            side.tracks.rows = vec![row; tracks];
+            side
+        };
+        let views = [
+            tricky(3),
+            tricky(1),
+            ProgressView::Locked { runs: 1 },
+            ProgressView::Clean {
+                points: vec![
+                    crate::coach::analysis::RunPoint {
+                        error_rate: 0.2,
+                        speed: 1.0,
+                    };
+                    3
+                ],
+            },
+        ];
+        let mut problems = Vec::new();
+        for pct in [100, 130] {
+            for w in [1920.0, 1440.0] {
+                for tracks in [2, 4, 8] {
+                    for view in &views {
+                        for mode in [BoardMode::Ranked, BoardMode::SignedOut, BoardMode::Local] {
+                            for tab in [CardTab::Progress, CardTab::Board] {
+                                let mut side = many(mode, tracks, view);
+                                let mut ui = DetailsUi {
+                                    tab,
+                                    ..DetailsUi::default()
+                                };
+                                let mut plan = PlanState::new(PlayMode::Learn);
+                                let mut images = ImageCache::new(4);
+                                let shell = shell_layout(w);
+                                let mut cards = None;
+                                let texts = drawn_at_scale(pct, || {
+                                    let l = layout(shell.content, shell.rail, false, true);
+                                    cards = Some(page_side_layout(l.right_col, shell.rail, &side));
+                                    let summary = plan.summary();
+                                    draw(
+                                        &mut ui,
+                                        &data(false, true),
+                                        &mut plan,
+                                        &super::snapshot::mockup_section(),
+                                        &summary,
+                                        "Library",
+                                        &[],
+                                        &mut images,
+                                        shell.content,
+                                        shell.rail,
+                                        &mut side,
+                                    );
+                                });
+                                let sl = cards.unwrap();
+                                let at = format!(
+                                    "{view:?} {mode:?} {tab:?} {tracks} tracks at {pct}% and {w}"
+                                );
+                                let page = shell.content;
+                                assert!(
+                                    sl.board_card.bottom() <= page.bottom() + 0.01
+                                        && sl.tracks_card.bottom() < sl.board_card.y,
+                                    "{at}: {sl:?}"
+                                );
+                                let inner = sl.board_card.inset(space::CARD_PAD - 1.0);
+                                let under: Vec<_> = texts
+                                    .iter()
+                                    .filter(|t| t.x >= sl.board_card.x && t.y >= sl.board_card.y)
+                                    .cloned()
+                                    .collect();
+                                let allowed = [
+                                    "Melody",
+                                    "tempo_quill",
+                                    "ArpeggioRay",
+                                    "PianoFox",
+                                    "MeloMouse",
+                                ];
+                                for p in texts_crossing(&under, &[("card", inner)])
+                                    .into_iter()
+                                    .chain(texts_cut(&under, &allowed))
+                                    .chain(texts_overlapping(&under))
+                                    .chain(
+                                        under
+                                            .iter()
+                                            .filter(|t| t.y + t.h > inner.bottom())
+                                            .map(|t| format!("{:?} is under the card", t.text)),
+                                    )
+                                    .chain(
+                                        texts
+                                            .iter()
+                                            .filter(|t| t.y + t.h > page.bottom())
+                                            .map(|t| format!("{:?} is off the page", t.text)),
+                                    )
+                                {
+                                    problems.push(format!("{at}: {p}"));
+                                }
+                                if tab == CardTab::Board && mode == BoardMode::Ranked {
+                                    assert!(
+                                        under.iter().any(|t| t.text == "14"),
+                                        "{at}: the player's own row"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_no_problems("Long track list", problems);
+
+        // At 1920 the ranked page shows three rows of four instead of two.
+        let col = layout(shell_layout(1920.0).content, false, false, true).right_col;
+        let side = many(BoardMode::Ranked, 4, &tricky(3));
+        let before = side_layout_with(col, false, &track_heights(col, &side.tracks.rows));
+        let after = page_side_layout(col, false, &side);
+        assert_eq!((before.rows.len(), after.rows.len()), (2, 3));
+        assert!(after.board_card.h < before.board_card.h);
+        // All the rows fit: nothing changes.
+        let side = many(BoardMode::Ranked, 2, &tricky(3));
+        assert_eq!(
+            page_side_layout(col, false, &side),
+            side_layout_with(col, false, &track_heights(col, &side.tracks.rows))
+        );
+        // The chart fits under the rows: nothing changes.
+        let tall = Rect::new(col.x, col.y, col.w, col.h + 300.0);
+        let side = many(BoardMode::Ranked, 16, &tricky(3));
+        let kept = side_layout_with(tall, false, &track_heights(tall, &side.tracks.rows));
+        let body = board_parts(kept.board_card).1;
+        let chart = progress_card::heights(&side.progress, body.w).with_chart;
+        assert!(kept.more.is_some() && chart.unwrap() <= body.h, "{body:?}");
+        assert_eq!(page_side_layout(tall, false, &side), kept);
+    }
+
+    #[test]
+    fn a_column_with_a_weak_bar_is_marked() {
+        let weak = [(12, 16), (24, 24)];
+        assert!(!column_is_weak(10, 1, &weak));
+        assert!(column_is_weak(11, 1, &weak));
+        assert!(column_is_weak(15, 1, &weak));
+        assert!(!column_is_weak(16, 1, &weak));
+        // Two bars a column: column 5 holds bars 11 and 12.
+        assert!(column_is_weak(5, 2, &weak));
+        assert!(!column_is_weak(4, 2, &weak));
     }
 
     #[test]
@@ -2769,6 +3721,7 @@ mod tests {
                 instrument: "Drums".into(),
                 visible: i % 2 == 0,
                 drums: false,
+                ..Default::default()
             })
             .collect();
         let mut images = ImageCache::new(4);
@@ -2851,6 +3804,7 @@ pub(crate) mod snapshot {
 
     use super::tests::{data, side_of};
     use super::*;
+    use crate::coach::analysis::RunPoint;
     use crate::gfx;
     use crate::ui::kit::{self, FrameInput};
     use crate::ui::shell::{DeviceStatus, SidebarItem, shell_layout, sidebar};
@@ -2862,8 +3816,33 @@ pub(crate) mod snapshot {
         w: f32,
         mode: BoardMode,
     ) -> image::RgbaImage {
-        kit::reset();
+        render_view_png(d, plan, kind, w, mode, None)
+    }
+
+    /// `render_png` with another Progress view than the mockup's.
+    fn render_view_png(
+        d: &SongDetailsData,
+        plan: &mut PlanState,
+        kind: ThemeKind,
+        w: f32,
+        mode: BoardMode,
+        progress: Option<ProgressView>,
+    ) -> image::RgbaImage {
         let mut side = side_of(true, mode);
+        if let Some(progress) = progress {
+            side.progress = progress;
+        }
+        render_side_png(d, plan, kind, w, &mut side)
+    }
+
+    fn render_side_png(
+        d: &SongDetailsData,
+        plan: &mut PlanState,
+        kind: ThemeKind,
+        w: f32,
+        side: &mut SideData,
+    ) -> image::RgbaImage {
+        kit::reset();
         let layout = shell_layout(w);
         let mut images = ImageCache::new(8);
         let mut ui = DetailsUi::default();
@@ -2899,7 +3878,7 @@ pub(crate) mod snapshot {
                         &mut images,
                         layout.content,
                         layout.rail,
-                        &mut side,
+                        side,
                     );
                     kit::end_frame();
                     gfx::end_frame();
@@ -2909,6 +3888,58 @@ pub(crate) mod snapshot {
         });
         kit::reset();
         image
+    }
+
+    /// A piece for piano with violins that come in late, and drums: the page's Tracks card.
+    fn orchestra() -> (SongDetailsData, SideData) {
+        const BEAT: u32 = 480;
+        let track = |name: &str, channel: u8, program: u8, from: u32, to: u32, pitch: u8| {
+            let mut t = vec![0, 0xFF, 0x03, name.len() as u8];
+            t.extend(name.as_bytes());
+            t.extend([0, 0xC0 | channel, program]);
+            let mut at = 0;
+            // A note every other beat, with a rest of eight beats now and then.
+            for beat in (from..to).step_by(2).filter(|b| (b / 8) % 7 != 4) {
+                let mut delta = Vec::new();
+                let mut v = beat * BEAT - at;
+                delta.push((v & 0x7F) as u8);
+                while v > 0x7F {
+                    v >>= 7;
+                    delta.insert(0, (v & 0x7F) as u8 | 0x80);
+                }
+                t.extend(delta);
+                t.extend([0x90 | channel, pitch + (beat % 5) as u8, 80]);
+                t.extend([0x83, 0x60, 0x80 | channel, pitch + (beat % 5) as u8, 0]);
+                at = beat * BEAT + 480;
+            }
+            t.extend([0, 0xFF, 0x2F, 0]);
+            t
+        };
+        let tracks = [
+            track("Piano, upper staff", 0, 0, 2, 280, 72),
+            track("Piano, lower staff", 1, 0, 8, 280, 43),
+            track("Violins", 2, 48, 124, 270, 64),
+            track("Drums", 9, 0, 88, 260, 38),
+        ];
+        let mut bytes = b"MThd".to_vec();
+        bytes.extend([0, 0, 0, 6, 0, 1, 0, tracks.len() as u8, 0x01, 0xE0]);
+        for t in tracks {
+            bytes.extend(b"MTrk");
+            bytes.extend((t.len() as u32).to_be_bytes());
+            bytes.extend(t);
+        }
+        let file = midi_file::MidiFile::from_bytes("Ode to Joy", &bytes).unwrap();
+        let mut song = crate::song::Song::new(file);
+        song.path = Some("/music/Ode to Joy.mid".into());
+        let mut entry = crate::scene::song_details::data::tests::entry();
+        entry.name = "Ode to Joy".into();
+        entry.composer = Some("Ludwig van Beethoven".into());
+        entry.track_count = 4;
+        entry.duration_secs = 140;
+        let d = SongDetailsData::build(&entry, &song, None, &mockup_section().bars);
+        let mut side = side_of(true, BoardMode::Ranked);
+        side.tracks = TracksData::new(&song);
+        (d, side)
     }
 
     /// `cargo test -p neothesia write_song_details_pngs -- --ignored`; set `DETAILS_PNG_DIR`
@@ -2924,10 +3955,11 @@ pub(crate) mod snapshot {
         std::fs::create_dir_all(&out).unwrap();
         let mut learn = PlanState::new(PlayMode::Learn);
         learn.loop_bars = Some((9, 16));
-        // Dark and light: the ranking. High contrast: the player's own runs (no server).
+        // Dark and light: the ranking. High contrast: the player's own runs (no server). The
+        // dark page has no loop, so every weak column shows.
         render_png(
             &data(true, true),
-            &mut learn,
+            &mut PlanState::new(PlayMode::Learn),
             ThemeKind::Dark,
             1920.0,
             BoardMode::Ranked,
@@ -2964,6 +3996,38 @@ pub(crate) mod snapshot {
             BoardMode::SignedOut,
         )
         .save(out.join("song-details-rail-light.png"))
+        .unwrap();
+        let points = [34.0, 30.0, 26.0, 27.0, 22.0, 19.0]
+            .map(|r| RunPoint {
+                error_rate: r / 100.0,
+                speed: 1.0,
+            })
+            .to_vec();
+        for (name, view) in [
+            ("clean", ProgressView::Clean { points }),
+            ("locked", ProgressView::Locked { runs: 1 }),
+        ] {
+            render_view_png(
+                &data(true, true),
+                &mut PlanState::new(PlayMode::Learn),
+                ThemeKind::Dark,
+                1920.0,
+                BoardMode::Ranked,
+                Some(view),
+            )
+            .save(out.join(format!("song-details-progress-{name}-dark.png")))
+            .unwrap();
+        }
+        // Several instruments: each track's hand, where it plays and when it starts.
+        let (d, mut side) = orchestra();
+        render_side_png(
+            &d,
+            &mut PlanState::new(PlayMode::Learn),
+            ThemeKind::Dark,
+            1920.0,
+            &mut side,
+        )
+        .save(out.join("song-details-orchestra-dark.png"))
         .unwrap();
     }
 

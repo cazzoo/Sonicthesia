@@ -5,14 +5,24 @@ use midly::{
     num::{u4, u7, u15, u24, u28},
 };
 
-use midi_file::{MidiNote, MidiTrack};
-
 const TICKS_PER_QUARTER: u16 = 480;
+
+/// The General MIDI percussion channel (0-based): never played by a hand.
+pub const DRUM_CHANNEL: u8 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Hand {
     Right,
     Left,
+}
+
+impl From<midi_file::Hand> for Hand {
+    fn from(hand: midi_file::Hand) -> Self {
+        match hand {
+            midi_file::Hand::Right => Hand::Right,
+            midi_file::Hand::Left => Hand::Left,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -289,34 +299,6 @@ pub fn read_smf(bytes: &[u8]) -> Result<(Vec<LessonNote>, SmfMeta), String> {
             .then(a.pitch.cmp(&b.pitch))
     });
     Ok((notes, meta))
-}
-
-/// Track ids (right, left) when the song has exactly two parts with notes; the part with the
-/// higher average pitch is the right hand.
-pub fn two_part_map(tracks: &[MidiTrack]) -> Option<(usize, usize)> {
-    let parts: Vec<(usize, f32)> = tracks
-        .iter()
-        .filter(|t| !t.notes.is_empty())
-        .map(|t| {
-            let sum: f32 = t.notes.iter().map(|n| n.note as f32).sum();
-            (t.notes[0].track_id, sum / t.notes.len() as f32)
-        })
-        .collect();
-    match parts.as_slice() {
-        [a, b] if a.1 >= b.1 => Some((a.0, b.0)),
-        [a, b] => Some((b.0, a.0)),
-        _ => None,
-    }
-}
-
-/// Which hand plays `note`: by track when the song has two parts, else split at middle C.
-pub fn hand_for(note: &MidiNote, two_part_map: Option<(usize, usize)>) -> Hand {
-    match two_part_map {
-        Some((rh, _)) if note.track_id == rh => Hand::Right,
-        Some((_, lh)) if note.track_id == lh => Hand::Left,
-        _ if note.note >= 60 => Hand::Right,
-        _ => Hand::Left,
-    }
 }
 
 #[cfg(test)]

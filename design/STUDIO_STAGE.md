@@ -39,6 +39,11 @@ Note palette (falling notes, track colours, song icons), the same in every theme
 amber #F2A93B, blue #7AA7FF, coral #FF7A59, teal #4FD1C5, violet #B49CFF, lime #B8E05A, pink #FF8FB1,
 sand #E6D3A3.
 
+Hand shades (`HAND_RIGHT_SHADES`, `HAND_LEFT_SHADES` in `design/studio.rs`), one per pitch class from C to B, the same in every theme. Text on them is dark or white by their luminance, at least 4.5:1.
+
+- Right: #D36C1B #D87722 #DD832A #E18E33 #E5993D #E9A448 #EDAF52 #F1BA5E #F4C569 #F8D076 #FBDB82 #FEE58F.
+- Left: #5E74E7 #5F80EB #618DEF #6498F2 #6AA4F4 #71AFF7 #79BAF9 #84C4FA #90CEFC #9CD7FE #AAE1FF #B9EAFF.
+
 ## Type
 
 Sora (headings) and Inter (everything else), bundled static TTFs. Text is drawn only with
@@ -310,8 +315,36 @@ Queries run only when the query changes, never in `render`. Only visible cards r
 `PlanState` (`song_details/data.rs`) holds the mode (Learn, Practice or Play), hands, speed (50–150 %, step 5), and loop bars.
 
 - Play locks the speed at 100 % and turns the loop off.
-- Hands is hidden when there are fewer than two note tracks. Left and Right use `hand_tracks`, then `courses::HandFocus`.
+- Hands come from the song's `HandMap` (`midi-file/src/hands.rs`), not from whole tracks. Hands is hidden unless there are notes for both hands. Left and Right use `courses::HandFocus`.
 - One-hand runs are not ranked and do not save high scores (`community/ranked.rs`).
+- A run whose track roles, changed by the player, give the game notes that detection gives to a hand is not ranked ("tracks changed by you"); it can still be a best score.
+
+Tracks card
+
+- One row per note track: name, instrument with `starts at m:ss`, a 6 px strip of where the track has notes (in the role's colour) and a role menu button (about 186 x 44: dot, role, chevron). A track that plays for you also has the eye, left of the button. Drum rows have no menu, only "Plays for you".
+- Menu: Right hand, Left hand, Both hands (the track is split note by note), Plays for you. Dot colours: right amber, left blue, both `success`, plays for you `text_muted`. "Plays for you" is disabled on the only track left with a hand.
+- The title row says "Hands found automatically", or "Changed by you" with a Reset link.
+- A change rebuilds `Song::hands` at once and is saved per song and per player in `track_roles` (`song_library/hand_roles.rs`), keyed by the file path, one letter per file track. Saved roles are ignored when the file's track count has changed. Every place that loads a song applies them, coach drills included.
+- Rows that do not fit scroll, so the card below keeps its room; a caption counts the hidden tracks. When that card is too low for its chart anyway, it first gives up the empty room (`page_side_layout`): down to its Progress content without the chart, or what its board tab needs if more (one ranking row over the player count, the whole signed-out group, or every local run).
+
+Progress and board card
+
+The card under Tracks has two tabs, `Progress` (the default) and the board (`Leaderboard` or
+`Your best runs`). The All / Following control shows on the board tab only, on a row of its own when
+it does not fit beside the tabs. The board tab is otherwise unchanged.
+
+- `progress_view` (`song_details/progress.rs`) is built once when the page opens, from the song's 20
+  kept runs. Only timed runs of the song itself count; drill runs stay out.
+- `Locked`: fewer than 3 timed runs. Three segments show how many are done.
+- `Clean`: no weak passage. The chart shows the whole song, run by run.
+- `Tricky`: up to 3 passages, worst first. Chips pick one when there are several. The trend compares
+  the first and last shown run (5 points or more is a change; `success` when better). "Step by step"
+  sends `NeothesiaEvent::StartDrill`.
+- The chart shows the newest 8 runs, scaled to the largest value shown, with the speed under each bar.
+  It labels every other bar when the columns are too narrow, and is left out when the card has less
+  than 40 px of bar height (the narrow layout with tall track rows).
+- The section strip draws the weak passages' columns in `danger` (the loop's `accent` wins) and its
+  caption says so.
 
 Loop hand-off
 
@@ -347,7 +380,11 @@ Score
 - Timing histogram: `coach::recorder::timing_histogram` bins the hit timings into 21 bins of 20 ms
   across ±210 ms (bin 10 is −10 to +10 ms). Values beyond ±210 ms fall in the outer bins. Misses are
   ignored.
-- "Practice these bars" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
+- Each Hardest bars row has two buttons. "Step by step" sends
+  `NeothesiaEvent::StartDrill { song_path, section }`; a hint under the rows explains it when there is
+  room. With fewer than 3 timed runs the card says tricky bars show up after 3 runs. The subtitle
+  counts the runs read (at most 5).
+- "Loop" sends `NeothesiaEvent::ShowSongWithLoop { song, bars }`. `app.rs` opens Song
   details in Practice mode with the loop set (`set_loop_bars`). The page is recorded in history, so
   The Score is a screen, not a page, so it is not recorded: Back from Song details goes to the page before the song.
 - `RankView` (`community/ranked.rs`) is the ranking row: `Hidden`, `NotRanked(label)`, `Pending`,
@@ -367,6 +404,8 @@ Schema v10 (`song_library/database.rs`)
 
 - `runs` gains `mode`, `hands` and `speed_pct`. The migration ALTERs the columns in. Runs saved before
   v10 keep NULL, so they list with only the time ago and no mode.
+
+Schema v11 adds the `track_roles` table (the hand of each track, per song).
 
 ## Learn
 
@@ -463,6 +502,7 @@ Sections and deep links
 `setting_row`
 
 - Every row of every card is a kit `setting_row` inside a `settings_card` (see the kit index). The caller draws the control in the returned rect. A row that needs more room under its help uses `extra_h` and `setting_row_extra` (the Text size preview does). Pure sections compute card heights with `settings_card_height` before drawing.
+- The LUMI options choose the song colours (same as the screen, by hand or one per note) and whether the keys with nothing to play are softly lit, at 8 % of their colour. `lumi_driver::note_lights` answers the colour of any MIDI note (rest, upcoming, sounding, waiting, flash, from low to high priority); `light_frame` puts it on the 24 keys.
 - Choice tiles (`choice_tile`) hold the app theme and piano theme pickers. The piano tile shows the real `KeyboardTheme` colours, so a row reflects the setting.
 - Two cards sit side by side when the card area is 1100 px wide or more (about an 1850 px window); below that they stack in one column.
 
@@ -498,10 +538,30 @@ The HUD's input model
 - Every clickable rect is at least 44 px. The timeline stays 40 px wide, and its handles grab within 14 px.
 - Shortcuts, modal rules and Escape are unchanged: Escape resumes from the pause card, and the scene handles it itself.
 
+Hands
+
+- With both hands the waterfall lights every note of either hand and dims only what the game alone plays (accompaniment, drums). With one hand chosen, the other hand is dimmed too and the game plays it. Free Play keeps its own look.
+- The Hands control (`L`, `L+R`, `R`, 156 x 48 times the text scale) sits under the score card and fades with the timeline. It is hidden unless the song has notes for both hands, and locked in a lesson.
+- A switch keeps the position and the pause state. After a switch mid-song the score, the score screen's summary, the hardest bars and the progression figures count only the notes due since the last switch, and the run is not ranked, not a best score and not kept by the coach. Restart gives a clean run.
+
+Note map
+
+- The timeline is a map of the song (`play_hud/note_map.rs`): a 16 px lane per hand (left, then right), low pitches on the left, the start at the bottom. Each note is a short dash, so busy passages look fuller. Accompaniment and drums are not drawn.
+- Notes to come are at 95 % opacity and notes played at 35 %; the hand not being played at 20 % and 10 %.
+- The playhead is a 2 px line with a faint band over the stretch on screen. The loop is a bracket with two handles on the right of the lanes.
+
 Text scale
 
 - Text scale applies to the HUD only (`hud_layout` and the Free Play layout take `text_scale()`). The waterfall, the keyboard and the count-in digit do not scale. The count-in digit keeps its fixed 220 px Sora 800.
 - At 130 % the pill drops below the score card when the two would overlap (1440 px wide).
+
+Notes: colours and names
+
+- `note_style::NoteStyle` answers the colour and the name of a pitch for a hand; the waterfall, the keyboard, the LUMI and the Notes card all ask it. Colours are by hand (the shades above; accompaniment is `text_muted` grey), one per note (the note palette, a sharp at 62 %; the left hand's bars are hollow) or the piano theme's.
+- Falling bars have a 6 px radius, a 3 px gap below and the faint glow. A hollow bar is filled at 25 % with a 4 px border. Notes the player does not play are drawn at 35 % opacity.
+- Names are English, solfège or German, with sharps or flats. On a bar the name sits 8 px above its bottom; if it does not leave 2 px clear inside the bar (inside the border of a hollow one), it sits on a tag of the bar's colour. The bundled fonts have no sharp or flat sign, so those are drawn as strokes (`#` and `b` in running text).
+- On the keyboard the names are Off, Only C (with the octave) or All; black keys are named on two lines when they are wide enough. Keys too narrow for the widest white name fall back to the C keys.
+- The settings popover (450 wide, also in a lesson) chooses the names (Off, or a naming) and the colours; Off turns keyboard and falling names off. Appearance has the Notes card with a live preview, and picking a piano theme there sets the colours to the theme.
 
 Fade and motion
 
@@ -511,6 +571,7 @@ Fade and motion
 Free Play
 
 - The sound pill holds the previous and next preset buttons, the preset name and the volume button. The name is the bundled bank's real preset name ("Piano" when there is none). The volume popover has one value row (`slider_bare`).
+- The keys take the same names and colours as in the play view; with no song, the hand is split at middle C (below is the left hand).
 - A press has to start on the keys to play; a release always reaches the keyboard. The volume is saved when the popover closes or the scene is left.
 - Device toasts use the kit: Success for connected and Warning for disconnected.
 

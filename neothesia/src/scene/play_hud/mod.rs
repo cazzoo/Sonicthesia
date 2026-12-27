@@ -6,14 +6,18 @@
 pub mod feedback;
 pub mod layout;
 pub mod logic;
+pub mod note_map;
 pub mod overlays;
 pub mod panels;
 pub mod pointer;
 pub mod popovers;
 pub mod timeline;
 
+use crate::note_style::NoteStyle;
+use neothesia_core::config::{NoteColours, NoteNaming};
 use std::time::Duration;
 
+use crate::common::HandSelection;
 use crate::gfx::{KeyCode, is_key_pressed};
 
 use layout::hud_layout;
@@ -49,6 +53,8 @@ pub struct HudView<'a> {
     /// "Right hand", "Left hand" or "Both hands"; `None` for a song without two hand tracks
     /// and in a lesson.
     pub hands_label: Option<&'a str>,
+    /// The part chosen on the Hands control; `None` hides it (no notes for both hands).
+    pub hands: Option<HandSelection>,
     pub score: u64,
     pub streak: u32,
     /// Scale of the streak number (pulses when it grows; 0 means unset).
@@ -62,6 +68,12 @@ pub struct HudView<'a> {
     pub fall_speed: f32,
     /// Top edge of the on-screen keyboard.
     pub keyboard_top: f32,
+    /// The notes the timeline's map shows; `None` draws no map.
+    pub map: Option<note_map::MapSource<'a>>,
+    /// The naming of the notes the HUD mentions, and their colouring.
+    pub note_style: NoteStyle,
+    /// Names are shown on the keyboard or on the falling notes.
+    pub names_on: bool,
 }
 
 /// What the player asked for; the scene applies it.
@@ -74,6 +86,9 @@ pub enum HudAction {
     SpeedSteps(i32),
     SetGain(f32),
     SetFallSpeed(f32),
+    /// Note names in this naming, or (`None`) none.
+    SetNoteNames(Option<NoteNaming>),
+    SetNoteColours(NoteColours),
     ToggleMute,
     ToggleWait,
     ToggleLoop,
@@ -81,6 +96,7 @@ pub enum HudAction {
     Seek(f32),
     SetModal(Modal),
     AllSettings,
+    SetHands(HandSelection),
 }
 
 /// The action a keyboard shortcut means in the current state.
@@ -162,7 +178,8 @@ impl Hud {
         );
 
         // Tooltip hover.
-        self.hover = match (control_at(&layout, p.x, p.y), self.hover) {
+        let hands = view.hands.is_some();
+        self.hover = match (control_at(&layout, hands, p.x, p.y), self.hover) {
             (Some(c), Some((h, t))) if c == h => Some((c, t + dt)),
             (Some(c), _) => Some((c, 0.0)),
             (None, _) => None,
@@ -187,7 +204,7 @@ impl Hud {
         // The pause card (drawn later) owns the clicks while it is up. With a popover open only
         // popover buttons respond, so a click cannot change the song behind it.
         if p.just_pressed && view.modal != Modal::Pause {
-            if let Some(action) = action_for_click(&layout, view.locked, p.x, p.y) {
+            if let Some(action) = action_for_click(&layout, view.locked, hands, p.x, p.y) {
                 let action = match action {
                     HudAction::SetModal(m) if view.modal == m => HudAction::SetModal(Modal::None),
                     other => other,

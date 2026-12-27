@@ -8,6 +8,4 @@ pub mod bars;
 pub mod recorder;
 pub mod tags;
 
-pub use recorder::{
-    NoteOutcome, NoteRecord, OKAY_WINDOW_MS, RunRecord, RunRecorder, hand_for, two_part_map,
-};
+pub use recorder::{NoteOutcome, NoteRecord, OKAY_WINDOW_MS, RunRecord, RunRecorder};

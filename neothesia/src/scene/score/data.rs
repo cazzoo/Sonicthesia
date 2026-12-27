@@ -62,6 +62,8 @@ pub fn score_view(data: &ScoreData, vs_best: &VsBest) -> ScoreView {
     let one_hand = matches!(data.ranked, Some(Err(NotRanked::OneHand)));
     let badge = if one_hand {
         Badge::OneHand
+    } else if data.hands_switched {
+        Badge::None
     } else {
         match vs_best {
             VsBest::FirstRun if data.score > 0 => Badge::FirstRun,
@@ -203,6 +205,8 @@ pub struct BarRow {
     /// 1-based inclusive.
     pub bars: (u32, u32),
     pub stripe: Stripe,
+    /// The passage a drill would work on.
+    pub section: crate::coach::analysis::WeakSection,
 }
 
 /// The first technique tip with its first suggested lesson.
@@ -217,7 +221,12 @@ pub struct Tip {
 pub struct HardestView {
     pub rows: Vec<BarRow>,
     pub tip: Option<Tip>,
+    /// The song's timed runs behind the rows (at most 5).
+    pub timed_runs: usize,
 }
+
+/// Timed runs a song needs before weak passages can show.
+pub const RUNS_FOR_BARS: usize = 3;
 
 /// Rows shown in the Hardest bars card.
 pub const MAX_BAR_ROWS: usize = 3;
@@ -254,6 +263,7 @@ pub fn hardest_view(
             label: bars_label(s.first_bar, s.last_bar),
             why: why_text(s),
             bars: (s.first_bar.min(s.last_bar), s.first_bar.max(s.last_bar)),
+            section: s.clone(),
             stripe: match i {
                 0 => Stripe::Danger,
                 1 => Stripe::Accent,
@@ -276,7 +286,11 @@ pub fn hardest_view(
             lesson,
         }
     });
-    HardestView { rows, tip }
+    HardestView {
+        rows,
+        tip,
+        timed_runs: advice.timed_runs,
+    }
 }
 
 /// One line of the XP card.
@@ -547,6 +561,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_run_with_a_hand_switch_claims_no_best() {
+        let mut data = full_run();
+        data.hands_switched = true;
+        data.ranked = Some(Err(NotRanked::HandsChanged));
+        assert_eq!(score_view(&data, &VsBest::Delta(500)).badge, Badge::None);
+        assert_eq!(score_view(&data, &VsBest::FirstRun).badge, Badge::None);
+    }
+
+    #[test]
     fn the_badge_follows_the_best() {
         let data = full_run();
         assert_eq!(score_view(&data, &VsBest::FirstRun).badge, Badge::FirstRun);
@@ -649,9 +672,12 @@ pub(crate) mod tests {
                 .map(|i| section(i, i + 1, 0.3, vec!["leap"]))
                 .collect(),
             techniques: vec![],
+            timed_runs: 4,
         };
         let v = hardest_view(&advice, &[]);
         assert_eq!(v.rows.len(), 3);
+        assert_eq!(v.timed_runs, 4);
+        assert_eq!(v.rows[1].section, advice.sections[1]);
         assert_eq!(
             v.rows.iter().map(|r| r.stripe).collect::<Vec<_>>(),
             [Stripe::Danger, Stripe::Accent, Stripe::Muted]
@@ -678,6 +704,7 @@ pub(crate) mod tests {
                 },
                 lessons: vec![("no-such-course".into(), "l1".into())],
             }],
+            timed_runs: 3,
         };
         let v = hardest_view(&advice, &[]);
         let tip = v.tip.unwrap();

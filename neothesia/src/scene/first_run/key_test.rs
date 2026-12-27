@@ -1,5 +1,6 @@
 //! The key-test panel: two octaves from C3 that light up as notes arrive. Pure of `Context`.
 
+use crate::note_style::NoteStyle;
 use neothesia_core::design::studio::{NOTE_PALETTE, TextStyle, radius, space};
 
 use crate::gfx::{
@@ -40,18 +41,13 @@ pub fn white_index(note: u8) -> Option<usize> {
     Some(octave * 7 + within)
 }
 
-/// "C4", "F#3": MIDI note 60 is C4.
-pub fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!("{}{}", NAMES[(note % 12) as usize], note as i32 / 12 - 1)
-}
-
 /// "Last note C4 \u{b7} velocity 82", or a prompt before the first note.
-pub fn last_note_text(last: Option<(u8, u8)>) -> String {
+pub fn last_note_text(style: &NoteStyle, last: Option<(u8, u8)>) -> String {
     match last {
-        Some((note, vel)) => format!("Last note {} \u{b7} velocity {vel}", note_name(note)),
+        Some((note, vel)) => format!(
+            "Last note {} \u{b7} velocity {vel}",
+            style.text_with_octave(note)
+        ),
         None => "No notes yet".to_string(),
     }
 }
@@ -129,9 +125,9 @@ pub fn label_origin(rect: Rect, label_w: f32, title_w: f32, title_h: f32) -> (f3
 
 /// Draw the panel's keyboard at the bottom of `rect` and the last-note label (see
 /// [`label_origin`]; the title is `title` wide and tall). `lit` holds the notes held right now.
-pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>, title: (f32, f32)) {
+pub fn paint(rect: Rect, style: &NoteStyle, lit: &[u8], last: Option<(u8, u8)>, title: (f32, f32)) {
     let p = theme();
-    let label = last_note_text(last);
+    let label = last_note_text(style, last);
     let w = text_width(&label, TextStyle::Small);
     let (label_x, label_y) = label_origin(rect, w, title.0, title.1);
     draw_styled(
@@ -165,7 +161,7 @@ pub fn paint(rect: Rect, lit: &[u8], last: Option<(u8, u8)>, title: (f32, f32)) 
             if on { lit_color(note) } else { unlit },
         );
         if note % 12 == 0 {
-            let name = note_name(note);
+            let name = style.text_with_octave(note);
             let tw = text_width(&name, TextStyle::Caption);
             draw_styled(
                 &name,
@@ -289,13 +285,14 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(note_name(60), "C4");
-        assert_eq!(note_name(48), "C3");
-        assert_eq!(note_name(61), "C#4");
+        let english = NoteStyle::default();
+        assert_eq!(english.text_with_octave(60), "C4");
+        assert_eq!(english.text_with_octave(48), "C3");
+        assert_eq!(english.text_with_octave(61), "C#4");
         assert_eq!(
-            last_note_text(Some((60, 82))),
+            last_note_text(&english, Some((60, 82))),
             "Last note C4 \u{b7} velocity 82"
         );
-        assert_eq!(last_note_text(None), "No notes yet");
+        assert_eq!(last_note_text(&english, None), "No notes yet");
     }
 }

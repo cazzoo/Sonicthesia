@@ -325,7 +325,12 @@ impl SettingsScene {
             | SettingsInteraction::HighContrast(_)
             | SettingsInteraction::ReduceMotion(_)
             | SettingsInteraction::TextScale(_)
-            | SettingsInteraction::PianoThemeSelected(_) => {
+            | SettingsInteraction::PianoThemeSelected(_)
+            | SettingsInteraction::NoteNamingSelected(_)
+            | SettingsInteraction::AccidentalsSelected(_)
+            | SettingsInteraction::KeyNamesSelected(_)
+            | SettingsInteraction::FallingNoteNames(_)
+            | SettingsInteraction::NoteColoursSelected(_) => {
                 if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
                     ctx.config.save();
                 }

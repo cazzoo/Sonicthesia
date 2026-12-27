@@ -65,6 +65,8 @@ pub struct HudLayout {
     pub volume: Rect,
     pub settings: Rect,
     pub close: Rect,
+    /// The Hands control under the score card: left, both, right.
+    pub hands: [Rect; 3],
     /// The hit area of the vertical timeline (the drawn track is a thin line in its middle).
     pub timeline_track: Rect,
     pub popover_anchor_volume: Rect,
@@ -89,6 +91,9 @@ pub fn hud_layout(canvas_w: f32, canvas_h: f32, keyboard_top: f32, text_scale: f
     const TIMELINE_GAP: f32 = 110.0;
     const TIMELINE_W: f32 = 40.0;
     const TITLE_ROWS: f32 = 56.0;
+    const HANDS_GAP: f32 = 12.0;
+    const HANDS_W: f32 = 156.0;
+    const HANDS_H: f32 = 48.0;
     let s = text_scale;
 
     // The card holds an overline, the score (H1), then an overline and a value (28 px): the
@@ -150,6 +155,17 @@ pub fn hud_layout(canvas_w: f32, canvas_h: f32, keyboard_top: f32, text_scale: f
     let volume = take(ITEM, ITEM, CHIP_GAP);
     let settings = take(ITEM, ITEM, 0.0);
 
+    let part = HANDS_W * s / 3.0;
+    let hands = [0.0, 1.0, 2.0].map(|i| {
+        Rect::new(
+            MARGIN + i * part,
+            score_card.bottom() + HANDS_GAP,
+            part,
+            HANDS_H * s,
+        )
+    });
+
+    // Clear of the Hands control and the time label above the track at every text scale.
     let top = score_card.bottom() + TIMELINE_GAP;
     let bottom = (keyboard_top - 44.0).min(canvas_h);
     let timeline_track = Rect::new(MARGIN, top, TIMELINE_W, (bottom - top).max(0.0));
@@ -167,6 +183,7 @@ pub fn hud_layout(canvas_w: f32, canvas_h: f32, keyboard_top: f32, text_scale: f
         volume,
         settings,
         close,
+        hands,
         timeline_track,
         popover_anchor_volume: volume,
         popover_anchor_settings: settings,
@@ -188,6 +205,9 @@ mod tests {
             ("volume", l.volume),
             ("settings", l.settings),
             ("close", l.close),
+            ("hand_left", l.hands[0]),
+            ("hand_both", l.hands[1]),
+            ("hand_right", l.hands[2]),
             ("timeline_track", l.timeline_track),
         ]
     }
@@ -275,6 +295,9 @@ mod tests {
                 ("volume", l.volume),
                 ("settings", l.settings),
                 ("close", l.close),
+                ("hand_left", l.hands[0]),
+                ("hand_both", l.hands[1]),
+                ("hand_right", l.hands[2]),
             ] {
                 assert!(
                     r.w >= 44.0 && r.h >= 44.0,
@@ -351,6 +374,35 @@ mod tests {
                         (l.title_area.center().0 - w / 2.0).abs() < 0.5,
                         "the title is centred"
                     );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn the_hands_control_sits_under_the_score_card_above_the_time_label() {
+        use neothesia_core::design::studio::{TextStyle, with_text_scale};
+        for (pct, w) in [
+            (100u16, 1440.0),
+            (115, 1920.0),
+            (130, 1440.0),
+            (130, 2560.0),
+        ] {
+            with_text_scale(pct, || {
+                let s = pct as f32 / 100.0;
+                let l = hud_layout(w, 1080.0, 844.0, s);
+                let [left, _, right] = l.hands;
+                assert_eq!((left.x, left.y), (40.0, l.score_card.bottom() + 12.0));
+                assert!((right.right() - left.x - 156.0 * s).abs() < 0.01);
+                assert!((left.h - 48.0 * s).abs() < 0.01);
+                // The remaining time sits 6 px above the track.
+                let label_top = l.timeline_track.y - 6.0 - TextStyle::Caption.spec().line_height;
+                assert!(
+                    left.bottom() < label_top,
+                    "{pct}%: {left:?} and {label_top}"
+                );
+                for part in l.hands {
+                    assert!(!part.intersects(&l.pill), "the pill at {w} and {pct}%");
                 }
             });
         }

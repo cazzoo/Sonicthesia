@@ -48,3 +48,6 @@ debug = true
 [profile.dev-opt]
 inherits = "dev"
 opt-level = 2
+
+[alias]
+try = "run --quiet --package try-pr --"

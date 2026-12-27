@@ -212,18 +212,25 @@ pub fn segmented_fit(
 ) -> Response {
     let weights = fit_weights(options, fit_pad(compact));
     segmented_with(id, rect, &weights, selected, enabled, |visual, pos| {
-        paint_segments(rect, visual, &weights, Some(pos), |i, seg, fg, a| {
-            let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
-            let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
-            draw_styled(
-                &text,
-                x,
-                centred_top(seg, SEG_TEXT),
-                SEG_TEXT,
-                with_alpha(fg, a),
-            );
-        });
+        paint_segmented_fit(rect, visual, options, pos, compact);
     })
+}
+
+/// [`paint_segmented`] whose segments fit their labels, for a screen that hit-tests them
+/// itself with [`segmented_fit_rects`].
+pub fn paint_segmented_fit(rect: Rect, visual: Visual, options: &[&str], pos: f32, compact: bool) {
+    let weights = fit_weights(options, fit_pad(compact));
+    paint_segments(rect, visual, &weights, Some(pos), |i, seg, fg, a| {
+        let text = ellipsize(options[i], SEG_TEXT, (seg.w - 2.0 * space::S8).max(0.0));
+        let x = seg.x + (seg.w - text_width(&text, SEG_TEXT)) / 2.0;
+        draw_styled(
+            &text,
+            x,
+            centred_top(seg, SEG_TEXT),
+            SEG_TEXT,
+            with_alpha(fg, a),
+        );
+    });
 }
 
 /// [`segmented_fit`] for a choice that may be unset (`selected` is `None`: no pill). Returns

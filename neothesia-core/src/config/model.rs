@@ -206,8 +206,71 @@ pub struct WaterfallConfigV1 {
     #[serde(default = "default_animation_offset")]
     pub animation_offset: f32,
 
+    /// Whether note names are written on the falling notes.
     #[serde(default = "default_note_labels")]
     pub note_labels: bool,
+
+    #[serde(default)]
+    pub naming: NoteNaming,
+
+    #[serde(default)]
+    pub accidentals: Accidentals,
+
+    #[serde(default)]
+    pub key_names: KeyNames,
+
+    /// `None` until the player chooses; see `Config::note_colours`.
+    #[serde(default)]
+    pub colours: Option<NoteColours>,
+}
+
+/// The names notes are written with.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoteNaming {
+    /// C D E F G A B
+    #[default]
+    English,
+    /// Do Ré Mi Fa Sol La Si
+    Solfege,
+    /// C D E F G A H, with Cis, Des and so on
+    German,
+}
+
+/// How the black keys are spelled.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Accidentals {
+    #[default]
+    Sharps,
+    Flats,
+}
+
+/// Which keys of the on-screen keyboard carry their name.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyNames {
+    #[default]
+    Off,
+    OnlyC,
+    All,
+}
+
+/// What colours falling notes, pressed keys and lights.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteColours {
+    /// Shades of the hand's colour, one per pitch.
+    ByHand,
+    /// One colour per note name.
+    PerNote,
+    /// The pressed colours of the piano theme.
+    PianoTheme,
+}
+
+/// What colours the LUMI lights during a song.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LumiSongColours {
+    #[default]
+    SameAsScreen,
+    ByHand,
+    PerNote,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -221,6 +284,10 @@ impl Default for WaterfallConfig {
             animation_speed: default_animation_speed(),
             animation_offset: default_animation_offset(),
             note_labels: default_note_labels(),
+            naming: NoteNaming::default(),
+            accidentals: Accidentals::default(),
+            key_names: KeyNames::default(),
+            colours: None,
         })
     }
 }
@@ -611,6 +678,12 @@ pub struct LumiSettingsV1 {
     /// `None` = untouched, `Some(0)` = explicitly off, `Some(1..=127)` = on with that velocity.
     #[serde(default, deserialize_with = "opt_or_plain")]
     pub fixed_velocity: Option<u8>,
+    /// Colours of the lights during a song.
+    #[serde(default)]
+    pub song_colours: LumiSongColours,
+    /// Softly light the keys that have nothing to play.
+    #[serde(default)]
+    pub soft_keys: bool,
 }
 
 /// Value shown by the UI for a control that has not been touched yet.
@@ -632,6 +705,8 @@ impl Default for LumiSettingsV1 {
             strike_sensitivity: None,
             pressure_sensitivity: None,
             fixed_velocity: None,
+            song_colours: LumiSongColours::default(),
+            soft_keys: false,
         }
     }
 }

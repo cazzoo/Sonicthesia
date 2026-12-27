@@ -3,14 +3,21 @@
 //! The page's data is gathered when it opens, never per frame; `render` only draws.
 
 pub mod data;
+pub mod progress;
+mod progress_card;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::snapshot::text_scale_shots;
 
+use std::sync::Arc;
 use std::time::Duration;
+
+use midi_file::HandMap;
 
 use crate::NeothesiaEvent;
 use crate::coach::bars::BarMap;
+use crate::coach::recorder::KEEP_RUNS;
+use crate::common::HandSelection;
 use crate::context::Context;
 use crate::scene::PlyScene;
 use crate::scene::leaderboard_panel::LeaderboardPanel;
@@ -21,8 +28,10 @@ use crate::ui::shell::{SidebarItem, content_rect, shell_layout};
 use community_proto::api::Scope;
 use data::{
     Overflow, PlanState, SongDetailsData, TracksData, board_mode, local_runs, overflow_items,
+    sync_visibility,
 };
-use view::{DetailsUi, SideData};
+use progress::{ProgressView, progress_view};
+use view::{DetailsUi, HandChange, SideData};
 
 /// What the player asked for in `render`, carried out in `update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +43,10 @@ enum Pending {
     /// A Leaderboard tab was picked.
     BoardScope(Scope),
     SignIn,
+    /// "Step by step" on this passage of the Progress tab.
+    Drill(usize),
+    /// A track's hand was changed, or all were reset.
+    Hands(HandChange),
 }
 
 pub struct PlySongSelectedScene {
@@ -65,6 +78,73 @@ pub fn load_entry(repo: &impl SongRepository, song: &Song) -> SongEntry {
         .unwrap_or_else(|| fallback_entry(song))
 }
 
+/// The Progress tab's data, from the song's kept runs.
+fn load_progress(
+    db: &crate::song_library::SongLibraryDatabase,
+    song: &Song,
+    bars: &BarMap,
+) -> ProgressView {
+    let Some(path) = &song.path else {
+        return ProgressView::Locked { runs: 0 };
+    };
+    let runs = db
+        .recent_runs(&path.to_string_lossy(), KEEP_RUNS)
+        .unwrap_or_else(|e| {
+            log::warn!("Could not read runs: {e}");
+            Vec::new()
+        });
+    progress_view(&runs, bars)
+}
+
+/// Give the tracks of `song` the hands `change` asks for, at once, and keep them for the next
+/// time (roles equal to the detected ones are not kept).
+fn change_hands(
+    db: &crate::song_library::SongLibraryDatabase,
+    song: &mut Song,
+    tracks: &mut TracksData,
+    plan: &mut PlanState,
+    change: HandChange,
+) {
+    let roles = match change {
+        HandChange::Reset => tracks.detected.clone(),
+        HandChange::Role(track_id, role) => {
+            let mut roles = tracks.hands.roles().to_vec();
+            let Some(slot) = roles.get_mut(track_id) else {
+                return;
+            };
+            *slot = role;
+            roles
+        }
+    };
+    song.hands = Arc::new(HandMap::with_roles(&song.file, &roles));
+    tracks.hands = song.hands.clone();
+    // A hand no track is left in is not offered.
+    if !song.hands.has_both_hands() {
+        plan.hands = HandSelection::Both;
+    }
+    tracks.show_tracks_you_play(plan.hands);
+    sync_visibility(&mut song.config, tracks);
+    if let Some(path) = &song.path {
+        let kept = if tracks.changed() {
+            db.save_track_roles(path, song.hands.roles())
+        } else {
+            db.clear_track_roles(path)
+        };
+        if let Err(e) = kept {
+            log::warn!("Could not keep the hands of {}: {e}", path.display());
+        }
+    }
+}
+
+/// The event that drills passage `i` of the Progress tab.
+fn drill_event(song: &Song, progress: &ProgressView, i: usize) -> Option<NeothesiaEvent> {
+    Some(NeothesiaEvent::StartDrill {
+        // Passages only exist for a song with a file.
+        song_path: song.path.clone()?,
+        section: progress.passages().get(i)?.section.clone(),
+    })
+}
+
 fn fallback_entry(song: &Song) -> SongEntry {
     let seconds = song
         .file
@@ -94,7 +174,9 @@ fn fallback_entry(song: &Song) -> SongEntry {
 }
 
 impl PlySongSelectedScene {
-    pub fn new(song: Song, ctx: &mut Context) -> Self {
+    pub fn new(mut song: Song, ctx: &mut Context) -> Self {
+        // Every way to this page passes here: the player's own hands apply.
+        ctx.song_library_db.apply_hand_roles(&mut song);
         let entry = load_entry(&ctx.song_library_db, &song);
         let bars = BarMap::from_file(&song.file);
         let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
@@ -110,13 +192,14 @@ impl PlySongSelectedScene {
             Vec::new()
         };
         let side = SideData {
-            tracks: TracksData::new(&song.file, &song.config),
+            tracks: TracksData::new(&song),
             board_mode: board_mode(
                 crate::community::server_url::server_url().is_some(),
                 ctx.community.account.is_some(),
             ),
             runs: local_runs(&scores),
             panel: None,
+            progress: load_progress(&ctx.song_library_db, &song, &section.bars),
         };
         let own = crate::create::store::recordings_dir()
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
@@ -125,11 +208,13 @@ impl PlySongSelectedScene {
             crate::community::local::is_community_file(&file),
             own,
         );
+        let song_has_both_hands = song.hands.has_both_hands();
         Self {
             song,
             data,
             section,
-            plan: PlanState::new(ctx.session.mode),
+            plan: PlanState::new(ctx.session.mode)
+                .keeping_hands(ctx.session.hand_selection, song_has_both_hands),
             pending: None,
             side,
             leaderboard_opened: false,
@@ -188,6 +273,7 @@ impl PlySongSelectedScene {
         song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
         ctx.resume_song = Some(song);
         ctx.resume_playback_time = Some(info.position_secs);
+        ctx.resume_counted_from = None;
         Some(NeothesiaEvent::ResumeFromSettings)
     }
 }
@@ -197,7 +283,7 @@ impl PlyScene for PlySongSelectedScene {
         self.update_leaderboard(ctx);
         // The visibility toggles of the Tracks card go to the song that gets played.
         self.side.tracks.show_tracks_you_play(self.plan.hands);
-        data::sync_visibility(&mut self.song.config, &self.side.tracks);
+        sync_visibility(&mut self.song.config, &self.side.tracks);
         match self.pending.take()? {
             Pending::Back => Some(NeothesiaEvent::Back),
             Pending::Start => Some(NeothesiaEvent::StartSession {
@@ -213,6 +299,17 @@ impl PlyScene for PlySongSelectedScene {
                 None
             }
             Pending::SignIn => Some(NeothesiaEvent::ShowCommunity),
+            Pending::Drill(i) => drill_event(&self.song, &self.side.progress, i),
+            Pending::Hands(change) => {
+                change_hands(
+                    &ctx.song_library_db,
+                    &mut self.song,
+                    &mut self.side.tracks,
+                    &mut self.plan,
+                    change,
+                );
+                None
+            }
             Pending::Overflow(Overflow::Share) => Some(NeothesiaEvent::ShareToCommunity(
                 crate::community::share::ShareTarget::Song(self.file.clone()),
             )),
@@ -259,6 +356,10 @@ impl PlyScene for PlySongSelectedScene {
             self.pending = Some(Pending::BoardScope(scope));
         } else if out.sign_in {
             self.pending = Some(Pending::SignIn);
+        } else if let Some(change) = out.hands {
+            self.pending = Some(Pending::Hands(change));
+        } else if let Some(i) = out.drill {
+            self.pending = Some(Pending::Drill(i));
         } else if let Some(item) = out.overflow {
             self.pending = Some(Pending::Overflow(item));
         } else if out.back {
@@ -317,6 +418,68 @@ mod tests {
         by_id.song_id = Some(id);
         by_id.path = None;
         assert_eq!(load_entry(&repo, &by_id).name, "Prelude in C major");
+    }
+
+    #[test]
+    fn the_drill_event_names_the_song_and_the_passage() {
+        let (_dir, repo) = repo();
+        let mut s = song();
+        let bars = BarMap::from_file(&s.file);
+        s.path = None;
+        assert_eq!(
+            load_progress(&repo, &s, &bars),
+            ProgressView::Locked { runs: 0 }
+        );
+        s.path = Some("/music/t.mid".into());
+        let view = view::tests::tricky(3);
+        assert!(matches!(
+            drill_event(&s, &view, 1),
+            Some(NeothesiaEvent::StartDrill { song_path, section })
+                if song_path == std::path::Path::new("/music/t.mid") && section.first_bar == 24
+        ));
+        assert!(drill_event(&s, &view, 3).is_none());
+    }
+
+    #[test]
+    fn a_changed_hand_applies_at_once_is_kept_and_can_be_reset() {
+        use midi_file::TrackRole::{Auto, Left, Right};
+        let (dir, repo) = repo();
+        let mut s = song();
+        s.file = data::tests::violin_file();
+        s.hands = Arc::new(HandMap::detect(&s.file));
+        s.path = Some("/music/Violins.mid".into());
+        let mut tracks = TracksData::new(&s);
+        let mut plan = PlanState::new(crate::common::PlayMode::Learn);
+        plan.hands = HandSelection::Left;
+        assert!(!tracks.changed());
+
+        let change = |s: &mut Song, tracks: &mut TracksData, plan: &mut PlanState, c| {
+            change_hands(&repo, s, tracks, plan, c)
+        };
+        // The violins become the left hand.
+        change(&mut s, &mut tracks, &mut plan, HandChange::Role(2, Left));
+        assert_eq!(s.hands.roles(), [Right, Left, Left]);
+        assert!(tracks.changed() && tracks.hands == s.hands);
+        assert_eq!(plan.hands, HandSelection::Left, "still both hands");
+
+        // Loading the song again gives the same hands.
+        let again = SqliteSongRepository::new(dir.path().join("library.db")).unwrap();
+        let mut loaded = s.clone();
+        loaded.hands = Arc::new(HandMap::detect(&loaded.file));
+        again.apply_hand_roles(&mut loaded);
+        assert_eq!(loaded.hands.roles(), [Right, Left, Left]);
+
+        // Without a left hand, no hand is chosen.
+        change(&mut s, &mut tracks, &mut plan, HandChange::Role(1, Auto));
+        change(&mut s, &mut tracks, &mut plan, HandChange::Role(2, Auto));
+        assert!(!tracks.show_hands());
+        assert_eq!(plan.hands, HandSelection::Both);
+        assert!(tracks.only_hand_track(0) && !tracks.only_hand_track(1));
+
+        change(&mut s, &mut tracks, &mut plan, HandChange::Reset);
+        assert_eq!(s.hands.roles(), [Right, Left, Auto]);
+        assert!(!tracks.changed());
+        assert_eq!(repo.track_roles(s.path.as_deref().unwrap()), None);
     }
 
     #[test]

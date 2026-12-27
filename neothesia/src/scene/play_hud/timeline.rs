@@ -1,29 +1,41 @@
-//! The vertical timeline on the left: seek, bar ticks and the loop region.
+//! The vertical timeline on the left: the note map, seeking and the loop region.
 //!
 //! Pure helpers (`y_to_time`, `time_to_y`, `pick_handle`) turn pointer positions into song
 //! times; [`Timeline`] owns the drag state and draws.
 
-use crate::gfx::{draw_circle, draw_rectangle, draw_rounded_rectangle, draw_styled, with_opacity};
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use crate::gfx::{draw_circle, draw_rectangle, draw_styled, with_opacity};
 use crate::ui::kit::button::with_alpha;
 use crate::ui::kit::overlay::{paint_tooltip_at, tooltip_rect};
 use crate::ui::layout::Rect as KitRect;
-use crate::ui::theme::{c, theme};
+use crate::ui::theme::{c, hand_color, theme};
+use midi_file::HandMap;
 use neothesia_core::design::studio::TextStyle;
 
 use super::layout::Rect;
 use super::logic::{self, LoopHandle, Modal, drag_loop_handle};
+use super::note_map::{self, MapSource, NoteMap, ROW_H};
 use super::pointer::Pointer;
 use super::{HudAction, HudView};
 
 /// How close (px) a press must be to a loop handle to grab it.
 const HANDLE_REACH: f32 = 14.0;
-/// The thumb sticks out past the track ends, so the hit area does too.
+/// The playhead and the handles reach past the track ends, so the hit area does too.
 const END_SLACK: f32 = 12.0;
-/// Bar ticks closer than this (px) are thinned out.
-const MIN_TICK_GAP: f32 = 7.0;
-/// The loop band's opacity (the `info` tone).
-const LOOP_BAND_ALPHA: f32 = 0.32;
-const THUMB_R: f32 = 8.0;
+/// The loop bracket's handles stick out on the right of the track by this much.
+const SIDE_SLACK: f32 = 8.0;
+/// Opacity of a note still to come and of a note already played, for a hand the player
+/// plays and for one the game plays.
+const PLAYED_HAND: (f32, f32) = (0.95, 0.35);
+const OTHER_HAND: (f32, f32) = (0.2, 0.1);
+/// The playhead's thickness, and how far it sticks out past the lanes on each side.
+const PLAYHEAD_H: f32 = 2.0;
+const PLAYHEAD_OUT: f32 = 4.0;
+/// Opacity of the band that shows what is on screen, and of the loop bracket.
+const SCREEN_ALPHA: f32 = 0.14;
+const LOOP_ALPHA: f32 = 0.7;
 /// Space between the track's ends and the time labels.
 const LABEL_GAP: f32 = 6.0;
 
@@ -67,9 +79,19 @@ enum Drag {
     Handle(LoopHandle),
 }
 
+/// The note map and what it was built from.
+struct CachedMap {
+    hands: Arc<HandMap>,
+    height: f32,
+    song_len: f32,
+    map: NoteMap,
+}
+
 #[derive(Default)]
 pub struct Timeline {
     drag: Option<Drag>,
+    /// Built on first use and kept while the hands and the height stay the same.
+    map: RefCell<Option<CachedMap>>,
 }
 
 fn enabled(view: &HudView) -> bool {
@@ -80,7 +102,7 @@ fn hit_area(track: &Rect) -> Rect {
     Rect::new(
         track.x,
         track.y - END_SLACK,
-        track.w,
+        track.w + SIDE_SLACK,
         track.h + 2.0 * END_SLACK,
     )
 }
@@ -128,6 +150,27 @@ impl Timeline {
         hit_area(track).contains(p.x, p.y)
     }
 
+    /// The map of `source`'s notes for this track, built only when something changed.
+    fn note_map(
+        &self,
+        track: &Rect,
+        source: &MapSource,
+        song_len: f32,
+    ) -> std::cell::Ref<'_, NoteMap> {
+        let stale = self.map.borrow().as_ref().is_none_or(|c| {
+            !Arc::ptr_eq(&c.hands, source.hands) || c.height != track.h || c.song_len != song_len
+        });
+        if stale {
+            *self.map.borrow_mut() = Some(CachedMap {
+                hands: source.hands.clone(),
+                height: track.h,
+                song_len,
+                map: note_map::build(&source.notes(), song_len, track.h),
+            });
+        }
+        std::cell::Ref::map(self.map.borrow(), |c| &c.as_ref().expect("built above").map)
+    }
+
     /// Draw the timeline at the HUD's `fade` opacity (a locked one reads as inactive).
     pub fn render(&self, track: &Rect, view: &HudView, p: &Pointer, fade: f32) {
         if view.song_length <= 0.0 {
@@ -141,38 +184,67 @@ impl Timeline {
         let pal = theme();
         let song_len = view.song_length;
         let on = enabled(view);
-        let cx = track.center().0;
         let (top, bottom) = (track.y, track.bottom());
+        let now_y = time_to_y(track, song_len, view.playback_time.max(0.0));
 
-        draw_rounded_rectangle(cx - 2.0, top, 4.0, track.h, 2.0, c(pal.track));
+        let map = view
+            .map
+            .as_ref()
+            .map(|source| (source, self.note_map(track, source, song_len)));
+        let (from, to) = map
+            .as_ref()
+            .map_or_else(|| NoteMap::default().extent(), |(_, map)| map.extent());
+        let (head_x, head_w) = (
+            track.x + from - PLAYHEAD_OUT,
+            to - from + 2.0 * PLAYHEAD_OUT,
+        );
 
-        // Bar ticks, thinned so a long song does not turn the track into a comb.
-        let mut last_y = f32::INFINITY;
-        for m in view.measures {
-            let y = time_to_y(track, song_len, m.as_secs_f32());
-            if (last_y - y).abs() >= MIN_TICK_GAP && y > top + 1.0 && y < bottom - 1.0 {
-                draw_rectangle(cx + 5.0, y - 0.5, 5.0, 1.0, c(pal.border));
-                last_y = y;
+        // What is on screen: from the playhead up, under the notes.
+        if view.fall_speed != 0.0 {
+            let seconds = view.keyboard_top / view.fall_speed.abs();
+            let until = time_to_y(track, song_len, view.playback_time + seconds);
+            draw_rectangle(
+                head_x,
+                until,
+                head_w,
+                now_y - until,
+                with_alpha(c(pal.text), SCREEN_ALPHA),
+            );
+        }
+
+        if let Some((source, map)) = &map {
+            for r in &map.rects {
+                let x = track.x + note_map::lane_x(r.hand) + f32::from(r.col);
+                let y0 = bottom - (r.row + r.rows) as f32 * ROW_H;
+                let y1 = bottom - r.row as f32 * ROW_H;
+                let (ahead, behind) = if source.plays(r.hand) {
+                    PLAYED_HAND
+                } else {
+                    OTHER_HAND
+                };
+                let color = c(hand_color(r.hand));
+                let width = f32::from(r.width);
+                // A rectangle that crosses the playhead is drawn in two parts.
+                if y0 < now_y {
+                    let h = y1.min(now_y) - y0;
+                    draw_rectangle(x, y0, width, h, with_alpha(color, ahead));
+                }
+                if y1 > now_y {
+                    let y = y0.max(now_y);
+                    draw_rectangle(x, y, width, y1 - y, with_alpha(color, behind));
+                }
             }
         }
 
-        // The elapsed fill and the thumb.
-        let now_y = time_to_y(track, song_len, view.playback_time.max(0.0));
-        draw_rounded_rectangle(cx - 2.0, now_y, 4.0, bottom - now_y, 2.0, c(pal.accent));
-
-        // The loop region and its handles.
+        // The loop: a bracket on the right of the lanes, with its two handles.
         if let Some((start, end)) = view.looper {
             let (sy, ey) = (
                 time_to_y(track, song_len, start),
                 time_to_y(track, song_len, end),
             );
-            draw_rectangle(
-                cx - 6.0,
-                ey,
-                12.0,
-                sy - ey,
-                with_alpha(c(pal.info), LOOP_BAND_ALPHA),
-            );
+            let color = with_alpha(c(pal.text), LOOP_ALPHA);
+            let x = track.right() + 1.0;
+            draw_rectangle(x, ey, 2.0, sy - ey, color);
             let grabbed = match self.drag {
                 Some(Drag::Handle(h)) => Some(h),
                 _ if on => pick_handle(track, song_len, (start, end), p.y)
@@ -180,15 +252,21 @@ impl Timeline {
                 _ => None,
             };
             for (handle, y) in [(LoopHandle::Start, sy), (LoopHandle::End, ey)] {
-                let r = if grabbed == Some(handle) { 7.0 } else { 5.0 };
-                draw_rounded_rectangle(cx - 12.0, y - 2.0, 24.0, 4.0, 2.0, c(pal.info));
-                draw_circle(cx, y, r, c(pal.info));
+                let r = if grabbed == Some(handle) { 6.0 } else { 4.0 };
+                draw_rectangle(x - 4.0, y - 1.0, 6.0, 2.0, color);
+                draw_circle(x + 2.0, y, r, color);
             }
         }
 
-        draw_circle(cx, now_y, THUMB_R, c(pal.accent));
+        draw_rectangle(
+            head_x,
+            now_y - PLAYHEAD_H / 2.0,
+            head_w,
+            PLAYHEAD_H,
+            c(pal.text),
+        );
 
-        // Labels sit clear of the thumb: remaining above the track, elapsed below it.
+        // Labels sit clear of the playhead: remaining above the track, elapsed below it.
         let line = TextStyle::Caption.spec().line_height;
         let remaining = (song_len - view.playback_time).max(0.0);
         draw_styled(
@@ -217,7 +295,8 @@ impl Timeline {
             };
             let size = tooltip_rect(KitRect::new(0.0, 500.0, 0.0, 0.0), &text);
             let y = (p.y - size.h / 2.0).clamp(top - 10.0, (bottom - size.h).max(top - 10.0));
-            paint_tooltip_at(KitRect::new(cx + 24.0, y, size.w, size.h), &text, None);
+            let x = track.right() + SIDE_SLACK + 4.0;
+            paint_tooltip_at(KitRect::new(x, y, size.w, size.h), &text, None);
         }
     }
 }
@@ -250,6 +329,50 @@ mod tests {
         assert_eq!(y_to_time(&t, 120.0, 900.0), 0.0);
         assert_eq!(y_to_time(&t, 120.0, 100.0), 120.0);
         assert_eq!(time_to_y(&t, 0.0, 5.0), t.bottom());
+    }
+
+    #[test]
+    fn the_map_is_built_once_and_again_for_other_hands_or_height() {
+        let song = crate::scene::song_details::data::tests::song();
+        let timeline = Timeline::default();
+        let source = MapSource {
+            tracks: &song.file.tracks,
+            hands: &song.hands,
+            active: crate::course::Hands::Both,
+        };
+        let built = |t: &Rect, source: &MapSource| {
+            let map = timeline.note_map(t, source, 30.0);
+            assert!(!map.rects.is_empty());
+            map.rects.as_ptr()
+        };
+        let first = built(&track(), &source);
+        // Choosing the hand in play changes the opacity, not the map.
+        let right = MapSource {
+            active: crate::course::Hands::Right,
+            ..source
+        };
+        assert_eq!(built(&track(), &right), first);
+        let taller = Rect::new(40.0, 300.0, 40.0, 700.0);
+        let tall_map = timeline.note_map(&taller, &source, 30.0).clone();
+        assert_eq!(timeline.map.borrow().as_ref().unwrap().height, 700.0);
+        assert_ne!(*timeline.note_map(&track(), &source, 30.0), tall_map);
+        let other = Arc::new((*song.hands).clone());
+        let replaced = MapSource {
+            hands: &other,
+            ..source
+        };
+        timeline.note_map(&track(), &replaced, 30.0);
+        assert!(Arc::ptr_eq(
+            &timeline.map.borrow().as_ref().unwrap().hands,
+            &other
+        ));
+    }
+
+    #[test]
+    fn a_press_on_the_loop_handle_beside_the_track_counts() {
+        let area = hit_area(&track());
+        assert!(area.contains(track().right() + 5.0, 500.0));
+        assert!(!area.contains(track().right() + SIDE_SLACK + 1.0, 500.0));
     }
 
     #[test]

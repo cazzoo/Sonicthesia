@@ -14,7 +14,7 @@ use std::rc::Rc;
 pub type NoteTags = Rc<[Vec<&'static str>]>;
 
 /// Timed runs considered for section analysis, and the minimum needed.
-const SECTION_RUNS: usize = 5;
+pub(crate) const SECTION_RUNS: usize = 5;
 const MIN_SECTION_RUNS: usize = 3;
 /// Timed runs (all songs) considered for technique analysis.
 const TAG_RUNS: usize = 10;
@@ -278,13 +278,38 @@ pub fn tag_phrase(tag: &str) -> &'static str {
     }
 }
 
+/// One timed run's result on a passage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunPoint {
+    pub error_rate: f32,
+    pub speed: f32,
+}
+
+/// The runs that count for a song's progress: timed runs of the song itself.
+fn counts_for_progress(run: &RunRecord) -> bool {
+    run.timed && is_song_key(&run.song_key)
+}
+
+/// Timed runs of the song itself among `runs`.
+pub fn timed_song_runs(runs: &[RunRecord]) -> usize {
+    runs.iter().filter(|r| counts_for_progress(r)).count()
+}
+
 /// Error rate of bars `section.0..=section.1` in each run that has notes there, oldest
 /// first. `runs` is newest first, as `recent_runs` returns them; untimed runs are skipped.
 pub fn section_trend(runs: &[RunRecord], bars: &BarMap, section: (u32, u32)) -> Vec<f32> {
+    section_points(runs, bars, section)
+        .iter()
+        .map(|p| p.error_rate)
+        .collect()
+}
+
+/// As `section_trend`, with the speed of each run.
+pub fn section_points(runs: &[RunRecord], bars: &BarMap, section: (u32, u32)) -> Vec<RunPoint> {
     let (first, last) = (section.0.min(section.1), section.0.max(section.1));
     runs.iter()
         .rev()
-        .filter(|r| r.timed && is_song_key(&r.song_key))
+        .filter(|r| counts_for_progress(r))
         .filter_map(|run| {
             let (mut notes, mut errors) = (0u32, 0u32);
             for n in &run.notes {
@@ -294,24 +319,22 @@ pub fn section_trend(runs: &[RunRecord], bars: &BarMap, section: (u32, u32)) -> 
                     errors += n.outcome.is_error() as u32;
                 }
             }
-            (notes > 0).then(|| errors as f32 / notes as f32)
+            (notes > 0).then(|| RunPoint {
+                error_rate: errors as f32 / notes as f32,
+                speed: run.speed,
+            })
         })
         .collect()
 }
 
-/// "Bars 12–16 are tricky — mostly left-hand leaps."
-pub fn coach_text(section: &WeakSection) -> String {
-    let place = if section.first_bar == section.last_bar {
-        format!("Bar {} is", section.first_bar)
-    } else {
-        format!("Bars {}\u{2013}{} are", section.first_bar, section.last_bar)
-    };
+/// "left-hand leaps": what mostly goes wrong on a passage, `None` when nothing stands out.
+pub fn main_trouble(section: &WeakSection) -> Option<String> {
     let hand = match section.mostly_hand {
         Some(Hand::Left) => Some("left-hand"),
         Some(Hand::Right) => Some("right-hand"),
         None => None,
     };
-    let what = match section.main_tags.as_slice() {
+    match section.main_tags.as_slice() {
         [] => hand.map(|h| format!("{h} notes")),
         [a] => Some(format!(
             "{}{}",
@@ -324,8 +347,17 @@ pub fn coach_text(section: &WeakSection) -> String {
             tag_phrase(a),
             tag_phrase(b)
         )),
+    }
+}
+
+/// "Bars 12–16 are tricky — mostly left-hand leaps."
+pub fn coach_text(section: &WeakSection) -> String {
+    let place = if section.first_bar == section.last_bar {
+        format!("Bar {} is", section.first_bar)
+    } else {
+        format!("Bars {}\u{2013}{} are", section.first_bar, section.last_bar)
     };
-    match what {
+    match main_trouble(section) {
         Some(w) => format!("{place} tricky \u{2014} mostly {w}."),
         None => format!("{place} tricky."),
     }
@@ -388,6 +420,37 @@ mod tests {
         // Bars the runs never reached give no points; no runs give none.
         assert!(section_trend(&runs, &bars(), (9, 9)).is_empty());
         assert!(section_trend(&[], &bars(), (2, 2)).is_empty());
+    }
+
+    #[test]
+    fn section_points_keep_order_and_speed_of_timed_song_runs() {
+        let at = |key: &str, speed: f32, timed: bool, misses: u32| {
+            let mut r = run(3, Hand::Right, |b, i| b == 2 && i < misses);
+            (r.song_key, r.speed, r.timed) = (key.to_string(), speed, timed);
+            r
+        };
+        // Newest first.
+        let runs = vec![
+            at("s", 1.0, true, 1),
+            at("s", 0.9, false, 4),
+            at("drill:s", 0.5, true, 4),
+            at("lesson:c/l", 1.0, true, 4),
+            at("s", 0.75, true, 2),
+        ];
+        assert_eq!(
+            section_points(&runs, &bars(), (2, 2)),
+            [
+                RunPoint {
+                    error_rate: 0.5,
+                    speed: 0.75
+                },
+                RunPoint {
+                    error_rate: 0.25,
+                    speed: 1.0
+                },
+            ]
+        );
+        assert_eq!(timed_song_runs(&runs), 2);
     }
 
     #[test]
