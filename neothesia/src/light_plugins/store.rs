@@ -129,7 +129,11 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn save_in(dir: &Path, key: Option<&str>, plugin: &LightPlugin) -> Result<String, String> {
+pub(super) fn save_in(
+    dir: &Path,
+    key: Option<&str>,
+    plugin: &LightPlugin,
+) -> Result<String, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if let Some(key) = key {
         write(&file_in(dir, key)?, &checked_text(plugin)?)?;

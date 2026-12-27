@@ -196,12 +196,7 @@ impl LightPluginDriver {
     /// Outside songs: keep showing `wanted` on `device` with `plugin` until `stop_preview`.
     /// Call again to change the keys; a changed plug-in starts over. Ignored during a song.
     #[allow(dead_code)] // for the editor, which comes next
-    pub fn preview(
-        &mut self,
-        device: &DeviceId,
-        plugin: &LightPlugin,
-        wanted: [Option<Rgb>; 128],
-    ) {
+    pub fn preview(&mut self, device: &DeviceId, plugin: &LightPlugin, wanted: [Option<Rgb>; 128]) {
         if matches!(self.mode, Mode::Song) {
             return;
         }
@@ -416,10 +411,7 @@ mod tests {
         h.bytes();
         h.driver.begin_song();
         h.update(&view(&[62]));
-        assert_eq!(
-            h.bytes(),
-            msgs(&[[128, 60, 0], STOP, START, [144, 62, 1]])
-        );
+        assert_eq!(h.bytes(), msgs(&[[128, 60, 0], STOP, START, [144, 62, 1]]));
     }
 
     #[test]

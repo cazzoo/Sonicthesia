@@ -509,6 +509,42 @@ impl PlyPlayingScene {
         self.playback_time / crate::lumi_driver::clamp_speed(self.speed_multiplier)
     }
 
+    /// The notes to light, from now to `ahead` song seconds, in the colours of `style`. With a
+    /// focus only the player's notes are lit.
+    fn player_notes(&self, ahead: f32, style: &NoteStyle) -> Vec<crate::lumi_driver::UpcomingNote> {
+        self.waterfall
+            .as_ref()
+            .map(|w| {
+                w.lumi_notes_where(self.playback_time, self.playback_time + ahead, style, |n| {
+                    self.is_scored(n)
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The keys wait mode is waiting for.
+    fn waiting_keys(&self) -> Vec<u8> {
+        self.waiting_for_notes.keys().copied().collect()
+    }
+
+    /// What a light plug-in shows now: the sounding and waited-for notes, at full brightness.
+    /// Nothing upcoming, soft or flashed, which would mislead on a one-colour keyboard.
+    fn light_view(&self) -> crate::light_plugins::LightView {
+        // Just wide enough to take in a note that starts now.
+        let notes = self.player_notes(0.001, &self.note_style);
+        crate::light_plugins::LightView(crate::lumi_driver::note_lights(
+            &crate::lumi_driver::LightInputs {
+                now: self.playback_time,
+                lead: 0.0,
+                brightness: 1.0,
+                notes: &notes,
+                waiting_for: &self.waiting_keys(),
+                flashes: &[],
+                rest: None,
+            },
+        ))
+    }
+
     /// Hand the driver this frame's song state and refresh the overlay.
     fn feed_lumi(&mut self, ctx: &mut Context) {
         self.lumi_excuse_range = if ctx.lumi_excuse {
@@ -523,6 +559,10 @@ impl PlyPlayingScene {
         );
         let now = self.lumi_clock();
         self.lumi_flashes.retain(|f| f.2 > now);
+        // Keyboards with a plug-in are fed whether or not there is a LUMI.
+        if ctx.light_plugins.is_driving() {
+            ctx.light_view = Some(self.light_view());
+        }
         if !ctx.lumi.is_driving() {
             return;
         }
@@ -533,24 +573,12 @@ impl PlyPlayingScene {
         let settings = ctx.lumi.settings();
         let style = self.note_style.for_lumi(settings.song_colours);
         let rest = settings.soft_keys.then(|| style.rest_colours());
-        // With a focus only the player's notes are lit.
-        let notes = self
-            .waterfall
-            .as_ref()
-            .map(|w| {
-                w.lumi_notes_where(
-                    self.playback_time,
-                    self.playback_time + window * speed,
-                    &style,
-                    |n| self.is_scored(n),
-                )
-            })
-            .unwrap_or_default();
+        let notes = self.player_notes(window * speed, &style);
         ctx.lumi_view = Some(crate::lumi_driver::SongView {
             now,
             lead,
             notes: crate::lumi_driver::notes_to_real_time(notes, speed),
-            waiting: self.waiting_for_notes.keys().copied().collect(),
+            waiting: self.waiting_keys(),
             flashes: self.lumi_flashes.clone(),
             rest,
         });
@@ -2042,6 +2070,70 @@ mod behaviour_tests {
         // The left hand's notes (on the second track) are at full colour.
         let left = scene.note_style.look(40, Some(midi_file::Hand::Left)).fill;
         assert!(colours(LumiSongColours::ByHand).contains(&(40, left)));
+    }
+
+    /// The keys a plug-in's view lights.
+    fn lit(scene: &PlyPlayingScene) -> Vec<u8> {
+        let view = scene.light_view();
+        (0..128u8)
+            .filter(|&k| view.0[usize::from(k)].is_some())
+            .collect()
+    }
+
+    #[test]
+    fn plug_ins_get_the_sounding_and_waited_for_notes_only() {
+        let mut scene = scene_with_notes();
+        let notes: Vec<midi_file::MidiNote> = scene
+            .song
+            .file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter().cloned())
+            .collect();
+        let first = notes.iter().map(|n| n.start).min().unwrap().as_secs_f32();
+        let sounding = |at: f32, keep: &dyn Fn(&midi_file::MidiNote) -> bool| {
+            let mut keys: Vec<u8> = notes
+                .iter()
+                .filter(|n| n.start.as_secs_f32() <= at && at < n.end.as_secs_f32() && keep(n))
+                .map(|n| n.note)
+                .collect();
+            keys.sort();
+            keys.dedup();
+            keys
+        };
+        scene.playback_time = first - 0.1;
+        assert!(lit(&scene).is_empty(), "nothing upcoming is shown");
+        for at in [first, first + 0.01] {
+            scene.playback_time = at;
+            assert!(!sounding(at, &|_| true).is_empty());
+            assert_eq!(lit(&scene), sounding(at, &|_| true));
+        }
+        // Full brightness, in the on-screen colours.
+        let waterfall = scene.waterfall.as_ref().unwrap();
+        let note = &waterfall.notes().inner()[0];
+        assert_eq!(
+            scene.light_view().0[usize::from(note.note)],
+            Some(
+                scene
+                    .note_style
+                    .look(note.note, waterfall.hand_of(note))
+                    .fill
+            )
+        );
+        scene.playback_time = -1.0;
+        scene.waiting_for_notes.insert(61, 1);
+        assert_eq!(lit(&scene), [61]);
+        scene.waiting_for_notes.clear();
+        // A wrong key's flash is for the LUMI only.
+        scene.process_note_hit(1, 0.0);
+        assert!(lit(&scene).is_empty());
+
+        scene.set_hands(crate::common::HandSelection::Right);
+        for n in &notes {
+            scene.playback_time = n.start.as_secs_f32() + 0.001;
+            let at = scene.playback_time;
+            assert_eq!(lit(&scene), sounding(at, &|n| scene.is_scored(n)));
+        }
     }
 
     #[test]

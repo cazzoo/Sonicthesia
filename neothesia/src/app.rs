@@ -493,6 +493,10 @@ impl Sonicthesia {
                     self.context.lumi.on_device_event(event);
                     if !matches!(event, devices::DeviceEvent::SysEx { .. }) {
                         let devices = self.context.midi_input.devices();
+                        self.context.light_plugins.on_device_event(event);
+                        self.context
+                            .light_plugins
+                            .sync(&devices, &self.context.config);
                         self.context.lumi.sync(&devices);
                         self.context.lumi_excuse =
                             crate::lumi_driver::excuse_out_of_range(&devices);
@@ -503,7 +507,7 @@ impl Sonicthesia {
         if self.context.celebration.poll(self.song_playing) {
             self.context.lumi.celebrate(std::time::Instant::now());
         }
-        self.pump_lumi();
+        self.pump_lights();
         self.context
             .midi_input
             .persist_new_devices(&mut self.context.config);
@@ -514,8 +518,8 @@ impl Sonicthesia {
         }
     }
 
-    /// Run the LUMI driver once and send what it produced.
-    fn pump_lumi(&mut self) {
+    /// Run the LUMI and plug-in drivers once and send what they produced.
+    fn pump_lights(&mut self) {
         let now = std::time::Instant::now();
         let view = match self.context.lumi_view.take() {
             Some(view) => view,
@@ -530,19 +534,31 @@ impl Sonicthesia {
         if let Some(notice) = self.context.lumi.take_notice() {
             self.context.toast.show(notice);
         }
+        let view = self.context.light_view.take().unwrap_or_default();
+        for (id, bytes) in self.context.light_plugins.update(now, &view) {
+            // An unplugged keyboard cannot be told anything.
+            if let Err(e) = self.context.midi_input.send(&id, &bytes) {
+                log::debug!("[plug-in] send to {id} failed: {e}");
+            }
+        }
+        if let Some(notice) = self.context.light_plugins.take_notice() {
+            self.context.toast.warning(notice);
+        }
     }
 
-    /// Leave API mode before the app exits.
+    /// Leave API mode and darken plug-in keyboards before the app exits.
     fn shutdown(&mut self) {
         self.current_scene.on_window_close(&mut self.context);
         self.context.output_manager.connection().stop_all();
         self.context.output_manager.keyboard_connection().stop_all();
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
-        self.pump_lumi();
+        self.context.light_plugins.end_song();
+        self.context.light_view = None;
+        self.pump_lights();
     }
 
-    /// Song scenes light the LUMI; every other scene releases it.
+    /// Song scenes light the keyboards; every other scene releases them.
     fn sync_lumi_lifecycle(&mut self, event: &NeothesiaEvent) {
         let starts_song = matches!(
             event,
@@ -560,8 +576,13 @@ impl Sonicthesia {
             self.context.lumi_excuse = crate::lumi_driver::excuse_out_of_range(&devices);
             self.context.lumi.sync(&devices);
             self.context.lumi.begin_song(now);
+            self.context
+                .light_plugins
+                .sync(&devices, &self.context.config);
+            self.context.light_plugins.begin_song();
         } else {
             self.context.lumi.end_song(now);
+            self.context.light_plugins.end_song();
         }
     }
 
