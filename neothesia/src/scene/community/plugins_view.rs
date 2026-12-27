@@ -148,7 +148,7 @@ pub fn add_rects(body: Rect, form: &AddForm) -> AddRects {
     };
     // Wide enough for "Adding..." too, so the buttons beside it do not move.
     let add = place(width("Adding...", true).max(width("Update", false)));
-    let see = place(width(form.see_label(), false));
+    let see = place(width(SEE_CODE, false));
     let report = place(width("Report", false));
     let cancel = place(width("Cancel", false));
     AddRects {
@@ -249,7 +249,7 @@ pub fn add_dialog(form: &mut AddForm) -> AddAction {
             r.see,
             &ButtonProps {
                 enabled: ready,
-                ..dialog_props(form.see_label(), ButtonKind::Secondary)
+                ..dialog_props(SEE_CODE, ButtonKind::Secondary)
             },
         )
         .clicked;
@@ -281,14 +281,12 @@ pub fn add_dialog(form: &mut AddForm) -> AddAction {
     action
 }
 
+/// The button that shows the script.
+const SEE_CODE: &str = "See the code";
+
 fn code_view(form: &mut AddForm) {
-    let what = if form.see_label() == "See the blocks" {
-        "blocks, as code,"
-    } else {
-        "code"
-    };
     let spec = FormModal {
-        title: format!("The {what} of \u{201c}{}\u{201d}", form.item.title),
+        title: format!("The code of \u{201c}{}\u{201d}", form.item.title),
         width: CODE_W,
         dismissable: true,
     };

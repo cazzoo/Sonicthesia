@@ -855,7 +855,7 @@ pub fn plugin_row_parts(row: Rect) -> PluginRowParts {
     let action_w = button_width(&plugin_action_props(RowAction::Update)).max(added_w());
     let action = col(more.x - COL_GAP, action_w, size::HIT_MIN);
     let chip_right = action.x - COL_GAP;
-    let chip_w = chip_width("Blocks", false).max(chip_width("Code", false));
+    let chip_w = chip_width("Guided", false).max(chip_width("Code", false));
     let text_x = row.x + space::S20;
     PluginRowParts {
         text: Rect::new(

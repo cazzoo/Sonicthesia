@@ -45,10 +45,11 @@ pub fn row_line(item: &ItemSummary) -> String {
     }
 }
 
-/// The Blocks or Code chip, from the tags the server took from the file.
+/// The Guided or Code chip, from the tags the server took from the file: made with the
+/// set-up assistant, or written as code.
 pub fn kind_chip(tags: &[String]) -> Option<(&'static str, ChipTone)> {
     tags.iter().find_map(|t| match t.as_str() {
-        "blocks" => Some(("Blocks", ChipTone::Accent)),
+        "blocks" => Some(("Guided", ChipTone::Accent)),
         "code" => Some(("Code", ChipTone::Info)),
         _ => None,
     })
@@ -65,7 +66,7 @@ pub fn check_text(text: &str, server_id: &str) -> Result<LightPlugin, String> {
     Ok(plugin)
 }
 
-/// The script shown by "See the code": the plug-in's own, or what its blocks turn into.
+/// The script shown by "See the code": the plug-in's own, or what the set-up wrote.
 pub fn plugin_source(plugin: &LightPlugin) -> String {
     match &plugin.body {
         Body::Code { source, .. } => source.clone(),
@@ -76,8 +77,8 @@ pub fn plugin_source(plugin: &LightPlugin) -> String {
 #[derive(Debug)]
 pub enum Fetched {
     Waiting,
+    /// Checked, with the file to write.
     Ready {
-        plugin: Box<LightPlugin>,
         text: String,
     },
     /// Why it can't be added, in plain words.
@@ -125,10 +126,7 @@ impl AddForm {
         self.fetched = match check_text(&text, id) {
             Ok(plugin) => {
                 self.code.set_text(&plugin_source(&plugin));
-                Fetched::Ready {
-                    plugin: Box::new(plugin),
-                    text,
-                }
+                Fetched::Ready { text }
             }
             Err(e) => Fetched::Failed(e),
         };
@@ -136,16 +134,6 @@ impl AddForm {
 
     pub fn can_add(&self) -> bool {
         matches!(self.fetched, Fetched::Ready { .. }) && !self.installing
-    }
-
-    /// The button that shows the script.
-    pub fn see_label(&self) -> &'static str {
-        match &self.fetched {
-            Fetched::Ready { plugin, .. } if !plugin.is_code() => "See the blocks",
-            Fetched::Ready { .. } => "See the code",
-            _ if kind_chip(&self.item.tags).is_some_and(|c| c.0 == "Blocks") => "See the blocks",
-            _ => "See the code",
-        }
     }
 
     /// The request that writes the checked file; `None` while there is nothing to write.
@@ -327,7 +315,7 @@ pub(crate) mod tests {
             row_line(&item("a", "A", " ", "lina", "code")),
             "For any keyboard, by lina"
         );
-        assert_eq!(kind_chip(&i.tags).map(|c| c.0), Some("Blocks"));
+        assert_eq!(kind_chip(&i.tags).map(|c| c.0), Some("Guided"));
         assert_eq!(kind_chip(&["code".into()]).map(|c| c.0), Some("Code"));
         assert_eq!(kind_chip(&["other".into()]), None);
     }
@@ -343,7 +331,6 @@ pub(crate) mod tests {
         assert!(form.can_add());
         form.receive("lina/glow", "junk".into());
         assert!(form.can_add(), "fetched once: a second answer is dropped");
-        assert_eq!(form.see_label(), "See the blocks");
         assert!(form.code.text.contains("fn light(key, colour)"));
         assert!(matches!(
             form.take_install(),
