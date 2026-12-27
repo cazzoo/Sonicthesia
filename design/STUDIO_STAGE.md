@@ -536,7 +536,7 @@ In and out
 
 The game
 
-- Stage layout, always dark. Four doors: free play, wake the notes, first song, the learning path. Keys match by pitch class, a wrong key only makes its character sway, and nothing is scored.
+- Stage layout, always dark. Four doors: free play, wake the notes, first song, the learning path. Keys match by pitch class, and a C is the tall or the small character by the octave the child plays in (the first C asked for may be any octave); a wrong key only makes its character sway, and nothing is scored.
 - With play time over, the characters fall asleep and the sound is muted until a grown-up chooses "Back to the game".
 - Reduce motion keeps the characters still.
 

@@ -131,8 +131,7 @@ impl Core {
     /// A key of a real or computer keyboard; the app already sounds it.
     fn midi(&mut self, note: u8, now: f64) {
         if !self.panel {
-            let key = self.game.key_for(note);
-            self.game.press(key, now);
+            self.game.press_note(note, now);
         }
     }
 
@@ -565,6 +564,16 @@ mod tests {
         let mut core = dancing();
         core.click(Target::Home, 0.8);
         assert_eq!(take(&mut core), [Out::Off(60)]);
+    }
+
+    #[test]
+    fn a_c_in_free_play_lights_the_character_of_its_octave() {
+        let mut core = core_on(Screen::Free, 0);
+        core.midi(60, 0.0);
+        assert!(core.game.lit(Key::White(0), 0.0));
+        core.midi(72, 0.1);
+        assert!(core.game.lit(Key::White(7), 0.1));
+        assert!(!core.game.lit(Key::White(0), 0.1));
     }
 
     #[test]

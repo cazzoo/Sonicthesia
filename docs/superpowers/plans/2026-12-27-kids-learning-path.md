@@ -16,8 +16,8 @@ Au clair de la lune from memory. On each stone the child listens, plays with the
   lights up until it is played. Nothing red, no message.
 - The ear stone never lights a key. Any wrong key sways, counts as help, and the note is sung again.
   It must not be solvable by sight: while the hidden note sounds, no character moves and no key lights up.
-- In the ear stone a real piano's C must tell low from high, so pitch class is not enough: a C below 72 is the tall
-  one (character 0), 72 and above the small one (7). On other stones any octave counts, as everywhere else.
+- A real piano's C tells low from high on every stone, by the octave the child plays in (see `2026-12-26-kids-mode.md`);
+  before any note counts, the ear stone's C below 72 is the tall one (character 0), 72 and above the small one (7).
 - Keys played while the characters sing are ignored by the game (a real keyboard still sounds).
 - The marks are saved at once, when the stone ends, in `kids-learning` in the player's folder: six digits, 0 not yet,
   1 helped, 2 alone. Missing or unreadable text means all 0; it never blocks play. Saving failure: log only.
@@ -55,7 +55,7 @@ impl Lesson {
 - `profiles.rs`: `kids_marks(data_dir)`, `save_kids_marks(data_dir, ..)`, tests as for the minutes.
 
 Tests: every stone completes alone and with help, by the exact marks; help after 4 s and after a wrong key, gone after
-the right one; no help in Light; the hidden note never shows; low and high C on the ear stone, any octave elsewhere (also when
+the right one; no help in Light; the hidden note never shows; low and high C on the ear stone, the child's octave elsewhere (also when
 the light is off); closed stones; marks never go down; next stone opens with help too; notes sung once after a long frame;
 replay in each phase; leaving mid-lesson keeps the marks and forgets the lesson; sleep during a lesson.
 

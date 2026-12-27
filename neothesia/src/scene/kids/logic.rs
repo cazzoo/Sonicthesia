@@ -86,6 +86,8 @@ pub struct Game {
     paused: bool,
     /// The stone the character stands beside on the path.
     walker: usize,
+    /// The low C of the octave the child plays in, once a note counted.
+    low_c: Option<u8>,
 }
 
 impl Game {
@@ -107,6 +109,7 @@ impl Game {
             marks_changed: false,
             paused: false,
             walker: 0,
+            low_c: None,
         }
     }
 
@@ -176,6 +179,7 @@ impl Game {
         self.sway = None;
         self.dance = None;
         self.danced = 0;
+        self.low_c = None;
     }
 
     /// The character to press next.
@@ -215,42 +219,74 @@ impl Game {
         }
     }
 
-    /// The key a MIDI note stands for, in any octave. A C is whichever C is asked for,
-    /// except on the ear stone, where the octave tells low from high.
+    /// The note asked for next, if any: on the ear stone none, since there the octave tells.
+    fn asked(&self) -> Option<usize> {
+        match &self.lesson {
+            Some(lesson) if lesson.is_ear() => None,
+            Some(lesson) => lesson.target(),
+            None => self.target(),
+        }
+    }
+
+    /// Whether the next note asked for is the C of character 0.
+    fn asks_low_c(&self) -> bool {
+        self.asked() == Some(0)
+    }
+
+    /// The key a MIDI note stands for. Black and other white keys are the same in any
+    /// octave. A C is the tall one (0) or the small one (7): the first C counts as
+    /// character 0 when a game asks for it, otherwise the C in the octave the child plays
+    /// in decides, and a C from the octave above is the small one.
     pub fn key_for(&self, note: u8) -> Key {
         let pc = note % 12;
         if let Some(black) = BLACKS.iter().position(|&(_, semitone)| semitone == pc) {
             return Key::Black(black);
         }
         if pc == 0 {
-            // A lesson's next note counts whether it is lit or not.
-            let asked = match &self.lesson {
-                Some(lesson) if lesson.is_ear() => None,
-                Some(lesson) => lesson.target(),
-                None => self.target(),
+            let high = match self.low_c {
+                Some(low) => note > low,
+                // The first C asked for may be played in any octave, so it is the tall one.
+                None if self.asks_low_c() => false,
+                None => note >= BASE_NOTE + 12,
             };
-            return Key::White(match asked {
-                Some(c @ (0 | 7)) => c,
-                _ if note >= BASE_NOTE + 12 => 7,
-                _ => 0,
-            });
+            return Key::White(if high { 7 } else { 0 });
         }
         let white = SEMITONES.iter().position(|&semitone| semitone == pc);
         Key::White(white.expect("every pitch class is a black or a white key"))
     }
 
-    pub fn press(&mut self, key: Key, now: f64) {
+    /// Press a MIDI note in whatever octave it was played. A note that counts moves the
+    /// octave the child plays in (see [`Game::key_for`]); mouse clicks use [`Game::press`]
+    /// and do not.
+    pub fn press_note(&mut self, note: u8, now: f64) {
+        let key = self.key_for(note);
+        if !self.press(key, now) {
+            return;
+        }
+        // Key::White(7) only comes from a C at least an octave up: see `key_for`.
+        let low = match key {
+            Key::White(7) => note - 12,
+            _ => note - note % 12,
+        };
+        // Kept while the note is inside it, both Cs included.
+        if !self.low_c.is_some_and(|c| (c..=c + 12).contains(&note)) {
+            self.low_c = Some(low);
+        }
+    }
+
+    /// Press a key. Returns whether the note counted: true in free play (any key), and in
+    /// wake, song and lesson for the right white key; false for everything else.
+    pub fn press(&mut self, key: Key, now: f64) -> bool {
         if self.dancing()
             || matches!(
                 self.screen,
                 Screen::Home | Screen::Shelf | Screen::Path | Screen::Asleep
             )
         {
-            return;
+            return false;
         }
         if let Screen::Lesson(stone) = self.screen {
-            self.press_lesson(stone, key, now);
-            return;
+            return self.press_lesson(stone, key, now);
         }
         let white = match key {
             Key::White(i) if self.screen != Screen::Free => i,
@@ -260,12 +296,12 @@ impl Game {
                     self.sky.push_front(i);
                     self.sky.truncate(SKY);
                 }
-                return;
+                return self.screen == Screen::Free;
             }
         };
         if self.target() != Some(white) {
             self.sway = Some((white, now));
-            return;
+            return false;
         }
         self.hit = Some((key, now));
         let done = match self.screen {
@@ -282,22 +318,29 @@ impl Game {
             self.dance = Some(now);
             self.danced = 0;
         }
+        true
     }
 
-    fn press_lesson(&mut self, stone: usize, key: Key, now: f64) {
+    fn press_lesson(&mut self, stone: usize, key: Key, now: f64) -> bool {
         let Some(lesson) = &mut self.lesson else {
-            return;
+            return false;
         };
         let Key::White(white) = key else {
             if lesson.listening_to_child() {
                 self.hit = Some((key, now));
             }
-            return;
+            return false;
         };
         match lesson.press(white, now) {
-            Pressed::Ignored => {}
-            Pressed::Wrong => self.sway = Some((white, now)),
-            Pressed::Right => self.hit = Some((key, now)),
+            Pressed::Ignored => false,
+            Pressed::Wrong => {
+                self.sway = Some((white, now));
+                false
+            }
+            Pressed::Right => {
+                self.hit = Some((key, now));
+                true
+            }
             Pressed::Done => {
                 let mark = self.marks[stone].max(lesson.mark());
                 self.marks_changed |= mark != self.marks[stone];
@@ -306,6 +349,7 @@ impl Game {
                 self.hit = Some((key, now));
                 self.dance = Some(now);
                 self.danced = 0;
+                true
             }
         }
     }
@@ -468,26 +512,98 @@ mod tests {
         assert_eq!(g.target(), Some(2));
     }
 
+    /// The character lit by the last press, if any.
+    fn lit_character(g: &Game, now: f64) -> Option<usize> {
+        (0..CHARACTERS).find(|&i| g.lit(Key::White(i), now))
+    }
+
     #[test]
-    fn a_c_in_any_octave_is_the_c_asked_for() {
-        let mut g = game(Screen::Wake);
-        assert_eq!(g.target(), Some(0));
-        for note in [36, 60, 72, 96] {
-            assert_eq!(g.key_for(note), Key::White(0), "{note}");
+    fn in_free_play_the_octave_of_the_notes_played_tells_the_c_apart() {
+        let cases: [(&[u8], &[usize]); 6] = [
+            (&[60, 72], &[0, 7]),
+            (&[48, 60], &[0, 7]),
+            (&[48, 60, 72, 60], &[0, 7, 7, 0]),
+            (&[72, 60, 48], &[7, 0, 0]),
+            (&[36, 48], &[0, 7]),
+            (&[48, 62, 60], &[0, 1, 0]),
+        ];
+        for (notes, lit) in cases {
+            let mut g = game(Screen::Free);
+            for (i, (&note, &want)) in notes.iter().zip(lit).enumerate() {
+                let now = i as f64;
+                g.press_note(note, now);
+                assert_eq!(lit_character(&g, now), Some(want), "{notes:?} at {i}");
+            }
         }
-        while g.target() != Some(7) {
-            press_target(&mut g, 0.0);
-        }
-        for note in [36, 60, 72] {
-            assert_eq!(g.key_for(note), Key::White(7), "{note}");
-        }
-        // With no C asked for, the octave decides.
+    }
+
+    #[test]
+    fn keys_other_than_c_are_the_same_in_any_octave() {
         let g = game(Screen::Free);
-        assert_eq!(g.key_for(48), Key::White(0));
-        assert_eq!(g.key_for(72), Key::White(7));
         assert_eq!(g.key_for(40), Key::White(2));
         assert_eq!(g.key_for(61), Key::Black(0));
         assert_eq!(g.key_for(94), Key::Black(4));
+    }
+
+    #[test]
+    fn a_song_takes_the_low_c_in_any_octave_and_the_one_above_is_the_small_one() {
+        for low in [36, 48, 60, 72, 84] {
+            let mut g = game(Screen::Song(Tune::Moon));
+            g.press_note(low, 0.0);
+            assert_eq!(g.pos(), 1, "{low}");
+            assert!(g.lit(Key::White(0), 0.0), "{low}");
+
+            g.press_note(low + 12, 1.0);
+            assert_eq!(g.pos(), 1, "{low}");
+            assert!(g.swaying(7, 1.0) && !g.swaying(0, 1.0), "{low}");
+
+            g.press_note(low, 2.0);
+            assert_eq!(g.pos(), 2, "{low}");
+        }
+    }
+
+    #[test]
+    fn waking_everyone_works_in_the_octave_the_child_plays_in() {
+        for low in [36, 48, 60, 72] {
+            let mut g = game(Screen::Wake);
+            for i in WAKE_ORDER {
+                g.press_note(low + SEMITONES[i], 0.0);
+            }
+            assert!((0..CHARACTERS).all(|i| g.is_awake(i)), "{low}");
+            assert!(g.dancing(), "{low}");
+        }
+
+        // Before character 7 wakes, the low C sways 0 and wakes nobody new.
+        let mut g = game(Screen::Wake);
+        for i in WAKE_ORDER.into_iter().take(7) {
+            g.press_note(60 + SEMITONES[i], 0.0);
+        }
+        let awake_before = (0..CHARACTERS).filter(|&i| g.is_awake(i)).count();
+        g.press_note(60, 1.0);
+        assert!(g.swaying(0, 1.0));
+        assert_eq!(
+            (0..CHARACTERS).filter(|&i| g.is_awake(i)).count(),
+            awake_before
+        );
+        assert!(!g.is_awake(7) && !g.dancing());
+    }
+
+    #[test]
+    fn a_wrong_note_does_not_move_the_octave() {
+        let mut g = game(Screen::Song(Tune::Moon));
+        g.press_note(50, 0.0);
+        assert_eq!(g.pos(), 0);
+        g.press_note(60, 1.0);
+        assert_eq!(g.pos(), 1);
+    }
+
+    #[test]
+    fn the_octave_is_forgotten_when_the_screen_changes() {
+        let mut g = game(Screen::Free);
+        g.press_note(48, 0.0);
+        g.go(Screen::Song(Tune::Moon), 0.0);
+        g.press_note(60, 0.0);
+        assert_eq!(g.pos(), 1);
     }
 
     #[test]
@@ -687,7 +803,9 @@ mod tests {
         wait_turn(g, now);
         while phase(g) == Phase::Light {
             match asked(g) {
-                Some(note) => g.press(Key::White(note), *now),
+                Some(note) => {
+                    g.press(Key::White(note), *now);
+                }
                 None => {
                     *now += 0.1;
                     g.tick(*now);
@@ -900,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn a_c_tells_low_from_high_on_the_ear_stone_only() {
+    fn a_c_tells_low_from_high_on_the_ear_stone_and_the_first_c_asked_for_is_any_octave() {
         let mut g = lesson(0);
         let mut now = 0.0;
         wait_turn(&mut g, &mut now);
@@ -917,6 +1035,18 @@ mod tests {
         for note in [36, 60, 72, 96] {
             assert_eq!(g.key_for(note), Key::White(0), "{note}");
         }
+    }
+
+    #[test]
+    fn on_the_ear_stone_the_low_c_then_the_small_one_both_count() {
+        let mut g = lesson(0);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        g.press_note(48, now);
+        assert_eq!(played(&g), 1);
+        wait_turn(&mut g, &mut now);
+        g.press_note(60, now);
+        assert_eq!(played(&g), 2);
     }
 
     #[test]
