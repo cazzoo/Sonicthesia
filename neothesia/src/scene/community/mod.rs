@@ -386,6 +386,8 @@ pub struct CommunityScene {
     profile: ProfileState,
     dlg: Dialogs,
     error: Option<(String, bool)>,
+    /// Go back to the page the player came from.
+    leave: bool,
 }
 
 impl CommunityScene {
@@ -399,6 +401,7 @@ impl CommunityScene {
             profile: ProfileState::default(),
             dlg: Dialogs::new(),
             error: None,
+            leave: false,
         }
     }
 
@@ -770,7 +773,7 @@ impl PlyScene for CommunityScene {
         for response in ctx.community.poll_where(is_for_this_scene) {
             self.apply(ctx, response);
         }
-        None
+        std::mem::take(&mut self.leave).then_some(NeothesiaEvent::Back)
     }
 
     fn render(&mut self, ctx: &mut Context) {
@@ -828,6 +831,8 @@ impl CommunityScene {
             ShareAction::Close => {
                 self.dlg.plugin_share = None;
                 self.dlg.open = None;
+                // The dialog was opened from the editor or the settings: back there.
+                self.leave = true;
             }
             ShareAction::Publish => {
                 form.publish_pending = true;

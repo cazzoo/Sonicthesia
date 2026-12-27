@@ -17,10 +17,12 @@ use self::colours::{FindColours, KEYS};
 use self::model::{Autosave, Due, Editor, Mode, Move};
 use self::view::{Action, Ask, Buttons, ViewState};
 use crate::NeothesiaEvent;
+use crate::community::share::ShareTarget;
 use crate::context::Context;
 use crate::gfx;
 use crate::light_plugins::store;
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
+use crate::ui::toast::ToastManager;
 
 /// The connected, enabled keyboards a plug-in can light (the LUMI lights itself).
 pub fn keyboards(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> Vec<(DeviceId, String)> {
@@ -140,7 +142,7 @@ impl LightPluginEditorScene {
     }
 
     /// Write the plug-in if it passes the check. Errors are said in a toast.
-    fn save(&mut self, ctx: &mut Context) -> bool {
+    fn save(&mut self, toast: &mut ToastManager) -> bool {
         if self.editor.read_only {
             return self.key.is_some();
         }
@@ -158,7 +160,7 @@ impl LightPluginEditorScene {
                 true
             }
             Err(e) => {
-                ctx.toast.error(format!("Could not save the plug-in: {e}"));
+                toast.error(format!("Could not save the plug-in: {e}"));
                 // Still unsaved, so leaving asks; not tried again until the next change.
                 let error = PluginError {
                     line: None,
@@ -171,8 +173,8 @@ impl LightPluginEditorScene {
     }
 
     /// The last good version, or nothing for an untouched plug-in.
-    fn leave(&mut self, ctx: &mut Context) {
-        if !self.autosave.unsaved(self.editor.revision()) || self.save(ctx) {
+    fn leave(&mut self, toast: &mut ToastManager) {
+        if !self.autosave.unsaved(self.editor.revision()) || self.save(toast) {
             self.leaving = true;
         } else {
             self.view.ask(Ask::Leave);
@@ -180,20 +182,20 @@ impl LightPluginEditorScene {
     }
 
     /// The saved key, for actions that need a file.
-    fn saved_key(&mut self, ctx: &mut Context) -> Option<String> {
+    fn saved_key(&mut self, toast: &mut ToastManager) -> Option<String> {
         let ready = if self.key.is_none() || self.autosave.unsaved(self.editor.revision()) {
-            self.save(ctx)
+            self.save(toast)
         } else {
             true
         };
         if !ready {
-            ctx.toast.warning("Fix the mistake in the plug-in first");
+            toast.warning("Fix the mistake in the plug-in first");
         }
         ready.then(|| self.key.clone()).flatten()
     }
 
     fn use_on(&mut self, ctx: &mut Context, device: DeviceId) {
-        let Some(key) = self.saved_key(ctx) else {
+        let Some(key) = self.saved_key(&mut ctx.toast) else {
             return;
         };
         // The keyboard it is made for, unless one is already named.
@@ -214,10 +216,31 @@ impl LightPluginEditorScene {
         self.picked = Some(device);
     }
 
+    /// Save what is pending and go to the Share dialog; a broken plug-in is refused.
+    fn share(&mut self, toast: &mut ToastManager) -> Option<NeothesiaEvent> {
+        if !self.editor.read_only && self.editor.check().is_err() {
+            toast.warning("This plug-in has a mistake. Fix it before you share it");
+            return None;
+        }
+        let key = self.saved_key(toast)?;
+        // Nothing keeps playing behind the dialog.
+        self.playing = None;
+        self.colours = None;
+        Some(NeothesiaEvent::ShareToCommunity(ShareTarget::LightPlugin(
+            key,
+        )))
+    }
+
+    fn take_colours(&mut self) {
+        if let Some(c) = self.colours.take() {
+            self.editor.use_colours(c.found());
+        }
+    }
+
     fn handle(&mut self, ctx: &mut Context, action: Action) -> Option<NeothesiaEvent> {
         let editor = &mut self.editor;
         match action {
-            Action::Back => self.leave(ctx),
+            Action::Back => self.leave(&mut ctx.toast),
             Action::LeaveAnyway => self.leaving = true,
             Action::Rename(name) => editor.set_name(&name),
             Action::SetMode(mode) => match editor.set_mode(mode) {
@@ -263,13 +286,10 @@ impl LightPluginEditorScene {
                     c.go_back();
                 }
             }
-            Action::UseColours => {
-                if let Some(c) = self.colours.take() {
-                    editor.use_colours(c.found());
-                }
-            }
+            Action::UseColours if editor.colours_replace_message() => self.view.ask(Ask::Colours),
+            Action::UseColours | Action::ReplaceWithColours => self.take_colours(),
             Action::CloseColours => self.colours = None,
-            Action::Share => return self.saved_key(ctx).map(NeothesiaEvent::ShareLightPlugin),
+            Action::Share => return self.share(&mut ctx.toast),
             Action::UseOnKeyboard => match self.keyboards.as_slice() {
                 [] => ctx.toast.warning("Connect your keyboard first"),
                 [(device, _)] => {
@@ -383,13 +403,20 @@ impl LightPluginEditorScene {
                 self.autosave.checked(revision, result);
             }
             Due::Save => {
-                self.save(ctx);
+                self.save(&mut ctx.toast);
             }
         }
     }
 }
 
 impl PlyScene for LightPluginEditorScene {
+    fn route(&self) -> Option<crate::nav::Route> {
+        // A new plug-in that was never saved, or a preview, is not a page to come back to.
+        self.key
+            .clone()
+            .map(|key| crate::nav::Route::LightPluginEditor { key })
+    }
+
     fn layout(&self) -> SceneLayout {
         SceneLayout::FullFlex
     }
@@ -430,8 +457,12 @@ impl PlyScene for LightPluginEditorScene {
 
     fn on_window_close(&mut self, ctx: &mut Context) {
         if self.autosave.unsaved(self.editor.revision()) && self.editor.check().is_ok() {
-            self.save(ctx);
+            self.save(&mut ctx.toast);
         }
         self.stop_preview(ctx);
     }
 }
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod scene_tests;

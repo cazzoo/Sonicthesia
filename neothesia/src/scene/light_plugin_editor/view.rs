@@ -56,6 +56,8 @@ pub enum Action {
     Answer(Option<Rgb>),
     AnswerBack,
     UseColours,
+    /// Yes to replacing the boxes with the ones the colours need.
+    ReplaceWithColours,
     CloseColours,
 }
 
@@ -64,6 +66,8 @@ pub enum Ask {
     Template(Template),
     Blocks,
     Leave,
+    /// The found colours would replace the player's boxes.
+    Colours,
 }
 
 /// What the editor keeps between frames.
@@ -104,6 +108,11 @@ impl ViewState {
                 "Leave without saving your last changes?",
                 "The last version that was saved is kept.",
                 "Leave",
+            ),
+            Ask::Colours => (
+                "Replace your message with three boxes?",
+                "Your boxes send no colour number. They will be replaced.",
+                "Replace",
             ),
         };
         self.asking = Some(ask);
@@ -341,13 +350,15 @@ pub fn draw(state: &mut ViewState, p: &Props) -> Vec<Action> {
     out
 }
 
-fn overlays(state: &mut ViewState, p: &Props, out: &mut Vec<Action>) {
+/// Draw the open question or menu; a "yes" becomes its action.
+fn confirm(state: &mut ViewState, out: &mut Vec<Action>) {
     let result = state.overlays.draw();
     match result {
         Some(OverlayResult::DialogPrimary) => match state.asking.take() {
             Some(Ask::Template(t)) => out.push(Action::ApplyTemplate(t)),
             Some(Ask::Blocks) => out.push(Action::BackToBlocks),
             Some(Ask::Leave) => out.push(Action::LeaveAnyway),
+            Some(Ask::Colours) => out.push(Action::ReplaceWithColours),
             None => {}
         },
         Some(OverlayResult::DialogSecondary | OverlayResult::DialogDismissed) => {
@@ -355,6 +366,10 @@ fn overlays(state: &mut ViewState, p: &Props, out: &mut Vec<Action>) {
         }
         _ => {}
     }
+}
+
+fn overlays(state: &mut ViewState, p: &Props, out: &mut Vec<Action>) {
+    confirm(state, out);
     if let Some(k) = state.overlays.take_chosen(id("use"))
         && let Some(device) = state.offered.get(k)
     {
@@ -1374,10 +1389,18 @@ pub fn draw_colours(
     if button(id("use-colours"), use_r, &use_props).clicked {
         out.push(Action::UseColours);
     }
+    confirm(state, &mut out);
     if focus::consume_unclaimed(KeyCode::Escape) {
         out.push(Action::CloseColours);
     }
     out
+}
+
+#[cfg(test)]
+impl ViewState {
+    pub fn asking(&self) -> Option<Ask> {
+        self.asking
+    }
 }
 
 #[cfg(test)]

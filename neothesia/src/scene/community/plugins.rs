@@ -338,6 +338,8 @@ pub(crate) mod tests {
         assert!(matches!(form.fetched, Fetched::Waiting), "not ours");
         form.receive("lina/glow", good.clone());
         assert!(form.can_add());
+        form.receive("lina/glow", "junk".into());
+        assert!(form.can_add(), "fetched once: a second answer is dropped");
         assert_eq!(form.see_label(), "See the blocks");
         assert!(form.code.text.contains("fn light(key, colour)"));
         assert!(matches!(

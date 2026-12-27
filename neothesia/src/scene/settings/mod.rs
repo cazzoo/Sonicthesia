@@ -22,6 +22,7 @@ pub(crate) use view::tests::text_scale_shots;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use neothesia_core::config::Config;
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
@@ -115,6 +116,22 @@ fn plain_import_error(error: &str) -> &str {
 
 /// The chosen bank and instrument, and the name of that instrument once read.
 type BankLabel = (Option<(PathBuf, u16, u16)>, Option<String>);
+
+/// Delete the plug-in `key` and take it from the keyboards that used it.
+fn delete_and_unassign(config: &mut Config, key: &str) -> Result<(), String> {
+    store::delete(key)?;
+    let devices: Vec<String> = config
+        .light_plugins()
+        .iter()
+        .filter(|(_, k)| *k == key)
+        .map(|(device, _)| device.clone())
+        .collect();
+    for device in devices {
+        config.set_light_plugin(&device, None);
+    }
+    config.save();
+    Ok(())
+}
 
 pub struct SettingsScene {
     section: SettingsSection,
@@ -599,22 +616,11 @@ impl SettingsScene {
 
     /// Delete a plug-in and take it from the keyboards that used it.
     fn delete_plugin(&mut self, ctx: &mut Context, key: &str) {
-        if let Err(e) = store::delete(key) {
+        if let Err(e) = delete_and_unassign(&mut ctx.config, key) {
             ctx.toast
                 .error(format!("Could not delete the plug-in: {e}"));
             return;
         }
-        let devices: Vec<String> = ctx
-            .config
-            .light_plugins()
-            .iter()
-            .filter(|(_, k)| *k == key)
-            .map(|(device, _)| device.clone())
-            .collect();
-        for device in devices {
-            ctx.config.set_light_plugin(&device, None);
-        }
-        ctx.config.save();
         self.plugins = store::list();
     }
 
@@ -718,7 +724,12 @@ impl PlyScene for SettingsScene {
         for interaction in std::mem::take(&mut self.pending) {
             match data::leave_event(&interaction) {
                 Some(e) => {
-                    if let SettingsInteraction::LightPluginEdit(_) = interaction {
+                    if matches!(
+                        interaction,
+                        SettingsInteraction::LightPluginEdit(_)
+                            | SettingsInteraction::ShareLightPlugin(_)
+                            | SettingsInteraction::GetLightPlugins
+                    ) {
                         ctx.light_plugins_page = true;
                     }
                     event = event.or(Some(e));
@@ -810,5 +821,31 @@ mod tests {
             profile_action(None, &I::CreateLocalProfile("Nova".into())),
             Some(ProfileAction::Failed(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use light_plugins::{Body, LightPlugin, Template};
+
+    #[test]
+    fn deleting_a_plug_in_takes_it_from_its_keyboards_only() {
+        let plugin = LightPlugin {
+            format: 1,
+            id: "plugin".into(),
+            name: "Settings delete".into(),
+            keyboard: String::new(),
+            body: Body::Blocks(Template::OneColour.blocks()),
+        };
+        let key = store::save(None, &plugin).unwrap();
+        let mut config = Config::for_tests();
+        config.set_light_plugin("First", Some(&key));
+        config.set_light_plugin("Second", Some(&key));
+        config.set_light_plugin("Third", Some("another"));
+        delete_and_unassign(&mut config, &key).unwrap();
+        assert!(store::load(&key).is_err());
+        assert_eq!(config.light_plugins().keys().collect::<Vec<_>>(), ["Third"]);
+        assert!(delete_and_unassign(&mut config, &key).is_err());
     }
 }

@@ -468,6 +468,17 @@ impl Editor {
         }
     }
 
+    /// Whether taking the found colours would replace the player's boxes, which send no colour
+    /// number.
+    pub fn colours_replace_message(&self) -> bool {
+        !self.read_only
+            && self.source.is_none()
+            && self
+                .blocks
+                .as_ref()
+                .is_some_and(|b| !b.light.contains(&Slot::ColourNumber))
+    }
+
     /// The palette from "Find the colours". A message that sends no colour number becomes the
     /// one the colours were found with.
     pub fn use_colours(&mut self, palette: Vec<PaletteColour>) {
@@ -709,6 +720,15 @@ mod tests {
         assert_eq!(b.light, Template::SeveralColours.blocks().light);
         e.use_colours(Vec::new());
         assert_eq!(e.blocks().unwrap().palette, found);
+    }
+
+    #[test]
+    fn only_a_message_without_a_colour_number_is_replaced_by_the_colours() {
+        assert!(!editor().colours_replace_message());
+        let own = Editor::new(Template::OneColour, "A", "");
+        assert!(own.colours_replace_message());
+        assert!(!Editor::open(own.plugin(), true).colours_replace_message());
+        assert_eq!(own.revision(), 0, "asking changes nothing");
     }
 
     #[test]

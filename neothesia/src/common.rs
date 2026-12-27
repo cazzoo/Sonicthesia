@@ -181,7 +181,6 @@ pub enum NeothesiaEvent {
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
     /// Show the Community page on the light plug-ins.
-    #[allow(dead_code)] // sent by the light plug-in settings
     ShowCommunityPlugins,
     /// Open the Community page on the Share form for a song, course or light plug-in.
     ShareToCommunity(crate::community::share::ShareTarget),
@@ -191,12 +190,8 @@ pub enum NeothesiaEvent {
         key: Option<String>,
     },
     /// See a light plug-in's code without installing it (the community's "See the code").
-    #[allow(dead_code)] // sent by the community page, built in another branch
+    #[allow(dead_code)] // nothing sends it yet: the community page shows the code itself
     PreviewLightPlugin(String),
-    /// Share this light plug-in with the community.
-    ShareLightPlugin(String),
-    /// Look for light plug-ins in the community.
-    GetLightPlugins,
     ShowSongLibrary(Option<crate::Song>),
     ShowSongSelected {
         song: crate::Song,

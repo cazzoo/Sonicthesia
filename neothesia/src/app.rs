@@ -77,8 +77,6 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::ResumeFromSettings
         | E::FinishFirstRun
         | E::ShowFirstRun
-        | E::ShareLightPlugin(_)
-        | E::GetLightPlugins
         | E::MidiInput { .. } => return None,
     })
 }
@@ -615,6 +613,10 @@ impl Sonicthesia {
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
             Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
+            // Reads the plug-in again: sharing may have changed its keyboard.
+            Route::LightPluginEditor { key } => Box::new(
+                crate::scene::light_plugin_editor::LightPluginEditorScene::new(ctx, Some(key)),
+            ),
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
         let mut scene = scene;
@@ -698,12 +700,7 @@ impl Sonicthesia {
         } else {
             crate::ui::shell::transition::Direction::Forward
         };
-        if !matches!(
-            event,
-            NeothesiaEvent::ShareLightPlugin(_) | NeothesiaEvent::GetLightPlugins
-        ) {
-            self.sync_lumi_lifecycle(&event);
-        }
+        self.sync_lumi_lifecycle(&event);
         if !matches!(event, NeothesiaEvent::MidiInput { .. }) {
             // Day rollover: streak evaluation and new daily challenges.
             self.context.progress_touch();
@@ -833,14 +830,6 @@ impl Sonicthesia {
                 let scene =
                     crate::scene::light_plugin_editor::LightPluginEditorScene::preview_text(text);
                 self.set_scene(Box::new(scene));
-            }
-            // TODO(community): open the Share dialog for this plug-in.
-            NeothesiaEvent::ShareLightPlugin(key) => {
-                log::info!("Share light plug-in {key}: not built yet");
-            }
-            // TODO(community): open the community's light plug-ins.
-            NeothesiaEvent::GetLightPlugins => {
-                log::info!("Get light plug-ins: not built yet");
             }
             NeothesiaEvent::ShowMicCalibration => {
                 let scene = crate::scene::MicCalibrationScene::new(&self.context);

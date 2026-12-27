@@ -45,19 +45,12 @@ pub fn delete(key: &str) -> Result<(), String> {
     delete_in(&required_folder()?, key)
 }
 
-/// Add a plug-in downloaded from the community, as `<nick>@<id>`; downloading it again updates it.
-#[allow(dead_code)] // for the community screens and sharing to a file
-pub fn install(nick: &str, text: &str) -> Result<String, String> {
-    install_in(&required_folder()?, nick, text)
-}
-
 /// Add a plug-in file the player picked, as a new plug-in.
 pub fn import(path: &Path) -> Result<String, String> {
     import_in(&required_folder()?, path)
 }
 
 /// Copy a plug-in to a file the player picked.
-#[allow(dead_code)] // for the community screens and sharing to a file
 pub fn export(key: &str, path: &Path) -> Result<(), String> {
     export_in(&required_folder()?, key, path)
 }
@@ -190,7 +183,6 @@ fn import_in(dir: &Path, path: &Path) -> Result<String, String> {
     save_in(dir, None, &read(path)?)
 }
 
-#[allow(dead_code)] // for the community screens and sharing to a file
 fn export_in(dir: &Path, key: &str, path: &Path) -> Result<(), String> {
     let text = checked_text(&load_in(dir, key)?)?;
     std::fs::write(path, text).map_err(|e| e.to_string())

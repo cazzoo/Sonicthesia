@@ -1,5 +1,6 @@
 //! The Settings page's pure state: the sections, their copy, and which interactions leave the page.
 
+use crate::community::share::ShareTarget;
 use light_plugins::LightPlugin;
 
 use super::plugins::PluginsView;
@@ -124,10 +125,10 @@ pub fn leave_event(interaction: &SettingsInteraction) -> Option<NeothesiaEvent> 
         SettingsInteraction::LightPluginEdit(key) => {
             Some(NeothesiaEvent::ShowLightPluginEditor { key: key.clone() })
         }
-        SettingsInteraction::ShareLightPlugin(key) => {
-            Some(NeothesiaEvent::ShareLightPlugin(key.clone()))
-        }
-        SettingsInteraction::GetLightPlugins => Some(NeothesiaEvent::GetLightPlugins),
+        SettingsInteraction::ShareLightPlugin(key) => Some(NeothesiaEvent::ShareToCommunity(
+            ShareTarget::LightPlugin(key.clone()),
+        )),
+        SettingsInteraction::GetLightPlugins => Some(NeothesiaEvent::ShowCommunityPlugins),
         _ => None,
     }
 }
