@@ -478,3 +478,84 @@ fn transcription_job_persisted_and_resumed() {
     JobFile::clear(&dir);
     assert!(JobFile::load(&dir).is_none());
 }
+
+const PLUGIN: &str = r#"(format: 1, id: "my-keys", name: "My keys", keyboard: "Lumina",
+    body: Blocks((light: [Fixed(144), Key, Fixed(127)], dark: Own([Fixed(128), Key, Fixed(0)]),
+    palette: [])))"#;
+
+#[test]
+fn light_plugin_share_list_download_report() {
+    use community_proto::api::{Report, ReportReason};
+    let srv = start_server(|_| {});
+    let me = Client::new(srv.url.clone(), Some(Identity::generate()));
+    me.create_account("alice").unwrap();
+
+    let item = super::share::run_share(
+        &me,
+        super::share::ShareItem::LightPlugin(PLUGIN.as_bytes().to_vec()),
+        &super::share::light_plugin_meta(true),
+    )
+    .unwrap();
+    assert_eq!(item.kind, ItemKind::LightPlugin);
+    assert_eq!(item.id, "alice/my-keys");
+    assert_eq!(
+        (item.title.as_str(), item.subtitle.as_str()),
+        ("My keys", "Lumina")
+    );
+    assert_eq!(item.tags, ["blocks"]);
+
+    let query = ListQuery {
+        q: Some("lumina".into()),
+        ..Default::default()
+    };
+    let page = me.list(ItemKind::LightPlugin, &query).unwrap();
+    assert_eq!(page.items, vec![item.clone()]);
+    assert_eq!(
+        me.download(ItemKind::LightPlugin, &item.id).unwrap(),
+        PLUGIN.as_bytes()
+    );
+    me.report(&Report {
+        kind: ItemKind::LightPlugin,
+        id: item.id,
+        reason: ReportReason::Broken,
+        note: None,
+    })
+    .unwrap();
+}
+
+#[test]
+fn worker_fetches_a_light_plugin_without_installing_it() {
+    use super::{CommunityState, Request, Response};
+    let srv = start_server(|_| {});
+    let me = Client::new(srv.url.clone(), Some(Identity::generate()));
+    me.create_account("alice").unwrap();
+    me.share(
+        ItemKind::LightPlugin,
+        PLUGIN.as_bytes().to_vec(),
+        &super::share::light_plugin_meta(true),
+    )
+    .unwrap();
+
+    let base = tempfile::tempdir().unwrap();
+    let mut st = CommunityState::new(
+        Some(srv.url.as_str()),
+        base.path().join("lib.db"),
+        Some(base.path().to_path_buf()),
+    );
+    st.submit(Request::LightPluginFile {
+        id: "alice/my-keys".into(),
+        version: 1,
+    });
+    let got = wait_for(&mut st, |st| st.poll().pop());
+    match got {
+        Response::LightPluginFile { id, version, text } => {
+            assert_eq!((id.as_str(), version), ("alice/my-keys", 1));
+            assert_eq!(text, PLUGIN);
+        }
+        _ => panic!("expected the plug-in's text"),
+    }
+    assert!(std::fs::read_dir(base.path()).unwrap().all(|e| {
+        let name = e.unwrap().file_name();
+        !name.to_string_lossy().contains("light")
+    }));
+}
