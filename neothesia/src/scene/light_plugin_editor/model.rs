@@ -3,6 +3,7 @@
 
 use light_plugins::{
     Blocks, Body, Dark, LightPlugin, PaletteColour, PluginError, Slot, Template, check, to_code,
+    visible_text,
 };
 
 pub const MAX_BOXES: usize = 64;
@@ -114,6 +115,7 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(template: Template, name: &str, keyboard: &str) -> Self {
+        let (name, keyboard) = (visible_text(name), visible_text(keyboard));
         let name = if name.trim().is_empty() {
             NEW_NAME
         } else {
@@ -252,6 +254,7 @@ impl Editor {
     }
 
     pub fn set_name(&mut self, name: &str) {
+        let name = visible_text(name);
         let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
         if !self.read_only && !name.is_empty() && name != self.name {
             self.name = name;

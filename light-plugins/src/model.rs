@@ -80,6 +80,9 @@ impl LightPlugin {
         if !valid_id(&self.id) {
             return Err("The id may hold 1 to 64 of a-z, 0-9 and -".into());
         }
+        if self.name.chars().chain(self.keyboard.chars()).any(hidden) {
+            return Err("A name may not hold hidden or text-direction characters".into());
+        }
         if self.name.trim().is_empty() || self.name.chars().count() > MAX_NAME_CHARS {
             return Err("The name must have 1 to 60 characters".into());
         }
@@ -127,6 +130,18 @@ impl Blocks {
         }
         Ok(())
     }
+}
+
+/// Control characters, and the marks that turn the direction of text around: they can make a
+/// name show as something else.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` without the characters a name may not hold.
+pub fn visible_text(text: &str) -> String {
+    text.chars().filter(|&c| !hidden(c)).collect()
 }
 
 fn valid_id(id: &str) -> bool {
@@ -254,6 +269,23 @@ mod tests {
         accepted(&|p| p.name = "é".repeat(60));
         accepted(&|p| p.keyboard = String::new());
         refused(&|p| p.keyboard = "k".repeat(61));
+    }
+
+    #[test]
+    fn refuses_control_and_text_direction_characters() {
+        let bad = [
+            '\n', '\t', '\0', '\u{7f}', '\u{85}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
+            '\u{200e}', '\u{200f}',
+        ];
+        for c in bad {
+            let mut p = plugin();
+            p.name = format!("My{c}keys");
+            assert!(parse(&p).unwrap_err().contains("hidden"), "{c:?}");
+            let mut p = plugin();
+            p.keyboard = format!("Lu{c}mina");
+            assert!(parse(&p).unwrap_err().contains("hidden"), "{c:?}");
+        }
+        assert_eq!(visible_text("a\u{202e}b\nc é"), "abc é");
     }
 
     #[test]

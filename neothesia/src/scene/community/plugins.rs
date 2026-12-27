@@ -225,7 +225,9 @@ impl PluginShareForm {
     /// The plug-in with the keyboard words typed in the dialog.
     pub fn edited(&self) -> LightPlugin {
         LightPlugin {
-            keyboard: self.keyboard.text.trim().to_string(),
+            keyboard: light_plugins::visible_text(&self.keyboard.text)
+                .trim()
+                .to_string(),
             ..self.plugin.clone()
         }
     }
