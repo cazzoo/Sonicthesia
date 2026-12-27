@@ -163,10 +163,15 @@ pub fn draw_note_bar(x: f32, y: f32, w: f32, h: f32, look: &NoteLook) {
     }
 }
 
+/// Room left clear on each side of a name inside its bar.
+const NAME_CLEAR: f32 = 2.0;
+
 /// Whether a name needs its own tag: wider than the bar (black keys mostly), or the visible
-/// bar is too short to hold it.
-fn label_needs_tag(name_w: f32, bar_w: f32, bar_h: f32) -> bool {
-    name_w > bar_w - 4.0 || bar_h < LABEL_BOTTOM + TextStyle::Caption.spec().line_height
+/// bar is too short to hold it. A hollow bar holds a name only inside its border.
+fn label_needs_tag(name_w: f32, bar_w: f32, bar_h: f32, hollow: bool) -> bool {
+    let border = if hollow { HOLLOW_BORDER } else { 0.0 };
+    name_w > bar_w - 2.0 * (border + NAME_CLEAR)
+        || bar_h < LABEL_BOTTOM + TextStyle::Caption.spec().line_height
 }
 
 /// The name of the note whose bar is at `x, y, w, h`, just above the bar's bottom.
@@ -176,7 +181,7 @@ pub fn draw_note_label(name: &NoteName, x: f32, y: f32, w: f32, h: f32, look: &N
     let name_w = note_name_width(name, style);
     let cx = x + w / 2.0;
     let top = y + h - LABEL_BOTTOM - line;
-    let ink = if label_needs_tag(name_w, w, h) {
+    let ink = if label_needs_tag(name_w, w, h, look.hollow) {
         draw_rounded_rectangle(
             cx - name_w / 2.0 - TAG_PAD,
             top - 1.0,
@@ -633,9 +638,15 @@ mod hidden_tests {
 
     #[test]
     fn a_name_takes_a_tag_when_the_bar_cannot_hold_it() {
-        assert!(!label_needs_tag(20.0, 34.0, 100.0));
-        assert!(label_needs_tag(32.0, 22.0, 100.0), "too narrow");
-        assert!(label_needs_tag(20.0, 34.0, 12.0), "too short");
+        assert!(!label_needs_tag(20.0, 34.0, 100.0, false));
+        assert!(label_needs_tag(32.0, 22.0, 100.0, false), "too narrow");
+        assert!(label_needs_tag(20.0, 34.0, 12.0, false), "too short");
+        assert!(!label_needs_tag(20.0, 32.0, 100.0, true));
+        assert!(
+            label_needs_tag(20.0, 31.0, 100.0, true),
+            "no room inside the border"
+        );
+        assert!(!label_needs_tag(20.0, 31.0, 100.0, false));
     }
 
     #[test]
