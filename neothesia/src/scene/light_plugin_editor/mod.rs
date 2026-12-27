@@ -14,7 +14,7 @@ use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
 use light_plugins::{LightPlugin, PluginError, Template};
 
 use self::colours::{FindColours, KEYS};
-use self::model::{Autosave, Due, Editor, Mode, Move};
+use self::model::{Autosave, Due, Editor, Move};
 use self::view::{Action, Ask, Buttons, ViewState};
 use crate::NeothesiaEvent;
 use crate::community::share::ShareTarget;
@@ -35,6 +35,8 @@ pub fn keyboards(devices: &[(DeviceInfo, DeviceSettings, bool)]) -> Vec<(DeviceI
 
 pub struct LightPluginEditorScene {
     editor: Editor,
+    /// The last version that passed the check: what the keyboard is shown.
+    good: Option<LightPlugin>,
     /// The file's name once saved.
     key: Option<String>,
     buttons: Buttons,
@@ -101,31 +103,15 @@ impl LightPluginEditorScene {
         }
     }
 
-    /// The read-only view of a plug-in that is not installed (the community's "See the code").
-    /// Text that is not a plug-in shows as an empty script with the reason under it.
-    pub fn preview_text(text: String) -> Self {
-        let plugin = LightPlugin::parse(&text).unwrap_or_else(|reason| LightPlugin {
-            format: 1,
-            id: "plugin".into(),
-            name: "Not a light plug-in".into(),
-            keyboard: String::new(),
-            body: light_plugins::Body::Code {
-                source: format!("// {reason}"),
-                blocks: None,
-            },
-        });
-        let mut editor = Editor::open(plugin, true);
-        // "See the code".
-        editor.set_mode(Mode::Code);
-        Self::with(editor, None, Buttons::Preview)
-    }
-
     fn with(editor: Editor, key: Option<String>, buttons: Buttons) -> Self {
-        let autosave = Autosave::new(editor.check().err());
+        let checked = editor.check();
+        let good = checked.is_ok().then(|| editor.plugin());
+        let autosave = Autosave::new(checked.err());
         let mut view = ViewState::default();
         view.code.set_text(&editor.code_text());
         Self {
             editor,
+            good,
             key,
             buttons,
             autosave,
@@ -141,13 +127,37 @@ impl LightPluginEditorScene {
         }
     }
 
+    /// Check the plug-in as it is now; a good one becomes the version the keyboard is shown.
+    fn check(&mut self) {
+        let result = self.editor.check();
+        if result.is_ok() {
+            self.good = Some(self.editor.plugin());
+        }
+        self.autosave.checked(self.editor.revision(), result);
+    }
+
+    fn previewed(&self) -> Option<&LightPlugin> {
+        self.good.as_ref()
+    }
+
+    /// Keep what is pending before the window closes or the profile changes, also a name still
+    /// being typed.
+    fn close(&mut self, toast: &mut ToastManager) {
+        if let Some(name) = self.view.take_typed_name() {
+            self.editor.set_name(&name);
+        }
+        if self.autosave.unsaved(self.editor.revision()) && self.editor.check().is_ok() {
+            self.save(toast);
+        }
+    }
+
     /// Write the plug-in if it passes the check. Errors are said in a toast.
     fn save(&mut self, toast: &mut ToastManager) -> bool {
         if self.editor.read_only {
             return self.key.is_some();
         }
-        if let Err(e) = self.editor.check() {
-            self.autosave.checked(self.editor.revision(), Err(e));
+        self.check();
+        if self.autosave.error.is_some() {
             return false;
         }
         match store::save(self.key.as_deref(), &self.editor.plugin()) {
@@ -201,7 +211,10 @@ impl LightPluginEditorScene {
         // The keyboard it is made for, unless one is already named.
         if let Some((_, name)) = self.keyboards.iter().find(|(id, _)| *id == device) {
             if self.editor.keyboard.is_empty() && !self.editor.read_only {
-                self.editor.keyboard = name.chars().take(model::MAX_NAME_CHARS).collect();
+                self.editor.keyboard = light_plugins::visible_text(name)
+                    .chars()
+                    .take(model::MAX_NAME_CHARS)
+                    .collect();
                 if let Err(e) = store::save(Some(&key), &self.editor.plugin()) {
                     log::warn!("Plug-in keyboard name not saved: {e}");
                 }
@@ -314,7 +327,9 @@ impl LightPluginEditorScene {
                         self.editor = Editor::open(plugin, false);
                         self.key = Some(key);
                         self.buttons = Buttons::Own;
-                        self.autosave = Autosave::new(self.editor.check().err());
+                        let checked = self.editor.check();
+                        self.good = checked.is_ok().then(|| self.editor.plugin());
+                        self.autosave = Autosave::new(checked.err());
                         self.picked = None;
                     }
                     Err(e) => ctx.toast.error(format!("Could not copy the plug-in: {e}")),
@@ -368,9 +383,7 @@ impl LightPluginEditorScene {
         } else if let Some(since) = self.playing {
             let note = demo::note_at(since.elapsed().as_secs_f64());
             wanted[usize::from(note.key)] = Some(note.colour);
-            self.target(ctx)
-                .filter(|_| self.autosave.error.is_none())
-                .map(|d| (d, self.editor.plugin()))
+            self.target(ctx).zip(self.previewed().cloned())
         } else {
             None
         };
@@ -399,8 +412,7 @@ impl LightPluginEditorScene {
         {
             Due::Nothing => {}
             Due::Check => {
-                let result = self.editor.check();
-                self.autosave.checked(revision, result);
+                self.check();
             }
             Due::Save => {
                 self.save(&mut ctx.toast);
@@ -411,7 +423,7 @@ impl LightPluginEditorScene {
 
 impl PlyScene for LightPluginEditorScene {
     fn route(&self) -> Option<crate::nav::Route> {
-        // A new plug-in that was never saved, or a preview, is not a page to come back to.
+        // A new plug-in that was never saved is not a page to come back to.
         self.key
             .clone()
             .map(|key| crate::nav::Route::LightPluginEditor { key })
@@ -456,9 +468,7 @@ impl PlyScene for LightPluginEditorScene {
     }
 
     fn on_window_close(&mut self, ctx: &mut Context) {
-        if self.autosave.unsaved(self.editor.revision()) && self.editor.check().is_ok() {
-            self.save(&mut ctx.toast);
-        }
+        self.close(&mut ctx.toast);
         self.stop_preview(ctx);
     }
 }

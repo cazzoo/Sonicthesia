@@ -92,6 +92,11 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    /// The name in the header's field, if it is being typed; the field closes.
+    pub fn take_typed_name(&mut self) -> Option<String> {
+        self.title.take().map(|input| input.text)
+    }
+
     pub fn ask(&mut self, ask: Ask) {
         let (title, body, primary) = match ask {
             Ask::Template(_) => (
@@ -160,8 +165,6 @@ pub enum Buttons {
     Own,
     /// From the community: "Make my own copy".
     Community,
-    /// Looking at code that is not installed: Back only.
-    Preview,
 }
 
 fn id(name: &str) -> WidgetId {
@@ -196,29 +199,19 @@ fn large(label: &'static str, kind: ButtonKind) -> ButtonProps<'static> {
 
 fn header_layout(w: f32, buttons: Buttons) -> Header {
     let back = Rect::new(PAD_X, PAD_Y, HEADER_H, HEADER_H);
-    let primary_w = match buttons {
-        Buttons::Preview => 0.0,
-        _ => button_width(&large("Use on my keyboard", ButtonKind::Primary)),
-    };
+    let primary_w = button_width(&large("Use on my keyboard", ButtonKind::Primary));
     let secondary_w = match buttons {
         Buttons::Own => button_width(&large("Share", ButtonKind::Secondary)),
         Buttons::Community => button_width(&large("Make my own copy", ButtonKind::Secondary)),
-        Buttons::Preview => 0.0,
     };
     let primary = Rect::new(w - PAD_X - primary_w, PAD_Y, primary_w, HEADER_H);
-    let gap = |width: f32| if width > 0.0 { space::S16 } else { 0.0 };
     let secondary = Rect::new(
-        primary.x - gap(primary_w) - secondary_w,
+        primary.x - space::S16 - secondary_w,
         PAD_Y,
         secondary_w,
         HEADER_H,
     );
-    let mode = Rect::new(
-        secondary.x - gap(secondary_w) - MODE_W,
-        PAD_Y,
-        MODE_W,
-        HEADER_H,
-    );
+    let mode = Rect::new(secondary.x - space::S16 - MODE_W, PAD_Y, MODE_W, HEADER_H);
     let title_x = back.right() + space::S16;
     Header {
         back,
@@ -426,7 +419,6 @@ fn header(state: &mut ViewState, p: &Props, w: f32, out: &mut Vec<Action>) {
                 out.push(Action::MakeCopy);
             }
         }
-        Buttons::Preview => return,
     }
     let props = large("Use on my keyboard", ButtonKind::Primary);
     if button(id("use"), h.primary, &props).clicked {
@@ -1398,6 +1390,10 @@ pub fn draw_colours(
 
 #[cfg(test)]
 impl ViewState {
+    pub fn type_name(&mut self, name: &str) {
+        self.title = Some(TextInput::new(60, "Name").with_text(name));
+    }
+
     pub fn asking(&self) -> Option<Ask> {
         self.asking
     }

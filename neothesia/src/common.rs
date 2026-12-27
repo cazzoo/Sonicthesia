@@ -189,9 +189,6 @@ pub enum NeothesiaEvent {
     ShowLightPluginEditor {
         key: Option<String>,
     },
-    /// See a light plug-in's code without installing it (the community's "See the code").
-    #[allow(dead_code)] // nothing sends it yet: the community page shows the code itself
-    PreviewLightPlugin(String),
     ShowSongLibrary(Option<crate::Song>),
     ShowSongSelected {
         song: crate::Song,

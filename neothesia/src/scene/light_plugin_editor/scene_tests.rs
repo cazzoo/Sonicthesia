@@ -62,3 +62,32 @@ fn share_saves_first_and_refuses_a_broken_plug_in() {
     assert!(s.share(&mut toast).is_none());
     store::delete(&key).unwrap();
 }
+
+#[test]
+fn only_a_checked_version_is_previewed() {
+    let (mut s, _) = scene("Scene previews");
+    let good = s.editor.plugin();
+    assert_eq!(s.previewed(), Some(&good));
+
+    s.editor.set_source("fn light(key, colour) { sen");
+    assert_eq!(s.previewed(), Some(&good), "half-typed code is not sent");
+    s.check();
+    assert_eq!(s.previewed(), Some(&good), "nor is code with a mistake");
+
+    s.editor
+        .set_source("fn light(key, colour) {}\nfn dark(key) {}");
+    assert_eq!(s.previewed(), Some(&good), "not yet checked");
+    s.check();
+    assert_eq!(s.previewed(), Some(&s.editor.plugin()));
+}
+
+#[test]
+fn closing_saves_the_name_still_being_typed() {
+    let (mut s, mut toast) = scene("Scene closes");
+    assert!(s.save(&mut toast));
+    let key = s.key.clone().unwrap();
+    s.view.type_name("Typed\u{202e} name");
+    s.close(&mut toast);
+    assert_eq!(store::load(&key).unwrap().name, "Typed name");
+    store::delete(&key).unwrap();
+}

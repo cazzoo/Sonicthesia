@@ -71,7 +71,6 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
         | E::ShowLightPluginEditor { .. }
-        | E::PreviewLightPlugin(_)
         | E::ShowScore { .. } => None,
         E::Back
         | E::ResumeFromSettings
@@ -824,11 +823,6 @@ impl Sonicthesia {
                     &mut self.context,
                     key,
                 );
-                self.set_scene(Box::new(scene));
-            }
-            NeothesiaEvent::PreviewLightPlugin(text) => {
-                let scene =
-                    crate::scene::light_plugin_editor::LightPluginEditorScene::preview_text(text);
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowMicCalibration => {
