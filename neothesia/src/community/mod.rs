@@ -82,10 +82,15 @@ pub enum Request {
     },
     /// The text of a shared light plug-in, to show its code or to install it. Nothing is
     /// written to disk here.
-    #[allow(dead_code)] // sent by the light plug-in screens
     LightPluginFile {
         id: String,
         version: u32,
+    },
+    /// Write a fetched and checked light plug-in into the folder and remember its version.
+    InstallLightPlugin {
+        id: String,
+        version: u32,
+        text: String,
     },
     Share {
         item: share::ShareItem,
@@ -154,11 +159,9 @@ pub enum Response {
     /// Answer to [`Request::LightPluginFile`]. The text is another player's: parse it with
     /// the light plug-in crate before using it.
     LightPluginFile {
-        #[allow(dead_code)] // read by the light plug-in screens
         id: String,
-        #[allow(dead_code)]
+        #[allow(dead_code)] // the dialog knows the version it asked for
         version: u32,
-        #[allow(dead_code)]
         text: String,
     },
     Shared(ItemSummary),
@@ -506,10 +509,14 @@ impl Worker {
             }
             Request::List { kind, query } => match self.client.list(kind, &query) {
                 Ok(page) => {
-                    let downloaded = self
+                    let mut downloaded: HashMap<String, u32> = self
                         .db()
                         .map(|c| local::all_versions(&c, kind).into_iter().collect())
                         .unwrap_or_default();
+                    if kind == ItemKind::LightPlugin {
+                        // One deleted since can be added again.
+                        downloaded.retain(|id, _| self.has_light_plugin(id));
+                    }
                     Response::Listed {
                         kind,
                         page,
@@ -528,6 +535,19 @@ impl Worker {
                     error,
                 },
             },
+            Request::InstallLightPlugin { id, version, text } => {
+                match self.install_light_plugin(&id, version, &text) {
+                    Ok(()) => Response::Downloaded {
+                        kind: ItemKind::LightPlugin,
+                        id,
+                        version,
+                    },
+                    Err(error) => Response::Failed {
+                        op: Op::Download,
+                        error,
+                    },
+                }
+            }
             Request::LightPluginFile { id, version } => match self.light_plugin_text(&id) {
                 Ok(text) => Response::LightPluginFile { id, version, text },
                 Err(error) => Response::Failed {
@@ -813,6 +833,38 @@ impl Worker {
         String::from_utf8(bytes).map_err(|e| ClientError::BadResponse(e.to_string()))
     }
 
+    fn light_plugin_folder(&self) -> Option<PathBuf> {
+        self.base
+            .as_ref()
+            .map(|b| b.join(crate::light_plugins::store::FOLDER))
+    }
+
+    fn has_light_plugin(&self, id: &str) -> bool {
+        self.light_plugin_folder().is_some_and(|dir| {
+            id.split_once('/')
+                .is_some_and(|(nick, id)| crate::light_plugins::store::has_in(&dir, nick, id))
+        })
+    }
+
+    fn install_light_plugin(
+        &mut self,
+        id: &str,
+        version: u32,
+        text: &str,
+    ) -> Result<(), ClientError> {
+        let bad = |m: String| ClientError::BadResponse(m);
+        let dir = self
+            .light_plugin_folder()
+            .ok_or_else(|| bad("no config directory".into()))?;
+        let (nick, _) = id
+            .split_once('/')
+            .ok_or_else(|| bad("bad plug-in id".into()))?;
+        let key = crate::light_plugins::store::install_in(&dir, nick, text).map_err(bad)?;
+        let file = dir.join(format!("{key}.lightplugin"));
+        self.mark(ItemKind::LightPlugin, id, version, &file);
+        Ok(())
+    }
+
     fn download(&mut self, kind: ItemKind, id: &str, version: u32) -> Result<(), ClientError> {
         let bad = |m: String| ClientError::BadResponse(m);
         let base = self
@@ -852,7 +904,7 @@ impl Worker {
                         .map_err(bad)?;
                 self.mark(kind, id, version, &path);
             }
-            // Installing belongs to the light plug-in store; see `Request::LightPluginFile`.
+            // Fetched, checked and then installed: see `Request::InstallLightPlugin`.
             ItemKind::LightPlugin => {
                 return Err(bad("light plug-ins cannot be installed yet".into()));
             }

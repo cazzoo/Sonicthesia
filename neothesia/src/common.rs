@@ -180,7 +180,10 @@ pub enum NeothesiaEvent {
     ShowCommunity,
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
-    /// Open the Community page on the Share form for a song or course.
+    /// Show the Community page on the light plug-ins.
+    #[allow(dead_code)] // sent by the light plug-in settings
+    ShowCommunityPlugins,
+    /// Open the Community page on the Share form for a song, course or light plug-in.
     ShareToCommunity(crate::community::share::ShareTarget),
     ResumeFromSettings,
     ShowSongLibrary(Option<crate::Song>),

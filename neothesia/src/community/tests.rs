@@ -1,6 +1,6 @@
 use super::client::{Client, ClientError};
 use super::testutil::*;
-use community_proto::api::{ApiErrorCode, ItemKind, ListQuery, Sort};
+use community_proto::api::{ApiErrorCode, ItemKind, ItemSummary, ListQuery, Sort};
 use community_proto::auth::Identity;
 use std::time::{Duration, Instant};
 
@@ -558,4 +558,99 @@ fn worker_fetches_a_light_plugin_without_installing_it() {
         let name = e.unwrap().file_name();
         !name.to_string_lossy().contains("light")
     }));
+}
+
+#[test]
+fn a_shared_light_plugin_is_listed_fetched_installed_and_then_updated() {
+    use super::{CommunityState, Request, Response};
+    use crate::scene::community::list::{ListState, RowStatus};
+    use crate::scene::community::plugins::{AddForm, PluginShareForm};
+    use light_plugins::LightPlugin;
+
+    let srv = start_server(|_| {});
+    let base = tempfile::tempdir().unwrap();
+    let db = base.path().join("lib.db");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(super::local::SCHEMA)
+        .unwrap();
+    let mut st = CommunityState::new(Some(srv.url.as_str()), db, Some(base.path().to_path_buf()));
+    let ask = |st: &mut CommunityState, r: Request| {
+        st.submit(r);
+        wait_for(st, |st| st.poll().pop())
+    };
+    assert!(matches!(
+        ask(&mut st, Request::CreateAccount("alice".into())),
+        Response::Account { .. }
+    ));
+
+    // Share, from the dialog's form.
+    let mut plugin = LightPlugin::parse(PLUGIN).unwrap();
+    let share = |st: &mut CommunityState, plugin: &LightPlugin| {
+        let mut form = PluginShareForm::new("my-keys".into(), plugin.clone(), true);
+        form.rights = true;
+        match ask(st, form.take_request().unwrap()) {
+            Response::Shared(item) => item,
+            _ => panic!("not shared"),
+        }
+    };
+    assert_eq!(share(&mut st, &plugin).version, 1);
+
+    let mut list = ListState::new();
+    list.set_kind(ItemKind::LightPlugin);
+    let load = |st: &mut CommunityState, list: &mut ListState| match ask(st, list.request()) {
+        Response::Listed {
+            kind,
+            page,
+            downloaded,
+        } => list.apply_page(kind, page, downloaded),
+        _ => panic!("no list"),
+    };
+    load(&mut st, &mut list);
+    let item = list.items[0].clone();
+    assert_eq!(list.row_status(&item), RowStatus::Download);
+
+    // Fetch, check, install.
+    let add = |st: &mut CommunityState, item: ItemSummary, update: bool| {
+        let mut form = AddForm::new(item, update);
+        match ask(st, form.fetch_request()) {
+            Response::LightPluginFile { id, text, .. } => form.receive(&id, text),
+            _ => panic!("no file"),
+        }
+        match ask(st, form.take_install().expect("a good plug-in")) {
+            Response::Downloaded { kind, id, version } => (kind, id, version),
+            _ => panic!("not installed"),
+        }
+    };
+    let (kind, id, version) = add(&mut st, item, false);
+    assert_eq!(
+        (kind, id.as_str(), version),
+        (ItemKind::LightPlugin, "alice/my-keys", 1)
+    );
+    let file = base.path().join("light_plugins/alice@my-keys.lightplugin");
+    assert_eq!(
+        LightPlugin::parse(&std::fs::read_to_string(&file).unwrap()).unwrap(),
+        plugin
+    );
+    load(&mut st, &mut list);
+    assert_eq!(list.row_status(&list.items[0]), RowStatus::Downloaded);
+
+    // A new version offers Update, and updating replaces the file.
+    plugin.name = "My keys 2".into();
+    assert_eq!(share(&mut st, &plugin).version, 2);
+    load(&mut st, &mut list);
+    assert_eq!(list.row_status(&list.items[0]), RowStatus::Update);
+    add(&mut st, list.items[0].clone(), true);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("My keys 2")
+    );
+    load(&mut st, &mut list);
+    assert_eq!(list.row_status(&list.items[0]), RowStatus::Downloaded);
+
+    // Deleted since: it can be added again.
+    std::fs::remove_file(&file).unwrap();
+    load(&mut st, &mut list);
+    assert_eq!(list.row_status(&list.items[0]), RowStatus::Download);
 }
