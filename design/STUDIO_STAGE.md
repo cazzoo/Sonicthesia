@@ -46,7 +46,8 @@ Hand shades (`HAND_RIGHT_SHADES`, `HAND_LEFT_SHADES` in `design/studio.rs`), one
 
 ## Type
 
-Sora (headings) and Inter (everything else), bundled static TTFs. Text is drawn only with
+Sora (headings) and Inter (everything else), bundled static TTFs; JetBrains Mono for code only
+(the code editor). Text is drawn only with
 `draw_styled`, `draw_styled_ellipsized` or `draw_wrapped` and a `TextStyle`. Nothing is smaller than
 `Caption`. Any text that can be too long ends in an ellipsis and never overflows its rect. Take line
 heights from `TextStyle::X.spec().line_height`.
@@ -486,6 +487,26 @@ Nickname avatars
 
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
+
+## Light plug-ins
+
+A plug-in says how a light-up keyboard is lit. Screens: the editor
+(`neothesia/src/scene/light_plugin_editor/`, `FullFlex`, no sidebar), the page under Settings > Devices
+(`scene/settings/plugins.rs`) and the Light plug-ins tab of Community (`scene/community/plugins*.rs`).
+Screenshots: `design/studio-stage/light-plugins/`.
+
+Editor
+
+- Header: Back, the name (editable), Blocks / Code, Share, Use on my keyboard. A community plug-in is read-only and has Make my own copy instead.
+- Left: the boxes of the message as a wired graph, or the code. Right: the panel for the picked box, the dark message, Test and Find the colours. Template tabs show for a new plug-in only.
+- It saves by itself once the check passes. A broken version is never written over a good one, so leaving then asks first. Share saves first and refuses a broken plug-in.
+- Every change that would drop the player's work asks with `open_confirm`: another template, back to the blocks, and Use these colours on a message with no Colour number box.
+- Share opens the Community page on its dialog. Closing the dialog goes Back to where the player came from; the editor then reads the plug-in again (`Route::LightPluginEditor`).
+
+Settings and Community
+
+- Settings > Devices has a Light plug-ins card that opens a page of its own: connected keyboards, My plug-ins, New, Open a file, Get more (only with a community server). The LUMI is built in.
+- Community lists plug-ins made for a connected keyboard first, with a Blocks or Code chip. Add shows what the plug-in can and cannot do, and its code, before it is installed.
 
 ## Settings and mic calibration
 
