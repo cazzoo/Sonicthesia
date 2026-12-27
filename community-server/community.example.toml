@@ -26,6 +26,7 @@ paddle_env = "sandbox"   # or "live"
 [limits]
 max_midi_bytes = 2097152
 max_course_bytes = 262144
+max_light_plugin_bytes = 65536
 max_title_chars = 80
 max_tags = 8
 max_tag_chars = 24

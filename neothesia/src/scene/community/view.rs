@@ -2006,10 +2006,10 @@ fn draw_share(
     entered |= text_field(id.with("title"), r.title, &mut form.title, None, editable).clicked;
     field_label(
         r.subtitle,
-        if form.kind == ItemKind::Song {
-            "Artist"
-        } else {
-            "Description"
+        match form.kind {
+            ItemKind::Song => "Artist",
+            ItemKind::Course => "Description",
+            ItemKind::LightPlugin => "Keyboard",
         },
     );
     entered |= text_field(
