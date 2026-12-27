@@ -117,6 +117,9 @@ pub struct Context {
     /// The Settings section shown last this session; Settings reopens on it.
     pub settings_section: crate::scene::settings::SettingsSection,
 
+    /// The editor was opened from Devices > Light plug-ins: Settings shows that page again.
+    pub light_plugins_page: bool,
+
     /// `SONICTHESIA_THEME`, read once at start: it overrides the saved theme for the session.
     pub theme_env: Option<neothesia_core::design::studio::ThemeKind>,
     /// `SONICTHESIA_REDUCE_MOTION=1` was set at start.
@@ -263,6 +266,7 @@ impl Context {
             practice_size: 0,
             practice_passed: false,
             settings_section: Default::default(),
+            light_plugins_page: false,
             theme_env,
             reduce_motion_env,
             library_scan: None,

@@ -44,6 +44,7 @@ pub fn delete(key: &str) -> Result<(), String> {
 }
 
 /// Add a plug-in downloaded from the community, as `<nick>@<id>`; downloading it again updates it.
+#[allow(dead_code)] // for the community screens and sharing to a file
 pub fn install(nick: &str, text: &str) -> Result<String, String> {
     install_in(&required_folder()?, nick, text)
 }
@@ -54,6 +55,7 @@ pub fn import(path: &Path) -> Result<String, String> {
 }
 
 /// Copy a plug-in to a file the player picked.
+#[allow(dead_code)] // for the community screens and sharing to a file
 pub fn export(key: &str, path: &Path) -> Result<(), String> {
     export_in(&required_folder()?, key, path)
 }
@@ -167,6 +169,7 @@ fn delete_in(dir: &Path, key: &str) -> Result<(), String> {
     std::fs::remove_file(file_in(dir, key)?).map_err(|e| e.to_string())
 }
 
+#[allow(dead_code)] // for the community screens and sharing to a file
 fn install_in(dir: &Path, nick: &str, text: &str) -> Result<String, String> {
     // The server is untrusted: both parts end up in a file name. `parse` checks the id.
     let nick = validate_nickname(nick).map_err(|_| "bad uploader name".to_string())?;
@@ -181,6 +184,7 @@ fn import_in(dir: &Path, path: &Path) -> Result<String, String> {
     save_in(dir, None, &read(path)?)
 }
 
+#[allow(dead_code)] // for the community screens and sharing to a file
 fn export_in(dir: &Path, key: &str, path: &Path) -> Result<(), String> {
     let text = checked_text(&load_in(dir, key)?)?;
     std::fs::write(path, text).map_err(|e| e.to_string())

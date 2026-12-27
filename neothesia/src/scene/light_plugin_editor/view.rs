@@ -102,7 +102,7 @@ impl ViewState {
             ),
             Ask::Leave => (
                 "Leave without saving your last changes?",
-                "The plug-in has a mistake, so the last version that worked is kept.",
+                "The last version that was saved is kept.",
                 "Leave",
             ),
         };
@@ -334,10 +334,9 @@ pub fn draw(state: &mut ViewState, p: &Props) -> Vec<Action> {
     graph_column(state, p, left, &mut out);
     right_column(state, p, right, &mut out);
     overlays(state, p, &mut out);
-    if focus::consume_unclaimed(KeyCode::Escape) {
-        if state.title.take().is_none() {
-            out.push(Action::Back);
-        }
+    // Escape first leaves the name field.
+    if focus::consume_unclaimed(KeyCode::Escape) && state.title.take().is_none() {
+        out.push(Action::Back);
     }
     out
 }

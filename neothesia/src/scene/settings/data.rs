@@ -1,5 +1,8 @@
 //! The Settings page's pure state: the sections, their copy, and which interactions leave the page.
 
+use light_plugins::LightPlugin;
+
+use super::plugins::PluginsView;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -118,6 +121,13 @@ pub fn leave_event(interaction: &SettingsInteraction) -> Option<NeothesiaEvent> 
         SettingsInteraction::Back => Some(NeothesiaEvent::ResumeFromSettings),
         SettingsInteraction::CalibrateMicrophone => Some(NeothesiaEvent::ShowMicCalibration),
         SettingsInteraction::RunSetup => Some(NeothesiaEvent::ShowFirstRun),
+        SettingsInteraction::LightPluginEdit(key) => {
+            Some(NeothesiaEvent::ShowLightPluginEditor { key: key.clone() })
+        }
+        SettingsInteraction::ShareLightPlugin(key) => {
+            Some(NeothesiaEvent::ShareLightPlugin(key.clone()))
+        }
+        SettingsInteraction::GetLightPlugins => Some(NeothesiaEvent::GetLightPlugins),
         _ => None,
     }
 }
@@ -666,6 +676,8 @@ pub struct Live {
     pub built_in: Vec<BuiltIn>,
     pub scan: ScanView,
     pub community: CommunityView,
+    /// The Light plug-ins page, when open: the plug-ins and whether there is a server.
+    pub plugins: Option<(Vec<(String, LightPlugin)>, bool)>,
 }
 
 impl Default for Live {
@@ -681,6 +693,7 @@ impl Default for Live {
             built_in: Vec::new(),
             scan: ScanView::default(),
             community: CommunityView::default(),
+            plugins: None,
         }
     }
 }
@@ -758,6 +771,8 @@ pub struct Values {
     pub built_in: Vec<BuiltIn>,
     pub scan: ScanView,
     pub community: CommunityView,
+    /// The Light plug-ins page shown instead of the Devices list.
+    pub plugins: Option<PluginsView>,
 }
 
 impl Values {
@@ -794,7 +809,12 @@ impl Values {
             })
         });
         let range = config.piano_range();
+        let plugins = live
+            .plugins
+            .as_ref()
+            .map(|(list, get_more)| PluginsView::read(config, &live.devices, list, *get_more));
         Self {
+            plugins,
             theme: chosen_theme(config),
             follow_system: config.follow_system_theme(),
             piano_theme: config.piano_theme_name().to_string(),

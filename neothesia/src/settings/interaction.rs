@@ -3,6 +3,17 @@ use std::path::PathBuf;
 use ::devices::{DeviceId, DeviceSettings};
 
 pub enum SettingsInteraction {
+    /// Open or close Devices > Light plug-ins.
+    ShowLightPlugins(bool),
+    /// Choose a keyboard's plug-in; `None` is no lights.
+    LightPluginAssign(::devices::DeviceId, Option<String>),
+    /// Edit a plug-in, or a new one with `None`.
+    LightPluginEdit(Option<String>),
+    LightPluginDelete(String),
+    /// Add a plug-in from a file.
+    LightPluginImport,
+    ShareLightPlugin(String),
+    GetLightPlugins,
     AddSongDirectory,
     RemoveSongDirectory(usize),
     /// Scan the song folders again ("Scan now").

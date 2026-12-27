@@ -14,6 +14,7 @@ mod folders;
 mod general;
 mod midi;
 mod piano_sound;
+mod plugins;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
@@ -25,6 +26,7 @@ use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
+use crate::light_plugins::store;
 use crate::profiles::{ProfileRequest, ProfileStore};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::settings::SettingsInteraction;
@@ -102,6 +104,15 @@ fn profile_action(root: Option<&Path>, interaction: &SettingsInteraction) -> Opt
     })
 }
 
+/// The parser's own wording means nothing to a player.
+fn plain_import_error(error: &str) -> &str {
+    if error.starts_with("Not a light plug-in") {
+        "It is not a light plug-in."
+    } else {
+        error
+    }
+}
+
 /// The chosen bank and instrument, and the name of that instrument once read.
 type BankLabel = (Option<(PathBuf, u16, u16)>, Option<String>);
 
@@ -129,6 +140,9 @@ pub struct SettingsScene {
     enumerated: Enumerations,
     /// The LUMI whose options Devices shows instead of the list.
     lumi_open: Option<::devices::DeviceId>,
+    /// Devices shows the Light plug-ins page; its list is read when it opens and changes.
+    plugins_open: bool,
+    plugins: Vec<(String, light_plugins::LightPlugin)>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
@@ -155,8 +169,14 @@ impl SettingsScene {
             pending: Vec::new(),
             enumerated: Enumerations::read(ctx),
             lumi_open: None,
+            // Set when the editor was opened from that page: Back returns to it.
+            plugins_open: std::mem::take(&mut ctx.light_plugins_page),
+            plugins: Vec::new(),
             import_rx: None,
         };
+        if scene.plugins_open {
+            scene.plugins = store::list();
+        }
         scene.read_song_count(ctx);
         scene.read_built_in(ctx);
         scene.refresh_values(ctx);
@@ -225,6 +245,10 @@ impl SettingsScene {
                 self.songs,
             ),
             community: self.community.view(ctx),
+            plugins: self.plugins_open.then(|| {
+                let server = crate::community::server_url::server_url().is_some();
+                (self.plugins.clone(), server)
+            }),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
         self.values.profiles = ctx.players.list.clone();
@@ -263,6 +287,7 @@ impl SettingsScene {
     fn select(&mut self, ctx: &mut Context, section: SettingsSection) {
         self.section = section;
         self.lumi_open = None;
+        self.plugins_open = false;
         ctx.settings_section = section;
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
@@ -500,6 +525,22 @@ impl SettingsScene {
                     0.0,
                 );
             }
+            SettingsInteraction::ShowLightPlugins(open) => {
+                self.plugins_open = open;
+                if open {
+                    self.plugins = store::list();
+                }
+                crate::ui::kit::containers::scroll_to(
+                    view::scroll_id(SettingsSection::Devices),
+                    0.0,
+                );
+            }
+            SettingsInteraction::LightPluginAssign(device, key) => {
+                ctx.config.set_light_plugin(&device.0, key.as_deref());
+                ctx.config.save();
+            }
+            SettingsInteraction::LightPluginDelete(key) => self.delete_plugin(ctx, &key),
+            SettingsInteraction::LightPluginImport => self.import_plugin(ctx),
             SettingsInteraction::VelocityEnabledToggled(enabled) => {
                 ctx.config.set_velocity_enabled(enabled);
                 ctx.config.save();
@@ -513,7 +554,10 @@ impl SettingsScene {
                 ctx.config.save();
             }
             // Leave the page (see `data::leave_event`), or are not sent yet.
-            SettingsInteraction::RunSetup
+            SettingsInteraction::LightPluginEdit(_)
+            | SettingsInteraction::ShareLightPlugin(_)
+            | SettingsInteraction::GetLightPlugins
+            | SettingsInteraction::RunSetup
             | SettingsInteraction::CalibrateMicrophone
             | SettingsInteraction::Back => {}
         }
@@ -551,6 +595,46 @@ impl SettingsScene {
                 program: 0,
             });
         Some(path)
+    }
+
+    /// Delete a plug-in and take it from the keyboards that used it.
+    fn delete_plugin(&mut self, ctx: &mut Context, key: &str) {
+        if let Err(e) = store::delete(key) {
+            ctx.toast
+                .error(format!("Could not delete the plug-in: {e}"));
+            return;
+        }
+        let devices: Vec<String> = ctx
+            .config
+            .light_plugins()
+            .iter()
+            .filter(|(_, k)| *k == key)
+            .map(|(device, _)| device.clone())
+            .collect();
+        for device in devices {
+            ctx.config.set_light_plugin(&device, None);
+        }
+        ctx.config.save();
+        self.plugins = store::list();
+    }
+
+    fn import_plugin(&mut self, ctx: &mut Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Light plug-in", &["lightplugin"])
+            .pick_file()
+        else {
+            return;
+        };
+        match store::import(&path) {
+            Ok(_) => {
+                self.plugins = store::list();
+                ctx.toast.success("Plug-in added");
+            }
+            Err(e) => ctx.toast.error(format!(
+                "Could not open the file. {}",
+                plain_import_error(&e)
+            )),
+        }
     }
 
     /// Asks for a file, then copies it into the banks folder on a worker thread.
@@ -633,7 +717,12 @@ impl PlyScene for SettingsScene {
         let mut event = None;
         for interaction in std::mem::take(&mut self.pending) {
             match data::leave_event(&interaction) {
-                Some(e) => event = event.or(Some(e)),
+                Some(e) => {
+                    if let SettingsInteraction::LightPluginEdit(_) = interaction {
+                        ctx.light_plugins_page = true;
+                    }
+                    event = event.or(Some(e));
+                }
                 None => self.handle_interaction(ctx, interaction),
             }
         }

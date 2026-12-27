@@ -11,7 +11,7 @@ mod view;
 use std::time::{Duration, Instant};
 
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
-use light_plugins::{LightPlugin, Template};
+use light_plugins::{LightPlugin, PluginError, Template};
 
 use self::colours::{FindColours, KEYS};
 use self::model::{Autosave, Due, Editor, Mode, Move};
@@ -159,8 +159,12 @@ impl LightPluginEditorScene {
             }
             Err(e) => {
                 ctx.toast.error(format!("Could not save the plug-in: {e}"));
-                // Not tried again until the next change.
-                self.autosave.saved(self.editor.revision());
+                // Still unsaved, so leaving asks; not tried again until the next change.
+                let error = PluginError {
+                    line: None,
+                    message: format!("Could not save the plug-in: {e}"),
+                };
+                self.autosave.checked(self.editor.revision(), Err(error));
                 false
             }
         }
