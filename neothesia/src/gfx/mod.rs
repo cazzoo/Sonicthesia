@@ -677,6 +677,24 @@ pub fn draw_triangle(v1: Vec2, v2: Vec2, v3: Vec2, color: Color) {
     });
 }
 
+/// Put `text` on the system clipboard (through egui, which the window backend serves).
+pub fn copy_text(text: String) {
+    #[cfg(test)]
+    COPIED.with_borrow_mut(|c| *c = Some(text.clone()));
+    with_frame(|f| f.painter.ctx().copy_text(text));
+}
+
+#[cfg(test)]
+thread_local! {
+    static COPIED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// What [`copy_text`] last received on this thread, taken.
+#[cfg(test)]
+pub fn take_copied() -> Option<String> {
+    COPIED.with_borrow_mut(Option::take)
+}
+
 /// Seconds since the app started.
 pub fn get_time() -> f64 {
     start_instant().elapsed().as_secs_f64()
