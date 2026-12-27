@@ -1,12 +1,9 @@
 # Light plug-ins
 
-A light plug-in tells Sonicthesia how your light-up keyboard is lit: which messages to send when a
-key lights up and when it goes dark. You make one with blocks or with a few lines of code, then use it
-while you play.
+A light plug-in tells Sonicthesia how your light-up keyboard is lit and what it lights. A guided set-up
+finds out how to talk to your keyboard, and a list of "If ... then ..." rules says which keys light up.
 
 The LUMI needs no plug-in: Sonicthesia lights it by itself.
-
-A plug-in is never switched on by itself. You pick it for a keyboard.
 
 ### Where to find them
 
@@ -19,51 +16,49 @@ Open **Settings > Devices > Light plug-ins**. There you can:
 In the editor, **Use on my keyboard** picks the plug-in for your keyboard. Your work is saved by itself
 as long as the plug-in has no mistake.
 
-While you play, a plug-in lights the notes that sound and the keys the game waits for, at full
-brightness.
+### Set up the lights
 
-### Blocks
+**New** opens the set-up, and **Set up the lights** in the editor runs it again:
 
-A plug-in sends one message to the keyboard for each key. A message is a row of boxes, and each box is
-one number. Tap a box to change what goes in it:
+1. Press a key on your keyboard.
+2. Say whether that key is lit. Sonicthesia tries six usual ways, one after the other.
+3. Say which colour you see, as often as you like, then **That is enough**. **No light** skips a colour,
+   and **The colour never changes** is for keyboards with one colour.
 
-| Box               | What is sent                                            |
-| ----------------- | ------------------------------------------------------- |
-| **Number**        | Always the same number                                  |
-| **Key**           | The number of the key (middle C is 60)                  |
-| **Colour number** | The number your keyboard uses for the closest colour    |
-| **Red**           | How much red is in the colour, from 0 to 127            |
-| **Green**         | How much green is in the colour, from 0 to 127          |
-| **Blue**          | How much blue is in the colour, from 0 to 127           |
+When it is finished, the plug-in is saved and lights that keyboard. If you leave before the end, a new
+plug-in is not saved and an existing one stays as it was. **Skip** goes straight to the rules without
+trying anything on your keyboard. Running the set-up again keeps your rules; if you wrote the code by
+hand, Sonicthesia asks before replacing it.
 
-A new plug-in starts from one of three examples: **Several colours**, **One colour** or **Any colour**.
-Your keyboard's manual says which message it expects.
+If none of the six ways lights the key, look for a plug-in in the community or write the code with your
+keyboard's manual.
 
-Under **When the key goes dark** you choose between the same boxes with no colour, or a message of its
-own.
+### Rules
 
-**Play a test** plays a few notes on screen, and on your keyboard when it uses the plug-in.
+Each rule reads **If** something happens, with a hand, **then** the keyboard does something, in a
+colour. Tap a word to change it.
 
-Press a key on your keyboard, or click the one on screen: the blocks show the numbers sent for that
-key, and your keyboard lights it even before you choose **Use on my keyboard**.
+| Word     | Choices                                                                              |
+| -------- | ------------------------------------------------------------------------------------ |
+| **If**   | a note is waiting for me, I play the right note, I play a wrong note, I press any key |
+| Hand     | any hand, right hand, left hand                                                      |
+| **then** | light that key, light it in every octave, light every key, keep it dark              |
+| Colour   | in its hand colour, or one fixed colour                                              |
 
-### Find the colours
+If two rules fit the same key, the one higher up wins. The arrow moves a rule up. A plug-in holds at
+most 8 rules; with none, the keyboard stays dark. A colour your keyboard does not have is shown as the
+closest one it has.
 
-Many keyboards pick a colour from a number, and the manual does not always say which. **Find the
-colours** tries the numbers one by one: it lights three keys, and you say which colour you see, or
-**No light**. **Go back** undoes the last answer. Press **Use these colours** when you have enough.
+### Try it
 
-If your message has no **Colour number** box, using the colours replaces your boxes with three boxes
-that have one. Sonicthesia asks you first.
-
-Without a keyboard connected, you can fill the colours in from the manual.
+Under the rules, a small song (Ode to Joy) waits for one note at a time. Play on your keyboard, on the
+computer keyboard or on the screen: the keys light on screen and on your keyboard, and the rule at
+work has an amber border.
 
 ### Code
 
-Switch from **Blocks** to **Code** at any time to see the same plug-in as code. Once you edit the code,
-going back to the blocks drops your changes, after you confirm.
-
-A plug-in needs two functions:
+The **Code** tab shows the code that sends the lights to your keyboard; the rules still decide which
+keys light up. A plug-in needs two functions:
 
 ```rust
 // A key lights up

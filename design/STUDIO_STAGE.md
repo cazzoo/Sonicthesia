@@ -235,7 +235,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
 | Bar series | `bar_series(rect, &values, gap, radius, \|i, v\| Color)` | Bottom-aligned bars of 0..=1 values (at least 3 px high), coloured per bar: charts and histograms |
-| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
+| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronUp, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
 | Setting row | `setting_row(id, rect, &SettingRow{title, help, leading, lead, control_w, first, enabled, extra_h}) -> control Rect`; `setting_row_height(&props, w)`; `setting_row_extra(rect, &props) -> Rect`; `setting_row_lead(rect) -> Rect` | A row of a settings card: 48 px icon box (`lead`: `Accent` by default, `Neutral` for a raised grey tile, `Reserved` for the room of the box with nothing painted, so the caller can paint an avatar in the `setting_row_lead` rect), `BodyStrong` title, wrapped `Small` help, a hairline above unless `first`. Min height 72 with 16 px padding; the returned rect is the right-aligned, 44 px high, centred slot for the toggle, select or segmented. `extra_h` reserves room under the help (12 px gap) for content the caller paints in the `setting_row_extra` rect, such as the Text size preview; the row grows by it. Not interactive itself; disabled draws at 40 % |
 | Settings card | `settings_card(rect, "OVERLINE") -> content Rect`; `settings_card_height(content_h)`, `settings_card_content(rect)`, `settings_card_content_w(card_w)` | The card of a settings page: padding 20 / 28 / 12, the overline in a 44 px header. Put `setting_row`s or `choice_tile`s in the returned rect. The three helpers are the pure geometry (card height for a content height, the content rect of a card, its width) for laying cards out before drawing |
 | Choice tile | `choice_tile(id, rect, label, tag, selected, \|preview_rect\| ...) -> Response`; `choice_tile_height(preview_h)`, `paint_choice_tile(..)` | A radio tile with a drawn preview (app and piano themes): 2 px `accent` border and a 28 px check badge when selected, 1 px `border` otherwise, a focus ring, an optional neutral tag chip. `clicked` means chosen; the caller sets the selection |
@@ -497,16 +497,18 @@ Screenshots: `design/studio-stage/light-plugins/`.
 
 Editor
 
-- Header: Back, the name (editable), Blocks / Code, Share, Use on my keyboard. A community plug-in is read-only and has Make my own copy instead.
-- Left: the boxes of the message as a wired graph, or the code. Right: the panel for the picked box, the dark message, Test and Find the colours. Template tabs show for a new plug-in only.
+- Header: Back, the name (editable) with what the player is doing under it, Rules / Code, Set up the lights, Share, Use on my keyboard. A community plug-in is read-only and has Make my own copy instead of Set up the lights and Share.
+- Rules: one row per rule, "If [when] [hand] then [what] [colour]". A word opens its choices under the list; the rule that decides a key has an amber border. Code: the script that sends the lights, with the words it may use.
+- Try it, under both tabs: 61 keys and a song that waits for one note at a time. The real keyboard shows the same lights.
+- Set up the lights is a full page of its own (`setup.rs`, pure; `setup_view.rs`): press a key, is it lit (six ways), which colour, ready, or "its own recipe".
 - It saves by itself once the check passes. A broken version is never written over a good one, so leaving then asks first. Share saves first and refuses a broken plug-in.
-- Every change that would drop the player's work asks with `open_confirm`: another template, back to the blocks, and Use these colours on a message with no Colour number box.
+- Replacing code written by hand with the set-up asks with `open_confirm`.
 - Share opens the Community page on its dialog. Closing the dialog goes Back to where the player came from; the editor then reads the plug-in again (`Route::LightPluginEditor`).
 
 Settings and Community
 
 - Settings > Devices has a Light plug-ins card that opens a page of its own: connected keyboards, My plug-ins, New, Open a file, Get more (only with a community server). The LUMI is built in.
-- Community lists plug-ins made for a connected keyboard first, with a Blocks or Code chip. Add shows what the plug-in can and cannot do, and its code, before it is installed.
+- Community lists plug-ins made for a connected keyboard first, with a Guided or Code chip. Add shows what the plug-in can and cannot do, and its code, before it is installed.
 
 ## Settings and mic calibration
 
