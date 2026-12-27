@@ -738,6 +738,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         Values {
+            note_style: Default::default(),
             glance: glance_rows(
                 &device,
                 None,

@@ -590,6 +590,7 @@ impl PlyPlayingScene {
             fall_speed: self.fall_speed,
             keyboard_top: self.keyboard_top(),
             map: Some(self.map_source()),
+            note_style: self.note_style,
         }
     }
 

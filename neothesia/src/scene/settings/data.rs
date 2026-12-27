@@ -12,6 +12,7 @@ use neothesia_core::config::{
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
+use crate::note_style::NoteStyle;
 use crate::render::ply::piano_keyboard::KeyboardTheme;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::icon::Icon;
@@ -503,19 +504,9 @@ pub fn range_preset(range: RangeInclusive<u8>) -> Option<usize> {
         .position(|(lo, hi, _)| *range.start() == *lo && *range.end() == *hi)
 }
 
-fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[(note % 12) as usize],
-        i32::from(note / 12) - 1
-    )
-}
-
 /// "A0 to C8 \u{b7} 88 keys" for a preset, "Custom: E1\u{2013}G7" for anything else.
-pub fn range_caption(range: &RangeInclusive<u8>) -> String {
+pub fn range_caption(range: &RangeInclusive<u8>, style: &NoteStyle) -> String {
+    let note_name = |note| style.text_with_octave(note);
     let (lo, hi) = (*range.start(), *range.end());
     if range_preset(range.clone()).is_some() {
         format!(
@@ -728,6 +719,8 @@ pub struct Values {
     pub follow_system: bool,
     /// The stored piano theme name.
     pub piano_theme: String,
+    /// How notes are named.
+    pub note_style: NoteStyle,
     pub reduce_motion: bool,
     pub text_scale: u16,
     pub glance: Vec<GlanceRow>,
@@ -801,6 +794,7 @@ impl Values {
             theme: chosen_theme(config),
             follow_system: config.follow_system_theme(),
             piano_theme: config.piano_theme_name().to_string(),
+            note_style: NoteStyle::from_config(config),
             reduce_motion: config.reduce_motion(),
             text_scale: config.text_scale(),
             glance,
@@ -1342,12 +1336,28 @@ mod tests {
 
     #[test]
     fn the_range_caption_names_the_notes_and_the_key_count() {
-        assert_eq!(range_caption(&(21..=108)), "A0 to C8 \u{b7} 88 keys");
-        assert_eq!(range_caption(&(28..=103)), "E1 to G7 \u{b7} 76 keys");
-        assert_eq!(range_caption(&(36..=96)), "C2 to C7 \u{b7} 61 keys");
-        assert_eq!(range_caption(&(36..=84)), "C2 to C6 \u{b7} 49 keys");
-        assert_eq!(range_caption(&(28..=100)), "Custom: E1\u{2013}E7");
-        assert_eq!(range_caption(&(22..=104)), "Custom: A#0\u{2013}G#7");
+        let english = NoteStyle::default();
+        assert_eq!(
+            range_caption(&(21..=108), &english),
+            "A0 to C8 \u{b7} 88 keys"
+        );
+        assert_eq!(
+            range_caption(&(28..=103), &english),
+            "E1 to G7 \u{b7} 76 keys"
+        );
+        assert_eq!(
+            range_caption(&(36..=96), &english),
+            "C2 to C7 \u{b7} 61 keys"
+        );
+        assert_eq!(
+            range_caption(&(36..=84), &english),
+            "C2 to C6 \u{b7} 49 keys"
+        );
+        assert_eq!(range_caption(&(28..=100), &english), "Custom: E1\u{2013}E7");
+        assert_eq!(
+            range_caption(&(22..=104), &english),
+            "Custom: A#0\u{2013}G#7"
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod pointer;
 pub mod popovers;
 pub mod timeline;
 
+use crate::note_style::NoteStyle;
 use std::time::Duration;
 
 use crate::common::HandSelection;
@@ -68,6 +69,8 @@ pub struct HudView<'a> {
     pub keyboard_top: f32,
     /// The notes the timeline's map shows; `None` draws no map.
     pub map: Option<note_map::MapSource<'a>>,
+    /// The naming of the notes the HUD mentions.
+    pub note_style: NoteStyle,
 }
 
 /// What the player asked for; the scene applies it.
