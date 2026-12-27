@@ -130,7 +130,7 @@ fn event_for(ctx: &mut Context, action: HomeAction) -> Option<NeothesiaEvent> {
             song.config.wait_mode = crate::common::PlaybackSettings::from(&ctx.session).wait_mode;
             ctx.resume_song = Some(song);
             ctx.resume_playback_time = Some(position_secs);
-            ctx.resume_hands_switched = false;
+            ctx.resume_counted_from = None;
             Some(NeothesiaEvent::ResumeFromSettings)
         }
         HomeAction::OpenSong(path) => match load_song(ctx, &path) {

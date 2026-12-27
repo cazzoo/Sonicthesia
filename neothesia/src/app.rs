@@ -810,9 +810,7 @@ impl Sonicthesia {
                     let mut scene =
                         PlyPlayingScene::new_resumed(song, resume_time, &self.context.session);
                     scene.set_hands(self.context.session.hand_selection);
-                    scene.restore_hands_switched(std::mem::take(
-                        &mut self.context.resume_hands_switched,
-                    ));
+                    scene.restore_hands_switched(self.context.resume_counted_from.take());
                     self.set_scene(Box::new(scene));
                 } else {
                     // Settings was not opened from a paused song: plain Back.

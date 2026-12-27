@@ -127,7 +127,7 @@ pub struct PlyWaterfallRenderer {
     layout: Option<KeyboardLayout>,
     current_time: f32,
     initialized: bool,
-    /// With a hand focus: which notes are drawn dimmed, instead of the default
+    /// With a song's hands: which notes are drawn dimmed, instead of the default
     /// channel-based dimming.
     dimmed: Option<DimNote>,
     /// Tracks the player hid on the song's page: not drawn (they still sound and still count).
@@ -161,7 +161,7 @@ impl PlyWaterfallRenderer {
     }
 
     /// Whether a note is drawn bright.
-    fn is_bright(&self, note: &MidiNote) -> bool {
+    pub(crate) fn is_bright(&self, note: &MidiNote) -> bool {
         match &self.dimmed {
             Some(dimmed) => !dimmed(note),
             None => note.channel == 0,
@@ -283,7 +283,7 @@ impl PlyWaterfallRenderer {
     }
 
     /// Notes still sounding or starting before `until`, coloured like the waterfall bars
-    /// (theme colour by pitch class, dimmed for the non-right-hand channel).
+    /// (theme colour by pitch class, dimmed as the bars are).
     pub fn lumi_notes(&self, from: f32, until: f32) -> Vec<crate::lumi_driver::UpcomingNote> {
         self.lumi_notes_where(from, until, |_| true)
     }
@@ -310,7 +310,7 @@ impl PlyWaterfallRenderer {
                 }
                 let c = &self.config.color_scheme
                     [(n.note % 12) as usize % self.config.color_scheme.len()];
-                let k = if n.channel == 0 { 1.0 } else { 0.5 };
+                let k = if self.is_bright(n) { 1.0 } else { 0.5 };
                 let ch = |v: f32| (v * k).clamp(0.0, 255.0) as u8;
                 Some(crate::lumi_driver::UpcomingNote {
                     note: n.note,
