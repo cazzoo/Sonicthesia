@@ -482,11 +482,17 @@ impl KidsShareForm {
                 enabled: self.can_share() || self.sending,
                 ..dialog_button(name, ButtonKind::Primary)
             };
-            let share_w = button_width(&ButtonProps {
-                loading: true,
-                ..dialog_button("Share the update", ButtonKind::Primary)
-            })
-            .max(160.0);
+            // Wide enough for both words, so it does not change size while sending.
+            let idle = if again { "Share the update" } else { "Share" };
+            let share_w = ["Sharing...", idle]
+                .map(|label| {
+                    button_width(&ButtonProps {
+                        loading: true,
+                        ..dialog_button(label, ButtonKind::Primary)
+                    })
+                })
+                .into_iter()
+                .fold(0.0, f32::max);
             let share_rect = Rect::new(r.actions.x, r.actions.y, share_w, r.actions.h);
             let cancel = ButtonProps {
                 enabled: editable,

@@ -141,7 +141,7 @@ fn with_no_child_there_is_nothing_to_add() {
     let root = tempfile::tempdir().unwrap();
     let d = ready(root.path(), 1);
     assert!(d.chooser.is_empty());
-    assert!(!d.primary().1);
+    assert_eq!(d.primary(), ("Add".to_string(), false));
 }
 
 #[test]

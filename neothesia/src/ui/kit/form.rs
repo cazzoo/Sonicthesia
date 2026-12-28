@@ -270,6 +270,27 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_modal_gives_its_whole_panel_to_the_body_and_closes_on_escape() {
+        with_reduce_motion(true, || {
+            reset();
+            let panel = form_modal_bare_rect(crate::ui::shell::content_rect(), 640.0, 200.0);
+            let body = form_modal_bare_body(panel, 200.0);
+            assert_eq!(
+                (body.y - panel.y, panel.bottom() - body.bottom()),
+                (32.0, 32.0)
+            );
+            let mut dismissed = false;
+            for input in [FrameInput::default(), keys(&[KeyCode::Escape])] {
+                frame(input, || {
+                    let res = form_modal_bare(WidgetId::new("bare"), 640.0, true, 200.0, |_| {});
+                    dismissed = res.dismissed;
+                });
+            }
+            assert!(dismissed);
+        });
+    }
+
+    #[test]
     fn the_body_is_inside_the_panel_and_centred_in_the_content_rect() {
         let area = Rect::new(300.0, 0.0, 1620.0, 1080.0);
         crate::ui::shell::set_content_rect(Some(area));

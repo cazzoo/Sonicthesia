@@ -190,6 +190,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger, DangerOutline (a Secondary with a danger-tone label: the entry point of a destructive flow that then asks to confirm); sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
+| Filter chip | `filter_chip(id, rect, label, selected)`, `filter_chip_width(label)` | One choice of a row of filters: a pill, light when in use (Community, "For kids") |
 | Painters | `paint_button(rect, &props, visual)`, `paint_icon_button(rect, icon, kind, visual)`, `paint_play_button(cx, cy, diameter, playing, visual)` | Drawing only, for a caller that does its own hit testing (the play HUD). The immediate widgets call the same painters, so there is one look. `Visual` carries hover, press, focus and enabled state |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
@@ -253,6 +254,7 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
 | Tooltip painters | `paint_tooltip(anchor, text, key)`, `paint_tooltip_below(anchor, text, key)`, `tooltip_below(id, anchor, text)` | Above the anchor (below when there is no room), or always below, kept on the canvas. `key` is the shortcut hint |
 | Dialog painters | `paint_dialog_panel(rect)`, `paint_scrim()` | The dialog surface and the scrim, for a card whose input is not the kit's (the pause card) |
+| Form modal without a title | `form_modal_bare(id, width, dismissable, body_h, \|body\| ...)`; `form_modal_bare_rect`, `form_modal_bare_body` | A form modal whose body draws its own heading: a picture beside a name, a centred message (kids add and share dialogs) |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
 
 Containers and navigation (`containers.rs`)

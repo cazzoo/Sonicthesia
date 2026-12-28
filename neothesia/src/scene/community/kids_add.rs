@@ -202,9 +202,12 @@ impl AddDialog {
                 .collect();
             return (format!("Update for {}", named(&names)), true);
         }
+        if children.is_empty() {
+            return ("Add".to_string(), false);
+        }
         let new = self.new_children();
         if new.is_empty() {
-            let all = !children.is_empty() && children.iter().all(|c| c.has_it);
+            let all = children.iter().all(|c| c.has_it);
             let label = if all { "Added" } else { "Choose a child" };
             return (label.to_string(), false);
         }

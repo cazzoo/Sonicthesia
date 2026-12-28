@@ -2918,14 +2918,17 @@ pub(crate) mod tests {
         l
     }
 
-    fn account() -> Account {
+    pub(crate) fn account() -> Account {
         Account {
             nickname: "moonlit_keys".into(),
             public_key: "k".into(),
         }
     }
 
-    fn props<'a>(account: Option<&'a Account>, error: Option<&'a (String, bool)>) -> Props<'a> {
+    pub(crate) fn props<'a>(
+        account: Option<&'a Account>,
+        error: Option<&'a (String, bool)>,
+    ) -> Props<'a> {
         Props {
             server: true,
             error,
@@ -2935,7 +2938,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn content(window: f32) -> Rect {
+    pub(crate) fn content(window: f32) -> Rect {
         shell_layout(window).content
     }
 
@@ -3533,6 +3536,57 @@ pub(crate) mod tests {
             matches!(&out.list, Some(ListAction::Report(i)) if i.id == "b"),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn ones_own_kids_pack_offers_delete_and_asks_before_doing_it() {
+        let signed = account();
+        let p = props(Some(&signed), None);
+        let mut l = ListState::new();
+        l.kids.items = vec![ItemSummary {
+            kind: ItemKind::KidsPack,
+            uploader: signed.nickname.clone(),
+            ..item("moonlit_keys/frere-jacques-1", "Fr\u{e8}re Jacques", "", 1)
+        }];
+        l.kids.loaded = true;
+        crate::ui::kit::reset();
+        let mut ui = CommunityUi::default();
+        let mut tap = |l: &mut ListState, ui: &mut CommunityUi, (x, y): (f32, f32)| {
+            let mut out = Outcome::default();
+            for input in [FrameInput::default(), press(x, y), release(x, y)] {
+                out = run_with(l, ui, Tab::ForKids, &p, input, 1920.0);
+            }
+            out
+        };
+        let lay = page_layout(
+            content(1920.0),
+            Tab::ForKids,
+            &ListBody::Rows { banner: None },
+        );
+        let view = lay.card.inset(CARD_PAD);
+        let row = Rect::new(view.x, view.y, view.w, kids_view::row_h());
+        let more = kids_view::row_parts(row).more;
+        tap(&mut l, &mut ui, mid(more));
+        let items = vec![MenuItem::new("Delete").danger()];
+        let menu = menu_rect(more, &items, MENU_MIN_W);
+        let out = tap(&mut l, &mut ui, mid(menu_item_rects(menu, &items)[0]));
+        assert_eq!(out.kids, None, "asked first");
+        assert!(out.list.is_none(), "no report of one's own");
+        assert!(ui.overlays.is_open() && ui.delete_item.is_some());
+        let mut out = run_with(
+            &mut l,
+            &mut ui,
+            Tab::ForKids,
+            &p,
+            FrameInput::default(),
+            1920.0,
+        );
+        // Cancel has the focus; Delete is the other button.
+        for key in [KeyCode::Tab, KeyCode::Enter] {
+            out = run_with(&mut l, &mut ui, Tab::ForKids, &p, keys(&[key]), 1920.0);
+        }
+        assert!(matches!(out.kids, Some(KidsAction::Delete(_))), "{out:?}");
+        crate::ui::kit::reset();
     }
 
     #[test]
@@ -4500,7 +4554,7 @@ pub(crate) mod tests {
 
     /// The page with `dialog` drawn over it.
     #[allow(clippy::too_many_arguments)]
-    fn render_png_over(
+    pub(crate) fn render_png_over(
         l: &mut ListState,
         pl: &mut PlayersState,
         pr: &ProfileState,

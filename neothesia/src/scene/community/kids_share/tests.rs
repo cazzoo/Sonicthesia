@@ -138,3 +138,19 @@ fn an_unfinished_draft_says_so() {
     assert!(form.error.as_deref().unwrap().contains("not finished"));
     assert_eq!(form.perform(Act::Close).1, Some(KidsShareEnd::Closed));
 }
+
+/// What the pictures need to reach each state.
+impl KidsShareForm {
+    pub(crate) fn tick(&mut self) {
+        self.rights = true;
+    }
+
+    pub(crate) fn fail(&mut self, message: &str) {
+        self.error = Some(message.to_string());
+    }
+
+    pub(crate) fn done(&mut self, id: &str) {
+        self.sending = true;
+        self.apply(shared(id));
+    }
+}

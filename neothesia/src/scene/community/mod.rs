@@ -1805,4 +1805,6 @@ mod tests {
 }
 
 #[cfg(test)]
+mod kids_shots;
+#[cfg(test)]
 mod kids_tests;
