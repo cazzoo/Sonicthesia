@@ -16,6 +16,7 @@ export default defineConfig({
         items: [
           { text: "Installation", link: "/pages/installation" },
           { text: "Shortcuts", link: "/pages/shortcuts" },
+          { text: "Games for children", link: "/pages/kids-games" },
           { text: "Customization", link: "/pages/customization" },
           { text: "Video Encoding", link: "/pages/video-encoding" },
         ],
