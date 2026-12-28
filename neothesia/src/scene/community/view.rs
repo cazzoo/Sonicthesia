@@ -3669,7 +3669,7 @@ pub(crate) mod tests {
         l.kids.loaded = true;
         crate::ui::kit::reset();
         let mut ui = CommunityUi::default();
-        let mut tap = |l: &mut ListState, ui: &mut CommunityUi, (x, y): (f32, f32)| {
+        let tap = |l: &mut ListState, ui: &mut CommunityUi, (x, y): (f32, f32)| {
             let mut out = Outcome::default();
             for input in [FrameInput::default(), press(x, y), release(x, y)] {
                 out = run_with(l, ui, Tab::ForKids, &p, input, 1920.0);
