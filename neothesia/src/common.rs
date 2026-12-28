@@ -182,6 +182,8 @@ pub enum NeothesiaEvent {
     ShowKidsEditor(Option<String>),
     /// Show the Community page.
     ShowCommunity,
+    /// Open the Community page on the "For kids" tab.
+    ShowKidsCommunity,
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
     /// Open the Community page on the Share form for a song or course.

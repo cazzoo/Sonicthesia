@@ -8,6 +8,8 @@ use super::data::{
     BestRowView, FeedRowView, ItemRowView, ListBody, RowAction, Tab, feed_rows, header_pill,
     item_rows, list_body, players_count, profile_view, quoted_query,
 };
+use super::kids_list::{KidsChip, KidsList};
+use super::kids_view::{self, RowClick};
 use super::list::{ListAction, ListState};
 use super::nickname_form::NicknameForm;
 use super::players::{PlayersAction, PlayersState, ProfileState, UNKNOWN_SONG};
@@ -32,9 +34,11 @@ use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::paint_generated_cover;
 use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{
-    FilterLook, FilterPick, MenuItem, MenuSpec, OverlayResult, Overlays, filter_select,
+    DialogSpec, FilterLook, FilterPick, MenuItem, MenuSpec, OverlayResult, Overlays, filter_select,
     filter_select_width,
 };
+#[cfg(test)]
+use crate::ui::kit::segmented::segmented_fit_rects;
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_width};
 use crate::ui::kit::text_input::{search_field, search_field_width, text_field};
 use crate::ui::kit::toggle::{Check, checkbox, radio_group};
@@ -44,7 +48,7 @@ use crate::ui::theme::{c, theme, theme_kind};
 use community_proto::api::{Account, ItemKind, ItemSummary, PlayerSummary, Sort};
 use neothesia_core::design::studio::ThemeKind;
 
-const TABS: [Tab; 3] = [Tab::Songs, Tab::Courses, Tab::Players];
+const TABS: [Tab; 4] = [Tab::Songs, Tab::Courses, Tab::ForKids, Tab::Players];
 const SORTS: [(Sort, &str); 2] = [(Sort::New, "Newest"), (Sort::Popular, "Most downloaded")];
 
 const TITLE: &str = "Community";
@@ -56,6 +60,10 @@ const OFFLINE_TITLE: &str = "Can't reach the server";
 const OFFLINE_BODY: &str =
     "Check your connection. Songs you already downloaded are in the Library under Downloads.";
 const EMPTY_TITLE: &str = "Nothing here yet.";
+const KIDS_SUBTITLE: &str = "Games and courses made by other families, for children from age 3.";
+const KIDS_OFFLINE_BODY: &str =
+    "Check your connection. Games and courses you already added still play.";
+const MAKE_ONE: &str = "Make one";
 
 const CONTROL_H: f32 = size::CONTROL;
 const BLOCK_GAP: f32 = space::S24;
@@ -106,6 +114,18 @@ pub struct Outcome {
     pub players: Option<PlayersAction>,
     /// The header pill, while signed out.
     pub sign_in: bool,
+    /// A choice on the "For kids" tab. Its search, sort, pages and retry come in `list`.
+    pub kids: Option<KidsAction>,
+}
+
+/// What the player chose among the kids games and courses.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KidsAction {
+    Chip(KidsChip),
+    Open(ItemSummary),
+    /// Delete one's own, once confirmed.
+    Delete(ItemSummary),
+    MakeOne,
 }
 
 /// What the scene knows that the list does not.
@@ -126,6 +146,8 @@ pub struct CommunityUi {
     pub overlays: Overlays,
     /// The item whose overflow menu is open.
     menu_item: Option<ItemSummary>,
+    /// The item whose removal is being confirmed.
+    delete_item: Option<ItemSummary>,
 }
 
 // ---------------------------------------------------------------- layout
@@ -136,6 +158,10 @@ pub struct PageLayout {
     pub tabs: Option<Rect>,
     pub search: Option<Rect>,
     pub sort: Option<Rect>,
+    /// "Make one", on "For kids".
+    pub make: Option<Rect>,
+    /// The filters, on "For kids".
+    pub chips: Option<Rect>,
     /// The card (Songs, Courses) or the free area (Players).
     pub card: Rect,
     pub footer: Option<Rect>,
@@ -171,20 +197,23 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
             tabs: None,
             search: None,
             sort: None,
+            make: None,
+            chips: None,
             card,
             footer: None,
         };
     }
-    let tabs = Rect::new(
-        x,
-        controls_y,
-        segmented_fit_width(&tab_labels(), false),
-        CONTROL_H,
-    );
     let browsing = tab != Tab::Players;
+    let kids = tab == Tab::ForKids;
+    let right_w = match tab {
+        Tab::Songs | Tab::Courses => sort_width(),
+        Tab::ForKids => button_width(&make_props()),
+        Tab::Players => 0.0,
+    };
     let placeholder = match tab {
         Tab::Courses => "Search shared courses",
         Tab::Songs => "Search shared songs",
+        Tab::ForKids => "Search games and courses",
         Tab::Players => "Search players",
     };
     let search_w = (if content.right() < WIDE_FROM {
@@ -193,17 +222,44 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
         SEARCH_W
     })
     .max(search_field_width(placeholder));
-    let search = Some(Rect::new(
-        tabs.right() + CONTROL_GAP,
-        controls_y,
-        search_w,
-        CONTROL_H,
-    ));
-    let sort = browsing.then(|| {
-        let sw = sort_width();
-        Rect::new(x + w - sw, controls_y, sw, CONTROL_H)
+    let tabs_w = segmented_fit_width(&tab_labels(), false).min(w);
+    let tabs = Rect::new(x, controls_y, tabs_w, CONTROL_H);
+    let right_edge = x + w;
+    let right =
+        (right_w > 0.0).then(|| Rect::new(right_edge - right_w, controls_y, right_w, CONTROL_H));
+    let mut last = controls_y + CONTROL_H;
+    // With many tabs or large text the search takes a row of its own.
+    let search = Some(if search_fits_beside(tabs_w, search_w, right_w, w) {
+        Rect::new(tabs.right() + CONTROL_GAP, controls_y, search_w, CONTROL_H)
+    } else {
+        let r = Rect::new(x, last + CONTROL_GAP, search_w.min(w), CONTROL_H);
+        last = r.bottom();
+        r
     });
-    let body_y = controls_y + CONTROL_H + BLOCK_GAP;
+    let (mut sort, make) = match tab {
+        Tab::ForKids => (None, right),
+        _ => (right, None),
+    };
+    let mut chips = None;
+    if kids {
+        let sort_w = sort_width();
+        let y = last + CONTROL_GAP;
+        let beside = kids_view::chips_width() + CONTROL_GAP + sort_w <= w;
+        let row = if beside { w - sort_w - CONTROL_GAP } else { w };
+        let rects = kids_view::chip_rects(Rect::new(x, y, row, 0.0));
+        let h = rects.last().map_or(0.0, |r| r.bottom() - y);
+        chips = Some(Rect::new(x, y, row, h));
+        let sort_y = if beside { y } else { y + h + CONTROL_GAP };
+        let r = Rect::new(
+            right_edge - sort_w,
+            sort_y,
+            sort_w,
+            kids_view::chips_height(),
+        );
+        sort = Some(r);
+        last = r.bottom().max(y + h);
+    }
+    let body_y = last + BLOCK_GAP;
     let footer = browsing.then(|| Rect::new(x, (bottom - CONTROL_H).max(body_y), w, CONTROL_H));
     let card_bottom = footer.map_or(bottom, |f| f.y - BLOCK_GAP);
     let card = Rect::new(x, body_y, w, (card_bottom - body_y).max(0.0));
@@ -212,8 +268,28 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
         tabs: Some(tabs),
         search,
         sort,
+        make,
+        chips,
         card,
         footer,
+    }
+}
+
+/// The search stays on the tabs' row when there is room for it and what is on the right.
+fn search_fits_beside(tabs_w: f32, search_w: f32, right_w: f32, w: f32) -> bool {
+    let right = if right_w > 0.0 {
+        CONTROL_GAP + right_w
+    } else {
+        0.0
+    };
+    tabs_w + CONTROL_GAP + search_w + right <= w
+}
+
+fn make_props() -> ButtonProps<'static> {
+    ButtonProps {
+        label: MAKE_ONE,
+        kind: ButtonKind::Secondary,
+        ..ButtonProps::default()
     }
 }
 
@@ -388,29 +464,65 @@ pub fn draw(
     ui.overlays.handle_escape();
     push_pointer_clip(content);
     let mut out = Outcome::default();
-    let body = list_body(props.server, list.loaded, list.items.len(), props.error);
+    let (loaded, items) = if tab == Tab::ForKids {
+        (list.kids.loaded, list.kids.items.len())
+    } else {
+        (list.loaded, list.items.len())
+    };
+    let body = list_body(props.server, loaded, items, props.error);
     let players_tab = tab == Tab::Players && body != ListBody::Unavailable;
     if players_tab && profile.is_open() {
         profile_page(profile, props, content, &mut out);
     } else {
         let lay = page_layout(content, tab, &body);
-        header(&lay, props, &mut out);
+        let subtitle = if tab == Tab::ForKids {
+            KIDS_SUBTITLE
+        } else {
+            SUBTITLE
+        };
+        header(&lay, subtitle, props, &mut out);
         controls(ui, list, players, tab, &lay, &mut out);
         if players_tab {
             players_page(players, props, &lay, &mut out);
         } else {
             let wide = content.right() >= WIDE_FROM;
-            browse(ui, list, tab, &body, &lay, wide, &mut out);
+            let (page, has_more) = if tab == Tab::ForKids {
+                kids_tab(ui, &mut list.kids, &body, &lay, props, &mut out);
+                (list.kids.page, list.kids.has_more)
+            } else {
+                browse(ui, list, tab, &body, &lay, wide, &mut out);
+                (list.page, list.has_more)
+            };
             if let Some(footer) = lay.footer {
-                footer_bar(list, props.contact, footer, &mut out);
+                footer_bar(page, has_more, props.contact, footer, &mut out);
             }
         }
     }
     match ui.overlays.draw() {
         Some(OverlayResult::MenuChose(_)) => {
             if let Some(item) = ui.menu_item.take() {
-                out.list = Some(ListAction::Report(item));
+                if is_own_kids_pack(&item, props.account) {
+                    ui.overlays.open_confirm(DialogSpec {
+                        title: "Delete from Community?".into(),
+                        body: "Others can no longer add it. Children who already have it keep \
+                               it."
+                        .into(),
+                        primary: "Delete".into(),
+                        secondary: Some("Cancel".into()),
+                        danger: true,
+                        icon: Some(Icon::Trash),
+                    });
+                    ui.delete_item = Some(item);
+                } else {
+                    out.list = Some(ListAction::Report(item));
+                }
             }
+        }
+        Some(OverlayResult::DialogPrimary) => {
+            out.kids = ui.delete_item.take().map(KidsAction::Delete);
+        }
+        Some(OverlayResult::DialogSecondary | OverlayResult::DialogDismissed) => {
+            ui.delete_item = None;
         }
         Some(OverlayResult::MenuDismissed) => ui.menu_item = None,
         _ => {}
@@ -419,7 +531,7 @@ pub fn draw(
     out
 }
 
-fn header(lay: &PageLayout, props: &Props, out: &mut Outcome) {
+fn header(lay: &PageLayout, subtitle: &str, props: &Props, out: &mut Outcome) {
     let p = theme();
     let h = lay.header;
     let mut text_w = h.w;
@@ -473,7 +585,7 @@ fn header(lay: &PageLayout, props: &Props, out: &mut Outcome) {
     draw_styled_ellipsized(TITLE, h.x, h.y, text_w, TextStyle::H1, c(p.text));
     let sub_y = h.y + TextStyle::H1.spec().line_height + space::S4;
     draw_styled_ellipsized(
-        SUBTITLE,
+        subtitle,
         h.x,
         sub_y,
         text_w,
@@ -505,6 +617,10 @@ fn controls(
                     players.search.text.trim().to_string(),
                 ));
             }
+        } else if tab == Tab::ForKids {
+            if search_field(id("kids-search"), r, &mut list.kids.search, true).clicked {
+                out.list = Some(ListAction::Search);
+            }
         } else {
             list.search.set_placeholder(if tab == Tab::Courses {
                 "Search shared courses"
@@ -516,8 +632,23 @@ fn controls(
             }
         }
     }
+    if let Some(r) = lay.make
+        && button(id("make"), r, &make_props()).clicked
+    {
+        out.kids = Some(KidsAction::MakeOne);
+    }
+    if let Some(r) = lay.chips
+        && let Some(chip) = kids_view::chips(r, list.kids.chip)
+    {
+        out.kids = Some(KidsAction::Chip(chip));
+    }
+    let sort = if tab == Tab::ForKids {
+        list.kids.sort
+    } else {
+        list.sort
+    };
     if let Some(r) = lay.sort {
-        let current = SORTS.iter().position(|s| s.0 == list.sort).unwrap_or(0);
+        let current = SORTS.iter().position(|s| s.0 == sort).unwrap_or(0);
         let labels: Vec<&str> = SORTS.iter().map(|s| s.1).collect();
         let marked: Vec<bool> = (0..SORTS.len()).map(|i| i == current).collect();
         let pick = filter_select(
@@ -614,6 +745,88 @@ fn browse(
             wide,
             out,
         ),
+    }
+}
+
+/// Whether this is a kids pack of the signed-in player.
+fn is_own_kids_pack(item: &ItemSummary, account: Option<&Account>) -> bool {
+    item.kind == ItemKind::KidsPack && account.is_some_and(|a| a.nickname == item.uploader)
+}
+
+/// The card of the "For kids" tab.
+fn kids_tab(
+    ui: &mut CommunityUi,
+    list: &mut KidsList,
+    body: &ListBody,
+    lay: &PageLayout,
+    props: &Props,
+    out: &mut Outcome,
+) {
+    paint_card(lay.card, true);
+    let state_id = id("kids-state");
+    match body {
+        ListBody::Unavailable => {}
+        ListBody::Loading => loading(lay.card.inset(CARD_PAD)),
+        ListBody::Offline => {
+            if empty_state(
+                state_id,
+                lay.card,
+                Icon::Warning,
+                OFFLINE_TITLE,
+                KIDS_OFFLINE_BODY,
+                Some("Retry"),
+                None,
+            )
+            .primary
+            {
+                out.list = Some(ListAction::Retry);
+            }
+        }
+        ListBody::Empty => {
+            let narrowed = list.chip != KidsChip::All || !list.search.text.trim().is_empty();
+            let text = if narrowed {
+                "Nothing shared matches this yet."
+            } else {
+                "Games and courses shared by families show up here."
+            };
+            if empty_state(
+                state_id,
+                lay.card,
+                Icon::Search,
+                EMPTY_TITLE,
+                text,
+                Some(MAKE_ONE),
+                None,
+            )
+            .primary
+            {
+                out.kids = Some(KidsAction::MakeOne);
+            }
+        }
+        ListBody::Rows { banner } => {
+            let mut view = lay.card.inset(CARD_PAD);
+            if let Some(msg) = banner {
+                danger_banner(Rect::new(view.x, view.y, view.w, BANNER_H), msg);
+                let used = BANNER_H + ROW_GAP;
+                view = Rect::new(view.x, view.y + used, view.w, (view.h - used).max(0.0));
+            }
+            match kids_view::rows(list, view) {
+                Some(RowClick::Open(item)) => out.kids = Some(KidsAction::Open(item)),
+                Some(RowClick::More(item, anchor)) => {
+                    let entry = if is_own_kids_pack(&item, props.account) {
+                        MenuItem::new("Delete").danger()
+                    } else {
+                        MenuItem::new("Report")
+                    };
+                    ui.menu_item = Some(item);
+                    ui.overlays.open_menu(MenuSpec {
+                        anchor,
+                        items: vec![entry],
+                    });
+                }
+                None => {}
+            }
+        }
     }
 }
 
@@ -862,7 +1075,7 @@ fn downloaded_chip(r: Rect) {
     );
 }
 
-fn footer_bar(list: &ListState, contact: Option<&str>, footer: Rect, out: &mut Outcome) {
+fn footer_bar(number: u32, has_more: bool, contact: Option<&str>, footer: Rect, out: &mut Outcome) {
     let p = theme();
     let (contact_r, prev, page, next) = footer_parts(footer);
     if let Some(contact) = contact {
@@ -883,10 +1096,10 @@ fn footer_bar(list: &ListState, contact: Option<&str>, footer: Rect, out: &mut O
         enabled,
         ..ButtonProps::default()
     };
-    if button(id("prev"), prev, &nav("Prev", list.page > 0)).clicked {
+    if button(id("prev"), prev, &nav("Prev", number > 0)).clicked {
         out.list = Some(ListAction::Prev);
     }
-    let label = format!("Page {}", list.page + 1);
+    let label = format!("Page {}", number + 1);
     let line = TextStyle::BodyStrong.spec().line_height;
     let x = page.x + (page.w - text_width(&label, TextStyle::BodyStrong)) / 2.0;
     draw_styled(
@@ -896,7 +1109,7 @@ fn footer_bar(list: &ListState, contact: Option<&str>, footer: Rect, out: &mut O
         TextStyle::BodyStrong,
         c(p.text),
     );
-    if button(id("next"), next, &nav("Next", list.has_more)).clicked {
+    if button(id("next"), next, &nav("Next", has_more)).clicked {
         out.list = Some(ListAction::Next);
     }
 }
@@ -1863,7 +2076,7 @@ pub fn error_row_h(lines: usize) -> f32 {
     2.0 * NOTE_PAD_Y + lines.max(1) as f32 * label_h()
 }
 
-fn error_lines(msg: &str, w: f32) -> Vec<String> {
+pub(super) fn error_lines(msg: &str, w: f32) -> Vec<String> {
     wrap_lines(
         msg,
         TextStyle::BodyStrong,
@@ -1872,7 +2085,7 @@ fn error_lines(msg: &str, w: f32) -> Vec<String> {
     )
 }
 
-fn paint_error_row(r: Rect, lines: &[String]) {
+pub(super) fn paint_error_row(r: Rect, lines: &[String]) {
     let tone = ChipTone::Danger;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(tone));
     draw_icon(
@@ -2705,14 +2918,17 @@ pub(crate) mod tests {
         l
     }
 
-    fn account() -> Account {
+    pub(crate) fn account() -> Account {
         Account {
             nickname: "moonlit_keys".into(),
             public_key: "k".into(),
         }
     }
 
-    fn props<'a>(account: Option<&'a Account>, error: Option<&'a (String, bool)>) -> Props<'a> {
+    pub(crate) fn props<'a>(
+        account: Option<&'a Account>,
+        error: Option<&'a (String, bool)>,
+    ) -> Props<'a> {
         Props {
             server: true,
             error,
@@ -2722,7 +2938,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn content(window: f32) -> Rect {
+    pub(crate) fn content(window: f32) -> Rect {
         shell_layout(window).content
     }
 
@@ -3093,6 +3309,48 @@ pub(crate) mod tests {
         }
     }
 
+    fn crosses(a: Rect, b: Rect) -> bool {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    }
+
+    /// Two more tabs come from other branches: six must still fit, the search giving way.
+    #[test]
+    fn six_tabs_fit_and_the_search_takes_its_own_row_when_they_do_not_fit_beside_it() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let six = [
+            "Songs",
+            "Courses",
+            "For kids",
+            "Light plug-ins",
+            "My space",
+            "Players",
+        ];
+        for window in [1440.0, 1920.0] {
+            drawn_at_scale(130, || {
+                let w = content(window).w - 2.0 * space::PAGE_X;
+                let tabs = segmented_fit_width(&six, false);
+                assert!(tabs <= w, "{tabs} of {w} at {window}");
+                let search = search_field_width("Search games and courses").max(SEARCH_W_RAIL);
+                let make = button_width(&make_props());
+                if window == 1440.0 {
+                    assert!(!search_fits_beside(tabs, search, make, w));
+                }
+                for tab in TABS {
+                    let l = lay(window, tab, &ListBody::Empty);
+                    let tabs = l.tabs.unwrap();
+                    for r in [l.search, l.sort, l.make, l.chips].into_iter().flatten() {
+                        assert!(!crosses(r, tabs), "{tab:?}: {r:?} on the tabs");
+                        assert!(r.right() <= tabs.x + w + 0.5, "{tab:?}: {r:?}");
+                        assert!(r.bottom() <= l.card.y, "{tab:?}: {r:?} under the card");
+                    }
+                    if let (Some(chips), Some(sort)) = (l.chips, l.sort) {
+                        assert!(!crosses(chips, sort), "{tab:?}");
+                    }
+                }
+            });
+        }
+    }
+
     #[test]
     fn unavailable_has_no_tabs_search_or_footer() {
         let layout = lay(1920.0, Tab::Songs, &ListBody::Unavailable);
@@ -3143,7 +3401,7 @@ pub(crate) mod tests {
         let tabs = lay(1920.0, Tab::Songs, &ListBody::Rows { banner: None })
             .tabs
             .unwrap();
-        let courses = Rect::new(tabs.x + tabs.w / 2.0 - 10.0, tabs.y, 20.0, tabs.h);
+        let courses = segmented_fit_rects(tabs, &tab_labels(), false)[1];
         let out = click_at(&mut l, Tab::Songs, &p, mid(courses), 1920.0);
         assert_eq!(
             out,
@@ -3278,6 +3536,57 @@ pub(crate) mod tests {
             matches!(&out.list, Some(ListAction::Report(i)) if i.id == "b"),
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn ones_own_kids_pack_offers_delete_and_asks_before_doing_it() {
+        let signed = account();
+        let p = props(Some(&signed), None);
+        let mut l = ListState::new();
+        l.kids.items = vec![ItemSummary {
+            kind: ItemKind::KidsPack,
+            uploader: signed.nickname.clone(),
+            ..item("moonlit_keys/frere-jacques-1", "Fr\u{e8}re Jacques", "", 1)
+        }];
+        l.kids.loaded = true;
+        crate::ui::kit::reset();
+        let mut ui = CommunityUi::default();
+        let mut tap = |l: &mut ListState, ui: &mut CommunityUi, (x, y): (f32, f32)| {
+            let mut out = Outcome::default();
+            for input in [FrameInput::default(), press(x, y), release(x, y)] {
+                out = run_with(l, ui, Tab::ForKids, &p, input, 1920.0);
+            }
+            out
+        };
+        let lay = page_layout(
+            content(1920.0),
+            Tab::ForKids,
+            &ListBody::Rows { banner: None },
+        );
+        let view = lay.card.inset(CARD_PAD);
+        let row = Rect::new(view.x, view.y, view.w, kids_view::row_h());
+        let more = kids_view::row_parts(row).more;
+        tap(&mut l, &mut ui, mid(more));
+        let items = vec![MenuItem::new("Delete").danger()];
+        let menu = menu_rect(more, &items, MENU_MIN_W);
+        let out = tap(&mut l, &mut ui, mid(menu_item_rects(menu, &items)[0]));
+        assert_eq!(out.kids, None, "asked first");
+        assert!(out.list.is_none(), "no report of one's own");
+        assert!(ui.overlays.is_open() && ui.delete_item.is_some());
+        let mut out = run_with(
+            &mut l,
+            &mut ui,
+            Tab::ForKids,
+            &p,
+            FrameInput::default(),
+            1920.0,
+        );
+        // Cancel has the focus; Delete is the other button.
+        for key in [KeyCode::Tab, KeyCode::Enter] {
+            out = run_with(&mut l, &mut ui, Tab::ForKids, &p, keys(&[key]), 1920.0);
+        }
+        assert!(matches!(out.kids, Some(KidsAction::Delete(_))), "{out:?}");
+        crate::ui::kit::reset();
     }
 
     #[test]
@@ -4245,7 +4554,7 @@ pub(crate) mod tests {
 
     /// The page with `dialog` drawn over it.
     #[allow(clippy::too_many_arguments)]
-    fn render_png_over(
+    pub(crate) fn render_png_over(
         l: &mut ListState,
         pl: &mut PlayersState,
         pr: &ProfileState,

@@ -282,6 +282,34 @@ pub fn save_draft(data_dir: &Path, draft: &Pack) -> Result<(), String> {
 
 pub fn delete_draft(data_dir: &Path, id: &str) -> Result<(), String> {
     let name = format!("{}{PACK_EXT}", checked_id(id)?);
+    forget_shared(data_dir, id)?;
+    match folder(data_dir, true)? {
+        Some(dir) => remove_file(&dir.join(name)),
+        None => Ok(()),
+    }
+}
+
+/// The note beside a draft that was shared: its text is the nickname it was shared under.
+fn shared_name(id: &str) -> Result<String, String> {
+    Ok(format!("{}.shared", checked_id(id)?))
+}
+
+/// Remember that the draft was shared as `nick`, so that sharing it again says it is an update.
+pub fn mark_shared(data_dir: &Path, id: &str, nick: &str) -> Result<(), String> {
+    let name = shared_name(id)?;
+    write_file(&create_folder(data_dir, true)?.join(name), nick)
+}
+
+/// The nickname this draft was last shared under from this computer.
+pub fn shared_as(data_dir: &Path, id: &str) -> Option<String> {
+    let path = folder(data_dir, true).ok()??.join(shared_name(id).ok()?);
+    let nick = read_file(&path, 64).ok()??.ok()?;
+    (!nick.is_empty()).then_some(nick)
+}
+
+/// The shared pack was deleted from the community.
+pub fn forget_shared(data_dir: &Path, id: &str) -> Result<(), String> {
+    let name = shared_name(id)?;
     match folder(data_dir, true)? {
         Some(dir) => remove_file(&dir.join(name)),
         None => Ok(()),
@@ -771,5 +799,21 @@ mod tests {
         assert!(delete_draft(dir.path(), "aaaaaaaa").is_err());
         assert!(list_drafts(dir.path()).is_empty());
         assert_eq!(files(outside.path()), ["target"]);
+    }
+
+    #[test]
+    fn a_shared_draft_is_remembered_until_it_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = new_id();
+        assert_eq!(shared_as(dir.path(), &id), None);
+        mark_shared(dir.path(), &id, "noteowl").unwrap();
+        assert_eq!(shared_as(dir.path(), &id).as_deref(), Some("noteowl"));
+        assert!(list_drafts(dir.path()).is_empty());
+        forget_shared(dir.path(), &id).unwrap();
+        assert_eq!(shared_as(dir.path(), &id), None);
+        mark_shared(dir.path(), &id, "noteowl").unwrap();
+        delete_draft(dir.path(), &id).unwrap();
+        assert_eq!(shared_as(dir.path(), &id), None);
+        assert!(mark_shared(dir.path(), "../x", "noteowl").is_err());
     }
 }

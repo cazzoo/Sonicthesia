@@ -56,8 +56,8 @@ pub fn form_modal_body(panel: Rect, body_h: f32) -> Rect {
     )
 }
 
-/// The panel and its title, without the scrim; also used by the gallery.
-pub fn paint_form_modal(panel: Rect, title: &str) {
+/// The panel alone.
+fn paint_panel(panel: Rect) {
     let p = theme();
     draw_shadow(
         panel.x,
@@ -84,6 +84,12 @@ pub fn paint_form_modal(panel: Rect, title: &str) {
         1.0,
         c(p.border),
     );
+}
+
+/// The panel and its title, without the scrim; also used by the gallery.
+pub fn paint_form_modal(panel: Rect, title: &str) {
+    paint_panel(panel);
+    let p = theme();
     let title = ellipsize(title, TextStyle::H3, (panel.w - 2.0 * FORM_PAD).max(0.0));
     draw_styled(
         &title,
@@ -104,20 +110,62 @@ pub fn form_modal(
     body_h: f32,
     f: impl FnOnce(Rect),
 ) -> FormModalResponse {
-    let (cw, ch) = crate::gfx::virtual_size();
-    let canvas = Rect::new(0.0, 0.0, cw, ch);
     let panel = form_modal_rect(crate::ui::shell::content_rect(), spec, body_h);
     let body = form_modal_body(panel, body_h);
+    let paint = || paint_form_modal(panel, &spec.title);
+    modal(panel, body, spec.dismissable, paint, f)
+}
+
+/// The panel of a [`form_modal_bare`], centred in `area`.
+pub fn form_modal_bare_rect(area: Rect, width: f32, body_h: f32) -> Rect {
+    let w = width.min((area.w - 2.0 * FORM_PAD).max(0.0));
+    area.centered(w, 2.0 * FORM_PAD + body_h)
+}
+
+/// The body area of a bare panel.
+pub fn form_modal_bare_body(panel: Rect, body_h: f32) -> Rect {
+    Rect::new(
+        panel.x + FORM_PAD,
+        panel.y + FORM_PAD,
+        (panel.w - 2.0 * FORM_PAD).max(0.0),
+        body_h,
+    )
+}
+
+/// A form modal without a title line: the body draws its own heading (a picture beside a
+/// name, a centred message).
+pub fn form_modal_bare(
+    _id: WidgetId,
+    width: f32,
+    dismissable: bool,
+    body_h: f32,
+    f: impl FnOnce(Rect),
+) -> FormModalResponse {
+    let panel = form_modal_bare_rect(crate::ui::shell::content_rect(), width, body_h);
+    let body = form_modal_bare_body(panel, body_h);
+    let paint = || paint_panel(panel);
+    modal(panel, body, dismissable, paint, f)
+}
+
+fn modal(
+    panel: Rect,
+    body: Rect,
+    dismissable: bool,
+    paint: impl FnOnce(),
+    f: impl FnOnce(Rect),
+) -> FormModalResponse {
+    let (cw, ch) = crate::gfx::virtual_size();
+    let canvas = Rect::new(0.0, 0.0, cw, ch);
     let mut dismissed = false;
     with_layer(Layer::Overlay, || {
         draw_rectangle(canvas.x, canvas.y, canvas.w, canvas.h, c(theme().scrim));
         modal_rect(canvas);
-        paint_form_modal(panel, &spec.title);
+        paint();
         f(body);
         // After the body, so a widget inside that wants Escape (an open menu) gets it first.
         // Always consumed, so a non-dismissable form does not let Escape fall through to Back.
         let escape = focus::consume(KeyCode::Escape);
-        if spec.dismissable {
+        if dismissable {
             dismissed |= escape;
             let ptr = input::pointer();
             dismissed |= ptr.pressed && !panel.contains(ptr.pos.0, ptr.pos.1);
@@ -218,6 +266,27 @@ mod tests {
             let panel = form_modal_rect(crate::ui::shell::content_rect(), &spec(true), 200.0);
             let (px, py) = (panel.x + panel.w / 2.0, panel.y + panel.h / 2.0);
             assert!(!run(tap(px, py), true).1);
+        });
+    }
+
+    #[test]
+    fn a_bare_modal_gives_its_whole_panel_to_the_body_and_closes_on_escape() {
+        with_reduce_motion(true, || {
+            reset();
+            let panel = form_modal_bare_rect(crate::ui::shell::content_rect(), 640.0, 200.0);
+            let body = form_modal_bare_body(panel, 200.0);
+            assert_eq!(
+                (body.y - panel.y, panel.bottom() - body.bottom()),
+                (32.0, 32.0)
+            );
+            let mut dismissed = false;
+            for input in [FrameInput::default(), keys(&[KeyCode::Escape])] {
+                frame(input, || {
+                    let res = form_modal_bare(WidgetId::new("bare"), 640.0, true, 200.0, |_| {});
+                    dismissed = res.dismissed;
+                });
+            }
+            assert!(dismissed);
         });
     }
 
