@@ -196,7 +196,8 @@ Linked computers and the personal space (all signed):
   `request_id` is charged once.
 - `POST /v1/sync` `{since, epoch, push}`: exchange progress records. A push is taken only when
   its `base_rev` is the record's current revision; otherwise the current record comes back in
-  `conflicts` (revision 0: the server has none). `changes` lists the records after `since`, a
+  `conflicts` (revision 0: the server has none). Once the bodies in `conflicts` reach 2 MiB, the
+  remaining records are in neither list and not written: push them again. `changes` lists the records after `since`, a
   page at a time (`more`). `epoch` is the one of the last answer (none only with `since` 0); after
   `DELETE /v1/space` the old one is refused (`space_reset`), so no computer uploads everything
   again by itself. At most 500 records and 2 MiB per push, 256 KiB per record, 100,000 records

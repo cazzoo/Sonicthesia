@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS checkouts(
     credited_secs INTEGER NOT NULL DEFAULT 0,
     taken_secs INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS items_file ON items(file_sha);
 -- Computers of an account. The first one (device_key = account_key) appears when it first uses
 -- the space; a removed row keeps the key refused.
 CREATE TABLE IF NOT EXISTS devices(
@@ -264,4 +265,24 @@ pub fn device_by_key(c: &Connection, device_key: &str) -> rusqlite::Result<Optio
         },
     )
     .optional()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Listing a space looks every song up by its file: it must not scan the catalogue.
+    #[test]
+    fn items_are_found_by_file_without_a_scan() {
+        let c = Connection::open_in_memory().unwrap();
+        init(&c).unwrap();
+        let plan: String = c
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM items WHERE kind = 'song' AND file_sha = 'x'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("items_file"), "{plan}");
+    }
 }

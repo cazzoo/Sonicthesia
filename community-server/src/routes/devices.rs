@@ -30,6 +30,13 @@ const CODE_LEN: usize = 8;
 /// created the account gets its row on its first visit, and the caller is marked as seen.
 pub(crate) fn space_account(c: &Connection, s: &Signed, now: i64) -> ApiResult<()> {
     live_account(c, &s.key)?;
+    // Again: the computer may have been removed since the extractor looked.
+    if db::device_by_key(c, &s.device_key)?.is_some_and(|d| d.removed) {
+        return Err(ApiFail::new(
+            ApiErrorCode::DeviceRemoved,
+            "this computer was removed from the account",
+        ));
+    }
     if s.device_key == s.key {
         c.execute(
             "INSERT OR IGNORE INTO devices(device_key, account_key, name, added_at, last_seen)
@@ -249,4 +256,34 @@ pub async fn remove(
         tx.commit()?;
         Ok(Json(()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Bytes;
+
+    /// A request can pass the extractor just before its computer is removed.
+    #[test]
+    fn a_computer_removed_after_the_extractor_is_still_refused() {
+        let c = Connection::open_in_memory().unwrap();
+        db::init(&c).unwrap();
+        c.execute_batch(
+            "INSERT INTO accounts(public_key, nickname, created_at) VALUES ('acct', 'alice', 0);
+             INSERT INTO devices VALUES ('acct', 'acct', 'A', 0, 0, 5);
+             INSERT INTO devices VALUES ('other', 'acct', 'B', 0, 0, 5);",
+        )
+        .unwrap();
+        for device in ["acct", "other"] {
+            let s = Signed {
+                key: "acct".into(),
+                device_key: device.into(),
+                body: Bytes::new(),
+                content_type: None,
+                ip: String::new(),
+            };
+            let e = space_account(&c, &s, 10).unwrap_err();
+            assert_eq!(e.body.code, ApiErrorCode::DeviceRemoved, "{device}");
+        }
+    }
 }

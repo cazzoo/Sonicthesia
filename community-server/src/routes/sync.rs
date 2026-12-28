@@ -136,9 +136,17 @@ fn exchange(c: &Connection, key: &str, req: &SyncRequest, now: i64) -> ApiResult
 
     let mut accepted = Vec::new();
     let mut conflicts = Vec::new();
+    let mut conflict_bytes = 0;
+    let mut judged = 0;
     for p in &req.push {
+        // A full answer: what is left is neither judged nor written, and gets sent again.
+        if conflict_bytes >= MAX_PAGE_BYTES {
+            break;
+        }
+        judged += 1;
         let current = record(c, key, p)?;
         if current.as_ref().map_or(0, |r| r.rev) != p.base_rev {
+            conflict_bytes += current.as_ref().map_or(0, |r| r.body.len());
             // Revision 0 says the server has no such record.
             conflicts.push(current.unwrap_or_else(|| Record {
                 collection: p.collection.clone(),
@@ -179,8 +187,7 @@ fn exchange(c: &Connection, key: &str, req: &SyncRequest, now: i64) -> ApiResult
         )?;
     }
 
-    let skip = req
-        .push
+    let skip = req.push[..judged]
         .iter()
         .map(|p| (p.collection.as_str(), p.id.as_str()))
         .collect();
