@@ -141,6 +141,14 @@ mod tests {
     }
 
     #[test]
+    fn a_config_set_to_the_factory_address_is_the_factory_message() {
+        use crate::{HostMessage, encode};
+        let set = |idx| encode(idx, &HostMessage::ConfigSet { item: 20, value: 0 });
+        assert_eq!(set(DEVICE_ID), factory_colour_mode(ColourMode::Rainbow));
+        assert_eq!(set(63)[5], 63, "any other address can be tried");
+    }
+
+    #[test]
     fn strike_sensitivity() {
         // SYSEX.txt:126 min "10 20 01 00 .." (0), :127 max "10 20 61 1F .." (127)
         // :124 low "10 20 01 06" decodes to 24, :125 high "10 20 41 1B" to 110
