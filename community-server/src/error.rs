@@ -16,7 +16,7 @@ pub type ApiResult<T> = Result<T, ApiFail>;
 fn status_for(code: ApiErrorCode) -> StatusCode {
     use ApiErrorCode::*;
     match code {
-        NicknameTaken | AlreadyShared => StatusCode::CONFLICT,
+        NicknameTaken | AlreadyShared | SpaceFull => StatusCode::CONFLICT,
         NicknameInvalid | RightsRequired | InvalidFile | InvalidScore | NoAudio
         | LinkCodeInvalid => StatusCode::BAD_REQUEST,
         InsufficientCredits => StatusCode::PAYMENT_REQUIRED,

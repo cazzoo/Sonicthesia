@@ -11,6 +11,7 @@ pub mod paddle;
 pub mod players;
 pub mod reports;
 pub mod scores;
+pub mod space;
 pub mod transcriptions;
 
 pub fn router() -> Router<AppState> {
@@ -67,6 +68,14 @@ pub fn router() -> Router<AppState> {
         )
         .route("/v1/link/start", post(devices::link_start))
         .route("/v1/link/claim", post(devices::link_claim))
+        .route("/v1/space", get(space::get))
+        .route("/v1/space/songs", post(space::upload))
+        .route(
+            "/v1/space/songs/{sha}",
+            put(space::pick).delete(space::remove),
+        )
+        .route("/v1/space/songs/{sha}/file", get(space::file))
+        .route("/v1/space/places", post(space::buy_places))
         .route("/v1/space/devices", get(devices::list))
         .route("/v1/space/devices/me", put(devices::rename_me))
         .route("/v1/space/devices/{device_key}", delete(devices::remove))

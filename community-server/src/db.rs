@@ -137,6 +137,26 @@ CREATE TABLE IF NOT EXISTS link_codes(
     used_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS link_codes_account ON link_codes(account_key);
+-- Private songs of an account. The file is shared with the catalogue by sha.
+CREATE TABLE IF NOT EXISTS space_songs(
+    account_key TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY(account_key, sha)
+);
+CREATE INDEX IF NOT EXISTS space_songs_sha ON space_songs(sha);
+-- Places bought, one row per purchase.
+CREATE TABLE IF NOT EXISTS space_places(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_key TEXT NOT NULL,
+    places INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(account_key, request_id)
+);
 -- Upload ids: a repeated (player, upload id) returns the first job instead of charging again.
 CREATE TABLE IF NOT EXISTS uploads(
     player_key TEXT NOT NULL,

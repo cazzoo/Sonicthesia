@@ -110,6 +110,9 @@ pub fn takedown(
         params![kind_str(kind), id, now],
     )
     .map_err(e)?;
+    // A struck file leaves every personal space with it.
+    tx.execute("DELETE FROM space_songs WHERE sha = ?1", params![sha])
+        .map_err(e)?;
     if reason == TakedownReason::Copyright {
         let strikes: i64 = tx
             .query_row(

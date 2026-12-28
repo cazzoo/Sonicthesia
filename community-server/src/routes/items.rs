@@ -16,6 +16,7 @@ use community_proto::api::{
 };
 use community_proto::ids::{course_server_id, song_id};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::de::DeserializeOwned;
 
 pub const PAGE_SIZE: u32 = 20;
 
@@ -64,6 +65,19 @@ fn find_visible(c: &Connection, kind: ItemKind, id: &str) -> ApiResult<ItemSumma
     )
     .optional()?
     .ok_or_else(ApiFail::not_found)
+}
+
+/// Who shares these bytes as a catalogue song that can be seen now, if anyone.
+pub(crate) fn catalogue_uploader(c: &Connection, sha: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        &format!(
+            "SELECT a.nickname FROM items i JOIN accounts a ON a.public_key = i.uploader_key
+             WHERE i.kind = 'song' AND i.file_sha = ?1 AND {VISIBLE}"
+        ),
+        params![sha],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 fn like_pattern(q: &str) -> String {
@@ -257,7 +271,7 @@ pub async fn light_plugin_file(
 }
 
 /// Split a signed multipart body into its `meta` JSON and `file` bytes.
-async fn read_multipart(s: &Signed) -> ApiResult<(ShareMeta, Vec<u8>)> {
+pub(crate) async fn read_multipart<M: DeserializeOwned>(s: &Signed) -> ApiResult<(M, Vec<u8>)> {
     let bad = |m: &str| ApiFail::new(ApiErrorCode::InvalidFile, m.to_string());
     let boundary = s
         .content_type
@@ -285,14 +299,17 @@ async fn read_multipart(s: &Signed) -> ApiResult<(ShareMeta, Vec<u8>)> {
         }
     }
     let meta = meta.ok_or_else(|| bad("missing meta part"))?;
-    let meta: ShareMeta = serde_json::from_slice(&meta).map_err(|_| bad("malformed meta"))?;
+    let meta: M = serde_json::from_slice(&meta).map_err(|_| bad("malformed meta"))?;
     Ok((meta, file.ok_or_else(|| bad("missing file part"))?))
 }
 
-fn remove_file_if_unused(state: &AppState, c: &Connection, sha: &str) {
+/// Delete the file of `sha` unless an item or a personal space still needs it. Call with the
+/// database locked.
+pub(crate) fn remove_file_if_unused(state: &AppState, c: &Connection, sha: &str) {
     let used: bool = c
         .query_row(
-            "SELECT count(*) > 0 FROM items WHERE file_sha = ?1 AND taken_down_at IS NULL",
+            "SELECT EXISTS(SELECT 1 FROM items WHERE file_sha = ?1 AND taken_down_at IS NULL)
+                 OR EXISTS(SELECT 1 FROM space_songs WHERE sha = ?1)",
             params![sha],
             |r| r.get(0),
         )
@@ -335,7 +352,7 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     if state.limiter().uploads_today(&s.key, now) >= max_uploads {
         return Err(daily_limit());
     }
-    let (mut meta, bytes) = read_multipart(&s).await?;
+    let (mut meta, bytes) = read_multipart::<ShareMeta>(&s).await?;
     // 2. rights
     if !meta.rights_confirmed {
         return Err(ApiFail::new(
@@ -539,7 +556,7 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             }
         }
         // The file lands before the row commits; an orphan file is harmless.
-        std::fs::write(state.file_path(&sha), &bytes)?;
+        state.write_file(&sha, &bytes)?;
         tx.commit()?;
         if let Some(old) = old_sha
             && old != sha

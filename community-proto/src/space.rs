@@ -32,3 +32,43 @@ pub struct Device {
 pub struct DeviceName {
     pub name: String,
 }
+
+/// The `meta` part of an upload to the space, and the body of `PUT /v1/space/songs/{sha}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceSongMeta {
+    pub title: String,
+    pub subtitle: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceSong {
+    /// Lower-case hex sha256 of the MIDI bytes.
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub size: u64,
+    pub added_at: i64,
+    /// The same bytes are a catalogue song, so this one takes no place.
+    pub from_catalogue: bool,
+    /// Who shared it in the catalogue.
+    pub shared_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    pub songs: Vec<SpaceSong>,
+    pub places_used: u32,
+    pub places_total: u32,
+    /// Places added by one purchase.
+    pub pack_places: u32,
+    /// What one purchase costs, in seconds of credit.
+    pub pack_cost_secs: i64,
+    pub balance_secs: i64,
+}
+
+/// Body of `POST /v1/space/places`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuyPlaces {
+    /// Chosen by the client; repeating it never charges twice.
+    pub request_id: String,
+}

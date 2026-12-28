@@ -25,6 +25,8 @@ pub struct Limiter {
     scores: HashMap<(i64, String), u32>,
     /// Failed link claims per (hour, ip hash); the empty hash holds the total.
     claim_failures: HashMap<(i64, String), u32>,
+    /// Songs added to a personal space per (day, account).
+    space_changes: HashMap<(i64, String), u32>,
 }
 
 impl Limiter {
@@ -124,6 +126,22 @@ impl Limiter {
                 .entry((hour, who.to_string()))
                 .or_default() += 1;
         }
+    }
+
+    pub fn space_changes_today(&self, key: &str, now: i64) -> u32 {
+        self.space_changes
+            .get(&(now.div_euclid(DAY), key.to_string()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn count_space_change(&mut self, key: &str, now: i64) {
+        let day = now.div_euclid(DAY);
+        self.space_changes.retain(|(d, _), _| *d == day);
+        *self
+            .space_changes
+            .entry((day, key.to_string()))
+            .or_default() += 1;
     }
 
     pub fn uploads_today(&self, key: &str, now: i64) -> u32 {

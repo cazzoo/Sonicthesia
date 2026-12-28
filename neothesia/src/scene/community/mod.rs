@@ -77,6 +77,7 @@ pub fn user_message(e: &ClientError) -> String {
             }
             ApiErrorCode::DeviceRemoved => "This computer was removed from your space".to_string(),
             ApiErrorCode::LinkCodeInvalid => "That code is wrong or has expired".to_string(),
+            ApiErrorCode::SpaceFull => "Your space is full".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }

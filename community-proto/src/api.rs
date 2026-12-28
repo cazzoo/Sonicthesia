@@ -30,6 +30,8 @@ pub enum ApiErrorCode {
     DeviceRemoved,
     /// A link code that is wrong, used or expired.
     LinkCodeInvalid,
+    /// No place left in the personal space.
+    SpaceFull,
     Unknown,
 }
 
@@ -279,6 +281,7 @@ mod tests {
             ),
             (ApiErrorCode::DeviceRemoved, "device_removed"),
             (ApiErrorCode::LinkCodeInvalid, "link_code_invalid"),
+            (ApiErrorCode::SpaceFull, "space_full"),
         ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{n}\""));
         }
