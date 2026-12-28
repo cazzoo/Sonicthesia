@@ -107,8 +107,6 @@ pub enum SettingsInteraction {
     GetSpaceBack,
     /// Show the recovery code, or hide it.
     ToggleRecoveryCode,
-    /// Sign in with a recovery code (the trimmed text of the field).
-    RestoreAccount(String),
     /// Forget the account on this computer, after the confirm.
     ForgetAccount,
     /// Delete the account from the server, after the confirm.

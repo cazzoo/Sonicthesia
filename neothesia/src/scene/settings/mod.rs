@@ -455,11 +455,6 @@ impl SettingsScene {
                 self.community
                     .toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
             }
-            SettingsInteraction::RestoreAccount(code) => {
-                self.community.begin_restore();
-                ctx.community
-                    .submit(crate::community::Request::Restore(code));
-            }
             SettingsInteraction::ForgetAccount => {
                 ctx.community.submit(crate::community::Request::Forget)
             }

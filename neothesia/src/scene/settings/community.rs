@@ -28,7 +28,6 @@ use crate::ui::kit::settings::{
     setting_row_lead, settings_card, settings_card_content, settings_card_content_w,
     settings_card_height,
 };
-use crate::ui::kit::text_input::{TextInput, text_field};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 use community_proto::space::{Device, LinkCode};
@@ -36,28 +35,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_GAP: f32 = space::CARD_GAP;
-const FIELD_W: f32 = 300.0;
-const FIELD_GAP: f32 = space::S12;
 const BOX_PAD: f32 = space::S12;
 const UNAVAILABLE_H: f32 = 320.0;
 /// How often the devices are read while a link code shows: 12 requests a minute of the 60.
 const DEVICES_EVERY: Duration = Duration::from_secs(5);
-/// The longest a recovery code may be typed.
-const CODE_MAX_CHARS: usize = 60;
-
-/// What the page keeps between frames: the field of the restore code.
-pub struct CommunityUi {
-    pub restore: TextInput,
-}
-
-impl Default for CommunityUi {
-    fn default() -> Self {
-        Self {
-            restore: TextInput::new(CODE_MAX_CHARS, "Recovery code"),
-        }
-    }
-}
-
 /// What the scene remembers of the account page, and the worker's answers it takes in.
 #[derive(Default)]
 pub struct CommunityPage {
@@ -66,9 +47,6 @@ pub struct CommunityPage {
     /// Seconds of audio transcription left, once the server has said.
     balance_secs: Option<i64>,
     started: bool,
-    /// A restore the player asked for is in flight: only its answer says "Account restored" or
-    /// "No account is registered for this code". Any other account answer is a quiet refresh.
-    restoring: bool,
     /// The songs, places and devices were asked for, for this account.
     asked_space: bool,
     devices: Vec<Device>,
@@ -177,11 +155,6 @@ impl CommunityPage {
         }
     }
 
-    /// The player asked to restore from a code.
-    pub fn begin_restore(&mut self) {
-        self.restoring = true;
-    }
-
     /// Take in an answer; the message to show for it, if any.
     pub fn apply(&mut self, response: &Response) -> Option<String> {
         match response {
@@ -189,11 +162,6 @@ impl CommunityPage {
                 self.balance_secs = Some(c.balance_secs);
                 None
             }
-            Response::Account { .. } => {
-                std::mem::take(&mut self.restoring).then(|| "Account restored".to_string())
-            }
-            Response::NoAccount => std::mem::take(&mut self.restoring)
-                .then(|| "No account is registered for this code".to_string()),
             Response::Devices(list) => self.take_devices(list),
             Response::LinkCode(code) => {
                 self.link_busy = false;
@@ -242,10 +210,7 @@ impl CommunityPage {
             Response::Failed {
                 op: Op::Account,
                 error,
-            } => {
-                self.restoring = false;
-                Some(user_message(error))
-            }
+            } => Some(user_message(error)),
             _ => None,
         }
     }
@@ -419,26 +384,6 @@ fn code_row(view: &AccountView, extra_h: f32) -> SettingRow<'static> {
     }
 }
 
-fn restore_button(enabled: bool) -> ButtonProps<'static> {
-    ButtonProps {
-        label: "Restore",
-        kind: ButtonKind::Secondary,
-        size: ButtonSize::Medium,
-        enabled,
-        ..Default::default()
-    }
-}
-
-fn restore_row() -> SettingRow<'static> {
-    SettingRow {
-        title: "Restore from a code",
-        help: Some("Sign in here with a code from another computer."),
-        leading: Some(Icon::Retry),
-        control_w: FIELD_W + FIELD_GAP + button_width(&restore_button(true)),
-        ..Default::default()
-    }
-}
-
 fn forget_button(has_key: bool) -> ButtonProps<'static> {
     ButtonProps {
         label: "Forget\u{2026}",
@@ -559,7 +504,6 @@ pub(super) struct Account {
     pub code: Placed,
     /// The raised box of the shown recovery code.
     pub code_box: Option<Rect>,
-    pub restore: Placed,
     pub forget: Placed,
     pub delete: Placed,
 }
@@ -587,7 +531,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         account.push(get_back_row());
     }
     let sharing = [sharing_row()];
-    let recovery = [code_row(view, box_h), restore_row()];
+    let recovery = [code_row(view, box_h)];
     let computer = [forget_row(view), delete_row(view)];
 
     let mut stack = Cards::new(Rect::new(
@@ -620,9 +564,8 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         get_back: account_rows.next(),
         space,
         sharing: one(cards[1], &sharing),
-        code: recovery_rows.next().expect("two rows"),
+        code: recovery_rows.next().expect("one row"),
         code_box,
-        restore: recovery_rows.next().expect("two rows"),
         forget: computer_rows.next().expect("two rows"),
         delete: computer_rows.next().expect("two rows"),
         cards,
@@ -640,16 +583,6 @@ pub fn height(values: &Values, w: f32) -> f32 {
 /// A control `w` by `h`, right-aligned in `slot` and centred on it.
 fn right_in(slot: Rect, w: f32, h: f32) -> Rect {
     Rect::new(slot.right() - w, slot.y + (slot.h - h) / 2.0, w, h)
-}
-
-/// The Restore field and its button, side by side in a restore row's slot.
-pub(super) fn restore_parts(slot: Rect) -> (Rect, Rect) {
-    let h = ButtonSize::Medium.height();
-    let button = right_in(slot, button_width(&restore_button(true)), h);
-    (
-        Rect::new(slot.x, slot.y + (slot.h - h) / 2.0, FIELD_W, h),
-        button,
-    )
 }
 
 pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
@@ -752,24 +685,6 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
             );
         }
     }
-    setting_row(id("restore"), l.restore.row, &restore_row());
-    let (field, restore) = restore_parts(l.restore.control);
-    let entered = text_field(
-        id("restore_field"),
-        field,
-        &mut ui.community.restore,
-        None,
-        true,
-    )
-    .clicked;
-    let typed = !ui.community.restore.text.trim().is_empty();
-    let pressed = button(id("restore_button"), restore, &restore_button(typed)).clicked;
-    if (entered || pressed) && typed {
-        out.interactions.push(SettingsInteraction::RestoreAccount(
-            ui.community.restore.text.trim().to_string(),
-        ));
-        ui.community.restore.text.clear();
-    }
 
     settings_card(l.cards[3], "On this computer");
     setting_row(id("forget"), l.forget.row, &forget_row(view));
@@ -814,11 +729,6 @@ mod tests {
         let mut page = CommunityPage::default();
         assert_eq!(page.apply(&credits(2520)), None);
         assert_eq!(page.balance_secs, Some(2520));
-        page.begin_restore();
-        assert_eq!(
-            page.apply(&Response::NoAccount).as_deref(),
-            Some("No account is registered for this code")
-        );
         let failed = Response::Failed {
             op: Op::Account,
             error: ClientError::Unreachable,
@@ -831,32 +741,17 @@ mod tests {
     }
 
     #[test]
-    fn only_an_explicit_restore_says_restored_and_a_refresh_is_quiet() {
-        let account = || Response::Account {
+    fn an_account_refresh_is_quiet() {
+        let mut page = CommunityPage::default();
+        let account = Response::Account {
             account: community_proto::api::Account {
                 nickname: "moonlit_keys".into(),
                 public_key: "00".into(),
             },
             recovery_code: None,
         };
-        let mut page = CommunityPage::default();
-        // A background refresh (opening the page with a key) answers with no toast.
-        assert_eq!(page.apply(&account()), None);
+        assert_eq!(page.apply(&account), None);
         assert_eq!(page.apply(&Response::NoAccount), None);
-        // The player's own restore does, once.
-        page.begin_restore();
-        assert_eq!(page.apply(&account()).as_deref(), Some("Account restored"));
-        assert_eq!(page.apply(&account()), None);
-        // A failed restore says why and does not leave the next refresh loud.
-        page.begin_restore();
-        assert!(
-            page.apply(&Response::Failed {
-                op: Op::Account,
-                error: ClientError::Unreachable
-            })
-            .is_some()
-        );
-        assert_eq!(page.apply(&account()), None);
     }
 
     fn device(key: &str) -> Device {

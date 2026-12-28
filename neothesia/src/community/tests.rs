@@ -379,19 +379,16 @@ fn settings_community_flows_restore_forget_delete() {
     );
     let take = |st: &mut CommunityState| {
         wait_for(st, |s| (!s.busy()).then_some(()));
-        st.poll_where(Response::is_account_page)
+        st.poll_where(|r| r.is_account_page() || r.is_space())
     };
-    st.submit(Request::Restore(code));
-    assert!(matches!(
-        take(&mut st).as_slice(),
-        [Response::Account { .. }]
-    ));
+    st.submit(Request::RestoreSpace(code));
+    assert!(matches!(take(&mut st).as_slice(), [Response::Recovered(_)]));
     assert!(st.account.is_some() && st.has_key);
     assert!(super::keystore::load_at(&super::keystore::key_path_in(base.path())).is_some());
     st.submit(Request::Forget);
     assert!(matches!(take(&mut st).as_slice(), [Response::Forgotten]));
     assert!(st.account.is_none() && !st.has_key);
-    st.submit(Request::Restore(id.recovery_code()));
+    st.submit(Request::RestoreSpace(id.recovery_code()));
     take(&mut st);
     st.submit(Request::DeleteAccount);
     assert!(matches!(

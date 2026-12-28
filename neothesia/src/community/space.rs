@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// The detail of the error when a recovery code is right but the key cannot be written.
+pub const KEY_NOT_SAVED: &str = "could not save the key";
 /// Last known songs and places, for showing them offline.
 const INFO_FILE: &str = "community_space.json";
 /// Present while the songs of a newly linked computer are still being downloaded.
@@ -313,7 +315,7 @@ impl CommunityState {
                 self.space.schedule.trigger(Trigger::Launch);
                 self.app_events.push(AppEvent::SignedIn);
             }
-            Response::Linked(account) | Response::Recovered(account) => {
+            Response::Linked { account, .. } | Response::Recovered(account) => {
                 self.account = Some(account.clone());
                 self.has_key = true;
                 self.space.schedule.trigger(Trigger::Launch);
@@ -711,7 +713,8 @@ impl Worker {
         }
     }
 
-    /// Join an account as a new computer. The new key is saved only if the server took it.
+    /// Join an account as a new computer. The new key is saved only if the server took it;
+    /// if it cannot be saved, it still serves until the app closes and the answer says so.
     pub(super) fn link_claim(&mut self, code: &str, name: &str) -> Response {
         if let Err(error) = self.free_to_join() {
             return failed(Op::Link, error);
@@ -720,13 +723,11 @@ impl Worker {
         self.set_identity(Some(Identity::generate()));
         match self.client.link_claim(code, name) {
             Ok(account) => {
-                if let Some(id) = self.client.identity() {
-                    self.save_key(id);
-                }
+                let key_saved = self.client.identity().is_some_and(|id| self.save_key(id));
                 self.forget_space();
                 self.want_all_songs();
                 self.account = Some(account.public_key.clone());
-                Response::Linked(account)
+                Response::Linked { account, key_saved }
             }
             Err(error) => {
                 self.set_identity(previous);
@@ -747,8 +748,9 @@ impl Worker {
         self.set_identity(Some(id));
         match self.client.account_for_key() {
             Ok(account) => {
-                if let Some(id) = self.client.identity() {
-                    self.save_key(id);
+                if !self.client.identity().is_some_and(|id| self.save_key(id)) {
+                    self.set_identity(previous);
+                    return failed(Op::Link, local_error(KEY_NOT_SAVED));
                 }
                 self.forget_space();
                 self.want_all_songs();

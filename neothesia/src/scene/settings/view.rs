@@ -133,8 +133,6 @@ pub struct SettingsUi {
     pub sensitivity_dragging: bool,
     /// The Piano sound section's banks, instruments and preview state.
     pub piano: piano_sound::PianoSound,
-    /// The Community section's restore field.
-    pub community: community::CommunityUi,
     /// The field of the "Rename this computer" form while it is open.
     pub rename: Option<TextInput>,
     /// The form's field takes the focus at its first frame.
@@ -3102,109 +3100,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn typing_a_recovery_code_has_the_keyboard_and_plays_no_notes() {
-        use crate::computer_keyboard::ComputerKeyboard;
-        use crate::ui::kit::focus;
-        use midly::MidiMessage;
-        crate::ui::kit::reset();
-        let p = props(SettingsSection::Community, 1920.0);
-        let l = community_layout(&p.values, 1920.0);
-        let (field, button) = community::restore_parts(l.restore.control);
-        assert!(field.h >= size::HIT_MIN && button.h >= size::HIT_MIN);
-        let mut ui = SettingsUi::default();
-
-        // With nothing typed Restore does nothing.
-        assert!(
-            click_kept(&mut ui, &p, button, 1920.0)
-                .interactions
-                .is_empty()
-        );
-        assert!(!focus::text_focused());
-
-        // A click focuses the field: the app now blocks the computer keyboard.
-        click_kept(&mut ui, &p, field, 1920.0);
-        assert!(focus::text_focused());
-        run(
-            &mut ui,
-            &p,
-            FrameInput {
-                typed: " AWSED-kjh ".into(),
-                ..FrameInput::default()
-            },
-            1920.0,
-        );
-        assert_eq!(ui.community.restore.text, " AWSED-kjh ");
-        let blocked = focus::text_focused();
-        assert!(blocked);
-        let mut keyboard = ComputerKeyboard::default();
-        let played = keyboard.frame(&[egui::Key::A], &[], false, true);
-        assert!(
-            matches!(played.as_slice(), [MidiMessage::NoteOn { .. }]),
-            "unblocked, a letter plays"
-        );
-        let out = keyboard.frame(&[egui::Key::W, egui::Key::S], &[], blocked, true);
-        assert!(
-            out.iter().all(|m| matches!(m, MidiMessage::NoteOff { .. })),
-            "a focused field releases and plays nothing"
-        );
-        assert!(
-            keyboard
-                .frame(&[egui::Key::D], &[], blocked, true)
-                .is_empty()
-        );
-
-        // Enter sends the trimmed code once and empties the field.
-        let out = run(&mut ui, &p, keys(&[KeyCode::Enter]), 1920.0);
-        assert!(
-            matches!(only(out), SettingsInteraction::RestoreAccount(code) if code == "AWSED-kjh")
-        );
-        assert_eq!(ui.community.restore.text, "");
-        // Restore sends it too.
-        run(
-            &mut ui,
-            &p,
-            FrameInput {
-                typed: "KJH".into(),
-                ..FrameInput::default()
-            },
-            1920.0,
-        );
-        let out = click_kept(&mut ui, &p, button, 1920.0);
-        assert!(matches!(only(out), SettingsInteraction::RestoreAccount(code) if code == "KJH"));
-        crate::ui::kit::reset();
-    }
-
-    #[test]
-    fn restore_is_disabled_until_a_code_is_typed() {
-        use crate::ui::kit::focus;
-        let p = props(SettingsSection::Community, 1920.0);
-        let l = community_layout(&p.values, 1920.0);
-        let (_, button) = community::restore_parts(l.restore.control);
-        let reachable_by_tab = |ui: &mut SettingsUi| {
-            let mut found = false;
-            for _ in 0..60 {
-                run(ui, &p, keys(&[KeyCode::Tab]), 1920.0);
-                found |= focus::focused_rect().is_some_and(|r| r.x == button.x && r.y == button.y);
-            }
-            found
-        };
-        crate::ui::kit::reset();
-        let mut ui = SettingsUi::default();
-        assert!(
-            !reachable_by_tab(&mut ui),
-            "an empty field: Restore is not in the Tab order"
-        );
-        crate::ui::kit::reset();
-        let mut ui = SettingsUi::default();
-        ui.community.restore.text = "KJH".into();
-        assert!(
-            reachable_by_tab(&mut ui),
-            "a typed code: Restore can be focused"
-        );
-        crate::ui::kit::reset();
-    }
-
-    #[test]
     fn share_and_show_code_send_their_choice() {
         let p = props(SettingsSection::Community, 1920.0);
         let l = community_layout(&p.values, 1920.0);
@@ -3369,7 +3264,6 @@ pub(crate) mod tests {
                         (&a.account, 0),
                         (&a.sharing, 1),
                         (&a.code, 2),
-                        (&a.restore, 2),
                         (&a.forget, 3),
                         (&a.delete, 3),
                     ] {
@@ -3395,10 +3289,6 @@ pub(crate) mod tests {
                         a.code.row,
                         "code box",
                     );
-                    let (field, button) = community::restore_parts(a.restore.control);
-                    inside(field, a.restore.row, "field");
-                    inside(button, a.restore.row, "restore");
-                    assert!(field.right() <= button.x);
                     let body = section_body(SettingsSection::Community, window);
                     assert!(
                         (community::height(&v, body.w) - (a.cards[3].bottom() - body.y)).abs()

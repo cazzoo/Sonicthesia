@@ -164,7 +164,16 @@ fn link(a: &mut Pc, b: &mut Pc) {
         code: code.code,
         name: "Second".into(),
     });
-    assert!(matches!(r, Response::Linked(_)), "link failed");
+    assert!(
+        matches!(
+            r,
+            Response::Linked {
+                key_saved: true,
+                ..
+            }
+        ),
+        "link failed"
+    );
     b.settle();
 }
 
@@ -306,15 +315,24 @@ fn a_space_deleted_elsewhere_is_not_uploaded_again_by_itself() {
     assert_eq!(b.config.sync_space(), None, "asked again");
     assert!(b.events.contains(&AppEvent::SignedOut));
     assert!(b.has_key(), "still signed in");
-    // Nothing was written back.
-    let records = b
-        .client()
-        .sync(&community_proto::sync::SyncRequest {
-            since: 0,
-            epoch: None,
-            push: Vec::new(),
-        })
-        .unwrap();
+    // Nothing was written back. This second client may sign the very request the computer's
+    // own client signed a moment ago, which the server refuses as a replay: ask again.
+    let empty = community_proto::sync::SyncRequest {
+        since: 0,
+        epoch: None,
+        push: Vec::new(),
+    };
+    let start = Instant::now();
+    let records = loop {
+        match b.client().sync(&empty) {
+            Err(ClientError::Api(e))
+                if e.code == ApiErrorCode::Replay && start.elapsed() < Duration::from_secs(20) =>
+            {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            other => break other.unwrap(),
+        }
+    };
     assert!(records.changes.is_empty());
 }
 
@@ -561,4 +579,57 @@ fn a_rate_limit_stops_the_downloads_until_the_next_sync() {
         error: Some(limited),
     });
     assert_eq!(a.st.space.downloads_left(), 0);
+}
+
+/// A key file that cannot be written (a folder stands in its place).
+fn block_key(pc: &Pc) {
+    std::fs::create_dir(keystore::key_path_in(pc.base.path())).unwrap();
+}
+
+#[test]
+fn a_link_whose_key_cannot_be_saved_says_so_and_stays_signed_in_for_this_run() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    a.create_account("alice");
+    let Response::LinkCode(code) = a.ask(Request::LinkStart) else {
+        panic!("no code");
+    };
+    let mut b = Pc::new(&srv);
+    block_key(&b);
+    let r = b.ask(Request::LinkClaim {
+        code: code.code,
+        name: "b".into(),
+    });
+    assert!(matches!(
+        r,
+        Response::Linked {
+            key_saved: false,
+            ..
+        }
+    ));
+    assert!(b.st.has_key && b.st.account.is_some());
+}
+
+#[test]
+fn a_recovery_whose_key_cannot_be_saved_signs_nobody_in() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    let Response::Account {
+        recovery_code: Some(code),
+        ..
+    } = a.ask(Request::CreateAccount("alice".into()))
+    else {
+        panic!("no account");
+    };
+    let mut b = Pc::new(&srv);
+    block_key(&b);
+    let r = b.ask(Request::RestoreSpace(code));
+    assert!(matches!(
+        r,
+        Response::Failed {
+            op: Op::Link,
+            error: ClientError::BadResponse(m)
+        } if m == super::space::KEY_NOT_SAVED
+    ));
+    assert!(!b.st.has_key && b.st.account.is_none());
 }

@@ -1,6 +1,7 @@
 //! What "Get your space back" shows: pure state and copy, no context and no drawing.
 
 use crate::community::client::ClientError;
+use crate::community::space::KEY_NOT_SAVED;
 use crate::scene::community::user_message;
 use community_proto::api::ApiErrorCode;
 
@@ -21,6 +22,12 @@ pub fn claim_problem(e: &ClientError, recovery: bool) -> Problem {
         }
         ClientError::BadResponse(m) if m.contains("forget the account") => {
             "This profile already has an account. Forget it first.".to_string()
+        }
+        ClientError::BadResponse(m) if m == KEY_NOT_SAVED => {
+            retry = true;
+            "This computer could not save its key, so it was not signed in. Check that the disk \
+             is not full, then try again."
+                .to_string()
         }
         ClientError::BadResponse(_) if recovery => "That is not a recovery code".to_string(),
         ClientError::BadResponse(_) => {
@@ -68,6 +75,8 @@ pub struct Arrived {
     pub failed: bool,
     /// The songs of the space could not be read.
     pub songs_unread: bool,
+    /// Linked, but this computer could not write its key.
+    pub key_unsaved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +154,10 @@ pub fn rows(a: &Arrived) -> [Row; 4] {
         },
     ]
 }
+
+/// Said when the computer was linked but could not write its key.
+pub const KEY_UNSAVED: &str = "This computer could not save its key. You are linked until you \
+                               close the app; after that, link it again.";
 
 /// The line above the retry button, when something will not arrive on its own.
 pub fn retry_line(a: &Arrived) -> Option<&'static str> {

@@ -84,8 +84,6 @@ pub enum Request {
     /// The same, for the app itself: nothing is shown to any page.
     RefreshAccount,
     CreateAccount(String),
-    /// Use the identity of this recovery code and look its account up.
-    Restore(String),
     DeleteAccount,
     /// Remove the key from this computer.
     Forget,
@@ -181,8 +179,8 @@ pub enum Request {
         code: String,
         name: String,
     },
-    /// "Get your space back" with a recovery code: like [`Request::Restore`], then every song
-    /// of the space is downloaded and syncing is on.
+    /// "Get your space back" with a recovery code: look its account up, then download every
+    /// song of the space and switch syncing on.
     RestoreSpace(String),
     DeleteSpace,
     ExportSpace(PathBuf),
@@ -276,7 +274,11 @@ pub enum Response {
     },
     Devices(Vec<community_proto::space::Device>),
     LinkCode(community_proto::space::LinkCode),
-    Linked(Account),
+    Linked {
+        account: Account,
+        /// False: this computer could not write the key, so it lasts until the app closes.
+        key_saved: bool,
+    },
     /// Got the space back with a recovery code.
     Recovered(Account),
     SpaceDeleted,
@@ -337,7 +339,7 @@ impl Response {
                 | Response::SpaceDownloaded { .. }
                 | Response::Devices(_)
                 | Response::LinkCode(_)
-                | Response::Linked(_)
+                | Response::Linked { .. }
                 | Response::Recovered(_)
                 | Response::SpaceDeleted
                 | Response::Exported { .. }
@@ -468,10 +470,8 @@ impl CommunityState {
                 // player's files, its answer is dropped, and the thread stops.
                 while let Ok(req) = req_rx.recv() {
                     // Trying another identity must not sign this one out.
-                    let own_identity = !matches!(
-                        req,
-                        Request::Restore(_) | Request::RestoreSpace(_) | Request::LinkClaim { .. }
-                    );
+                    let own_identity =
+                        !matches!(req, Request::RestoreSpace(_) | Request::LinkClaim { .. });
                     let resp = worker.handle(req);
                     let removed = own_identity && space::is_removed(&resp);
                     if removed {
@@ -656,26 +656,6 @@ impl Worker {
             },
             Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
             Request::CreateAccount(nick) => self.create_account(&nick),
-            Request::Restore(code) => match Identity::from_recovery_code(&code) {
-                Ok(id) => {
-                    let backup = self.client.identity().map(keystore::duplicate);
-                    self.set_identity(Some(id));
-                    let resp = self.load_account(None);
-                    match &resp {
-                        Response::Account { .. } => {
-                            if let Some(id) = self.client.identity() {
-                                self.save_key(id);
-                            }
-                        }
-                        _ => self.set_identity(backup),
-                    }
-                    resp
-                }
-                Err(message) => Response::Failed {
-                    op: Op::Account,
-                    error: ClientError::BadResponse(message),
-                },
-            },
             Request::DeleteAccount => match self.client.delete_account() {
                 Ok(()) => {
                     self.sign_out();
@@ -995,12 +975,15 @@ impl Worker {
         items
     }
 
-    fn save_key(&self, id: &Identity) {
+    /// Whether the key is now on disk (true without a config folder: nothing to save).
+    fn save_key(&self, id: &Identity) -> bool {
         if let Some(b) = &self.base
             && let Err(e) = keystore::save_at(&keystore::key_path_in(b), id)
         {
             log::warn!("could not save the key: {e}");
+            return false;
         }
+        true
     }
 
     fn forget_key(&self) {

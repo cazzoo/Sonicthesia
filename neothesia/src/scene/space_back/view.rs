@@ -2,7 +2,7 @@
 
 use neothesia_core::design::studio::{TextStyle, size, space};
 
-use super::data::{Arrived, Mark, Problem, retry_line, rows};
+use super::data::{Arrived, KEY_UNSAVED, Mark, Problem, retry_line, rows};
 use crate::gfx::{KeyCode, draw_styled, draw_wrapped, text_width, wrap_lines};
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
 use crate::ui::kit::containers::scroll_area_on;
@@ -393,9 +393,15 @@ fn done(vm: &ViewModel, a: &Arrived, col: Rect, y: f32) -> (f32, Option<Action>)
     let retry_h = retry.map_or(0.0, |line| {
         text_h(line, inner, TextStyle::Small) + space::S8 + ButtonSize::Medium.height() + GAP
     });
+    let unsaved_h = if a.key_unsaved {
+        text_h(KEY_UNSAVED, inner, TextStyle::Body) + GAP
+    } else {
+        0.0
+    };
     let h = 2.0 * PAD
         + text_h(&title, inner, TextStyle::H2)
         + GAP
+        + unsaved_h
         + heights.iter().sum::<f32>()
         + 3.0 * ROW_GAP
         + GAP
@@ -407,6 +413,9 @@ fn done(vm: &ViewModel, a: &Arrived, col: Rect, y: f32) -> (f32, Option<Action>)
     let x = col.x + PAD;
     let mut cy = y + PAD;
     cy += text(&title, x, cy, inner, TextStyle::H2, c(pal.text)) + GAP;
+    if a.key_unsaved {
+        cy += text(KEY_UNSAVED, x, cy, inner, TextStyle::Body, c(pal.danger)) + GAP;
+    }
     for (i, row_h) in heights.iter().enumerate() {
         let back = Rect::new(x, cy, inner, *row_h);
         crate::gfx::draw_rounded_rectangle(
@@ -581,6 +590,17 @@ mod tests {
             ("done first run", false, model(true, Stage::Done(arrived()))),
             ("waiting", false, model(true, Stage::Done(waiting))),
             ("failed", false, model(false, Stage::Done(failed))),
+            (
+                "key not saved",
+                false,
+                model(
+                    false,
+                    Stage::Done(Arrived {
+                        key_unsaved: true,
+                        ..arrived()
+                    }),
+                ),
+            ),
         ]
     }
 

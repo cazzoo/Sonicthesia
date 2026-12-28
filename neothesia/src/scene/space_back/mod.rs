@@ -24,6 +24,8 @@ pub struct SpaceBackScene {
     problem: Option<Problem>,
     /// Set once the code was taken.
     nickname: Option<String>,
+    /// The computer was linked but could not write its key.
+    key_unsaved: bool,
     /// The sync whose downloads have ended and whose songs were read again.
     read_for: Option<i64>,
     /// Reading the songs failed.
@@ -47,6 +49,7 @@ impl SpaceBackScene {
             claiming: false,
             problem: None,
             nickname: None,
+            key_unsaved: false,
             read_for: None,
             songs_unread: false,
             arrived: Arrived::default(),
@@ -58,7 +61,13 @@ impl SpaceBackScene {
     fn take_answers(&mut self, ctx: &mut Context) {
         for response in ctx.community.poll_where(Response::is_space) {
             match response {
-                Response::Linked(account) | Response::Recovered(account) => {
+                response @ (Response::Linked { .. } | Response::Recovered(_)) => {
+                    let (account, key_saved) = match response {
+                        Response::Linked { account, key_saved } => (account, key_saved),
+                        Response::Recovered(account) => (account, true),
+                        _ => unreachable!("matched above"),
+                    };
+                    self.key_unsaved = !key_saved;
                     self.claiming = false;
                     self.problem = None;
                     self.nickname = Some(account.nickname);
@@ -130,6 +139,7 @@ impl SpaceBackScene {
             courses_left,
             failed: !space.syncing() && space.last_error.is_some(),
             songs_unread: self.songs_unread,
+            key_unsaved: self.key_unsaved,
         }
     }
 
