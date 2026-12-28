@@ -463,6 +463,16 @@ Create landing
 - The balance ("Balance: {n} min", "Buy minutes") appears once the server has answered. "Buy minutes" opens Transcribe with the packs open.
 - Escape order: dialog, then the editor or Transcribe back to the landing, then Back. Escape does nothing during a take.
 
+For a child (`neothesia/src/scene/create/kids/`)
+
+- The landing's "For a child" card, at the right of the header, opens "Make something for a child": A game, A course, and the drafts under "Already made" (Open, and Delete with a confirm). Mockup: `design/studio-stage/kids-sharing/Main.dc.html`.
+- The editor writes notes from a real keyboard in any octave, the computer keyboard or a click; only white keys count. A game has one stone, a course up to 8, a stone up to 16 notes.
+- The draft saves itself shortly after a change and when the page goes away. A new draft with no title and no note leaves no file. An unreadable draft is not listed and never deleted by itself.
+- "Give to a child" uses `ui/child_chooser.rs` (also for Community). Giving again updates the child's copy and keeps the marks.
+- "Try it" is `kids::Preview` on the whole stage, with an "Edit" button. Escape closes the picker or dialog, then the try-out, then the title field, then the editor, then the page.
+- The piano is kids mode's (`kids::view::paint_keys`, `kids::art`), smaller, with fixed key colours in every theme.
+- Snapshots: `KIDS_SHARING_PNG_DIR=$PWD/design/studio-stage/kids-sharing cargo test -p neothesia write_kids_editor_pngs -- --ignored`.
+
 Editor and dark-stage roll
 
 - The piano roll draws inside `with_theme(ThemeKind::Dark)`, or `HighContrast` in high-contrast mode. The page chrome follows the app theme.
