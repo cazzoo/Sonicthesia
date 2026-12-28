@@ -23,6 +23,7 @@ impl Prefs {
             animation_speed: c.animation_speed(),
             library_view: c.library_view().map(String::from),
             library_sort: c.library_sort().map(String::from),
+            note_view: Some(c.note_view()),
             extra: Extra::new(),
         }
     }
@@ -47,6 +48,9 @@ impl Prefs {
         c.set_animation_speed(self.animation_speed);
         c.set_library_view(self.library_view.clone());
         c.set_library_sort(self.library_sort.clone());
+        if let Some(view) = self.note_view {
+            c.set_note_view(view);
+        }
     }
 
     fn known(&self) -> Self {
@@ -64,8 +68,17 @@ pub fn resolve(local: &Prefs, base: Option<&Prefs>, server: Option<&Prefs>) -> P
     let Some(server) = server else {
         return local.clone();
     };
-    let take_server = base.is_none_or(|base| local.known() == base.known());
-    let mut out = if take_server { server } else { local }.clone();
+    // A field an older record lacks is no change on either side.
+    let filled = |p: &Prefs| Prefs {
+        note_view: p.note_view.or(local.note_view),
+        ..p.known()
+    };
+    let take_server = base.is_none_or(|base| local.known() == filled(base));
+    let mut out = if take_server {
+        filled(server)
+    } else {
+        local.clone()
+    };
     out.extra = server.extra.clone();
     out
 }

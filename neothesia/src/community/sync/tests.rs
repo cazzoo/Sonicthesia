@@ -15,7 +15,7 @@ use crate::song_library::database::{SongRepository, SqliteSongRepository};
 use community_proto::api::ApiErrorCode;
 use community_proto::auth::Identity;
 use community_proto::sync::Accepted;
-use neothesia_core::config::{Config, NoteNaming};
+use neothesia_core::config::{Config, NoteNaming, NoteView};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -713,8 +713,32 @@ fn preferences_go_through_the_config() {
     wanted.animation_speed = 512.5;
     wanted.library_view = Some("list".into());
     wanted.library_sort = Some("title".into());
+    wanted.note_view = Some(NoteView::Sheet);
     wanted.apply_to(&mut config);
     assert_eq!(Prefs::from_config(&config), wanted);
+}
+
+#[test]
+fn preferences_written_before_the_note_views_keep_this_computers() {
+    let mut server = Server::new();
+    let mut a = Device::new();
+    a.prefs.ui_theme = "light".into();
+    a.sync(&mut server);
+    let mut old: serde_json::Value =
+        serde_json::from_str(&server.get("prefs", "main").unwrap().body).unwrap();
+    old.as_object_mut().unwrap().remove("note_view").unwrap();
+    server.put("prefs", "main", &old.to_string());
+
+    let mut b = Device::new();
+    b.prefs.note_view = Some(NoteView::Highway);
+    b.sync(&mut server);
+    assert_eq!(b.prefs.ui_theme, "light", "the old record still loads");
+    assert_eq!(b.prefs.note_view, Some(NoteView::Highway));
+    assert_eq!(b.sync(&mut server).pushed, 0);
+    // The record now carries the view, and a third computer takes it.
+    let mut c = Device::new();
+    c.sync(&mut server);
+    assert_eq!(c.prefs.note_view, Some(NoteView::Highway));
 }
 
 #[test]

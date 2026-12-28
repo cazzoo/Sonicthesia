@@ -3,7 +3,7 @@
 //! Every merge is commutative, associative and idempotent. Fields a newer version of the app
 //! added are kept in `extra`, so a push never drops them.
 
-use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming};
+use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming, NoteView};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -445,6 +445,9 @@ pub struct Prefs {
     pub library_view: Option<String>,
     #[serde(default)]
     pub library_sort: Option<String>,
+    /// `None` in a record written before the note views: the computer keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_view: Option<NoteView>,
     #[serde(flatten)]
     pub extra: Extra,
 }
