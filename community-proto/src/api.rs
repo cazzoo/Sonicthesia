@@ -43,6 +43,8 @@ pub struct ApiError {
 pub enum ItemKind {
     Song,
     Course,
+    /// How a light-up keyboard is lit (a `.lightplugin` file).
+    LightPlugin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,7 +52,7 @@ pub struct ItemSummary {
     pub kind: ItemKind,
     pub id: String,
     pub title: String,
-    /// Artist for a song, description for a course.
+    /// Artist for a song, description for a course, keyboard name for a light plug-in.
     pub subtitle: String,
     pub difficulty: u8,
     pub tags: Vec<String>,
@@ -247,6 +249,17 @@ mod tests {
             serde_json::to_string(&Scope::Following).unwrap(),
             "\"following\""
         );
+    }
+
+    #[test]
+    fn item_kinds_are_snake_case() {
+        for (k, n) in [
+            (ItemKind::Song, "song"),
+            (ItemKind::Course, "course"),
+            (ItemKind::LightPlugin, "light_plugin"),
+        ] {
+            assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{n}\""));
+        }
     }
 
     #[test]

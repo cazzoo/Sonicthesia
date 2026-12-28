@@ -11,6 +11,7 @@ use super::data::{
 use super::list::{ListAction, ListState};
 use super::nickname_form::NicknameForm;
 use super::players::{PlayersAction, PlayersState, ProfileState, UNKNOWN_SONG};
+use super::plugins::{kind_chip, row_line};
 use super::share_form::ShareForm;
 use super::{REPORT_REASONS, ReportForm};
 use crate::gfx::{
@@ -23,8 +24,9 @@ use crate::ui::kit::button::{
 };
 use crate::ui::kit::containers::{scroll_area_on, scroll_to};
 use crate::ui::kit::display::{
-    ChipTone, ICON_PILL_H, card_shadow, empty_state, icon_pill, icon_pill_width, nickname_avatar,
-    paint_card, skeleton_row, star_picker, star_rating, tone_color, tone_fill,
+    CHIP_H, ChipTone, ICON_PILL_H, card_shadow, chip, chip_width, empty_state, icon_pill,
+    icon_pill_width, nickname_avatar, paint_card, skeleton_row, star_picker, star_rating,
+    tone_color, tone_fill,
 };
 use crate::ui::kit::focus;
 use crate::ui::kit::form::{FormModal, form_modal, form_modal_rect};
@@ -44,11 +46,11 @@ use crate::ui::theme::{c, theme, theme_kind};
 use community_proto::api::{Account, ItemKind, ItemSummary, PlayerSummary, Sort};
 use neothesia_core::design::studio::ThemeKind;
 
-const TABS: [Tab; 3] = [Tab::Songs, Tab::Courses, Tab::Players];
+const TABS: [Tab; 4] = [Tab::Songs, Tab::Courses, Tab::Plugins, Tab::Players];
 const SORTS: [(Sort, &str); 2] = [(Sort::New, "Newest"), (Sort::Popular, "Most downloaded")];
 
 const TITLE: &str = "Community";
-const SUBTITLE: &str = "Songs and courses shared by players.";
+const SUBTITLE: &str = "Songs, courses and light plug-ins shared by players.";
 const UNAVAILABLE_TITLE: &str = "Community isn't available in this build";
 const UNAVAILABLE_BODY: &str =
     "This copy of the app has no Community server. Everything else works as usual.";
@@ -185,6 +187,7 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
     let placeholder = match tab {
         Tab::Courses => "Search shared courses",
         Tab::Songs => "Search shared songs",
+        Tab::Plugins => "Search shared plug-ins",
         Tab::Players => "Search players",
     };
     let search_w = (if content.right() < WIDE_FROM {
@@ -506,10 +509,10 @@ fn controls(
                 ));
             }
         } else {
-            list.search.set_placeholder(if tab == Tab::Courses {
-                "Search shared courses"
-            } else {
-                "Search shared songs"
+            list.search.set_placeholder(match tab {
+                Tab::Courses => "Search shared courses",
+                Tab::Plugins => "Search shared plug-ins",
+                _ => "Search shared songs",
             });
             if search_field(id("search"), r, &mut list.search, true).clicked {
                 out.list = Some(ListAction::Search);
@@ -542,10 +545,10 @@ fn controls(
 }
 
 fn empty_body(tab: Tab, searching: bool) -> String {
-    let what = if tab == Tab::Courses {
-        "courses"
-    } else {
-        "songs"
+    let what = match tab {
+        Tab::Courses => "courses",
+        Tab::Plugins => "light plug-ins",
+        _ => "songs",
     };
     if searching {
         format!("No shared {what} match these words.")
@@ -700,6 +703,7 @@ fn rows(
         view.w
     };
     let items = &list.items;
+    let plugins = list.kind == ItemKind::LightPlugin;
     scroll_area_on(scroll_id, view, content_h, p.surface, |content| {
         for (i, row) in views.iter().enumerate() {
             let rect = Rect::new(
@@ -708,7 +712,11 @@ fn rows(
                 w,
                 row_h(),
             );
-            draw_row(ui, &items[i], row, rect, wide, out);
+            if plugins {
+                plugin_row(ui, &items[i], row, rect, out);
+            } else {
+                draw_row(ui, &items[i], row, rect, wide, out);
+            }
         }
     });
 }
@@ -780,12 +788,10 @@ fn draw_row(
     let act_id = id("action").with(row.id.as_str());
     let a = parts.action;
     match row.action {
-        RowAction::Downloaded => downloaded_chip(Rect::new(
-            a.right() - downloaded_w(),
-            a.y,
-            downloaded_w(),
-            a.h,
-        )),
+        RowAction::Downloaded => done_chip(
+            Rect::new(a.right() - downloaded_w(), a.y, downloaded_w(), a.h),
+            "Downloaded",
+        ),
         action => {
             let props = action_props(action);
             let w = button_width(&props);
@@ -794,9 +800,14 @@ fn draw_row(
             }
         }
     }
+    more_button(ui, item, parts.more);
+}
+
+/// The "..." of a row, with Report in its menu.
+fn more_button(ui: &mut CommunityUi, item: &ItemSummary, rect: Rect) {
     if icon_button(
-        id("more").with(row.id.as_str()),
-        parts.more,
+        id("more").with(item.id.as_str()),
+        rect,
         Icon::More,
         "More actions",
         ButtonKind::Ghost,
@@ -806,10 +817,111 @@ fn draw_row(
     {
         ui.menu_item = Some(item.clone());
         ui.overlays.open_menu(MenuSpec {
-            anchor: parts.more,
+            anchor: rect,
             items: vec![MenuItem::new("Report")],
         });
     }
+}
+
+/// The parts of a light plug-in's row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PluginRowParts {
+    pub text: Rect,
+    /// The right edge and middle of the Blocks or Code chip.
+    pub chip: (f32, f32),
+    pub action: Rect,
+    pub more: Rect,
+}
+
+fn added_w() -> f32 {
+    2.0 * space::S12 + 18.0 + space::S8 + text_width("Added", TextStyle::Small)
+}
+
+fn plugin_action_props(action: RowAction) -> ButtonProps<'static> {
+    let update = action == RowAction::Update;
+    ButtonProps {
+        label: if update { "Update" } else { "Add" },
+        kind: ButtonKind::Secondary,
+        size: ButtonSize::Small,
+        icon: update.then_some(Icon::Retry),
+        ..ButtonProps::default()
+    }
+}
+
+pub fn plugin_row_parts(row: Rect) -> PluginRowParts {
+    let mid = row.y + row.h / 2.0;
+    let col = |right: f32, w: f32, h: f32| Rect::new(right - w, mid - h / 2.0, w, h);
+    let more = col(row.right() - ROW_PAD, size::HIT_MIN, size::HIT_MIN);
+    let action_w = button_width(&plugin_action_props(RowAction::Update)).max(added_w());
+    let action = col(more.x - COL_GAP, action_w, size::HIT_MIN);
+    let chip_right = action.x - COL_GAP;
+    let chip_w = chip_width("Guided", false).max(chip_width("Code", false));
+    let text_x = row.x + space::S20;
+    PluginRowParts {
+        text: Rect::new(
+            text_x,
+            mid - text_h() / 2.0,
+            (chip_right - chip_w - COL_GAP - text_x).max(0.0),
+            text_h(),
+        ),
+        chip: (chip_right, mid),
+        action,
+        more,
+    }
+}
+
+fn plugin_row(
+    ui: &mut CommunityUi,
+    item: &ItemSummary,
+    row: &ItemRowView,
+    rect: Rect,
+    out: &mut Outcome,
+) {
+    let p = theme();
+    let parts = plugin_row_parts(rect);
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        c(p.surface_raised),
+    );
+    let t = parts.text;
+    draw_styled_ellipsized(&row.title, t.x, t.y, t.w, TextStyle::BodyStrong, c(p.text));
+    draw_styled_ellipsized(
+        &row_line(item),
+        t.x,
+        t.y + TextStyle::BodyStrong.spec().line_height,
+        t.w,
+        TextStyle::Small,
+        c(p.text_muted),
+    );
+    if let Some((label, tone)) = kind_chip(&item.tags) {
+        let w = chip_width(label, false);
+        chip(
+            (parts.chip.0 - w, parts.chip.1 - CHIP_H / 2.0),
+            label,
+            tone,
+            false,
+        );
+    }
+    let a = parts.action;
+    match row.action {
+        RowAction::Downloaded => done_chip(
+            Rect::new(a.right() - added_w(), a.y, added_w(), a.h),
+            "Added",
+        ),
+        action => {
+            let props = plugin_action_props(action);
+            let w = button_width(&props);
+            let act = id("action").with(row.id.as_str());
+            if button(act, Rect::new(a.right() - w, a.y, w, a.h), &props).clicked {
+                out.list = Some(ListAction::Download(item.clone()));
+            }
+        }
+    }
+    more_button(ui, item, parts.more);
 }
 
 fn tag_chips(tags: &[String], area: Rect) {
@@ -834,8 +946,8 @@ fn tag_chips(tags: &[String], area: Rect) {
     }
 }
 
-/// "Downloaded": a label, not a button.
-fn downloaded_chip(r: Rect) {
+/// "Downloaded" or "Added": a label, not a button.
+fn done_chip(r: Rect, label: &str) {
     let tone = tone_color(ChipTone::Success);
     draw_rounded_rectangle(
         r.x,
@@ -854,7 +966,7 @@ fn downloaded_chip(r: Rect) {
     );
     let tx = r.x + space::S12 + 18.0 + space::S8;
     draw_styled(
-        "Downloaded",
+        label,
         tx,
         r.y + (r.h - TextStyle::Small.spec().line_height) / 2.0,
         TextStyle::Small,
@@ -1809,7 +1921,7 @@ fn dlg_id(name: &str) -> WidgetId {
     WidgetId::new("community-dialog").with(name)
 }
 
-fn dialog_props(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
+pub(super) fn dialog_props(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
     ButtonProps {
         label,
         kind,
@@ -1819,7 +1931,7 @@ fn dialog_props(label: &str, kind: ButtonKind) -> ButtonProps<'_> {
 }
 
 /// The inside width of a form modal drawn from `spec`.
-fn modal_body_w(spec: &FormModal) -> f32 {
+pub(super) fn modal_body_w(spec: &FormModal) -> f32 {
     (form_modal_rect(content_rect(), spec, 0.0).w - 2.0 * MODAL_PAD).max(0.0)
 }
 
@@ -1863,7 +1975,7 @@ pub fn error_row_h(lines: usize) -> f32 {
     2.0 * NOTE_PAD_Y + lines.max(1) as f32 * label_h()
 }
 
-fn error_lines(msg: &str, w: f32) -> Vec<String> {
+pub(super) fn error_lines(msg: &str, w: f32) -> Vec<String> {
     wrap_lines(
         msg,
         TextStyle::BodyStrong,
@@ -1872,7 +1984,7 @@ fn error_lines(msg: &str, w: f32) -> Vec<String> {
     )
 }
 
-fn paint_error_row(r: Rect, lines: &[String]) {
+pub(super) fn paint_error_row(r: Rect, lines: &[String]) {
     let tone = ChipTone::Danger;
     draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CONTROL, tone_fill(tone));
     draw_icon(
@@ -2006,10 +2118,10 @@ fn draw_share(
     entered |= text_field(id.with("title"), r.title, &mut form.title, None, editable).clicked;
     field_label(
         r.subtitle,
-        if form.kind == ItemKind::Song {
-            "Artist"
-        } else {
-            "Description"
+        match form.kind {
+            ItemKind::Song => "Artist",
+            ItemKind::Course => "Description",
+            ItemKind::LightPlugin => "Keyboard",
         },
     );
     entered |= text_field(
@@ -3143,7 +3255,7 @@ pub(crate) mod tests {
         let tabs = lay(1920.0, Tab::Songs, &ListBody::Rows { banner: None })
             .tabs
             .unwrap();
-        let courses = Rect::new(tabs.x + tabs.w / 2.0 - 10.0, tabs.y, 20.0, tabs.h);
+        let courses = crate::ui::kit::segmented::segmented_fit_rects(tabs, &tab_labels(), false)[1];
         let out = click_at(&mut l, Tab::Songs, &p, mid(courses), 1920.0);
         assert_eq!(
             out,
@@ -4430,6 +4542,185 @@ pub(crate) mod tests {
         over("community-report-dark.png", &mut || {
             report_dialog(&mut report);
         });
+    }
+
+    fn plugin_list() -> ListState {
+        use crate::scene::community::plugins::tests::item as plugin_item;
+        let mut l = ListState::new();
+        l.set_kind(ItemKind::LightPlugin);
+        let items = vec![
+            plugin_item("red", "Red Light Keys", "Light Keys", "lina", "blocks"),
+            plugin_item("soft", "Colour Keys, soft", "Colour Keys", "theo", "code"),
+            plugin_item("glow", "Glow strip", "Glow", "noteowl", "blocks"),
+            plugin_item("any", "Every key, any colour", "", "brassbird", "code"),
+        ];
+        let page = ListPage {
+            items,
+            page: 0,
+            has_more: false,
+        };
+        l.apply_page(
+            ItemKind::LightPlugin,
+            page,
+            HashMap::from([("noteowl/glow".into(), 1), ("brassbird/any".into(), 2)]),
+        );
+        l
+    }
+
+    /// The Add dialog of "Colour Keys, soft" with its file fetched.
+    fn add_form(update: bool) -> crate::scene::community::plugins::AddForm {
+        use crate::scene::community::plugins::tests::{item as plugin_item, plugin};
+        let mut form = crate::scene::community::plugins::AddForm::new(
+            plugin_item("soft", "Colour Keys, soft", "Colour Keys", "theo", "code"),
+            update,
+        );
+        form.receive(
+            "theo/soft",
+            plugin("soft", "Colour Keys, soft", "Colour Keys", true).to_text(),
+        );
+        form
+    }
+
+    fn share_form_of(key: &str, server: bool) -> crate::scene::community::plugins::PluginShareForm {
+        use crate::scene::community::plugins::tests::plugin;
+        let p = plugin("colour-keys-61", "Colour Keys 61", "Colour Keys", false);
+        crate::scene::community::plugins::PluginShareForm::new(key.into(), p, server)
+    }
+
+    /// The plug-in page and its dialogs hold the app's copy whole at every text size.
+    #[test]
+    fn the_light_plugin_screens_keep_their_copy_whole_at_every_text_size() {
+        use crate::scene::community::plugins_view::{add_dialog, plugin_share_dialog};
+        use crate::ui::kit::testing::{
+            assert_no_problems, drawn_at_scale, texts_cut, texts_overlapping,
+        };
+        let signed = account();
+        let supplied = [
+            "Red Light Keys",
+            "Colour Keys, soft",
+            "Glow strip",
+            "Every key, any colour",
+            "Colour Keys 61",
+        ];
+        let mut problems = Vec::new();
+        for pct in [100, 115, 130] {
+            for window in [1920.0, 1440.0] {
+                let mut report = |state: &str, texts: Vec<crate::gfx::record::Drawn>| {
+                    let overlaps = if state == "list" {
+                        Vec::new()
+                    } else {
+                        texts_overlapping(&texts)
+                    };
+                    for p in texts_cut(&texts, &supplied).into_iter().chain(overlaps) {
+                        problems.push(format!("{state} at {pct}% and {window}: {p}"));
+                    }
+                };
+                let mut l = plugin_list();
+                report(
+                    "list",
+                    drawn_at_scale(pct, || {
+                        draw(
+                            &mut CommunityUi::default(),
+                            &mut l,
+                            &mut PlayersState::new(),
+                            &ProfileState::default(),
+                            Tab::Plugins,
+                            &props(Some(&signed), None),
+                            content(window),
+                        );
+                    }),
+                );
+                let mut add = add_form(false);
+                report(
+                    "add",
+                    drawn_at_scale(pct, || {
+                        add_dialog(&mut add);
+                    }),
+                );
+                let mut failed = add_form(true);
+                failed.error = Some("Can't reach the server".into());
+                report(
+                    "add failed",
+                    drawn_at_scale(pct, || {
+                        add_dialog(&mut failed);
+                    }),
+                );
+                for (name, key, server) in [
+                    ("share", "mine", true),
+                    ("share copy", "lina@mine", true),
+                    ("share offline", "mine", false),
+                ] {
+                    let mut form = share_form_of(key, server);
+                    report(
+                        name,
+                        drawn_at_scale(pct, || {
+                            plugin_share_dialog(&mut form);
+                        }),
+                    );
+                }
+            }
+        }
+        assert_no_problems("Light plug-ins", problems);
+    }
+
+    /// `PLUGIN_PNG_DIR=/some/dir cargo test -p neothesia write_plugin_pngs -- --ignored`
+    #[test]
+    #[ignore = "writes PNGs; needs a GPU adapter"]
+    fn write_plugin_pngs() {
+        use crate::scene::community::plugins_view::{add_dialog, plugin_share_dialog};
+        let out = std::env::var_os("PLUGIN_PNG_DIR")
+            .map(std::path::PathBuf::from)
+            .expect("set PLUGIN_PNG_DIR to the directory to write into");
+        std::fs::create_dir_all(&out).unwrap();
+        let signed = account();
+        let shot = |name: &str,
+                    l: &mut ListState,
+                    server: bool,
+                    kind: ThemeKind,
+                    dialog: &mut dyn FnMut()| {
+            let p = Props {
+                server,
+                ..props(Some(&signed), None)
+            };
+            render_png_over(
+                l,
+                &mut PlayersState::new(),
+                &ProfileState::default(),
+                Tab::Plugins,
+                &p,
+                kind,
+                1920.0,
+                dialog,
+            )
+            .save(out.join(name))
+            .unwrap();
+        };
+        let dark = ThemeKind::Dark;
+        let mut l = plugin_list();
+        shot("community-list-dark.png", &mut l, true, dark, &mut || {});
+        let mut add = add_form(false);
+        shot("community-add-dark.png", &mut l, true, dark, &mut || {
+            add_dialog(&mut add);
+        });
+        add.show_code = true;
+        shot("community-code-dark.png", &mut l, true, dark, &mut || {
+            add_dialog(&mut add);
+        });
+        let mut share = share_form_of("colour-keys-61", true);
+        shot("share-dark.png", &mut l, true, dark, &mut || {
+            plugin_share_dialog(&mut share);
+        });
+        let mut offline = share_form_of("colour-keys-61", false);
+        let light = ThemeKind::Light;
+        shot(
+            "share-no-server-light.png",
+            &mut ListState::new(),
+            false,
+            light,
+            &mut || {
+                plugin_share_dialog(&mut offline);
+            },
+        );
     }
 
     /// The snapshots `write_text_scale_pngs` takes; the caller sets the text scale.

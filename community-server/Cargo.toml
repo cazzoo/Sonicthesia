@@ -22,9 +22,10 @@ rten = { workspace = true, optional = true }
 community-proto.workspace = true
 course-model.workspace = true
 midi-file.workspace = true
+light-plugins = { path = "../light-plugins" }
 
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "time", "sync"] }
 multer = "3"
 futures-util = "0.3"
 rusqlite = { version = "0.30", features = ["bundled"] }

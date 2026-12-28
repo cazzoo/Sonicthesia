@@ -12,6 +12,7 @@ members = [
   "sheet-model",
   "community-proto",
   "community-server",
+  "light-plugins",
   "tools/try-pr",
 ]
 

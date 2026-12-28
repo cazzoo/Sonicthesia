@@ -35,6 +35,7 @@ ron.workspace = true
 midi-io.workspace = true
 devices.workspace = true
 lumi.workspace = true
+light-plugins = { path = "../light-plugins" }
 futures-channel.workspace = true
 futures = "0.3"
 

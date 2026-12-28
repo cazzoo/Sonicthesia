@@ -1,5 +1,6 @@
 //! The playing scene: the song, the keyboard, the HUD and the run bookkeeping.
 
+use crate::note_style::hand_or_split;
 use crate::{
     NeothesiaEvent,
     context::Context,
@@ -7,6 +8,7 @@ use crate::{
     scoring::{LiveScoreTracker, StreakMilestone, TimingQuality},
     song::Song,
 };
+use light_plugins::{KeyEvent, KeyState};
 use std::time::Duration;
 
 use crate::coach::bars::BarMap;
@@ -37,6 +39,28 @@ pub(crate) mod snapshots;
 const LUMI_FLASH_SECS: f32 = 0.15;
 /// How long before a note its key lights up.
 const KEY_HINT_SECS: f32 = 0.5;
+
+/// A press stays lit at least this long (seconds).
+const HELD_MIN_SECS: f32 = 0.15;
+
+/// A key the player pressed, judged as it went down.
+struct HeldKey {
+    key: u8,
+    state: KeyState,
+    left: bool,
+    colour: [u8; 3],
+    /// On `key_clock`.
+    min_until: f32,
+    released: bool,
+    /// Pressed with the pointer.
+    mouse: bool,
+}
+
+impl HeldKey {
+    fn shows(&self, clock: f32) -> bool {
+        !self.released || clock < self.min_until
+    }
+}
 
 pub struct PlyPlayingScene {
     song: Song,
@@ -90,6 +114,11 @@ pub struct PlyPlayingScene {
     lumi_flashes: Vec<(u8, bool, f32)>,
     lumi_excuse_range: Option<(u8, u8)>,
     lumi_overlay: (Option<(u8, u8)>, Option<i8>, Option<i8>),
+
+    /// The keys the player holds, as light plug-ins see them.
+    held: Vec<HeldKey>,
+    /// Seconds this scene has run, for how long a short press stays lit.
+    key_clock: f32,
 
     /// Set when this scene plays one rung of a lesson; `None` for ordinary song play.
     lesson: Option<LessonRun>,
@@ -268,6 +297,8 @@ impl PlyPlayingScene {
             lumi_flashes: Vec::new(),
             lumi_excuse_range: None,
             lumi_overlay: (None, None, None),
+            held: Vec::new(),
+            key_clock: 0.0,
             lesson: None,
             hands: None,
             presses: Vec::new(),
@@ -387,6 +418,7 @@ impl PlyPlayingScene {
         self.waiting_for_notes.clear();
         self.wait_satisfied.clear();
         self.lumi_flashes.clear();
+        self.held.clear();
         self.feedback = Feedback::default();
         self.show_scored_tracks();
         self.apply_waterfall_focus();
@@ -535,6 +567,118 @@ impl PlyPlayingScene {
         self.playback_time / crate::lumi_driver::clamp_speed(self.speed_multiplier)
     }
 
+    /// The notes to light, from now to `ahead` song seconds, in the colours of `style`. With a
+    /// focus only the player's notes are lit.
+    fn player_notes(&self, ahead: f32, style: &NoteStyle) -> Vec<crate::lumi_driver::UpcomingNote> {
+        self.waterfall
+            .as_ref()
+            .map(|w| {
+                w.lumi_notes_where(self.playback_time, self.playback_time + ahead, style, |n| {
+                    self.is_scored(n)
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The keys wait mode is waiting for.
+    fn waiting_keys(&self) -> Vec<u8> {
+        self.waiting_for_notes.keys().copied().collect()
+    }
+
+    /// What light plug-ins are told: the sounding and waited-for notes, and the keys the player
+    /// holds. Nothing upcoming, which would mislead on a one-colour keyboard.
+    fn light_view(&self) -> crate::light_plugins::LightView {
+        let now = self.playback_time;
+        // By pitch, so a note sounding twice is one key; the last wins, as on screen.
+        let mut waiting: [Option<(bool, [u8; 3])>; 128] = [None; 128];
+        if let Some(waterfall) = &self.waterfall {
+            for n in waterfall.notes().inner() {
+                let start = n.start.as_secs_f32();
+                if n.channel != 9
+                    && start <= now
+                    && now < start + n.duration.as_secs_f32()
+                    && self.is_scored(n)
+                {
+                    waiting[usize::from(n.note)] =
+                        Some(self.hand_and_colour(n.note, waterfall.hand_of(n)));
+                }
+            }
+        }
+        for key in self.waiting_keys() {
+            waiting[usize::from(key)].get_or_insert_with(|| {
+                let left = hand_or_split(None, key) == midi_file::Hand::Left;
+                (left, [255, 255, 255])
+            });
+        }
+        let waiting = (0..128u8)
+            .zip(waiting)
+            .filter_map(|(key, k)| k.map(|(left, colour)| (key, KeyState::Waiting, left, colour)));
+        let held = self
+            .held
+            .iter()
+            .filter(|h| h.shows(self.key_clock))
+            .map(|h| (h.key, h.state, h.left, h.colour));
+        crate::light_plugins::LightView(
+            waiting
+                .chain(held)
+                .map(|(key, state, left, colour)| KeyEvent {
+                    key,
+                    state,
+                    left,
+                    colour,
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether a key is the left hand's, and that hand's colour for it.
+    fn hand_and_colour(&self, pitch: u8, hand: Option<midi_file::Hand>) -> (bool, [u8; 3]) {
+        (
+            hand_or_split(hand, pitch) == midi_file::Hand::Left,
+            self.note_style.look(pitch, hand).fill,
+        )
+    }
+
+    /// Remember a press for the light plug-ins. `hand` is the matched note's, if any.
+    fn hold_key(&mut self, key: u8, state: KeyState, hand: Option<midi_file::Hand>) {
+        let hand = hand_or_split(hand, key);
+        let (left, colour) = self.hand_and_colour(key, Some(hand));
+        self.held.retain(|h| h.key != key);
+        self.held.push(HeldKey {
+            key,
+            state,
+            left,
+            colour,
+            min_until: self.key_clock + HELD_MIN_SECS,
+            released: false,
+            mouse: false,
+        });
+    }
+
+    fn release_key(&mut self, key: u8) {
+        for held in self.held.iter_mut().filter(|h| h.key == key) {
+            held.released = true;
+        }
+    }
+
+    fn tick_keys(&mut self, dt: f32) {
+        self.key_clock += dt;
+        let clock = self.key_clock;
+        self.held.retain(|h| h.shows(clock));
+    }
+
+    /// Pausing forgets the keys, so none stays lit for a release that goes unnoticed.
+    fn drop_keys_on_pause(&mut self, was_paused: bool) {
+        if self.paused && !was_paused {
+            self.held.clear();
+        }
+    }
+
+    fn seek_to(&mut self, time: f32) {
+        self.playback_time = time.clamp(0.0, self.song_length);
+        self.held.clear();
+    }
+
     /// Hand the driver this frame's song state and refresh the overlay.
     fn feed_lumi(&mut self, ctx: &mut Context) {
         self.lumi_excuse_range = if ctx.lumi_excuse {
@@ -549,6 +693,10 @@ impl PlyPlayingScene {
         );
         let now = self.lumi_clock();
         self.lumi_flashes.retain(|f| f.2 > now);
+        // Keyboards with a plug-in are fed whether or not there is a LUMI.
+        if ctx.light_plugins.is_driving() {
+            ctx.light_view = Some(self.light_view());
+        }
         if !ctx.lumi.is_driving() {
             return;
         }
@@ -559,24 +707,12 @@ impl PlyPlayingScene {
         let settings = ctx.lumi.settings();
         let style = self.note_style.for_lumi(settings.song_colours);
         let rest = settings.soft_keys.then(|| style.rest_colours());
-        // With a focus only the player's notes are lit.
-        let notes = self
-            .waterfall
-            .as_ref()
-            .map(|w| {
-                w.lumi_notes_where(
-                    self.playback_time,
-                    self.playback_time + window * speed,
-                    &style,
-                    |n| self.is_scored(n),
-                )
-            })
-            .unwrap_or_default();
+        let notes = self.player_notes(window * speed, &style);
         ctx.lumi_view = Some(crate::lumi_driver::SongView {
             now,
             lead,
             notes: crate::lumi_driver::notes_to_real_time(notes, speed),
-            waiting: self.waiting_for_notes.keys().copied().collect(),
+            waiting: self.waiting_keys(),
             flashes: self.lumi_flashes.clone(),
             rest,
         });
@@ -818,6 +954,53 @@ impl PlyPlayingScene {
         }
     }
 
+    /// The pointer on the keys for one frame. Returns the notes to sound, a velocity of 0
+    /// letting one go. `reaches`: a new press may play a key.
+    fn mouse_keys(&mut self, pos: Vec2, down: bool, reaches: bool) -> Vec<(u8, u8)> {
+        let mut messages = Vec::new();
+        // Only a press has to be on the keys: a drag or a release that leaves them still
+        // lets go of them.
+        if down && !self.mouse_was_pressed && reaches && self.is_over_keyboard(pos.x, pos.y) {
+            let notes = self
+                .piano_keyboard
+                .handle_mouse_input(pos, MouseButton::Left, true);
+            for note in notes.into_iter().flatten() {
+                self.process_note_hit(note, 0.0);
+                self.hold_with_mouse(note);
+                messages.push((note, 100));
+            }
+        } else if !down && self.mouse_was_pressed {
+            let notes = self
+                .piano_keyboard
+                .handle_mouse_input(pos, MouseButton::Left, false);
+            messages.extend(notes.into_iter().flatten().map(|note| (note, 0)));
+        } else if down && self.mouse_was_pressed {
+            for note in self
+                .piano_keyboard
+                .handle_mouse_drag(pos)
+                .into_iter()
+                .flatten()
+            {
+                // A key slid onto is not judged.
+                self.hold_key(note, KeyState::Pressed, None);
+                self.hold_with_mouse(note);
+                messages.push((note, 100));
+            }
+        }
+        // The pointer let go of a key, or slid off it.
+        for held in self.held.iter_mut().filter(|h| h.mouse) {
+            held.released |= !down || !self.piano_keyboard.mouse_holds(held.key);
+        }
+        self.mouse_was_pressed = down;
+        messages
+    }
+
+    fn hold_with_mouse(&mut self, key: u8) {
+        for held in self.held.iter_mut().filter(|h| h.key == key) {
+            held.mouse = true;
+        }
+    }
+
     /// NoteOff for every note the game is playing (never the keys the player holds).
     fn release_notes(
         active: &mut std::collections::HashSet<u8>,
@@ -879,12 +1062,15 @@ impl PlyPlayingScene {
         self.waiting_for_notes.clear();
         self.wait_satisfied.clear();
         self.lumi_flashes.clear();
+        self.held.clear();
         self.effects = EffectsManager::new();
     }
 
     /// Carry out what the player asked for. Returns an event when the scene is left.
     fn apply_action(&mut self, ctx: &mut Context, action: HudAction) -> Option<NeothesiaEvent> {
+        let was_paused = self.paused;
         let event = self.apply_action_inner(ctx, action);
+        self.drop_keys_on_pause(was_paused);
         // Fall speed is written once the popover is done (or the scene is left), not per frame.
         if self.settings_dirty && (self.modal != Modal::Settings || event.is_some()) {
             ctx.config.save();
@@ -977,7 +1163,7 @@ impl PlyPlayingScene {
             HudAction::Seek(t) if !locked => {
                 self.run_disturbed = true;
                 self.reached_first_note |= self.playback_time >= self.first_note;
-                self.playback_time = t.clamp(0.0, self.song_length);
+                self.seek_to(t);
                 if let Some(waterfall) = &mut self.waterfall {
                     waterfall.update(self.playback_time);
                 }
@@ -1088,14 +1274,29 @@ impl PlyPlayingScene {
             }
         }
 
+        // Plug-ins see right and wrong only for a press that is judged.
+        let judged = !self.paused && self.counted_total() > 0;
+        let intro = t < self.first_note
+            - crate::coach::recorder::hit_window_song_secs(self.speed_multiplier());
+
         // Key lights flash for 150 ms of real time: green for a hit, red for a key that
         // matches no song note.
         let until = self.lumi_clock() + LUMI_FLASH_SECS;
         if let Some((idx, delta)) = self.find_matching_note(pressed_note, time_offset_secs) {
             self.consumed_notes.insert(idx);
             let quality = TimingQuality::from_delta(delta);
-            self.lumi_flashes
-                .push((pressed_note, quality != TimingQuality::Miss, until));
+            let correct = quality != TimingQuality::Miss;
+            self.lumi_flashes.push((pressed_note, correct, until));
+            let state = match (judged, correct) {
+                (false, _) => KeyState::Pressed,
+                (true, true) => KeyState::Right,
+                (true, false) => KeyState::Wrong,
+            };
+            let hand = self
+                .waterfall
+                .as_ref()
+                .and_then(|w| w.hand_of(&w.notes().inner()[idx]));
+            self.hold_key(pressed_note, state, hand);
             // A note from before the last hand switch, replayed after a seek, is not counted.
             let counted = self
                 .waterfall
@@ -1133,6 +1334,12 @@ impl PlyPlayingScene {
             }
         } else {
             self.lumi_flashes.push((pressed_note, false, until));
+            let state = if judged && !intro {
+                KeyState::Wrong
+            } else {
+                KeyState::Pressed
+            };
+            self.hold_key(pressed_note, state, None);
         }
     }
 }
@@ -1142,6 +1349,7 @@ impl PlyPlayingScene {
         use midi_file::midly::{MidiMessage, num::u7};
 
         let dt = delta.as_secs_f32();
+        self.tick_keys(dt);
         let (mouse_x, mouse_y) = vmouse();
         let mouse_down = is_mouse_button_down(MouseButton::Left);
 
@@ -1218,6 +1426,7 @@ impl PlyPlayingScene {
             if wrapped != self.playback_time {
                 self.run_disturbed = true;
                 self.playback_time = wrapped;
+                self.held.clear();
             }
         }
 
@@ -1285,59 +1494,17 @@ impl PlyPlayingScene {
         // ── Piano keyboard mouse input ──
         // A card or popover lies over the taller keyboards: its clicks are its own, also
         // the one that closes it.
-        let is_over_keyboard = press_reaches_keys(modal_before, self.modal, self.hud.took_press())
-            && self.is_over_keyboard(mouse_x, mouse_y);
-
-        // Only a press has to be on the keys: a drag or a release that leaves them still
-        // lets go of them.
-        if mouse_down && !self.mouse_was_pressed && is_over_keyboard {
-            if let Some(notes) = self.piano_keyboard.handle_mouse_input(
-                Vec2::new(mouse_x, mouse_y),
-                MouseButton::Left,
-                true,
-            ) {
-                for note in notes {
-                    self.process_note_hit(note, 0.0);
-                    let message = MidiMessage::NoteOn {
-                        key: u7::new(note),
-                        vel: u7::new(100),
-                    };
-                    ctx.output_manager
-                        .play_player_note(ctx.config.touch(), 0, message);
-                }
-            }
-        } else if !mouse_down && self.mouse_was_pressed {
-            if let Some(notes) = self.piano_keyboard.handle_mouse_input(
-                Vec2::new(mouse_x, mouse_y),
-                MouseButton::Left,
-                false,
-            ) {
-                for note in notes {
-                    let message = MidiMessage::NoteOff {
-                        key: u7::new(note),
-                        vel: u7::new(0),
-                    };
-                    ctx.output_manager
-                        .play_player_note(ctx.config.touch(), 0, message);
-                }
-            }
-        } else if mouse_down && self.mouse_was_pressed {
-            if let Some(notes) = self
-                .piano_keyboard
-                .handle_mouse_drag(Vec2::new(mouse_x, mouse_y))
-            {
-                for note in notes {
-                    let message = MidiMessage::NoteOn {
-                        key: u7::new(note),
-                        vel: u7::new(100),
-                    };
-                    ctx.output_manager
-                        .play_player_note(ctx.config.touch(), 0, message);
-                }
-            }
+        let reaches = press_reaches_keys(modal_before, self.modal, self.hud.took_press());
+        for (note, velocity) in self.mouse_keys(Vec2::new(mouse_x, mouse_y), mouse_down, reaches) {
+            let (key, vel) = (u7::new(note), u7::new(velocity));
+            let message = if velocity > 0 {
+                MidiMessage::NoteOn { key, vel }
+            } else {
+                MidiMessage::NoteOff { key, vel }
+            };
+            ctx.output_manager
+                .play_player_note(ctx.config.touch(), 0, message);
         }
-
-        self.mouse_was_pressed = mouse_down;
 
         self.effects.update(delta);
         self.feedback.update(dt);
@@ -1433,6 +1600,7 @@ impl PlyScene for PlyPlayingScene {
                 self.piano_keyboard.handle_note_event(note, vel.as_int());
             }
             MidiMessage::NoteOff { key, .. } => {
+                self.release_key(key.as_int());
                 self.piano_keyboard.handle_note_event(key.as_int(), 0);
             }
             MidiMessage::ChannelAftertouch { vel } => {
@@ -2199,6 +2367,154 @@ mod behaviour_tests {
         assert!(colours(LumiSongColours::ByHand).contains(&(40, left)));
     }
 
+    /// The keys a plug-in's view shows as `state`.
+    fn shown(scene: &PlyPlayingScene, state: KeyState) -> Vec<u8> {
+        let mut keys: Vec<u8> = scene
+            .light_view()
+            .0
+            .iter()
+            .filter(|e| e.state == state)
+            .map(|e| e.key)
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn plug_ins_get_the_sounding_and_waited_for_notes_as_waiting() {
+        let mut scene = scene_with_notes();
+        let notes: Vec<midi_file::MidiNote> = scene
+            .song
+            .file
+            .tracks
+            .iter()
+            .flat_map(|t| t.notes.iter().cloned())
+            .collect();
+        let first = notes.iter().map(|n| n.start).min().unwrap().as_secs_f32();
+        let sounding = |at: f32, keep: &dyn Fn(&midi_file::MidiNote) -> bool| {
+            let mut keys: Vec<u8> = notes
+                .iter()
+                .filter(|n| n.start.as_secs_f32() <= at && at < n.end.as_secs_f32() && keep(n))
+                .map(|n| n.note)
+                .collect();
+            keys.sort();
+            keys.dedup();
+            keys
+        };
+        scene.playback_time = first - 0.1;
+        assert!(scene.light_view().0.is_empty(), "nothing upcoming is shown");
+        for at in [first, first + 0.01] {
+            scene.playback_time = at;
+            assert!(!sounding(at, &|_| true).is_empty());
+            assert_eq!(shown(&scene, KeyState::Waiting), sounding(at, &|_| true));
+        }
+        // The hand and its colour are those on screen.
+        let waterfall = scene.waterfall.as_ref().unwrap();
+        let note = &waterfall.notes().inner()[0];
+        let view = scene.light_view();
+        let event = view.0.iter().find(|e| e.key == note.note).unwrap();
+        let hand = waterfall.hand_of(note);
+        assert_eq!(event.colour, scene.note_style.look(note.note, hand).fill);
+        assert_eq!(
+            event.left,
+            hand_or_split(hand, note.note) == midi_file::Hand::Left
+        );
+        scene.playback_time = -1.0;
+        scene.waiting_for_notes.insert(61, 1);
+        assert_eq!(shown(&scene, KeyState::Waiting), [61]);
+        scene.waiting_for_notes.clear();
+
+        scene.set_hands(crate::common::HandSelection::Right);
+        for n in &notes {
+            scene.playback_time = n.start.as_secs_f32() + 0.001;
+            let at = scene.playback_time;
+            assert_eq!(
+                shown(&scene, KeyState::Waiting),
+                sounding(at, &|n| scene.is_scored(n))
+            );
+        }
+    }
+
+    fn note_on(scene: &mut PlyPlayingScene, key: u8, down: bool) {
+        use midi_file::midly::MidiMessage;
+        let (key, vel) = (key.into(), 80.into());
+        let message = if down {
+            MidiMessage::NoteOn { key, vel }
+        } else {
+            MidiMessage::NoteOff { key, vel }
+        };
+        scene.handle_midi_event(0, &message);
+    }
+
+    #[test]
+    fn a_hit_is_right_and_a_wrong_key_wrong_until_released() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        scene.playback_time = start;
+        note_on(&mut scene, pitch, true);
+        note_on(&mut scene, 1, true);
+        assert_eq!(shown(&scene, KeyState::Right), [pitch]);
+        assert_eq!(shown(&scene, KeyState::Wrong), [1]);
+        // The note still sounds, so it is also still waiting.
+        assert!(shown(&scene, KeyState::Waiting).contains(&pitch));
+        let view = scene.light_view();
+        assert!(view.0.iter().find(|e| e.key == 1).unwrap().left);
+
+        // Held keys stay, however long.
+        scene.tick_keys(5.0);
+        assert_eq!(shown(&scene, KeyState::Wrong), [1]);
+        note_on(&mut scene, 1, false);
+        assert!(shown(&scene, KeyState::Wrong).is_empty());
+        assert_eq!(shown(&scene, KeyState::Right), [pitch]);
+    }
+
+    #[test]
+    fn a_short_press_stays_lit_for_a_moment() {
+        let mut scene = scene_with_notes();
+        scene.playback_time = first_note(&scene).1;
+        note_on(&mut scene, 1, true);
+        note_on(&mut scene, 1, false);
+        scene.tick_keys(0.1);
+        assert_eq!(shown(&scene, KeyState::Wrong), [1]);
+        scene.tick_keys(0.1);
+        assert!(shown(&scene, KeyState::Wrong).is_empty());
+    }
+
+    #[test]
+    fn a_press_that_is_not_judged_is_only_pressed() {
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        // In the intro.
+        scene.playback_time = -2.0;
+        note_on(&mut scene, 1, true);
+        assert_eq!(shown(&scene, KeyState::Pressed), [1]);
+        // Paused, even on a note of the song.
+        scene.playback_time = start;
+        scene.paused = true;
+        note_on(&mut scene, pitch, true);
+        assert_eq!(shown(&scene, KeyState::Pressed), [1, pitch]);
+        assert!(shown(&scene, KeyState::Right).is_empty());
+    }
+
+    #[test]
+    fn seeking_pausing_and_restarting_forget_the_held_keys() {
+        let mut scene = scene_with_notes();
+        scene.playback_time = first_note(&scene).1;
+        for forget in [
+            (|s| s.seek_to(0.5)) as fn(&mut PlyPlayingScene),
+            |s| {
+                s.paused = true;
+                s.drop_keys_on_pause(false);
+            },
+            |s| s.reset_run(),
+        ] {
+            note_on(&mut scene, 1, true);
+            assert!(scene.light_view().0.iter().any(|e| e.key == 1));
+            forget(&mut scene);
+            assert!(scene.light_view().0.iter().all(|e| e.key != 1));
+        }
+    }
+
     #[test]
     fn changing_the_view_leaves_the_run_as_it_is() {
         let mut config = Config::for_tests();
@@ -2293,6 +2609,60 @@ mod behaviour_tests {
         let (behind, ahead) = scene.window_secs();
         assert_eq!(behind, 0.0);
         assert!(ahead > 0.0 && ahead < falling.1, "the lower half");
+    }
+
+    #[test]
+    fn a_mouse_held_key_is_let_go_wherever_the_button_comes_up() {
+        let mut scene = scene_with_notes();
+        scene.playback_time = first_note(&scene).1;
+        let keys = scene.piano_keyboard.rect();
+        let low = keys.bottom() - 2.0;
+        let on_key = Vec2::new(keys.x + keys.w * 0.5, low);
+        let further = Vec2::new(keys.x + keys.w * 0.75, low);
+        let away = Vec2::new(5.0, 5.0);
+        let mouse_held = |s: &PlyPlayingScene| {
+            s.light_view()
+                .0
+                .iter()
+                .filter(|e| e.state != KeyState::Waiting)
+                .count()
+        };
+        for slid_to in [None, Some(further)] {
+            for up_at in [on_key, further, away] {
+                assert!(!scene.mouse_keys(on_key, true, true).is_empty());
+                if let Some(pos) = slid_to {
+                    assert!(!scene.mouse_keys(pos, true, true).is_empty());
+                }
+                scene.tick_keys(1.0);
+                assert_eq!(mouse_held(&scene), 1, "held while the button is down");
+                scene.mouse_keys(up_at, false, false);
+                scene.tick_keys(1.0);
+                assert_eq!(mouse_held(&scene), 0, "{slid_to:?} {up_at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn plug_ins_see_the_same_keys_in_every_view() {
+        let mut config = Config::for_tests();
+        let mut scene = scene_with_notes();
+        let (pitch, start) = first_note(&scene);
+        scene.playback_time = start;
+        scene.waiting_for_notes.insert(61, 1);
+        note_on(&mut scene, pitch, true);
+        note_on(&mut scene, 1, true);
+        let seen = |s: &PlyPlayingScene| {
+            s.light_view()
+                .0
+                .iter()
+                .map(|e| (e.key, e.state, e.left, e.colour))
+                .collect::<Vec<_>>()
+        };
+        scene.set_note_view(&mut config, NoteView::Falling);
+        let falling = seen(&scene);
+        assert!(!falling.is_empty());
+        scene.set_note_view(&mut config, NoteView::KeysOnly);
+        assert_eq!(seen(&scene), falling);
     }
 
     #[test]

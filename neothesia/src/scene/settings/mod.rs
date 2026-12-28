@@ -14,6 +14,7 @@ mod folders;
 mod general;
 mod midi;
 mod piano_sound;
+mod plugins;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
@@ -21,10 +22,12 @@ pub(crate) use view::tests::text_scale_shots;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use neothesia_core::config::Config;
 use neothesia_core::design::studio::ThemeKind;
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
+use crate::light_plugins::store;
 use crate::profiles::{ProfileRequest, ProfileStore};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::settings::SettingsInteraction;
@@ -111,8 +114,33 @@ fn profile_action(root: Option<&Path>, interaction: &SettingsInteraction) -> Opt
     })
 }
 
+/// The parser's own wording means nothing to a player.
+fn plain_import_error(error: &str) -> &str {
+    if error.starts_with("Not a light plug-in") {
+        "It is not a light plug-in."
+    } else {
+        error
+    }
+}
+
 /// The chosen bank and instrument, and the name of that instrument once read.
 type BankLabel = (Option<(PathBuf, u16, u16)>, Option<String>);
+
+/// Delete the plug-in `key` and take it from the keyboards that used it.
+fn delete_and_unassign(config: &mut Config, key: &str) -> Result<(), String> {
+    store::delete(key)?;
+    let devices: Vec<String> = config
+        .light_plugins()
+        .iter()
+        .filter(|(_, k)| *k == key)
+        .map(|(device, _)| device.clone())
+        .collect();
+    for device in devices {
+        config.set_light_plugin(&device, None);
+    }
+    config.save();
+    Ok(())
+}
 
 pub struct SettingsScene {
     section: SettingsSection,
@@ -138,6 +166,9 @@ pub struct SettingsScene {
     enumerated: Enumerations,
     /// The LUMI whose options Devices shows instead of the list.
     lumi_open: Option<::devices::DeviceId>,
+    /// Devices shows the Light plug-ins page; its list is read when it opens and changes.
+    plugins_open: bool,
+    plugins: Vec<(String, light_plugins::LightPlugin)>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
@@ -164,8 +195,14 @@ impl SettingsScene {
             pending: Vec::new(),
             enumerated: Enumerations::read(ctx),
             lumi_open: None,
+            // Set when the editor was opened from that page: Back returns to it.
+            plugins_open: std::mem::take(&mut ctx.light_plugins_page),
+            plugins: Vec::new(),
             import_rx: None,
         };
+        if scene.plugins_open {
+            scene.plugins = store::list();
+        }
         scene.read_song_count(ctx);
         scene.read_built_in(ctx);
         scene.refresh_values(ctx);
@@ -234,6 +271,10 @@ impl SettingsScene {
                 self.songs,
             ),
             community: self.community.view(ctx),
+            plugins: self.plugins_open.then(|| {
+                let server = crate::community::server_url::server_url().is_some();
+                (self.plugins.clone(), server)
+            }),
         };
         self.values = data::Values::read(&ctx.config, glance, self.settings_file.clone(), live);
         self.values.profiles = ctx.players.list.clone();
@@ -272,6 +313,7 @@ impl SettingsScene {
     fn select(&mut self, ctx: &mut Context, section: SettingsSection) {
         self.section = section;
         self.lumi_open = None;
+        self.plugins_open = false;
         ctx.settings_section = section;
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
@@ -511,6 +553,22 @@ impl SettingsScene {
                     0.0,
                 );
             }
+            SettingsInteraction::ShowLightPlugins(open) => {
+                self.plugins_open = open;
+                if open {
+                    self.plugins = store::list();
+                }
+                crate::ui::kit::containers::scroll_to(
+                    view::scroll_id(SettingsSection::Devices),
+                    0.0,
+                );
+            }
+            SettingsInteraction::LightPluginAssign(device, key) => {
+                ctx.config.set_light_plugin(&device.0, key.as_deref());
+                ctx.config.save();
+            }
+            SettingsInteraction::LightPluginDelete(key) => self.delete_plugin(ctx, &key),
+            SettingsInteraction::LightPluginImport => self.import_plugin(ctx),
             SettingsInteraction::VelocityEnabledToggled(enabled) => {
                 ctx.config.set_velocity_enabled(enabled);
                 ctx.config.save();
@@ -524,7 +582,10 @@ impl SettingsScene {
                 ctx.config.save();
             }
             // Leave the page (see `data::leave_event`), or are not sent yet.
-            SettingsInteraction::RunSetup
+            SettingsInteraction::LightPluginEdit(_)
+            | SettingsInteraction::ShareLightPlugin(_)
+            | SettingsInteraction::GetLightPlugins
+            | SettingsInteraction::RunSetup
             | SettingsInteraction::CalibrateMicrophone
             | SettingsInteraction::Back => {}
         }
@@ -562,6 +623,35 @@ impl SettingsScene {
                 program: 0,
             });
         Some(path)
+    }
+
+    /// Delete a plug-in and take it from the keyboards that used it.
+    fn delete_plugin(&mut self, ctx: &mut Context, key: &str) {
+        if let Err(e) = delete_and_unassign(&mut ctx.config, key) {
+            ctx.toast
+                .error(format!("Could not delete the plug-in: {e}"));
+            return;
+        }
+        self.plugins = store::list();
+    }
+
+    fn import_plugin(&mut self, ctx: &mut Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Light plug-in", &["lightplugin"])
+            .pick_file()
+        else {
+            return;
+        };
+        match store::import(&path) {
+            Ok(_) => {
+                self.plugins = store::list();
+                ctx.toast.success("Plug-in added");
+            }
+            Err(e) => ctx.toast.error(format!(
+                "Could not open the file. {}",
+                plain_import_error(&e)
+            )),
+        }
     }
 
     /// Asks for a file, then copies it into the banks folder on a worker thread.
@@ -644,7 +734,17 @@ impl PlyScene for SettingsScene {
         let mut event = None;
         for interaction in std::mem::take(&mut self.pending) {
             match data::leave_event(&interaction) {
-                Some(e) => event = event.or(Some(e)),
+                Some(e) => {
+                    if matches!(
+                        interaction,
+                        SettingsInteraction::LightPluginEdit(_)
+                            | SettingsInteraction::ShareLightPlugin(_)
+                            | SettingsInteraction::GetLightPlugins
+                    ) {
+                        ctx.light_plugins_page = true;
+                    }
+                    event = event.or(Some(e));
+                }
                 None => self.handle_interaction(ctx, interaction),
             }
         }
@@ -746,5 +846,32 @@ mod tests {
             profile_action(None, &I::CreateLocalProfile("Nova".into())),
             Some(ProfileAction::Failed(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use light_plugins::{Body, LightPlugin, Template};
+
+    #[test]
+    fn deleting_a_plug_in_takes_it_from_its_keyboards_only() {
+        let plugin = LightPlugin {
+            format: 1,
+            id: "plugin".into(),
+            name: "Settings delete".into(),
+            keyboard: String::new(),
+            body: Body::Blocks(Template::OneColour.blocks()),
+            rules: light_plugins::default_rules(),
+        };
+        let key = store::save(None, &plugin).unwrap();
+        let mut config = Config::for_tests();
+        config.set_light_plugin("First", Some(&key));
+        config.set_light_plugin("Second", Some(&key));
+        config.set_light_plugin("Third", Some("another"));
+        delete_and_unassign(&mut config, &key).unwrap();
+        assert!(store::load(&key).is_err());
+        assert_eq!(config.light_plugins().keys().collect::<Vec<_>>(), ["Third"]);
+        assert!(delete_and_unassign(&mut config, &key).is_err());
     }
 }

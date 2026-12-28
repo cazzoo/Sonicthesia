@@ -49,6 +49,7 @@ fn kind_path(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Song => "songs",
         ItemKind::Course => "courses",
+        ItemKind::LightPlugin => "light-plugins",
     }
 }
 
@@ -272,8 +273,10 @@ impl Client {
     pub fn download(&self, kind: ItemKind, id: &str) -> ClientResult<Vec<u8>> {
         let id = match kind {
             ItemKind::Song => enc(id),
-            // `<nick>/<course id>`: the slash separates two path segments.
-            ItemKind::Course => id.split('/').map(enc).collect::<Vec<_>>().join("/"),
+            // `<nick>/<own id>`: the slash separates two path segments.
+            ItemKind::Course | ItemKind::LightPlugin => {
+                id.split('/').map(enc).collect::<Vec<_>>().join("/")
+            }
         };
         self.send(
             "GET",

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -251,6 +252,7 @@ impl Config {
             .synth_config
             .set_soundfont_folders(self.synth_config.soundfont_folders().clone());
         fresh.devices.known_devices = std::mem::take(&mut self.devices.known_devices);
+        fresh.devices.light_plugins = std::mem::take(&mut self.devices.light_plugins);
         fresh.share_scores = self.share_scores;
         fresh.setup_completed = self.setup_completed;
         fresh.history = self.history.clone();
@@ -511,6 +513,25 @@ impl Config {
 
     pub fn set_known_devices(&mut self, v: Vec<KnownDeviceV1>) {
         self.devices.known_devices = v;
+    }
+
+    /// The light plug-in of each keyboard: device id to plug-in key.
+    pub fn light_plugins(&self) -> &BTreeMap<String, String> {
+        &self.devices.light_plugins
+    }
+
+    /// Give a keyboard a plug-in, or take it away with `None`.
+    pub fn set_light_plugin(&mut self, device_id: &str, key: Option<&str>) {
+        match key {
+            Some(key) => {
+                self.devices
+                    .light_plugins
+                    .insert(device_id.to_owned(), key.to_owned());
+            }
+            None => {
+                self.devices.light_plugins.remove(device_id);
+            }
+        }
     }
 
     pub fn legacy_input(&self) -> Option<&str> {
@@ -1378,6 +1399,24 @@ mod tests {
         );
         let m = cfg.mic_settings("Microphone").unwrap();
         assert_eq!((m.latency_ms, m.noise_floor_db), (90.0, -60.0));
+    }
+
+    #[test]
+    fn a_keyboards_light_plugin_is_saved_and_survives_a_reset() {
+        let dir = temp_dir("light");
+        let path = dir.join("settings.ron");
+        let mut config = Config::at_path(&path);
+        assert!(config.light_plugins().is_empty());
+        config.set_light_plugin("Lumina 61", Some("my-keys"));
+        config.set_light_plugin("Other", Some("x"));
+        config.set_light_plugin("Other", None);
+        config.save();
+        let mut read = Config::at_path(&path);
+        read.reset_settings();
+        assert_eq!(
+            read.light_plugins().iter().collect::<Vec<_>>(),
+            [(&"Lumina 61".to_string(), &"my-keys".to_string())]
+        );
     }
 
     fn temp_dir(tag: &str) -> PathBuf {

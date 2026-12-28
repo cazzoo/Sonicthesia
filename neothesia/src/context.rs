@@ -59,6 +59,10 @@ pub struct Context {
     pub lumi: crate::lumi_driver::LumiDriver,
     /// Set by the playing scene each frame; consumed by the main loop.
     pub lumi_view: Option<crate::lumi_driver::SongView>,
+    /// Lights the other keyboards that have a light plug-in.
+    pub light_plugins: crate::light_plugins::LightPluginDriver,
+    /// Set by the playing scene each frame; consumed by the main loop.
+    pub light_view: Option<crate::light_plugins::LightView>,
     /// Every enabled device is a LUMI: notes outside its range are not held against the player.
     pub lumi_excuse: bool,
 
@@ -112,6 +116,9 @@ pub struct Context {
 
     /// The Settings section shown last this session; Settings reopens on it.
     pub settings_section: crate::scene::settings::SettingsSection,
+
+    /// The editor was opened from Devices > Light plug-ins: Settings shows that page again.
+    pub light_plugins_page: bool,
 
     /// `SONICTHESIA_THEME`, read once at start: it overrides the saved theme for the session.
     pub theme_env: Option<neothesia_core::design::studio::ThemeKind>,
@@ -237,6 +244,8 @@ impl Context {
             midi_input,
             lumi,
             lumi_view: None,
+            light_plugins: crate::light_plugins::LightPluginDriver::new(),
+            light_view: None,
             lumi_excuse: false,
             resume_playback_time: None,
             resume_counted_from: None,
@@ -260,6 +269,7 @@ impl Context {
             practice_size: 0,
             practice_passed: false,
             settings_section: Default::default(),
+            light_plugins_page: false,
             theme_env,
             reduce_motion_env,
             library_scan: None,

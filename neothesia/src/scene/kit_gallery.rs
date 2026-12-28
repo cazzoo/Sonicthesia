@@ -33,6 +33,10 @@ fn next_theme(k: ThemeKind) -> ThemeKind {
 
 impl PlyScene for KitGalleryScene {
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+        // The code editor on the gallery's last page takes the letter and page keys.
+        if crate::ui::kit::focus::text_focused() {
+            return None;
+        }
         let n = GalleryPage::ALL.len();
         if gfx::is_key_pressed(KeyCode::PageDown) {
             self.page = (self.page + 1) % n;

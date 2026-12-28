@@ -57,6 +57,22 @@ impl KeyCode {
     }
 }
 
+/// One thing a text editor reacts to, in the order it happened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditEvent {
+    Text(String),
+    /// Clipboard text, line breaks included.
+    Paste(String),
+    Copy,
+    Cut,
+    /// A key press, repeats included. `command` is Ctrl (Cmd on macOS).
+    Key {
+        key: Key,
+        shift: bool,
+        command: bool,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -101,6 +117,8 @@ struct Input {
     typed: String,
     /// Backspace presses this frame, key repeat included.
     backspaces: usize,
+    /// What a multi-line editor reads.
+    edits: Vec<EditEvent>,
     fps: f32,
     shift: bool,
     command: bool,
@@ -131,6 +149,7 @@ pub(super) fn capture(ctx: &egui::Context) {
             s.wheel = egui::Vec2::ZERO;
             s.typed.clear();
             s.backspaces = 0;
+            s.edits.clear();
             for event in &i.events {
                 if let Event::Key {
                     key,
@@ -144,6 +163,23 @@ pub(super) fn capture(ctx: &egui::Context) {
                             .observe_press(*physical_key, *key, *modifiers)
                 {
                     s.detected_layout = Some(layout);
+                }
+                match event {
+                    Event::Text(t) => s.edits.push(EditEvent::Text(t.clone())),
+                    Event::Paste(t) => s.edits.push(EditEvent::Paste(t.clone())),
+                    Event::Copy => s.edits.push(EditEvent::Copy),
+                    Event::Cut => s.edits.push(EditEvent::Cut),
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => s.edits.push(EditEvent::Key {
+                        key: *key,
+                        shift: modifiers.shift,
+                        command: modifiers.command,
+                    }),
+                    _ => {}
                 }
                 match event {
                     Event::Key {
@@ -272,6 +308,11 @@ pub fn is_key_down(key: KeyCode) -> bool {
 /// Printable text typed (or pasted) this frame.
 pub fn typed_text() -> String {
     INPUT.with_borrow(|s| s.typed.clone())
+}
+
+/// Text, clipboard and key events of this frame, in order.
+pub fn edit_events() -> Vec<EditEvent> {
+    INPUT.with_borrow(|s| s.edits.clone())
 }
 
 /// Backspace presses this frame.
@@ -621,6 +662,50 @@ mod piano_tests {
         );
         out.textures_delta.clear();
         assert_eq!(take_detected_layout(), None);
+    }
+
+    #[test]
+    fn edit_events_keep_order_repeats_and_line_breaks() {
+        let key = |key, repeat| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        let events = vec![
+            Event::Text("a".into()),
+            key(Key::ArrowLeft, false),
+            key(Key::ArrowLeft, true),
+            Event::Paste("x\ny".into()),
+            Event::Copy,
+            Event::Cut,
+        ];
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| capture(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        let left = EditEvent::Key {
+            key: Key::ArrowLeft,
+            shift: true,
+            command: false,
+        };
+        assert_eq!(
+            edit_events(),
+            [
+                EditEvent::Text("a".into()),
+                left.clone(),
+                left,
+                EditEvent::Paste("x\ny".into()),
+                EditEvent::Copy,
+                EditEvent::Cut,
+            ]
+        );
     }
 
     #[test]

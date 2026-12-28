@@ -63,7 +63,9 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
-        E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
+        E::ShowCommunity | E::ShowCommunityPlugins | E::ShowPlayer(_) | E::ShareToCommunity(_) => {
+            Some(RouteKey::Community)
+        }
         E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
@@ -72,6 +74,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::StartLessonRung { .. }
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
+        | E::ShowLightPluginEditor { .. }
         | E::ShowScore { .. } => None,
         E::Back
         | E::ResumeFromSettings
@@ -494,6 +497,7 @@ impl Sonicthesia {
                 {
                     self.mic_guard.reset();
                 }
+                self.current_scene.handle_device_event(event);
                 let routed = crate::device_routing::route(
                     event,
                     self.context.midi_input.settings(),
@@ -554,6 +558,10 @@ impl Sonicthesia {
                     self.context.lumi.on_device_event(event);
                     if !matches!(event, devices::DeviceEvent::SysEx { .. }) {
                         let devices = self.context.midi_input.devices();
+                        self.context.light_plugins.on_device_event(event);
+                        self.context
+                            .light_plugins
+                            .sync(&devices, &self.context.config);
                         self.context.lumi.sync(&devices);
                         self.context.lumi_excuse =
                             crate::lumi_driver::excuse_out_of_range(&devices);
@@ -564,7 +572,7 @@ impl Sonicthesia {
         if self.context.celebration.poll(self.song_playing) {
             self.context.lumi.celebrate(std::time::Instant::now());
         }
-        self.pump_lumi();
+        self.pump_lights();
         self.context
             .midi_input
             .persist_new_devices(&mut self.context.config);
@@ -575,8 +583,8 @@ impl Sonicthesia {
         }
     }
 
-    /// Run the LUMI driver once and send what it produced.
-    fn pump_lumi(&mut self) {
+    /// Run the LUMI and plug-in drivers once and send what they produced.
+    fn pump_lights(&mut self) {
         let now = std::time::Instant::now();
         let view = match self.context.lumi_view.take() {
             Some(view) => view,
@@ -591,19 +599,31 @@ impl Sonicthesia {
         if let Some(notice) = self.context.lumi.take_notice() {
             self.context.toast.show(notice);
         }
+        let view = self.context.light_view.take().unwrap_or_default();
+        for (id, bytes) in self.context.light_plugins.update(now, &view) {
+            // An unplugged keyboard cannot be told anything.
+            if let Err(e) = self.context.midi_input.send(&id, &bytes) {
+                log::debug!("[plug-in] send to {id} failed: {e}");
+            }
+        }
+        if let Some(notice) = self.context.light_plugins.take_notice() {
+            self.context.toast.warning(notice);
+        }
     }
 
-    /// Leave API mode before the app exits.
+    /// Leave API mode and darken plug-in keyboards before the app exits.
     fn shutdown(&mut self) {
         self.current_scene.on_window_close(&mut self.context);
         self.context.output_manager.connection().stop_all();
         self.context.output_manager.keyboard_connection().stop_all();
         self.context.lumi.end_song(std::time::Instant::now());
         self.context.lumi_view = None;
-        self.pump_lumi();
+        self.context.light_plugins.end_song();
+        self.context.light_view = None;
+        self.pump_lights();
     }
 
-    /// Song scenes light the LUMI; every other scene releases it.
+    /// Song scenes light the keyboards; every other scene releases them.
     fn sync_lumi_lifecycle(&mut self, event: &NeothesiaEvent) {
         let starts_song = matches!(
             event,
@@ -621,8 +641,13 @@ impl Sonicthesia {
             self.context.lumi_excuse = crate::lumi_driver::excuse_out_of_range(&devices);
             self.context.lumi.sync(&devices);
             self.context.lumi.begin_song(now);
+            self.context
+                .light_plugins
+                .sync(&devices, &self.context.config);
+            self.context.light_plugins.begin_song();
         } else {
             self.context.lumi.end_song(now);
+            self.context.light_plugins.end_song();
         }
     }
 
@@ -649,6 +674,10 @@ impl Sonicthesia {
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
             Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
+            // Reads the plug-in again: sharing may have changed its keyboard.
+            Route::LightPluginEditor { key } => Box::new(
+                crate::scene::light_plugin_editor::LightPluginEditorScene::new(ctx, Some(key)),
+            ),
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
         };
         let mut scene = scene;
@@ -842,6 +871,10 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
+            NeothesiaEvent::ShowCommunityPlugins => {
+                let scene = crate::scene::community::CommunityScene::for_plugins(&mut self.context);
+                self.set_scene(Box::new(scene));
+            }
             NeothesiaEvent::ShowPlayer(nick) => {
                 let scene =
                     crate::scene::community::CommunityScene::for_player(&mut self.context, nick);
@@ -850,6 +883,13 @@ impl Sonicthesia {
             NeothesiaEvent::ShareToCommunity(target) => {
                 let scene =
                     crate::scene::community::CommunityScene::new(&mut self.context, Some(target));
+                self.set_scene(Box::new(scene));
+            }
+            NeothesiaEvent::ShowLightPluginEditor { key } => {
+                let scene = crate::scene::light_plugin_editor::LightPluginEditorScene::new(
+                    &mut self.context,
+                    key,
+                );
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowMicCalibration => {

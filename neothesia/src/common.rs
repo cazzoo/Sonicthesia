@@ -182,9 +182,15 @@ pub enum NeothesiaEvent {
     ShowCommunity,
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
-    /// Open the Community page on the Share form for a song or course.
+    /// Show the Community page on the light plug-ins.
+    ShowCommunityPlugins,
+    /// Open the Community page on the Share form for a song, course or light plug-in.
     ShareToCommunity(crate::community::share::ShareTarget),
     ResumeFromSettings,
+    /// Open the light plug-in editor on this plug-in, or on a new one.
+    ShowLightPluginEditor {
+        key: Option<String>,
+    },
     ShowSongLibrary(Option<crate::Song>),
     ShowSongSelected {
         song: crate::Song,

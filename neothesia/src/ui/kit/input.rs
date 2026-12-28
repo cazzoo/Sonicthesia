@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::gfx::{self, KeyCode, MouseButton};
+use crate::gfx::{self, EditEvent, KeyCode, MouseButton};
 
 #[derive(Clone, Default, Debug)]
 pub struct FrameInput {
@@ -19,6 +19,8 @@ pub struct FrameInput {
     pub wheel: (f32, f32),
     pub typed: String,
     pub backspaces: usize,
+    /// Text, clipboard and key events in order, for multi-line editing.
+    pub edits: Vec<EditEvent>,
     /// Seconds.
     pub now: f64,
     /// The window lost focus this frame.
@@ -34,7 +36,7 @@ pub(super) struct Pointer {
     pub released: bool,
 }
 
-const ALL_KEYS: [KeyCode; 21] = [
+pub(super) const ALL_KEYS: [KeyCode; 21] = [
     KeyCode::Escape,
     KeyCode::Enter,
     KeyCode::Space,
@@ -107,6 +109,7 @@ pub(super) fn capture() -> FrameInput {
         wheel: gfx::mouse_wheel(),
         typed: gfx::typed_text(),
         backspaces: gfx::backspaces(),
+        edits: gfx::edit_events(),
         now: gfx::get_time(),
         focus_lost: gfx::window_focus_lost(),
     }
