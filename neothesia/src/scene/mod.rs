@@ -10,6 +10,7 @@ pub mod kit_gallery;
 pub mod leaderboard_panel;
 pub mod learn;
 pub mod library;
+pub mod light_plugin_editor;
 pub mod mic_calibration;
 pub mod play_hud;
 pub mod playing;

@@ -36,10 +36,10 @@ impl ShareForm {
             title: TextInput::new(80, "Title").with_text(title),
             subtitle: TextInput::new(
                 sub_max,
-                if kind == ItemKind::Song {
-                    "Artist"
-                } else {
-                    "Description"
+                match kind {
+                    ItemKind::Song => "Artist",
+                    ItemKind::Course => "Description",
+                    ItemKind::LightPlugin => "Keyboard",
                 },
             )
             .with_text(subtitle),
@@ -134,10 +134,10 @@ impl ShareForm {
     }
 
     pub fn heading(&self) -> &'static str {
-        if self.kind == ItemKind::Song {
-            "Share a song"
-        } else {
-            "Share a course"
+        match self.kind {
+            ItemKind::Song => "Share a song",
+            ItemKind::Course => "Share a course",
+            ItemKind::LightPlugin => "Share a light plug-in",
         }
     }
 }

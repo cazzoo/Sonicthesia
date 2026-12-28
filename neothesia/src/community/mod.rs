@@ -80,6 +80,18 @@ pub enum Request {
         id: String,
         version: u32,
     },
+    /// The text of a shared light plug-in, to show its code or to install it. Nothing is
+    /// written to disk here.
+    LightPluginFile {
+        id: String,
+        version: u32,
+    },
+    /// Write a fetched and checked light plug-in into the folder and remember its version.
+    InstallLightPlugin {
+        id: String,
+        version: u32,
+        text: String,
+    },
     Share {
         item: share::ShareItem,
         meta: ShareMeta,
@@ -143,6 +155,14 @@ pub enum Response {
         kind: ItemKind,
         id: String,
         version: u32,
+    },
+    /// Answer to [`Request::LightPluginFile`]. The text is another player's: parse it with
+    /// the light plug-in crate before using it.
+    LightPluginFile {
+        id: String,
+        #[allow(dead_code)] // the dialog knows the version it asked for
+        version: u32,
+        text: String,
     },
     Shared(ItemSummary),
     Reported,
@@ -371,8 +391,13 @@ impl CommunityState {
                     }
                     continue;
                 }
-                Response::Downloaded { .. } => self.app_events.push(AppEvent::Downloaded),
-                Response::Shared(_) => self.app_events.push(AppEvent::Shared),
+                // A light plug-in's own page says so, and it is no song to add to the library.
+                Response::Downloaded { kind, .. } if *kind != ItemKind::LightPlugin => {
+                    self.app_events.push(AppEvent::Downloaded)
+                }
+                Response::Shared(item) if item.kind != ItemKind::LightPlugin => {
+                    self.app_events.push(AppEvent::Shared)
+                }
                 Response::StatsPushed => continue,
                 Response::Failed {
                     op: Op::Submit | Op::Stats,
@@ -489,10 +514,14 @@ impl Worker {
             }
             Request::List { kind, query } => match self.client.list(kind, &query) {
                 Ok(page) => {
-                    let downloaded = self
+                    let mut downloaded: HashMap<String, u32> = self
                         .db()
                         .map(|c| local::all_versions(&c, kind).into_iter().collect())
                         .unwrap_or_default();
+                    if kind == ItemKind::LightPlugin {
+                        // One deleted since can be added again.
+                        downloaded.retain(|id, _| self.has_light_plugin(id));
+                    }
                     Response::Listed {
                         kind,
                         page,
@@ -506,6 +535,26 @@ impl Worker {
             },
             Request::Download { kind, id, version } => match self.download(kind, &id, version) {
                 Ok(()) => Response::Downloaded { kind, id, version },
+                Err(error) => Response::Failed {
+                    op: Op::Download,
+                    error,
+                },
+            },
+            Request::InstallLightPlugin { id, version, text } => {
+                match self.install_light_plugin(&id, version, &text) {
+                    Ok(()) => Response::Downloaded {
+                        kind: ItemKind::LightPlugin,
+                        id,
+                        version,
+                    },
+                    Err(error) => Response::Failed {
+                        op: Op::Download,
+                        error,
+                    },
+                }
+            }
+            Request::LightPluginFile { id, version } => match self.light_plugin_text(&id) {
+                Ok(text) => Response::LightPluginFile { id, version, text },
                 Err(error) => Response::Failed {
                     op: Op::Download,
                     error,
@@ -784,6 +833,43 @@ impl Worker {
         }
     }
 
+    fn light_plugin_text(&self, id: &str) -> Result<String, ClientError> {
+        let bytes = self.client.download(ItemKind::LightPlugin, id)?;
+        String::from_utf8(bytes).map_err(|e| ClientError::BadResponse(e.to_string()))
+    }
+
+    fn light_plugin_folder(&self) -> Option<PathBuf> {
+        self.base
+            .as_ref()
+            .map(|b| b.join(crate::light_plugins::store::FOLDER))
+    }
+
+    fn has_light_plugin(&self, id: &str) -> bool {
+        self.light_plugin_folder().is_some_and(|dir| {
+            id.split_once('/')
+                .is_some_and(|(nick, id)| crate::light_plugins::store::has_in(&dir, nick, id))
+        })
+    }
+
+    fn install_light_plugin(
+        &mut self,
+        id: &str,
+        version: u32,
+        text: &str,
+    ) -> Result<(), ClientError> {
+        let bad = |m: String| ClientError::BadResponse(m);
+        let dir = self
+            .light_plugin_folder()
+            .ok_or_else(|| bad("no config directory".into()))?;
+        let (nick, _) = id
+            .split_once('/')
+            .ok_or_else(|| bad("bad plug-in id".into()))?;
+        let key = crate::light_plugins::store::install_in(&dir, nick, text).map_err(bad)?;
+        let file = dir.join(format!("{key}.lightplugin"));
+        self.mark(ItemKind::LightPlugin, id, version, &file);
+        Ok(())
+    }
+
     fn download(&mut self, kind: ItemKind, id: &str, version: u32) -> Result<(), ClientError> {
         let bad = |m: String| ClientError::BadResponse(m);
         let base = self
@@ -822,6 +908,10 @@ impl Worker {
                     download::install_course_in(&download::courses_dir_in(&base), nick, &text)
                         .map_err(bad)?;
                 self.mark(kind, id, version, &path);
+            }
+            // Fetched, checked and then installed: see `Request::InstallLightPlugin`.
+            ItemKind::LightPlugin => {
+                return Err(bad("light plug-ins cannot be installed yet".into()));
             }
         }
         Ok(())

@@ -10,6 +10,7 @@ pub enum Icon {
     Pause,
     Back,
     ChevronDown,
+    ChevronUp,
     ChevronRight,
     Check,
     Close,
@@ -197,6 +198,7 @@ pub fn draw_icon(icon: Icon, cx: f32, cy: f32, size: f32, color: Color) {
         }
         Icon::Back => pen.path(&[(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)]),
         Icon::ChevronDown => pen.path(&[(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)]),
+        Icon::ChevronUp => pen.path(&[(5.0, 15.0), (12.0, 8.0), (19.0, 15.0)]),
         Icon::ChevronRight => pen.path(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
         Icon::Check => pen.path(&[(4.0, 12.5), (9.5, 18.0), (20.0, 6.5)]),
         Icon::Close => {

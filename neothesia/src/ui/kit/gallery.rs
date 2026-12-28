@@ -3,6 +3,7 @@
 
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
+use super::code_editor::{CodeEditorState, code_editor, paint_code_editor};
 use super::containers::{paint_nav_item, paint_page_header, paint_scroll_chrome, paint_tabs};
 
 use super::button::{
@@ -50,16 +51,18 @@ pub enum GalleryPage {
     Overlays,
     Settings,
     Stage,
+    Code,
 }
 
 impl GalleryPage {
-    pub const ALL: [GalleryPage; 6] = [
+    pub const ALL: [GalleryPage; 7] = [
         GalleryPage::Controls,
         GalleryPage::Display,
         GalleryPage::Media,
         GalleryPage::Overlays,
         GalleryPage::Settings,
         GalleryPage::Stage,
+        GalleryPage::Code,
     ];
 
     pub fn id(self) -> &'static str {
@@ -70,6 +73,7 @@ impl GalleryPage {
             GalleryPage::Overlays => "overlays",
             GalleryPage::Settings => "settings",
             GalleryPage::Stage => "stage",
+            GalleryPage::Code => "code",
         }
     }
 
@@ -81,6 +85,7 @@ impl GalleryPage {
             GalleryPage::Overlays => "Kit: overlays and navigation",
             GalleryPage::Settings => "Kit: settings",
             GalleryPage::Stage => "Kit: play stage",
+            GalleryPage::Code => "Kit: code editor",
         }
     }
 
@@ -115,6 +120,7 @@ impl GalleryPage {
                 "Settings icons",
             ],
             GalleryPage::Stage => &["Toggle chips and transport", "Panels and tooltip"],
+            GalleryPage::Code => &["Code editor (try it)", "Error line, selection, long line"],
         }
     }
 }
@@ -181,7 +187,7 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
         let (tiles, icons) = cols[1].split_top(SECTION_H);
         return vec![cols[0], tiles, icons.split_top(space::CARD_GAP).1];
     }
-    if page == GalleryPage::Stage {
+    if page == GalleryPage::Stage || page == GalleryPage::Code {
         return body.columns(&[1.0, 1.0], space::CARD_GAP);
     }
     if page == GalleryPage::Display {
@@ -225,6 +231,42 @@ fn section_rects(page: GalleryPage, area: Rect) -> Vec<Rect> {
     )
 }
 
+const SAMPLE_SCRIPT: &str = r##"// A key lights up
+fn light(key, colour) {
+  let known = ["#FF3B30", "#FFA020", "#30D158", "#4080FF"];
+  let number = nearest(colour, known) + 1;
+  send([144, key, number]);
+}
+
+// A key goes dark
+fn dark(key) {
+  send([144, key, 0]);
+}"##;
+
+thread_local! {
+    static EDITOR: std::cell::RefCell<CodeEditorState> =
+        std::cell::RefCell::new(CodeEditorState::new(SAMPLE_SCRIPT));
+}
+
+/// The Code page: a live editor, and one painted with an error, a selection and a long line.
+fn code_section(title: &str, body: Rect) {
+    let rect = Rect::new(body.x, body.y, body.w, 366.0);
+    if title == "Code editor (try it)" {
+        EDITOR.with_borrow_mut(|state| {
+            code_editor(WidgetId::new("gallery-code"), rect, state, None, false);
+        });
+        return;
+    }
+    let text = SAMPLE_SCRIPT.replace(
+        "nearest(colour, known) + 1;",
+        "nearest(colour, known) + 1 /* the closest of the colours this keyboard shows */",
+    );
+    let mut state = CodeEditorState::new(&text);
+    let from = text.find("known = ").unwrap_or(0);
+    state.select(from, from + "known".len());
+    paint_code_editor(rect, &mut state, Some(4), true, true);
+}
+
 /// Draw `page` into `area` (virtual px).
 pub fn draw_gallery(page: GalleryPage, area: Rect) {
     let p = theme();
@@ -263,6 +305,9 @@ pub fn draw_gallery(page: GalleryPage, area: Rect) {
                 "Sidebar items and scroll" => sidebar_section(body),
                 _ => {}
             }
+        }
+        if page == GalleryPage::Code {
+            code_section(title, body);
         }
         if page == GalleryPage::Stage {
             match *title {
@@ -1517,7 +1562,7 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "controls", "display", "media", "overlays", "settings", "stage"
+                "controls", "display", "media", "overlays", "settings", "stage", "code"
             ]
         );
         let area = Rect::new(0.0, 0.0, crate::gfx::VIRTUAL_W, crate::gfx::VIRTUAL_H);

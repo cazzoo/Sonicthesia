@@ -36,10 +36,10 @@ fn summary(r: &Row) -> rusqlite::Result<ItemSummary> {
     let kind: String = r.get(0)?;
     let tags_json: String = r.get(5)?;
     Ok(ItemSummary {
-        kind: if kind == "course" {
-            ItemKind::Course
-        } else {
-            ItemKind::Song
+        kind: match kind.as_str() {
+            "course" => ItemKind::Course,
+            "light_plugin" => ItemKind::LightPlugin,
+            _ => ItemKind::Song,
         },
         id: r.get(1)?,
         title: r.get(2)?,
@@ -130,12 +130,35 @@ pub async fn list_courses(
     list(&s, ItemKind::Course, q)
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn list_light_plugins(
+    State(s): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<ListPage>> {
+    list(&s, ItemKind::LightPlugin, q)
+}
+
 fn song_path_id(id: String) -> String {
     id.to_ascii_lowercase()
 }
 
 fn course_path_id(nick: &str, course: &str) -> String {
     course_server_id(&nick.to_ascii_lowercase(), course)
+}
+
+/// Light plug-ins are namespaced by uploader, like courses.
+fn light_plugin_path_id(nick: &str, plugin: &str) -> String {
+    course_server_id(&nick.to_ascii_lowercase(), plugin)
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn get_light_plugin(
+    State(s): State<AppState>,
+    Path((nick, plugin)): Path<(String, String)>,
+) -> ApiResult<Json<ItemSummary>> {
+    let id = light_plugin_path_id(&nick, &plugin);
+    s.with_db(|c| find_visible(c, ItemKind::LightPlugin, &id))
+        .map(Json)
 }
 
 pub async fn get_song(
@@ -191,7 +214,7 @@ async fn download(
     let bytes = tokio::fs::read(state.file_path(&sha)).await?;
     let ct = match kind {
         ItemKind::Song => "audio/midi",
-        ItemKind::Course => "text/plain; charset=utf-8",
+        ItemKind::Course | ItemKind::LightPlugin => "text/plain; charset=utf-8",
     };
     Ok(([(CONTENT_TYPE, ct)], bytes).into_response())
 }
@@ -214,6 +237,21 @@ pub async fn course_file(
         &parts,
         ItemKind::Course,
         &course_path_id(&nick, &course),
+    )
+    .await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn light_plugin_file(
+    State(s): State<AppState>,
+    parts: Parts,
+    Path((nick, plugin)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    download(
+        &s,
+        &parts,
+        ItemKind::LightPlugin,
+        &light_plugin_path_id(&nick, &plugin),
     )
     .await
 }
@@ -264,6 +302,13 @@ fn remove_file_if_unused(state: &AppState, c: &Connection, sha: &str) {
     }
 }
 
+/// A parsed upload.
+enum Checked {
+    Song,
+    Course(validate::CourseFile),
+    LightPlugin(light_plugins::LightPlugin),
+}
+
 async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response> {
     let now = state.now();
     let limits = &state.config.limits;
@@ -285,7 +330,12 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             "uploads are blocked for this account after repeated copyright takedowns",
         ));
     }
-    let (meta, bytes) = read_multipart(&s).await?;
+    // The daily limit, before any work on the file. Checked again when the row is written.
+    let max_uploads = limits.uploads_per_key_per_day;
+    if state.limiter().uploads_today(&s.key, now) >= max_uploads {
+        return Err(daily_limit());
+    }
+    let (mut meta, bytes) = read_multipart(&s).await?;
     // 2. rights
     if !meta.rights_confirmed {
         return Err(ApiFail::new(
@@ -297,29 +347,51 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     // 3 + 4. size and parse
     // Parsing is CPU work: keep it off the async workers.
     let (limits_owned, bytes) = (limits.clone(), bytes);
+    // The permit goes with the thread, which runs on even if the request is dropped.
+    let permit = match kind {
+        ItemKind::LightPlugin => Some(
+            state
+                .plugin_checks()
+                .acquire_owned()
+                .await
+                .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?,
+        ),
+        ItemKind::Song | ItemKind::Course => None,
+    };
     let (checked, bytes) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let r = match kind {
-            ItemKind::Song => validate::check_midi(&bytes, &limits_owned).map(|_| None),
-            ItemKind::Course => validate::check_course(&bytes, &limits_owned).map(Some),
+            ItemKind::Song => validate::check_midi(&bytes, &limits_owned).map(|_| Checked::Song),
+            ItemKind::Course => validate::check_course(&bytes, &limits_owned).map(Checked::Course),
+            ItemKind::LightPlugin => {
+                validate::check_light_plugin(&bytes, &limits_owned).map(Checked::LightPlugin)
+            }
         };
         (r, bytes)
     })
     .await
     .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?;
     let (sha, item_id, song_ids) = match checked? {
-        None => {
+        Checked::Song => {
             let sha = song_id(&bytes);
             (sha.clone(), sha, Vec::new())
         }
-        Some(cf) => (
+        Checked::Course(cf) => (
             song_id(&bytes),
             course_server_id(&acct.nickname, &cf.course.id),
             cf.song_ids,
         ),
+        Checked::LightPlugin(plugin) => {
+            meta = validate::light_plugin_meta(&plugin, meta.rights_confirmed);
+            (
+                song_id(&bytes),
+                course_server_id(&acct.nickname, &plugin.id),
+                Vec::new(),
+            )
+        }
     };
     let tags_json = serde_json::to_string(&meta.tags).unwrap_or_else(|_| "[]".into());
     let key = s.key.clone();
-    let max_uploads = limits.uploads_per_key_per_day;
     let uploads_today = state.limiter().uploads_today(&key, now);
 
     let (summary, created) = state.with_db(|c| {
@@ -409,15 +481,21 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
                 old_sha = Some(prev.clone());
                 false
             }
-            // 7. course owned by someone else
-            (Some((owner, ..)), ItemKind::Course) if *owner != key => {
-                return Err(ApiFail::new(ApiErrorCode::NotOwner, "this course id belongs to another account"));
+            // 7. course or light plug-in owned by someone else
+            (Some((owner, ..)), ItemKind::Course | ItemKind::LightPlugin) if *owner != key => {
+                return Err(ApiFail::new(
+                    ApiErrorCode::NotOwner,
+                    format!("this {} id belongs to another account", noun(kind)),
+                ));
             }
             (Some((_, Some(_), ..)), _) => {
-                return Err(ApiFail::new(ApiErrorCode::Struck, "this course was taken down"));
+                return Err(ApiFail::new(ApiErrorCode::Struck, format!("this {} was taken down", noun(kind))));
             }
             (Some((_, _, _, _, true, ..)), _) => {
-                return Err(ApiFail::new(ApiErrorCode::Struck, "this course was hidden by a moderator"));
+                return Err(ApiFail::new(
+                    ApiErrorCode::Struck,
+                    format!("this {} was hidden by a moderator", noun(kind)),
+                ));
             }
             (Some((_, _, _, prev, ..)), _) => {
                 old_sha = Some(prev.clone());
@@ -427,7 +505,7 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         };
         // 8. daily limit
         if uploads_today >= max_uploads {
-            return Err(ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached"));
+            return Err(daily_limit());
         }
         if created {
             tx.execute(
@@ -487,12 +565,29 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     Ok((status, Json(summary)).into_response())
 }
 
+fn daily_limit() -> ApiFail {
+    ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached")
+}
+
+fn noun(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Song => "song",
+        ItemKind::Course => "course",
+        ItemKind::LightPlugin => "light plug-in",
+    }
+}
+
 pub async fn share_song(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::Song, s).await
 }
 
 pub async fn share_course(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::Course, s).await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn share_light_plugin(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
+    share(state, ItemKind::LightPlugin, s).await
 }
 
 fn owner_delete(state: &AppState, key: &str, kind: ItemKind, id: &str) -> ApiResult<Json<()>> {
@@ -536,5 +631,19 @@ pub async fn delete_course(
         &s.key,
         ItemKind::Course,
         &course_path_id(&nick, &course),
+    )
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn delete_light_plugin(
+    State(state): State<AppState>,
+    Path((nick, plugin)): Path<(String, String)>,
+    s: Signed,
+) -> ApiResult<Json<()>> {
+    owner_delete(
+        &state,
+        &s.key,
+        ItemKind::LightPlugin,
+        &light_plugin_path_id(&nick, &plugin),
     )
 }

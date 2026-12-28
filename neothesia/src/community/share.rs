@@ -1,4 +1,4 @@
-//! Preparing and uploading songs and courses. No local path ever leaves the computer.
+//! Preparing and uploading songs, courses and light plug-ins. No local path ever leaves the computer.
 
 use super::client::{Client, ClientError};
 use community_proto::api::{ApiErrorCode, ItemKind, ItemSummary, ShareMeta};
@@ -13,6 +13,9 @@ pub enum ShareTarget {
     Song(PathBuf),
     /// One of the player's own courses, by course id.
     Course(String),
+    /// One of the player's light plug-ins, by its local key (`light_plugins::store`). The
+    /// dialog also saves it as a file, so this works without a server.
+    LightPlugin(String),
 }
 
 /// Courses the player made themselves, with their file text. Downloaded community courses
@@ -54,6 +57,20 @@ pub struct CourseShare {
 pub enum ShareItem {
     Song(Vec<u8>),
     Course(CourseShare),
+    /// The text of a `.lightplugin` file.
+    LightPlugin(Vec<u8>),
+}
+
+/// What to send along with a light plug-in. The server takes its title, keyboard and tags from
+/// the file, so only the player's rights tick matters.
+pub fn light_plugin_meta(rights_confirmed: bool) -> ShareMeta {
+    ShareMeta {
+        title: String::new(),
+        subtitle: String::new(),
+        difficulty: 1,
+        tags: Vec::new(),
+        rights_confirmed,
+    }
 }
 
 fn file_stem(path: &Path) -> String {
@@ -126,6 +143,7 @@ pub fn run_share(
 ) -> Result<ItemSummary, ClientError> {
     match item {
         ShareItem::Song(bytes) => client.share(ItemKind::Song, bytes, meta),
+        ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta),
         ShareItem::Course(course) => {
             for (path, _) in &course.songs {
                 let bytes = std::fs::read(path)

@@ -115,6 +115,8 @@ pub enum Confirm {
     Forget,
     DeleteAccount,
     DeleteProfile(String),
+    /// Deleting a light plug-in, by its key.
+    DeleteLightPlugin(String),
 }
 
 /// State the page keeps between frames.
@@ -132,6 +134,8 @@ pub struct SettingsUi {
     /// Local profile creation and rename fields.
     pub profile_create: Option<TextInput>,
     pub profile_rename: Option<(String, TextInput)>,
+    /// The plug-ins offered by the open Change menu.
+    pub offered: Vec<String>,
 }
 
 impl SettingsUi {
@@ -169,6 +173,17 @@ impl SettingsUi {
             "Its songs leave your library. The files stay on your computer.",
             "Remove",
             Icon::Folder,
+        );
+    }
+
+    /// Asks before a light plug-in is deleted.
+    pub fn ask_delete_plugin(&mut self, key: &str, name: &str) {
+        self.ask(
+            Confirm::DeleteLightPlugin(key.to_string()),
+            format!("Delete \u{201c}{name}\u{201d}?"),
+            "Keyboards that use it will have no lights.",
+            "Delete",
+            Icon::Trash,
         );
     }
 
@@ -679,6 +694,9 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
             Some(Confirm::RemoveFolder(i)) => out
                 .interactions
                 .push(SettingsInteraction::RemoveSongDirectory(i)),
+            Some(Confirm::DeleteLightPlugin(key)) => out
+                .interactions
+                .push(SettingsInteraction::LightPluginDelete(key)),
             Some(Confirm::Forget) => out.interactions.push(SettingsInteraction::ForgetAccount),
             Some(Confirm::DeleteAccount) => {
                 out.interactions.push(SettingsInteraction::DeleteAccount)
@@ -697,6 +715,8 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
     if focus::consume_unclaimed(KeyCode::Escape) {
         out.interactions.push(if p.values.lumi.is_some() {
             SettingsInteraction::ShowLumiOptions(None)
+        } else if p.section == SettingsSection::Devices && p.values.plugins.is_some() {
+            SettingsInteraction::ShowLightPlugins(false)
         } else {
             SettingsInteraction::Back
         });
@@ -3479,6 +3499,85 @@ pub(crate) mod tests {
         ]
     }
 
+    fn plugin_values(theme: ThemeKind) -> Values {
+        use super::super::plugins::{KeyboardRow, Lit, PluginRow, PluginsView};
+        let row = |key: &str, name: &str, by: Option<&str>| PluginRow {
+            key: key.into(),
+            name: name.into(),
+            keyboard: name.into(),
+            by: by.map(Into::into),
+        };
+        let keyboard = |name: &str, lit| KeyboardRow {
+            id: DeviceId(name.into()),
+            name: name.into(),
+            lit,
+        };
+        Values {
+            theme,
+            plugins: Some(PluginsView {
+                keyboards: vec![
+                    keyboard("LUMI Keys", Lit::BuiltIn { ready: true }),
+                    keyboard("Colour Keys 61", Lit::PlugIn(Some("colour-keys-61".into()))),
+                ],
+                plugins: vec![
+                    row("colour-keys-61", "Colour Keys 61", None),
+                    row("lina@red-light-keys", "Red Light Keys", Some("lina")),
+                ],
+                get_more: true,
+            }),
+            ..sample_values()
+        }
+    }
+
+    /// `LIGHT_PNG_DIR=$PWD/design/studio-stage/light-plugins cargo test -p neothesia write_light_settings_pngs -- --ignored`
+    #[test]
+    #[ignore = "writes PNGs; needs a GPU adapter"]
+    fn write_light_settings_pngs() {
+        let out = std::env::var_os("LIGHT_PNG_DIR")
+            .map(std::path::PathBuf::from)
+            .expect("set LIGHT_PNG_DIR to the directory to write into");
+        std::fs::create_dir_all(&out).unwrap();
+        for (name, kind) in [
+            ("settings-dark.png", ThemeKind::Dark),
+            ("settings-high-contrast.png", ThemeKind::HighContrast),
+        ] {
+            let shot = shot(name, SettingsSection::Devices, kind, plugin_values(kind));
+            render_png(&shot).save(out.join(name)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_light_plug_ins_page_opens_from_devices_and_escape_closes_it() {
+        let p = props(SettingsSection::Devices, 1920.0);
+        let body = section_body(SettingsSection::Devices, 1920.0);
+        let devices::Layout::List(list) = devices::layout(&p.values, body) else {
+            panic!("the list");
+        };
+        let row = list.lights_row;
+        let open = Rect::new(row.right() - 60.0, row.y + row.h / 2.0 - 10.0, 40.0, 20.0);
+        assert!(matches!(
+            click(&p, open, 1920.0).interactions.as_slice(),
+            [SettingsInteraction::ShowLightPlugins(true)]
+        ));
+        crate::ui::kit::reset();
+        let page = with_values(
+            SettingsSection::Devices,
+            1920.0,
+            plugin_values(ThemeKind::Dark),
+        );
+        let out = run(
+            &mut SettingsUi::default(),
+            &page,
+            keys(&[KeyCode::Escape]),
+            1920.0,
+        );
+        assert!(matches!(
+            out.interactions.as_slice(),
+            [SettingsInteraction::ShowLightPlugins(false)]
+        ));
+        crate::ui::kit::reset();
+    }
+
     /// Every page state the snapshot writer draws, at every text size: no text is cut and none overlaps another.
     #[test]
     fn no_settings_text_is_cut_at_any_text_size() {
@@ -3567,6 +3666,7 @@ pub(crate) mod tests {
                     ..sample_values()
                 },
             ),
+            (SettingsSection::Devices, plugin_values(ThemeKind::Dark)),
             (SettingsSection::Midi, sample_values()),
             (SettingsSection::Audio, sample_values()),
             (SettingsSection::PianoSound, sample_values()),

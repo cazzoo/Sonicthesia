@@ -32,6 +32,8 @@ pub enum Step {
     Send(Vec<Request>),
     /// Report this item (an account is needed first).
     Report(ItemSummary),
+    /// Open the Add dialog of a light plug-in; `true` for a newer version of one added before.
+    AddPlugin(ItemSummary, bool),
 }
 
 pub struct ListState {
@@ -150,6 +152,10 @@ impl ListState {
                     Step::Nothing
                 }
             }
+            ListAction::Download(item) if item.kind == ItemKind::LightPlugin => {
+                let update = self.row_status(&item) == RowStatus::Update;
+                Step::AddPlugin(item, update)
+            }
             ListAction::Download(item) => Step::Send(vec![Request::Download {
                 kind: item.kind,
                 id: item.id,
@@ -237,5 +243,22 @@ mod tests {
         l.apply_page(ItemKind::Song, page, HashMap::new());
         assert_eq!(l.items.len(), 1);
         assert!(l.has_more && l.loaded);
+    }
+
+    #[test]
+    fn a_plug_ins_add_opens_its_dialog_and_never_downloads() {
+        let mut l = ListState::new();
+        l.set_kind(ItemKind::LightPlugin);
+        let mut i = item("ann/glow", 2);
+        i.kind = ItemKind::LightPlugin;
+        assert!(matches!(
+            l.act(ListAction::Download(i.clone())),
+            Step::AddPlugin(_, false)
+        ));
+        l.mark_downloaded("ann/glow", 1);
+        assert!(matches!(
+            l.act(ListAction::Download(i)),
+            Step::AddPlugin(_, true)
+        ));
     }
 }
