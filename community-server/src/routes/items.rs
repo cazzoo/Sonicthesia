@@ -166,6 +166,7 @@ pub struct KidsQuery {
     age: Option<String>,
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 /// The tags to require: both filters are closed sets, anything else is refused.
 fn kids_tags(q: &KidsQuery) -> ApiResult<[Option<String>; 2]> {
     let bad = |m: &str| ApiFail::new(ApiErrorCode::InvalidFile, m);
@@ -182,6 +183,7 @@ fn kids_tags(q: &KidsQuery) -> ApiResult<[Option<String>; 2]> {
     Ok([kind, age])
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn list_kids_packs(
     State(s): State<AppState>,
     Query(q): Query<KidsQuery>,
@@ -208,6 +210,7 @@ fn kids_path_id(nick: &str, pack: &str) -> String {
     course_server_id(&nick.to_ascii_lowercase(), pack)
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn get_kids_pack(
     State(s): State<AppState>,
     Path((nick, pack)): Path<(String, String)>,
@@ -297,6 +300,7 @@ pub async fn course_file(
     .await
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn kids_pack_file(
     State(s): State<AppState>,
     parts: Parts,
@@ -655,6 +659,7 @@ pub async fn share_course(State(state): State<AppState>, s: Signed) -> ApiResult
     share(state, ItemKind::Course, s).await
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn share_kids_pack(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::KidsPack, s).await
 }
@@ -703,6 +708,7 @@ pub async fn delete_course(
     )
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn delete_kids_pack(
     State(state): State<AppState>,
     Path((nick, pack)): Path<(String, String)>,

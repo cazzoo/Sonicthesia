@@ -195,6 +195,7 @@ async fn update_and_delete_are_the_owners() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+#[allow(clippy::result_large_err)]
 #[tokio::test]
 async fn reports_takedown_and_strikes() {
     let t = test_app();

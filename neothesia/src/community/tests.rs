@@ -478,3 +478,203 @@ fn transcription_job_persisted_and_resumed() {
     JobFile::clear(&dir);
     assert!(JobFile::load(&dir).is_none());
 }
+
+mod kids {
+    use super::super::client::{Client, ClientError, KidsFilter};
+    use super::super::testutil::*;
+    use super::super::{CommunityState, Op, Request, Response, kids, share};
+    use super::wait_for;
+    use crate::kids_packs;
+    use community_proto::api::{ApiErrorCode, ItemKind, ListQuery, Report, ReportReason};
+    use community_proto::auth::Identity;
+    use kids_pack::{Activity, FORMAT, Pack, PackKind, Picture, Stone};
+
+    const ID: &str = "aaaaaaaa";
+
+    fn pack(title: &str) -> Pack {
+        Pack {
+            format: FORMAT,
+            id: ID.into(),
+            kind: PackKind::Course,
+            title: title.into(),
+            age: 4,
+            picture: Picture::Boat,
+            stones: vec![Stone {
+                id: 1,
+                activity: Activity::Light,
+                notes: vec![0, 1],
+            }],
+        }
+    }
+
+    fn answer(st: &mut CommunityState, req: Request) -> Response {
+        st.submit(req);
+        wait_for(st, |st| st.poll().pop())
+    }
+
+    fn child(root: &std::path::Path, name: &str) -> kids_packs::Child {
+        let mut store = crate::profiles::ProfileStore::open(root).unwrap();
+        let profile = store.create(name).unwrap();
+        crate::profiles::save_kids_minutes(&profile.data_dir, 0).unwrap();
+        kids_packs::children(root)
+            .into_iter()
+            .find(|c| c.name == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn share_list_add_update_report_delete() {
+        let srv = start_server(|_| {});
+        let me = Client::new(srv.url.clone(), Some(Identity::generate()));
+        me.create_account("alice").unwrap();
+        let mine = tempfile::tempdir().unwrap();
+        kids_packs::save_draft(mine.path(), &pack("Boat ride")).unwrap();
+        let (draft, mut meta) = share::prepare_kids_share(mine.path(), ID).unwrap();
+        assert!(!meta.rights_confirmed);
+        meta.rights_confirmed = true;
+        let item = share::run_share(&me, share::ShareItem::KidsPack(draft.clone()), &meta).unwrap();
+        let server_id = format!("alice/{ID}");
+        assert_eq!(item.id, server_id);
+        assert_eq!(item.kind, ItemKind::KidsPack);
+        assert_eq!(item.subtitle, "Course, 1 stone");
+
+        let base = tempfile::tempdir().unwrap();
+        let mut st = CommunityState::new(
+            Some(srv.url.as_str()),
+            base.path().join("lib.db"),
+            Some(base.path().to_path_buf()),
+        );
+        let filter = KidsFilter {
+            kind: Some(PackKind::Course),
+            age: Some(4),
+        };
+        let query = ListQuery::default();
+        match answer(&mut st, Request::ListKidsPacks { query, filter }) {
+            Response::KidsListed { page, .. } => assert_eq!(page.items, vec![item.clone()]),
+            _ => panic!("no list"),
+        }
+        let other = KidsFilter {
+            kind: Some(PackKind::Game),
+            age: None,
+        };
+        assert!(
+            me.list_kids_packs(&ListQuery::default(), other)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+
+        let fetched = match answer(&mut st, Request::FetchKidsPack(server_id.clone())) {
+            Response::KidsPack { pack, .. } => *pack,
+            _ => panic!("no pack"),
+        };
+        assert_eq!(fetched, pack("Boat ride"));
+
+        // Two children, one of them with the pack.
+        let root = tempfile::tempdir().unwrap();
+        let (mia, leo) = (child(root.path(), "Mia"), child(root.path(), "Leo"));
+        assert_eq!(kids::installed(root.path(), &server_id), None);
+        kids::add(std::slice::from_ref(&mia.data_dir), &server_id, 1, &fetched).unwrap();
+        let key = format!("alice@{ID}");
+        kids_packs::save_mark(
+            &mia.data_dir,
+            &key,
+            1,
+            crate::scene::kids::learn::Mark::Alone,
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            kids::installed(root.path(), &server_id),
+            Some(kids::Installed {
+                children: vec![mia.id.clone()],
+                lowest_version: 1
+            })
+        );
+        kids::add(std::slice::from_ref(&leo.data_dir), &server_id, 2, &fetched).unwrap();
+        assert_eq!(
+            kids::installed(root.path(), &server_id)
+                .unwrap()
+                .lowest_version,
+            1
+        );
+        assert_eq!(
+            kids::update(root.path(), &server_id, 2, &pack("Boat ride 2")),
+            Ok(2)
+        );
+        assert_eq!(
+            kids::installed(root.path(), &server_id)
+                .unwrap()
+                .lowest_version,
+            2
+        );
+        let added = kids_packs::added(&mia.data_dir);
+        assert_eq!(added[0].pack.title, "Boat ride 2");
+        assert_eq!(added[0].state.marks.len(), 1);
+
+        // The pack from the community is not a draft, so it cannot be shared again.
+        assert!(share::prepare_kids_share(&mia.data_dir, ID).is_err());
+        assert!(share::prepare_kids_share(&mia.data_dir, &key).is_err());
+        // Nor can a copy of the same file under another name.
+        let bob = Client::new(srv.url.clone(), Some(Identity::generate()));
+        bob.create_account("bob").unwrap();
+        match share::run_share(&bob, share::ShareItem::KidsPack(draft), &meta) {
+            Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::AlreadyShared),
+            other => panic!("expected AlreadyShared, got {other:?}"),
+        }
+        bob.report(&Report {
+            kind: ItemKind::KidsPack,
+            id: server_id.clone(),
+            reason: ReportReason::Other,
+            note: None,
+        })
+        .unwrap();
+        match bob.delete_item(ItemKind::KidsPack, &server_id) {
+            Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::NotOwner),
+            other => panic!("expected NotOwner, got {other:?}"),
+        }
+        me.delete_item(ItemKind::KidsPack, &server_id).unwrap();
+        assert!(matches!(
+            answer(&mut st, Request::FetchKidsPack(server_id.clone())),
+            Response::KidsPackFailed { .. }
+        ));
+        assert!(matches!(
+            answer(
+                &mut st,
+                Request::DeleteItem {
+                    kind: ItemKind::KidsPack,
+                    id: server_id
+                }
+            ),
+            Response::Failed { op: Op::Delete, .. }
+        ));
+    }
+
+    #[test]
+    fn hostile_ids_and_unfinished_drafts_are_refused() {
+        // No server: a bad id must fail before any request.
+        let client = Client::new("http://127.0.0.1:1".into(), None);
+        let root = tempfile::tempdir().unwrap();
+        for bad in [
+            "../../x/aaaaaaaa",
+            "alice/../../settings",
+            "alice/aaaa/aaaa",
+            "Alice/aaaaaaaa",
+            "al\\ice/aaaaaaaa",
+            "alice/aaaaaaaa?x=1",
+            "aaaaaaaa",
+        ] {
+            assert!(
+                matches!(kids::fetch(&client, bad), Err(ClientError::BadResponse(_))),
+                "{bad}"
+            );
+            assert!(kids::add(&[root.path().into()], bad, 1, &pack("T")).is_err());
+            assert_eq!(kids::installed(root.path(), bad), None);
+        }
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        let mut unfinished = pack("T");
+        unfinished.stones[0].notes.clear();
+        kids_packs::save_draft(root.path(), &unfinished).unwrap();
+        assert!(share::prepare_kids_share(root.path(), ID).is_err());
+    }
+}

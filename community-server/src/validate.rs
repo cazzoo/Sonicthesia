@@ -99,6 +99,7 @@ pub fn check_course(bytes: &[u8], l: &Limits) -> ApiResult<CourseFile> {
     Ok(CourseFile { course, song_ids })
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 /// Parse and validate a kids pack; the size is checked before anything is parsed.
 pub fn check_kids_pack(bytes: &[u8], l: &Limits) -> ApiResult<Pack> {
     if bytes.len() > kids_pack::MAX_BYTES {
