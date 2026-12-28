@@ -6,18 +6,20 @@ pub mod client;
 pub mod download;
 pub mod fingerprint;
 pub mod keystore;
+pub mod kids;
 pub mod local;
 pub mod ranked;
 pub mod scores;
 pub mod server_url;
 pub mod share;
 
-use client::{Client, ClientError};
+use client::{Client, ClientError, KidsFilter};
 use community_proto::api::{
     Account, Board, FeedItem, ItemKind, ItemSummary, ListPage, ListQuery, PlayerProfile,
     PlayerStats, PlayerSummary, Report, Scope, ServerInfo, ShareMeta,
 };
 use community_proto::auth::Identity;
+use kids_pack::Pack;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,6 +35,8 @@ pub enum Op {
     Download,
     Share,
     Report,
+    /// Deleting an item of one's own.
+    Delete,
     /// Sending a ranked score.
     Submit,
     /// Sending level and streaks.
@@ -85,6 +89,18 @@ pub enum Request {
         meta: ShareMeta,
     },
     Report(Report),
+    /// The kids packs of the community; answered by [`Response::KidsListed`].
+    ListKidsPacks {
+        query: ListQuery,
+        filter: KidsFilter,
+    },
+    /// Fetch and check the pack `<nick>/<id>`, for the add dialog. Nothing is written.
+    FetchKidsPack(String),
+    /// Delete an item of one's own.
+    DeleteItem {
+        kind: ItemKind,
+        id: String,
+    },
     /// Queue a ranked score (keeping the best per song), then try to send all pending ones.
     SubmitScore {
         path: PathBuf,
@@ -146,6 +162,24 @@ pub enum Response {
     },
     Shared(ItemSummary),
     Reported,
+    /// A page of kids packs, with what was asked (to drop a late answer).
+    KidsListed {
+        query: ListQuery,
+        filter: KidsFilter,
+        page: ListPage,
+    },
+    KidsPack {
+        id: String,
+        pack: Box<Pack>,
+    },
+    KidsPackFailed {
+        id: String,
+        error: ClientError,
+    },
+    ItemDeleted {
+        kind: ItemKind,
+        id: String,
+    },
     /// What happened to each pending score that was tried, per song path.
     Scores(Vec<(PathBuf, scores::ScoreOutcome)>),
     Board {
@@ -525,6 +559,33 @@ impl Worker {
                     error,
                 },
             },
+            Request::ListKidsPacks { query, filter } => {
+                match self.client.list_kids_packs(&query, filter) {
+                    Ok(page) => Response::KidsListed {
+                        query,
+                        filter,
+                        page,
+                    },
+                    Err(error) => Response::Failed {
+                        op: Op::List,
+                        error,
+                    },
+                }
+            }
+            Request::FetchKidsPack(id) => match kids::fetch(&self.client, &id) {
+                Ok(pack) => Response::KidsPack {
+                    id,
+                    pack: Box::new(pack),
+                },
+                Err(error) => Response::KidsPackFailed { id, error },
+            },
+            Request::DeleteItem { kind, id } => match self.client.delete_item(kind, &id) {
+                Ok(()) => Response::ItemDeleted { kind, id },
+                Err(error) => Response::Failed {
+                    op: Op::Delete,
+                    error,
+                },
+            },
             Request::SubmitScore { path, score } => {
                 scores::queue_best(&self.db_path, &path, score);
                 self.send_pending()
@@ -822,6 +883,10 @@ impl Worker {
                     download::install_course_in(&download::courses_dir_in(&base), nick, &text)
                         .map_err(bad)?;
                 self.mark(kind, id, version, &path);
+            }
+            // A kids pack goes to children, not to the player: see `kids::add`.
+            ItemKind::KidsPack => {
+                return Err(bad("a kids pack is added for a child".into()));
             }
         }
         Ok(())
