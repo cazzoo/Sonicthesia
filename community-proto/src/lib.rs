@@ -6,4 +6,5 @@ pub mod credits;
 pub mod ids;
 pub mod scores;
 pub mod space;
+pub mod sync;
 pub mod wav;
