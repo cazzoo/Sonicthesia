@@ -8,11 +8,13 @@ use neothesia_core::design::studio::{TextStyle, radius, space};
 
 use super::controls::{TOGGLE_W, stack_rows, toggle_row};
 use super::data::{AccountView, CommunityView, Values};
+use super::my_space::{self, DeviceView, SpaceView, device_message};
 use super::view::{Cards, Outcome, SettingsUi, id};
 use crate::community::server_url::UNAVAILABLE;
-use crate::community::{Request, Response};
+use crate::community::{Op, Request, Response};
 use crate::context::Context;
 use crate::gfx::{draw_rounded_rectangle, draw_styled, ellipsize, text_width};
+use crate::scene::community::space::{Status, device_line, status};
 use crate::scene::community::user_message;
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
@@ -29,12 +31,17 @@ use crate::ui::kit::settings::{
 use crate::ui::kit::text_input::{TextInput, text_field};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
+use community_proto::space::{Device, LinkCode};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 const NOTICE_GAP: f32 = space::CARD_GAP;
 const FIELD_W: f32 = 300.0;
 const FIELD_GAP: f32 = space::S12;
 const BOX_PAD: f32 = space::S12;
 const UNAVAILABLE_H: f32 = 320.0;
+/// How often the devices are read while a link code shows: 12 requests a minute of the 60.
+const DEVICES_EVERY: Duration = Duration::from_secs(5);
 /// The longest a recovery code may be typed.
 const CODE_MAX_CHARS: usize = 60;
 
@@ -62,6 +69,17 @@ pub struct CommunityPage {
     /// A restore the player asked for is in flight: only its answer says "Account restored" or
     /// "No account is registered for this code". Any other account answer is a quiet refresh.
     restoring: bool,
+    /// The songs, places and devices were asked for, for this account.
+    asked_space: bool,
+    devices: Vec<Device>,
+    link: Option<LinkCode>,
+    /// The computers linked when the code was made; a new one means it was used.
+    linked_before: Option<Vec<String>>,
+    link_busy: bool,
+    last_devices: Option<Instant>,
+    device_error: Option<String>,
+    export_line: Option<String>,
+    export_busy: bool,
 }
 
 impl CommunityPage {
@@ -77,6 +95,85 @@ impl CommunityPage {
         }
         if server && ctx.community.account.is_some() {
             ctx.community.submit(Request::Credits);
+        }
+    }
+
+    /// Ask for what the space cards show, and follow a link code that is on screen.
+    pub fn update_space(&mut self, ctx: &mut Context) {
+        let signed_in = ctx.community.account.is_some();
+        if !signed_in {
+            self.forget_space();
+            return;
+        }
+        if !self.asked_space {
+            self.asked_space = true;
+            ctx.community.submit(Request::SpaceInfo);
+            ctx.community.submit(Request::Devices);
+        }
+        let now = chrono::Utc::now().timestamp();
+        if self.link.as_ref().is_some_and(|l| l.expires_at <= now) {
+            self.link = None;
+        }
+        if self.link.is_some() && self.poll_due(Instant::now()) {
+            ctx.community.submit(Request::Devices);
+        }
+    }
+
+    /// Whether the devices are read again now.
+    fn poll_due(&mut self, now: Instant) -> bool {
+        let due = self
+            .last_devices
+            .is_none_or(|t| now.saturating_duration_since(t) >= DEVICES_EVERY);
+        if due {
+            self.last_devices = Some(now);
+        }
+        due
+    }
+
+    /// The player asked for a link code.
+    pub fn begin_link(&mut self) -> bool {
+        if self.link_busy || self.link.is_some() {
+            return false;
+        }
+        self.link_busy = true;
+        self.device_error = None;
+        true
+    }
+
+    /// A copy of the space is being written.
+    pub fn begin_export(&mut self) {
+        self.export_busy = true;
+        self.export_line = None;
+    }
+
+    fn forget_space(&mut self) {
+        self.asked_space = false;
+        self.devices.clear();
+        self.link = None;
+        self.link_busy = false;
+        self.device_error = None;
+        self.export_line = None;
+        self.export_busy = false;
+    }
+
+    fn take_devices(&mut self, list: &[Device]) -> Option<String> {
+        self.devices = list.to_vec();
+        self.device_error = None;
+        self.link.as_ref()?;
+        let keys = list
+            .iter()
+            .map(|d| d.device_key.clone())
+            .collect::<Vec<_>>();
+        match &self.linked_before {
+            Some(before) if keys.iter().any(|k| !before.contains(k)) => {
+                self.link = None;
+                Some("The new device is linked".to_string())
+            }
+            Some(_) => None,
+            None => {
+                self.linked_before = Some(keys);
+                None
+            }
         }
     }
 
@@ -97,15 +194,55 @@ impl CommunityPage {
             }
             Response::NoAccount => std::mem::take(&mut self.restoring)
                 .then(|| "No account is registered for this code".to_string()),
+            Response::Devices(list) => self.take_devices(list),
+            Response::LinkCode(code) => {
+                self.link_busy = false;
+                self.link = Some(code.clone());
+                self.linked_before = (!self.devices.is_empty())
+                    .then(|| self.devices.iter().map(|d| d.device_key.clone()).collect());
+                self.last_devices = Some(Instant::now());
+                None
+            }
+            Response::Exported { path, missing } => {
+                self.export_busy = false;
+                self.export_line = Some(exported_line(path, *missing));
+                None
+            }
+            Response::SpaceDeleted => Some("Your online space was deleted".to_string()),
+            Response::Failed {
+                op: Op::Devices | Op::Link,
+                error,
+            } => {
+                self.link_busy = false;
+                self.device_error = Some(device_message(error));
+                None
+            }
+            Response::Failed { op: Op::Export, .. } => {
+                self.export_busy = false;
+                self.export_line = Some("Couldn't save the copy. Try another folder.".to_string());
+                None
+            }
+            Response::Failed {
+                op: Op::DeleteSpace,
+                error,
+            } => Some(format!(
+                "Couldn't delete your online space: {}",
+                device_message(error)
+            )),
             Response::AccountRemoved => {
+                self.forget_space();
                 self.code = None;
                 Some("Your account was deleted".to_string())
             }
             Response::Forgotten => {
+                self.forget_space();
                 self.code = None;
                 Some("This computer forgot the account".to_string())
             }
-            Response::Failed { error, .. } => {
+            Response::Failed {
+                op: Op::Account,
+                error,
+            } => {
                 self.restoring = false;
                 Some(user_message(error))
             }
@@ -133,7 +270,56 @@ impl CommunityPage {
             share_scores: ctx.config.share_scores(),
             has_key: ctx.community.has_key,
             code: self.code.clone(),
+            space: ctx
+                .community
+                .account
+                .is_some()
+                .then(|| Box::new(self.space_view(ctx))),
         })
+    }
+
+    fn space_view(&self, ctx: &Context) -> SpaceView {
+        let space = &ctx.community.space;
+        let sync_on = ctx.config.sync_space() == Some(true);
+        let now = chrono::Utc::now().timestamp();
+        let state = status(
+            sync_on,
+            space.syncing(),
+            space.last_synced,
+            space.last_error.as_ref(),
+            false,
+        );
+        let in_sync = state == Status::Saved;
+        SpaceView {
+            sync_on,
+            places: space.info.as_ref().map(|i| {
+                (
+                    i.places_used,
+                    i.places_total,
+                    i.balance_secs.max(0) as u64 / 60,
+                )
+            }),
+            devices: self
+                .devices
+                .iter()
+                .map(|d| DeviceView {
+                    key: d.device_key.clone(),
+                    name: d.name.clone(),
+                    line: device_line(d, now),
+                    this: d.this_device,
+                })
+                .collect(),
+            status: if in_sync { "In sync" } else { state.header() }.to_string(),
+            in_sync,
+            link: self
+                .link
+                .as_ref()
+                .map(|l| (l.code.clone(), l.expires_at - now)),
+            link_busy: self.link_busy,
+            device_error: self.device_error.clone(),
+            export_line: self.export_line.clone(),
+            export_busy: self.export_busy,
+        }
     }
 }
 
@@ -159,6 +345,36 @@ fn account_row(view: &AccountView) -> SettingRow<'_> {
             first: true,
             ..Default::default()
         },
+    }
+}
+
+fn exported_line(path: &std::path::Path, missing: usize) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| PathBuf::from(path).display().to_string());
+    match missing {
+        0 => format!("Saved as {name}"),
+        1 => format!("Saved as {name}. 1 song could not be included."),
+        n => format!("Saved as {name}. {n} songs could not be included."),
+    }
+}
+
+fn get_back_button() -> ButtonProps<'static> {
+    ButtonProps {
+        label: "Use a code",
+        kind: ButtonKind::Secondary,
+        size: ButtonSize::Medium,
+        ..Default::default()
+    }
+}
+
+fn get_back_row() -> SettingRow<'static> {
+    SettingRow {
+        title: "Get your space back",
+        help: Some("With a link code or your recovery code."),
+        control_w: button_width(&get_back_button()),
+        ..Default::default()
     }
 }
 
@@ -190,7 +406,10 @@ fn code_button(shown: bool, has_key: bool) -> ButtonProps<'static> {
 fn code_row(view: &AccountView, extra_h: f32) -> SettingRow<'static> {
     SettingRow {
         title: "Your recovery code",
-        help: Some("Restores this account on another computer. Keep it private."),
+        help: Some(
+            "Restores this computer's access, here or on another computer. It stops working \
+             if this computer is removed. Keep it private.",
+        ),
         leading: Some(Icon::Key),
         control_w: button_width(&code_button(view.code.is_some(), view.has_key)),
         first: true,
@@ -332,6 +551,10 @@ pub(super) struct Account {
     pub notice: Option<Rect>,
     pub cards: [Rect; 4],
     pub account: Placed,
+    /// "Get your space back", when there is no account.
+    pub get_back: Option<Placed>,
+    /// The space, devices and data cards, when there is one.
+    pub space: Option<my_space::Layout>,
     pub sharing: Placed,
     pub code: Placed,
     /// The raised box of the shown recovery code.
@@ -359,7 +582,10 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         .as_deref()
         .map(|b| notice_height(rect.w, &local_notice(b)));
 
-    let account = [account_row(view)];
+    let mut account = vec![account_row(view)];
+    if view.nickname.is_none() {
+        account.push(get_back_row());
+    }
     let sharing = [sharing_row()];
     let recovery = [code_row(view, box_h), restore_row()];
     let computer = [forget_row(view), delete_row(view)];
@@ -370,8 +596,13 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         rect.w,
         0.0,
     ));
+    let account_card = stack.next(card_h(&account, inner));
+    let space = view
+        .space
+        .as_ref()
+        .map(|s| my_space::layout(s, &mut stack, inner));
     let cards = [
-        stack.next(card_h(&account, inner)),
+        account_card,
         stack.next(card_h(&sharing, inner)),
         stack.next(card_h(&recovery, inner)),
         stack.next(card_h(&computer, inner)),
@@ -382,9 +613,12 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let code_box = (box_h > 0.0).then(|| setting_row_extra(recovery_rows[0].row, &recovery[0]));
     let mut recovery_rows = recovery_rows.into_iter();
     let mut computer_rows = computer_rows.into_iter();
+    let mut account_rows = place(cards[0], &account).into_iter();
     Layout::Account(Box::new(Account {
         notice: notice_h.map(|h| Rect::new(rect.x, rect.y, rect.w, h)),
-        account: one(cards[0], &account),
+        account: account_rows.next().expect("one row"),
+        get_back: account_rows.next(),
+        space,
         sharing: one(cards[1], &sharing),
         code: recovery_rows.next().expect("two rows"),
         code_box,
@@ -464,6 +698,21 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
             l.account.control.y + (l.account.control.h - CHIP_H) / 2.0,
         );
         chip(at, &label, ChipTone::Accent, false);
+    }
+
+    if let Some(p) = &l.get_back {
+        setting_row(id("get_back"), p.row, &get_back_row());
+        let rect = right_in(
+            p.control,
+            button_width(&get_back_button()),
+            ButtonSize::Medium.height(),
+        );
+        if button(id("get_back_button"), rect, &get_back_button()).clicked {
+            out.interactions.push(SettingsInteraction::GetSpaceBack);
+        }
+    }
+    if let (Some(s), Some(sl)) = (&view.space, &l.space) {
+        my_space::draw(ui, s, sl, out);
     }
 
     settings_card(l.cards[1], "Sharing");
@@ -608,6 +857,58 @@ mod tests {
             .is_some()
         );
         assert_eq!(page.apply(&account()), None);
+    }
+
+    fn device(key: &str) -> Device {
+        Device {
+            device_key: key.into(),
+            name: "Mac".into(),
+            last_seen: 0,
+            this_device: key == "aa",
+        }
+    }
+
+    #[test]
+    fn a_link_code_goes_once_a_new_computer_shows_and_is_polled_at_a_safe_pace() {
+        let mut page = CommunityPage::default();
+        page.apply(&Response::Devices(vec![device("aa")]));
+        assert!(page.begin_link());
+        assert!(!page.begin_link(), "one request at a time");
+        page.apply(&Response::LinkCode(LinkCode {
+            code: "K7MQ-3XPD".into(),
+            expires_at: i64::MAX,
+        }));
+        assert_eq!(page.apply(&Response::Devices(vec![device("aa")])), None);
+        assert!(page.link.is_some());
+        let message = page.apply(&Response::Devices(vec![device("aa"), device("bb")]));
+        assert_eq!(message.as_deref(), Some("The new device is linked"));
+        assert!(page.link.is_none());
+
+        let start = Instant::now();
+        page.last_devices = None;
+        let asked = (0..600)
+            .filter(|s| page.poll_due(start + Duration::from_millis(s * 100)))
+            .count();
+        assert!(asked <= 12, "{asked} in a minute");
+    }
+
+    #[test]
+    fn a_saved_copy_and_its_failure_have_a_result_line() {
+        let mut page = CommunityPage::default();
+        page.begin_export();
+        page.apply(&Response::Exported {
+            path: PathBuf::from("/tmp/space.zip"),
+            missing: 2,
+        });
+        assert_eq!(
+            page.export_line.as_deref(),
+            Some("Saved as space.zip. 2 songs could not be included.")
+        );
+        page.apply(&Response::Failed {
+            op: Op::Export,
+            error: ClientError::BadResponse("disk full".into()),
+        });
+        assert!(page.export_line.as_deref().unwrap().starts_with("Couldn't"));
     }
 
     #[test]

@@ -89,6 +89,22 @@ pub enum SettingsInteraction {
     SetLocalProfileKids(String, bool),
     /// The Community "Share my scores" switch.
     ShareScores(bool),
+    /// "Keep my space in sync".
+    SpaceSync(bool),
+    /// "Add places": open My space.
+    AddPlaces,
+    /// Give this computer another name in the list of devices.
+    RenameDevice(String),
+    /// Remove another computer, by its key, after the confirm.
+    RemoveDevice(String),
+    /// Ask for a code to link another computer.
+    LinkDevice,
+    /// "Save a copy" of the space.
+    SaveSpaceCopy,
+    /// Delete the online space, after the confirm.
+    DeleteSpace,
+    /// Open "Get your space back".
+    GetSpaceBack,
     /// Show the recovery code, or hide it.
     ToggleRecoveryCode,
     /// Sign in with a recovery code (the trimmed text of the field).

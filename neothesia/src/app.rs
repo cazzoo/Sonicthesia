@@ -75,14 +75,15 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::LessonRungDone { .. }
         | E::ShowMicCalibration
         | E::ShowLightPluginEditor { .. }
+        | E::ShowGetSpaceBack
         | E::ShowScore { .. } => None,
         E::Back
         | E::ResumeFromSettings
         | E::FinishFirstRun
         | E::LeaveKids
         | E::ShowFirstRun
-        // Passed on as another event.
-        | E::ShowGetSpaceBack
+        | E::ShowGetSpaceBackFromSetup
+        | E::ContinueFirstRun
         | E::MidiInput { .. } => return None,
     })
 }
@@ -898,9 +899,16 @@ impl Sonicthesia {
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
             NeothesiaEvent::ShowGetSpaceBack => {
-                self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
-                    crate::scene::settings::SettingsSection::Community,
-                ));
+                let scene = crate::scene::space_back::SpaceBackScene::new(&mut self.context, false);
+                self.set_scene(Box::new(scene));
+            }
+            NeothesiaEvent::ShowGetSpaceBackFromSetup => {
+                let scene = crate::scene::space_back::SpaceBackScene::new(&mut self.context, true);
+                self.set_scene(Box::new(scene));
+            }
+            NeothesiaEvent::ContinueFirstRun => {
+                let scene = crate::scene::first_run::FirstRunScene::at_keyboard();
+                self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunityPlugins => {
                 let scene = crate::scene::community::CommunityScene::for_plugins(&mut self.context);

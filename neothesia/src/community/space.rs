@@ -70,6 +70,8 @@ pub struct Space {
     sync_on: bool,
     queue: VecDeque<Fetch>,
     fetching: bool,
+    /// The running download is a course.
+    fetching_course: bool,
     fetched: bool,
     sync_after_scan: bool,
     /// A song page was opened from My space: the Community page reopens on that tab.
@@ -107,6 +109,16 @@ impl Space {
     /// Background downloads still to do, the running one included.
     pub fn downloads_left(&self) -> usize {
         self.queue.len() + usize::from(self.fetching)
+    }
+
+    /// Courses of [`downloads_left`](Self::downloads_left).
+    pub fn courses_left(&self) -> usize {
+        let queued = self
+            .queue
+            .iter()
+            .filter(|f| matches!(f, Fetch::Course { .. }))
+            .count();
+        queued + usize::from(self.fetching && self.fetching_course)
     }
 
     #[cfg(test)]
@@ -209,6 +221,7 @@ impl CommunityState {
             && let Some(item) = self.space.queue.pop_front()
         {
             self.space.fetching = true;
+            self.space.fetching_course = matches!(item, Fetch::Course { .. });
             self.submit(Request::Fetch(item));
         }
     }

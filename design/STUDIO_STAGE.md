@@ -196,6 +196,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Code field | `code_field(id, rect, &mut TextInput, error: bool, enabled)` (`CODE_FIELD_H`) | A short code read off another screen (the link code): tall, centred, large |
 | Code editor | `code_editor(id, rect, &mut CodeEditorState, error_line, read_only) -> CodeEditorResponse{changed, focused}` (`code_editor.rs`); `paint_code_editor` | Plug-in scripts: multi-line, monospaced (JetBrains Mono), line numbers, syntax colours. While editing it takes every key; Escape stops editing so Tab moves on |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |

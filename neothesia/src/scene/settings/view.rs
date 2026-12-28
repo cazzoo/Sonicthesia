@@ -13,6 +13,7 @@ use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::{ButtonKind, ButtonProps, ButtonSize, button, button_width};
 use crate::ui::kit::containers::{nav_item, nav_item_min_width, page_header, scroll_area_on};
 use crate::ui::kit::display::paint_card;
+use crate::ui::kit::form::{FormModal, form_modal};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::interact::{pop_pointer_clip, push_pointer_clip};
 use crate::ui::kit::overlay::{ConfirmSpec, OverlayResult, Overlays};
@@ -114,6 +115,9 @@ pub enum Confirm {
     /// Forgetting the account on this computer.
     Forget,
     DeleteAccount,
+    /// Removing another computer from the space, by its key.
+    RemoveDevice(String),
+    DeleteSpace,
     DeleteProfile(String),
     /// Deleting a light plug-in, by its key.
     DeleteLightPlugin(String),
@@ -131,6 +135,10 @@ pub struct SettingsUi {
     pub piano: piano_sound::PianoSound,
     /// The Community section's restore field.
     pub community: community::CommunityUi,
+    /// The field of the "Rename this computer" form while it is open.
+    pub rename: Option<TextInput>,
+    /// The form's field takes the focus at its first frame.
+    pub rename_focus: bool,
     /// Local profile creation and rename fields.
     pub profile_create: Option<TextInput>,
     pub profile_rename: Option<(String, TextInput)>,
@@ -195,6 +203,34 @@ impl SettingsUi {
             "This computer signs out. Your account stays on the server; restore it with your recovery code.",
             "Forget",
             Icon::Logout,
+        );
+    }
+
+    /// Opens the form that renames this computer.
+    pub fn open_rename(&mut self, name: &str) {
+        self.rename = Some(TextInput::new(DEVICE_NAME_CHARS, "Computer name").with_text(name));
+        self.rename_focus = true;
+    }
+
+    /// Asks before another computer is removed.
+    pub fn ask_remove_device(&mut self, key: &str, name: &str) {
+        self.ask(
+            Confirm::RemoveDevice(key.to_string()),
+            format!("Remove \u{201c}{name}\u{201d}?"),
+            "It stops syncing and can't reach your space any more. What is on it stays there.",
+            "Remove",
+            Icon::Trash,
+        );
+    }
+
+    /// Asks before the online space is deleted.
+    pub fn ask_delete_space(&mut self) {
+        self.ask(
+            Confirm::DeleteSpace,
+            "Delete your online space?".into(),
+            "Scores and songs online are deleted. This computer keeps everything. Places you bought stay yours.",
+            "Delete",
+            Icon::Trash,
         );
     }
 
@@ -614,6 +650,67 @@ fn draw_body(
     }
 }
 
+/// The longest computer name the server takes.
+const DEVICE_NAME_CHARS: usize = 40;
+const RENAME_W: f32 = 520.0;
+
+/// The "Rename this computer" form, over the page.
+fn rename_form(ui: &mut SettingsUi, out: &mut Outcome) {
+    let Some(mut field) = ui.rename.take() else {
+        return;
+    };
+    let spec = FormModal {
+        title: "Rename this computer".into(),
+        width: RENAME_W,
+        dismissable: true,
+    };
+    let button_h = ButtonSize::Medium.height();
+    let body_h = button_h + space::S24 + button_h;
+    let form = id("rename_form");
+    let mut done = false;
+    let focus_field = std::mem::take(&mut ui.rename_focus);
+    let res = form_modal(form, &spec, body_h, |body| {
+        if focus_field {
+            focus::focus(form.with("name"));
+        }
+        let entered = text_field(
+            form.with("name"),
+            Rect::new(body.x, body.y, body.w, button_h),
+            &mut field,
+            None,
+            true,
+        )
+        .clicked;
+        let name = field.text.trim().to_string();
+        let y = body.y + button_h + space::S24;
+        let props = |label, kind, enabled| ButtonProps {
+            label,
+            kind,
+            size: ButtonSize::Medium,
+            enabled,
+            ..Default::default()
+        };
+        let save = props("Save", ButtonKind::Primary, !name.is_empty());
+        let cancel = props("Cancel", ButtonKind::Secondary, true);
+        let save_w = button_width(&save);
+        let cancel_w = button_width(&cancel);
+        let save_rect = Rect::new(body.right() - save_w, y, save_w, button_h);
+        let cancel_rect = Rect::new(save_rect.x - space::S12 - cancel_w, y, cancel_w, button_h);
+        let saved = button(form.with("save"), save_rect, &save).clicked;
+        if button(form.with("cancel"), cancel_rect, &cancel).clicked {
+            done = true;
+        }
+        if (saved || entered) && !name.is_empty() {
+            out.interactions
+                .push(SettingsInteraction::RenameDevice(name));
+            done = true;
+        }
+    });
+    if !done && !res.dismissed {
+        ui.rename = Some(field);
+    }
+}
+
 /// Draw the page inside `content`; returns what the player chose.
 pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
     // An open dialog or select takes Escape before the page does.
@@ -685,6 +782,7 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
         },
     );
 
+    rename_form(ui, &mut out);
     match ui.overlays.draw() {
         Some(OverlayResult::DialogPrimary) => match ui.confirm.take() {
             Some(Confirm::Reset) => out.interactions.push(SettingsInteraction::ResetSettings),
@@ -701,6 +799,10 @@ pub fn draw(ui: &mut SettingsUi, p: &Props, content: Rect) -> Outcome {
             Some(Confirm::DeleteAccount) => {
                 out.interactions.push(SettingsInteraction::DeleteAccount)
             }
+            Some(Confirm::RemoveDevice(key)) => out
+                .interactions
+                .push(SettingsInteraction::RemoveDevice(key)),
+            Some(Confirm::DeleteSpace) => out.interactions.push(SettingsInteraction::DeleteSpace),
             Some(Confirm::DeleteProfile(id)) => out
                 .interactions
                 .push(SettingsInteraction::DeleteLocalProfile(id)),
@@ -853,9 +955,45 @@ pub(crate) mod tests {
         }
     }
 
+    /// Three devices and the places of a synced space.
+    fn space_view() -> super::super::my_space::SpaceView {
+        use super::super::my_space::{DeviceView, SpaceView};
+        let device = |key: &str, name: &str, line: &str, this| DeviceView {
+            key: key.into(),
+            name: name.into(),
+            line: line.into(),
+            this,
+        };
+        SpaceView {
+            sync_on: true,
+            places: Some((18, 20, 42)),
+            devices: vec![
+                device("aa", "Living room Mac", "This computer", true),
+                device("bb", "Windows laptop", "Last sync yesterday", false),
+            ],
+            status: "In sync".into(),
+            in_sync: true,
+            ..Default::default()
+        }
+    }
+
+    /// The space with a link code showing.
+    fn link_values() -> Values {
+        let mut space = space_view();
+        space.link = Some(("K7MQ-3XPD".into(), 572));
+        Values {
+            community: CommunityView::Available(AccountView {
+                space: Some(Box::new(space)),
+                ..account()
+            }),
+            ..sample_values()
+        }
+    }
+
     /// An account with a nickname, a key and 42 minutes of transcription.
     fn account() -> AccountView {
         AccountView {
+            space: Some(Box::new(space_view())),
             nickname: Some("moonlit_keys".into()),
             minutes: Some(42),
             share_scores: true,
@@ -2841,6 +2979,71 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn removing_a_device_and_deleting_the_space_ask_first() {
+        crate::ui::kit::reset();
+        let p = props(SettingsSection::Community, 1920.0);
+        let l = community_layout(&p.values, 1920.0);
+        let space = l.space.as_ref().expect("an account");
+        let mut ui = SettingsUi::default();
+        ui.ask_remove_device("bb", "Windows laptop");
+        assert_eq!(ui.confirming(), Some(Confirm::RemoveDevice("bb".into())));
+        let delete = space.delete.1;
+        assert!(delete.bottom() > 0.0 && delete.h >= size::HIT_MIN);
+        let mut ui = SettingsUi::default();
+        ui.ask_delete_space();
+        assert_eq!(ui.confirming(), Some(Confirm::DeleteSpace));
+    }
+
+    #[test]
+    fn the_rename_form_takes_typing_at_once_and_saves_on_enter() {
+        crate::ui::kit::reset();
+        let p = props(SettingsSection::Community, 1920.0);
+        let mut ui = SettingsUi::default();
+        ui.open_rename("Mac");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::gfx::font_definitions());
+        let run = |ui: &mut SettingsUi, input: FrameInput| {
+            let mut out = Outcome::default();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1920.0, crate::gfx::VIRTUAL_H),
+                )),
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(raw, |egui_ui| {
+                crate::gfx::begin_frame(egui_ui.ctx());
+                crate::gfx::set_virtual_camera(1920.0);
+                crate::ui::kit::begin_frame_with(input.clone());
+                out = draw(ui, &p, content(1920.0));
+                crate::ui::kit::end_frame();
+                crate::gfx::end_frame();
+            });
+            frame.textures_delta.clear();
+            out
+        };
+        run(&mut ui, FrameInput::default());
+        run(&mut ui, FrameInput::default());
+        run(
+            &mut ui,
+            FrameInput {
+                typed: " two".into(),
+                ..Default::default()
+            },
+        );
+        let out = run(
+            &mut ui,
+            crate::ui::kit::testing::keys(&[crate::gfx::KeyCode::Enter]),
+        );
+        assert!(matches!(
+            only(out),
+            SettingsInteraction::RenameDevice(name) if name == "Mac two"
+        ));
+        assert!(ui.rename.is_none());
+        crate::ui::kit::reset();
+    }
+
+    #[test]
     fn forget_and_delete_ask_first_and_send_nothing_until_confirmed() {
         crate::ui::kit::reset();
         let p = props(SettingsSection::Community, 1920.0);
@@ -3075,13 +3278,14 @@ pub(crate) mod tests {
             community(CommunityView::Available(AccountView::default())),
             community(CommunityView::Available(account())),
             code_values(),
+            link_values(),
         ];
         for pct in [100, 115, 130] {
             for kind in [ThemeKind::Dark, ThemeKind::Light, ThemeKind::HighContrast] {
                 for window in [1920.0, 1440.0] {
                     for (section, states) in [
-                        (SettingsSection::SongFolders, &folder_states),
-                        (SettingsSection::Community, &community_states),
+                        (SettingsSection::SongFolders, &folder_states[..]),
+                        (SettingsSection::Community, &community_states[..]),
                     ] {
                         for values in states {
                             let p = Props {
@@ -3173,6 +3377,19 @@ pub(crate) mod tests {
                         inside(placed.control, placed.row, "control");
                         assert!(placed.control.h >= size::HIT_MIN);
                     }
+                    let sp = a.space.as_ref().expect("the space cards");
+                    for (row, slot) in [sp.sync, sp.places, sp.save, sp.delete]
+                        .into_iter()
+                        .chain(sp.devices.iter().copied())
+                    {
+                        inside(slot, row, "space control");
+                        assert!(slot.h >= size::HIT_MIN);
+                    }
+                    for (rect, card) in [(sp.link, 1), (sp.sync.0, 0), (sp.delete.0, 2)] {
+                        inside(rect, sp.cards[card], "space");
+                    }
+                    assert!(a.cards[0].bottom() <= sp.cards[0].y);
+                    assert!(sp.cards[2].bottom() <= a.cards[1].y);
                     inside(
                         a.code_box.expect("the code is shown"),
                         a.code.row,
@@ -3300,6 +3517,20 @@ pub(crate) mod tests {
             confirm: None,
             scroll: notes.y - body.y,
             piano: None,
+        }
+    }
+
+    /// Community scrolled to the space card `card`.
+    fn community_shot(name: &'static str, values: Values, card: usize) -> Shot {
+        let body = section_body(SettingsSection::Community, 1920.0);
+        let y = community_layout(&values, 1920.0)
+            .space
+            .expect("an account")
+            .cards[card]
+            .y;
+        Shot {
+            scroll: (y - body.y - 80.0).max(0.0),
+            ..shot(name, SettingsSection::Community, ThemeKind::Dark, values)
         }
     }
 
@@ -3484,6 +3715,16 @@ pub(crate) mod tests {
                 ThemeKind::Dark,
                 dark.clone(),
             ),
+            community_shot("settings-community-space-dark.png", sample_values(), 0),
+            community_shot("settings-community-link-dark.png", link_values(), 1),
+            Shot {
+                confirm: Some(|ui| ui.ask_delete_space()),
+                ..community_shot(
+                    "settings-community-delete-space-dark.png",
+                    sample_values(),
+                    2,
+                )
+            },
             Shot {
                 confirm: Some(|ui| ui.ask_delete_account("moonlit_keys")),
                 ..shot(
@@ -3689,6 +3930,7 @@ pub(crate) mod tests {
             ),
             (SettingsSection::Community, sample_values()),
             (SettingsSection::Community, code_values()),
+            (SettingsSection::Community, link_values()),
             (SettingsSection::Accessibility, sample_values()),
             (SettingsSection::About, sample_values()),
         ];
