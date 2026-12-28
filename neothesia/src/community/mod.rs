@@ -26,8 +26,6 @@ use community_proto::api::{
 use community_proto::auth::Identity;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// Which operation a [`Response::Failed`] belongs to.
@@ -420,7 +418,8 @@ pub enum AppEvent {
 pub struct CommunityState {
     tx: Sender<Request>,
     rx: Receiver<Response>,
-    pending: Arc<AtomicUsize>,
+    /// Requests whose answer has not been taken in by `pump` yet.
+    pending: usize,
     /// The account of this computer, as last confirmed by the server.
     pub account: Option<Account>,
     pub has_key: bool,
@@ -445,8 +444,6 @@ impl CommunityState {
     pub fn new(server: Option<&str>, db_path: PathBuf, base: Option<PathBuf>) -> CommunityState {
         let (tx, req_rx) = channel::<Request>();
         let (resp_tx, rx) = channel::<Response>();
-        let pending = Arc::new(AtomicUsize::new(0));
-        let worker_pending = pending.clone();
         let identity = base
             .as_ref()
             .and_then(|b| keystore::load_at(&keystore::key_path_in(b)));
@@ -477,7 +474,6 @@ impl CommunityState {
                     if removed {
                         worker.sign_out_removed();
                     }
-                    worker_pending.fetch_sub(1, Ordering::SeqCst);
                     if worker.named.take() && resp_tx.send(Response::TitlesNamed).is_err() {
                         break;
                     }
@@ -496,7 +492,7 @@ impl CommunityState {
         CommunityState {
             tx,
             rx,
-            pending,
+            pending: 0,
             account: None,
             has_key,
             takedown_contact: None,
@@ -530,10 +526,10 @@ impl CommunityState {
         if matches!(req, Request::LinkStart) {
             self.sync_now();
         }
-        self.pending.fetch_add(1, Ordering::SeqCst);
+        self.pending += 1;
         self.silent.push_back(silent);
         if self.tx.send(req).is_err() {
-            self.pending.fetch_sub(1, Ordering::SeqCst);
+            self.pending = self.pending.saturating_sub(1);
             self.silent.pop_back();
         }
     }
@@ -548,8 +544,12 @@ impl CommunityState {
                 self.app_events.push(AppEvent::SongsFetched);
                 continue;
             }
-            let silent =
-                !matches!(r, Response::DeviceRemoved) && self.silent.pop_front().unwrap_or(false);
+            // `DeviceRemoved` is no answer to a request: it does not lower `pending`.
+            let answer = !matches!(r, Response::DeviceRemoved);
+            if answer {
+                self.pending = self.pending.saturating_sub(1);
+            }
+            let silent = answer && self.silent.pop_front().unwrap_or(false);
             self.take_space_answer(&r);
             match &r {
                 Response::Account { account, .. } => {
@@ -620,9 +620,9 @@ impl CommunityState {
         self.score_outcomes.get(path)
     }
 
-    /// A request is still being worked on.
+    /// A request has no answer taken in yet (`pump` takes answers in).
     pub fn busy(&self) -> bool {
-        self.pending.load(Ordering::SeqCst) > 0
+        self.pending > 0
     }
 }
 
