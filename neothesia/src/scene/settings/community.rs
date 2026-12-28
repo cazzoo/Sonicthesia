@@ -176,7 +176,11 @@ impl CommunityPage {
                 self.export_line = Some(exported_line(path, *missing));
                 None
             }
-            Response::SpaceDeleted => Some("Your online space was deleted".to_string()),
+            Response::SpaceDeleted => {
+                // Bought places and devices stay: read them again.
+                self.asked_space = false;
+                Some("Your online space was deleted".to_string())
+            }
             Response::Failed {
                 op: Op::Devices | Op::Link,
                 error,
@@ -738,6 +742,16 @@ mod tests {
             Some(user_message(&ClientError::Unreachable))
         );
         assert_eq!(page.apply(&Response::StatsPushed), None);
+    }
+
+    #[test]
+    fn after_deleting_the_online_space_the_places_are_read_again() {
+        let mut page = CommunityPage {
+            asked_space: true,
+            ..Default::default()
+        };
+        assert!(page.apply(&Response::SpaceDeleted).is_some());
+        assert!(!page.asked_space);
     }
 
     #[test]
