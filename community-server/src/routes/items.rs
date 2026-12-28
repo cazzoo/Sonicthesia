@@ -16,6 +16,7 @@ use community_proto::api::{
 };
 use community_proto::ids::{course_server_id, song_id};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 pub const PAGE_SIZE: u32 = 20;
@@ -33,15 +34,26 @@ pub(crate) const VISIBLE: &str = "i.hidden = 0 AND i.owner_deleted = 0 AND i.tak
 const SUMMARY_COLS: &str = "i.kind, i.id, i.title, i.subtitle, i.difficulty, i.tags_json, \
      a.nickname, i.downloads, i.uploaded_at, i.version";
 
+/// An unknown kind is an error, never silently another kind.
+fn kind_of(s: &str) -> rusqlite::Result<ItemKind> {
+    match s {
+        "song" => Ok(ItemKind::Song),
+        "course" => Ok(ItemKind::Course),
+        "kids_pack" => Ok(ItemKind::KidsPack),
+        "light_plugin" => Ok(ItemKind::LightPlugin),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("unknown item kind '{other}'").into(),
+        )),
+    }
+}
+
 fn summary(r: &Row) -> rusqlite::Result<ItemSummary> {
     let kind: String = r.get(0)?;
     let tags_json: String = r.get(5)?;
     Ok(ItemSummary {
-        kind: match kind.as_str() {
-            "course" => ItemKind::Course,
-            "light_plugin" => ItemKind::LightPlugin,
-            _ => ItemKind::Song,
-        },
+        kind: kind_of(&kind)?,
         id: r.get(1)?,
         title: r.get(2)?,
         subtitle: r.get(3)?,
@@ -92,7 +104,13 @@ fn like_pattern(q: &str) -> String {
     s
 }
 
-fn list(state: &AppState, kind: ItemKind, q: ListQuery) -> ApiResult<Json<ListPage>> {
+/// `tags`: the item must have each of these as a whole tag.
+fn list(
+    state: &AppState,
+    kind: ItemKind,
+    q: ListQuery,
+    tags: [Option<String>; 2],
+) -> ApiResult<Json<ListPage>> {
     let pattern =
         q.q.as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -106,6 +124,8 @@ fn list(state: &AppState, kind: ItemKind, q: ListQuery) -> ApiResult<Json<ListPa
          WHERE i.kind = ?1 AND {VISIBLE}
            AND (?2 IS NULL OR i.title LIKE ?2 ESCAPE '\\' OR i.subtitle LIKE ?2 ESCAPE '\\'
                 OR i.tags_json LIKE ?2 ESCAPE '\\' OR a.nickname LIKE ?2 ESCAPE '\\')
+           AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(i.tags_json) WHERE value = ?5))
+           AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(i.tags_json) WHERE value = ?6))
          ORDER BY {order} LIMIT ?3 OFFSET ?4"
     );
     let mut items = state.with_db(|c| {
@@ -115,7 +135,9 @@ fn list(state: &AppState, kind: ItemKind, q: ListQuery) -> ApiResult<Json<ListPa
                 kind_str(kind),
                 pattern,
                 PAGE_SIZE + 1,
-                q.page as i64 * PAGE_SIZE as i64
+                q.page as i64 * PAGE_SIZE as i64,
+                tags[0],
+                tags[1]
             ],
             summary,
         )?;
@@ -134,14 +156,60 @@ pub async fn list_songs(
     State(s): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<ListPage>> {
-    list(&s, ItemKind::Song, q)
+    list(&s, ItemKind::Song, q, [None, None])
 }
 
 pub async fn list_courses(
     State(s): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<ListPage>> {
-    list(&s, ItemKind::Course, q)
+    list(&s, ItemKind::Course, q, [None, None])
+}
+
+/// The list of kids packs also filters by `kind` and `age`.
+#[derive(Debug, Deserialize)]
+pub struct KidsQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    sort: Sort,
+    #[serde(default)]
+    page: u32,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    age: Option<String>,
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+/// The tags to require: both filters are closed sets, anything else is refused.
+fn kids_tags(q: &KidsQuery) -> ApiResult<[Option<String>; 2]> {
+    let bad = |m: &str| ApiFail::new(ApiErrorCode::InvalidFile, m);
+    let kind = match q.kind.as_deref() {
+        None => None,
+        Some(k @ ("game" | "course")) => Some(k.to_string()),
+        Some(_) => return Err(bad("kind must be game or course")),
+    };
+    let age = match q.age.as_deref() {
+        None => None,
+        Some(a @ ("3" | "4" | "5" | "6")) => Some(format!("age-{a}")),
+        Some(_) => return Err(bad("age must be 3, 4, 5 or 6")),
+    };
+    Ok([kind, age])
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn list_kids_packs(
+    State(s): State<AppState>,
+    Query(q): Query<KidsQuery>,
+) -> ApiResult<Json<ListPage>> {
+    let tags = kids_tags(&q)?;
+    let query = ListQuery {
+        q: q.q,
+        sort: q.sort,
+        page: q.page,
+    };
+    list(&s, ItemKind::KidsPack, query, tags)
 }
 
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
@@ -149,7 +217,7 @@ pub async fn list_light_plugins(
     State(s): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<ListPage>> {
-    list(&s, ItemKind::LightPlugin, q)
+    list(&s, ItemKind::LightPlugin, q, [None, None])
 }
 
 fn song_path_id(id: String) -> String {
@@ -158,6 +226,21 @@ fn song_path_id(id: String) -> String {
 
 fn course_path_id(nick: &str, course: &str) -> String {
     course_server_id(&nick.to_ascii_lowercase(), course)
+}
+
+/// Kids packs are namespaced by uploader, like courses.
+fn kids_path_id(nick: &str, pack: &str) -> String {
+    course_server_id(&nick.to_ascii_lowercase(), pack)
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn get_kids_pack(
+    State(s): State<AppState>,
+    Path((nick, pack)): Path<(String, String)>,
+) -> ApiResult<Json<ItemSummary>> {
+    let id = kids_path_id(&nick, &pack);
+    s.with_db(|c| find_visible(c, ItemKind::KidsPack, &id))
+        .map(Json)
 }
 
 /// Light plug-ins are namespaced by uploader, like courses.
@@ -228,7 +311,9 @@ async fn download(
     let bytes = tokio::fs::read(state.file_path(&sha)).await?;
     let ct = match kind {
         ItemKind::Song => "audio/midi",
-        ItemKind::Course | ItemKind::LightPlugin => "text/plain; charset=utf-8",
+        ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin => {
+            "text/plain; charset=utf-8"
+        }
     };
     Ok(([(CONTENT_TYPE, ct)], bytes).into_response())
 }
@@ -253,6 +338,15 @@ pub async fn course_file(
         &course_path_id(&nick, &course),
     )
     .await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn kids_pack_file(
+    State(s): State<AppState>,
+    parts: Parts,
+    Path((nick, pack)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    download(&s, &parts, ItemKind::KidsPack, &kids_path_id(&nick, &pack)).await
 }
 
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
@@ -323,6 +417,7 @@ pub(crate) fn remove_file_if_unused(state: &AppState, c: &Connection, sha: &str)
 enum Checked {
     Song,
     Course(validate::CourseFile),
+    KidsPack(kids_pack::Pack),
     LightPlugin(light_plugins::LightPlugin),
 }
 
@@ -373,13 +468,16 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
                 .await
                 .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?,
         ),
-        ItemKind::Song | ItemKind::Course => None,
+        ItemKind::Song | ItemKind::Course | ItemKind::KidsPack => None,
     };
     let (checked, bytes) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let r = match kind {
             ItemKind::Song => validate::check_midi(&bytes, &limits_owned).map(|_| Checked::Song),
             ItemKind::Course => validate::check_course(&bytes, &limits_owned).map(Checked::Course),
+            ItemKind::KidsPack => {
+                validate::check_kids_pack(&bytes, &limits_owned).map(Checked::KidsPack)
+            }
             ItemKind::LightPlugin => {
                 validate::check_light_plugin(&bytes, &limits_owned).map(Checked::LightPlugin)
             }
@@ -398,6 +496,14 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             course_server_id(&acct.nickname, &cf.course.id),
             cf.song_ids,
         ),
+        Checked::KidsPack(pack) => {
+            meta = validate::kids_pack_meta(&pack, meta.rights_confirmed);
+            (
+                song_id(&bytes),
+                course_server_id(&acct.nickname, &pack.id),
+                Vec::new(),
+            )
+        }
         Checked::LightPlugin(plugin) => {
             meta = validate::light_plugin_meta(&plugin, meta.rights_confirmed);
             (
@@ -458,6 +564,39 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         if struck {
             return Err(ApiFail::new(ApiErrorCode::Struck, "this file was removed after a takedown"));
         }
+        // The same pack file live under another account is that account's: no copy of it.
+        if kind == ItemKind::KidsPack {
+            let other: Option<(String, bool)> = tx
+                .query_row(
+                    "SELECT i.id, i.hidden FROM items i
+                     JOIN accounts a ON a.public_key = i.uploader_key
+                     WHERE i.kind = 'kids_pack' AND i.file_sha = ?1 AND i.uploader_key <> ?2
+                       AND i.owner_deleted = 0 AND i.taken_down_at IS NULL
+                       AND a.deleted_at IS NULL
+                     ORDER BY i.hidden LIMIT 1",
+                    params![sha, key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match other {
+                Some((id, false)) => {
+                    let ex = tx.query_row(
+                        &format!(
+                            "SELECT {SUMMARY_COLS} FROM items i JOIN accounts a ON a.public_key = i.uploader_key
+                             WHERE i.kind = 'kids_pack' AND i.id = ?1"
+                        ),
+                        params![id],
+                        summary,
+                    )?;
+                    return Err(ApiFail::already_shared(ex));
+                }
+                // Moderator-hidden: refuse, but reveal nothing about the item.
+                Some((_, true)) => {
+                    return Err(ApiFail::new(ApiErrorCode::AlreadyShared, "this file is already shared"));
+                }
+                None => {}
+            }
+        }
         // (uploader, taken down, version, sha, moderator-hidden, owner-deleted, uploader deleted)
         type Existing = (String, Option<i64>, i64, String, bool, bool, bool);
         let existing: Option<Existing> = tx
@@ -498,8 +637,10 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
                 old_sha = Some(prev.clone());
                 false
             }
-            // 7. course or light plug-in owned by someone else
-            (Some((owner, ..)), ItemKind::Course | ItemKind::LightPlugin) if *owner != key => {
+            // 7. course, kids pack or light plug-in owned by someone else
+            (Some((owner, ..)), ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin)
+                if *owner != key =>
+            {
                 return Err(ApiFail::new(
                     ApiErrorCode::NotOwner,
                     format!("this {} id belongs to another account", noun(kind)),
@@ -590,6 +731,7 @@ fn noun(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Song => "song",
         ItemKind::Course => "course",
+        ItemKind::KidsPack => "kids pack",
         ItemKind::LightPlugin => "light plug-in",
     }
 }
@@ -600,6 +742,11 @@ pub async fn share_song(State(state): State<AppState>, s: Signed) -> ApiResult<R
 
 pub async fn share_course(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::Course, s).await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn share_kids_pack(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
+    share(state, ItemKind::KidsPack, s).await
 }
 
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
@@ -648,6 +795,20 @@ pub async fn delete_course(
         &s.key,
         ItemKind::Course,
         &course_path_id(&nick, &course),
+    )
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn delete_kids_pack(
+    State(state): State<AppState>,
+    Path((nick, pack)): Path<(String, String)>,
+    s: Signed,
+) -> ApiResult<Json<()>> {
+    owner_delete(
+        &state,
+        &s.key,
+        ItemKind::KidsPack,
+        &kids_path_id(&nick, &pack),
     )
 }
 

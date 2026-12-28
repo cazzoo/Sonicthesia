@@ -1,4 +1,5 @@
-//! Community library server: accounts, signed requests, songs, courses and light plug-ins.
+//! Community library server: accounts, signed requests, songs, courses, kids packs and light
+//! plug-ins.
 
 pub mod admin;
 pub mod auth;

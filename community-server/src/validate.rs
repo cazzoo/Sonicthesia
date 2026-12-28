@@ -1,9 +1,10 @@
-//! Upload validation: metadata, MIDI, course and light plug-in files.
+//! Upload validation: metadata, MIDI, course, kids pack and light plug-in files.
 
 use crate::config::Limits;
 use crate::error::{ApiFail, ApiResult};
 use community_proto::api::{ApiErrorCode, ItemKind, ShareMeta};
 use course_model::model::{Course, NoteSource};
+use kids_pack::{Pack, PackKind, Picture};
 use light_plugins::LightPlugin;
 
 fn invalid(msg: impl Into<String>) -> ApiFail {
@@ -14,6 +15,10 @@ fn invalid(msg: impl Into<String>) -> ApiFail {
 pub const MAX_COURSE_SUBTITLE: usize = 200;
 
 pub fn check_meta(meta: &ShareMeta, kind: ItemKind, l: &Limits) -> ApiResult<()> {
+    // Nothing to check: a kids pack's metadata comes from its file (`kids_pack_meta`).
+    if kind == ItemKind::KidsPack {
+        return Ok(());
+    }
     // Nothing to check: a light plug-in's metadata comes from its file (`light_plugin_meta`).
     if kind == ItemKind::LightPlugin {
         return Ok(());
@@ -27,6 +32,7 @@ pub fn check_meta(meta: &ShareMeta, kind: ItemKind, l: &Limits) -> ApiResult<()>
     let max_sub = match kind {
         ItemKind::Song => l.max_title_chars,
         ItemKind::Course => MAX_COURSE_SUBTITLE,
+        ItemKind::KidsPack => 0,
         ItemKind::LightPlugin => 0,
     };
     if meta.subtitle.chars().count() > max_sub {
@@ -97,6 +103,69 @@ pub fn check_course(bytes: &[u8], l: &Limits) -> ApiResult<CourseFile> {
         }
     }
     Ok(CourseFile { course, song_ids })
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+/// Parse and validate a kids pack; the size is checked before anything is parsed.
+pub fn check_kids_pack(bytes: &[u8], l: &Limits) -> ApiResult<Pack> {
+    if bytes.len() > kids_pack::MAX_BYTES {
+        return Err(ApiFail::new(
+            ApiErrorCode::TooLarge,
+            "kids pack file is too large",
+        ));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("pack is not UTF-8 text"))?;
+    let pack = kids_pack::parse(text).map_err(|e| invalid(format!("invalid kids pack: {e}")))?;
+    if pack.title.chars().count() > l.max_title_chars {
+        return Err(invalid(format!(
+            "title must be 1-{} characters",
+            l.max_title_chars
+        )));
+    }
+    Ok(pack)
+}
+
+/// The tag of a pack's kind, also the value of the list's `kind` filter.
+pub fn kids_kind_tag(kind: PackKind) -> &'static str {
+    match kind {
+        PackKind::Game => "game",
+        PackKind::Course => "course",
+    }
+}
+
+fn picture_tag(picture: Picture) -> &'static str {
+    match picture {
+        Picture::Moon => "pic-moon",
+        Picture::Star => "pic-star",
+        Picture::Bell => "pic-bell",
+        Picture::Boat => "pic-boat",
+        Picture::House => "pic-house",
+        Picture::Heart => "pic-heart",
+        Picture::Fish => "pic-fish",
+        Picture::Tree => "pic-tree",
+    }
+}
+
+/// The metadata of a shared kids pack. Only the rights tick is the sender's: everything the list
+/// shows comes from the file.
+pub fn kids_pack_meta(pack: &Pack, rights_confirmed: bool) -> ShareMeta {
+    let subtitle = match (pack.kind, pack.stones.len()) {
+        (PackKind::Game, _) => "Game".to_string(),
+        (PackKind::Course, 1) => "Course, 1 stone".to_string(),
+        (PackKind::Course, n) => format!("Course, {n} stones"),
+    };
+    ShareMeta {
+        title: pack.title.clone(),
+        subtitle,
+        // Not used for this kind; the column holds 1 to 5.
+        difficulty: 1,
+        tags: vec![
+            kids_kind_tag(pack.kind).to_string(),
+            format!("age-{}", pack.age),
+            picture_tag(pack.picture).to_string(),
+        ],
+        rights_confirmed,
+    }
 }
 
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers

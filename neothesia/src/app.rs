@@ -63,9 +63,12 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
-        E::ShowCommunity | E::ShowCommunityPlugins | E::ShowPlayer(_) | E::ShareToCommunity(_) => {
-            Some(RouteKey::Community)
-        }
+        E::ShowKidsEditor(_) => Some(RouteKey::KidsEditor),
+        E::ShowCommunity
+        | E::ShowKidsCommunity
+        | E::ShowCommunityPlugins
+        | E::ShowPlayer(_)
+        | E::ShareToCommunity(_) => Some(RouteKey::Community),
         E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
@@ -693,6 +696,9 @@ impl Sonicthesia {
             )),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
+            Route::KidsEditor(draft) => {
+                Box::new(crate::scene::create::kids::KidsEditorScene::new(draft))
+            }
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
             Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
             // Reads the plug-in again: sharing may have changed its keyboard.
@@ -727,6 +733,7 @@ impl Sonicthesia {
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
         self.switcher.close();
+        self.current_scene.on_leave(&mut self.context);
         self.transition = crate::ui::shell::transition::should_transition(
             &self.current_scene.layout(),
             &scene.layout(),
@@ -897,7 +904,12 @@ impl Sonicthesia {
                 let scene = crate::scene::create::CreateScene::new(&mut self.context, Some(path));
                 self.set_scene(Box::new(scene));
             }
+            NeothesiaEvent::ShowKidsEditor(draft) => self.open(Route::KidsEditor(draft)),
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
+            NeothesiaEvent::ShowKidsCommunity => {
+                let scene = crate::scene::community::CommunityScene::for_kids(&mut self.context);
+                self.set_scene(Box::new(scene));
+            }
             NeothesiaEvent::ShowGetSpaceBack => {
                 let scene = crate::scene::space_back::SpaceBackScene::new(&mut self.context, false);
                 self.set_scene(Box::new(scene));

@@ -9,6 +9,7 @@ use community_proto::api::{Account, FeedItem, PlayerProfile};
 pub enum Tab {
     Songs,
     Courses,
+    ForKids,
     Plugins,
     Players,
     /// Last tab.
@@ -20,6 +21,7 @@ impl Tab {
         match self {
             Tab::Songs => "Songs",
             Tab::Courses => "Courses",
+            Tab::ForKids => "For kids",
             Tab::Plugins => "Light plug-ins",
             Tab::Players => "Players",
             Tab::Space => "My space",
@@ -260,6 +262,7 @@ mod tests {
     fn tab_labels() {
         assert_eq!(Tab::Songs.label(), "Songs");
         assert_eq!(Tab::Courses.label(), "Courses");
+        assert_eq!(Tab::ForKids.label(), "For kids");
         assert_eq!(Tab::Plugins.label(), "Light plug-ins");
         assert_eq!(Tab::Players.label(), "Players");
         assert_eq!(Tab::Space.label(), "My space");

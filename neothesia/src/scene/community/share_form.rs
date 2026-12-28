@@ -38,7 +38,7 @@ impl ShareForm {
                 sub_max,
                 match kind {
                     ItemKind::Song => "Artist",
-                    ItemKind::Course => "Description",
+                    ItemKind::Course | ItemKind::KidsPack => "Description",
                     ItemKind::LightPlugin => "Keyboard",
                 },
             )
@@ -137,6 +137,8 @@ impl ShareForm {
         match self.kind {
             ItemKind::Song => "Share a song",
             ItemKind::Course => "Share a course",
+            // Its own form: see `kids_share`.
+            ItemKind::KidsPack => "Share a game or course",
             ItemKind::LightPlugin => "Share a light plug-in",
         }
     }

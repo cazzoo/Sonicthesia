@@ -1,8 +1,8 @@
 # Community server
 
-Self-hostable server for sharing songs (MIDI), courses and light plug-ins with the Neothesia
-community page. It also keeps each player's personal space, so they find their songs and progress again
-on another computer (see "Privacy").
+Self-hostable server for sharing songs (MIDI), courses, kids packs (games and courses for a
+child) and light plug-ins with the Neothesia community page. It also keeps each player's
+personal space, so they find their songs and progress again on another computer (see "Privacy").
 It stores metadata in SQLite and files on disk. No email, names or raw IP addresses are stored
 or logged; the IP is only used as a salted hash, with a salt that is random per day and kept in
 memory.
@@ -57,7 +57,7 @@ per adjustment and never more than the purchase gave in total (a balance may sti
 the minutes were already used, which only blocks new jobs). Reversed chargebacks are not
 handled; grant the minutes back by hand.
 
-`[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, light plug-in 64 KiB, 20 uploads per key per day,
+`[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
 block uploads, 20 reports per account per day). Only a created account counts against the
 per-address account limit, so mistyped or taken nicknames do not use it up. Reports (and uploads)
@@ -130,6 +130,7 @@ community-server admin hide song <id>               # reversible
 community-server admin unhide song <id>
 community-server admin takedown song <id> --reason copyright --note "claim 123"
 community-server admin takedown course alice/scales --reason offensive
+community-server admin takedown kids-pack alice/<pack id> --reason offensive
 community-server admin takedown light-plugin alice/my-keys --reason other
 community-server admin ban <nickname>
 community-server admin unban <nickname>            # also lifts an upload block
@@ -153,14 +154,21 @@ their uploads.
 Everything is under `/v1`. Writes are signed (headers `X-Key`, `X-Time`, `X-Sig`; see the
 `community-proto` crate). Errors are `{ "code": ..., "message": ... }`.
 
-Songs, courses and light plug-ins (`songs`, `courses`, `light-plugins`):
+Songs, courses, kids packs and light plug-ins (`songs`, `courses`, `kids-packs`,
+`light-plugins`):
 
-- `GET /v1/{kind}?q=&sort=new|popular&page=`: 20 items a page.
-- `POST /v1/{kind}` (signed, multipart `meta` and `file`): share. The owner of a course or light
-  plug-in shares its id again to update it, which raises the version.
-- `GET|DELETE /v1/songs/{sha256}`, `GET /v1/songs/{sha256}/file`; courses and light plug-ins use
-  `/v1/{kind}/{nickname}/{id}`. Only the owner may delete.
-- `POST /v1/reports` (signed): kind `song`, `course` or `light_plugin`.
+- `GET /v1/{kind}?q=&sort=new|popular&page=`: 20 items a page. Kids packs also take
+  `kind=game|course` and `age=3|4|5|6`; any other value is a 400.
+- `POST /v1/{kind}` (signed, multipart `meta` and `file`): share. The owner of a course, kids
+  pack or light plug-in shares its id again to update it, which raises the version.
+- `GET|DELETE /v1/songs/{sha256}`, `GET /v1/songs/{sha256}/file`; the other kinds use
+  `/v1/{kind}/{nickname}/{id}` and `.../file`. Only the owner may delete.
+- `POST /v1/reports` (signed): kind `song`, `course`, `kids_pack` or `light_plugin`.
+
+A kids pack is checked before it is accepted (size, format and rules). Its title, subtitle
+("Game" or "Course, 5 stones") and tags (`game` or `course`, `age-N`, `pic-<picture>`) are taken
+from the file; what the sender writes in `meta` is ignored except `rights_confirmed`. A pack file
+that is already live under another account gets `already_shared`.
 
 A light plug-in is checked before it is accepted: size, format, and one run of its blocks or
 script in a sandbox (so a script that never ends is refused). Its title, keyboard name (shown as

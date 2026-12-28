@@ -37,6 +37,18 @@ pub fn router() -> Router<AppState> {
         )
         .route("/v1/courses/{nick}/{course}/file", get(items::course_file))
         .route(
+            "/v1/kids-packs",
+            get(items::list_kids_packs).post(items::share_kids_pack),
+        )
+        .route(
+            "/v1/kids-packs/{nick}/{id}",
+            get(items::get_kids_pack).delete(items::delete_kids_pack),
+        )
+        .route(
+            "/v1/kids-packs/{nick}/{id}/file",
+            get(items::kids_pack_file),
+        )
+        .route(
             "/v1/light-plugins",
             get(items::list_light_plugins).post(items::share_light_plugin),
         )

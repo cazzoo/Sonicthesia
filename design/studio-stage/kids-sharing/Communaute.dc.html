@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Community, for kids</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141416}button{background:none;font:inherit;color:inherit;border:0;padding:0;cursor:pointer;touch-action:manipulation}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</helmet>
+<div style="box-sizing:border-box;width:1440px;height:1080px;background:#141416;color:#F2F0EC;font:400 22px/32px Inter,system-ui,sans-serif;position:relative;overflow:hidden;display:flex">
+<div style="box-sizing:border-box;width:232px;padding:40px 16px;border-right:1px solid #2E2E34;display:flex;flex-direction:column;gap:6px;flex-shrink:0"><div style="font-family:Sora,sans-serif;font-weight:700;font-size:24px;line-height:32px;padding:0 16px 28px">Sonicthesia</div><div style="height:56px;border-radius:12px;padding:0 16px;display:flex;align-items:center;font-weight:600;color:#A3A09A;">Home</div><div style="height:56px;border-radius:12px;padding:0 16px;display:flex;align-items:center;font-weight:600;color:#A3A09A;">Library</div><div style="height:56px;border-radius:12px;padding:0 16px;display:flex;align-items:center;font-weight:600;color:#A3A09A;">Learn</div><div style="height:56px;border-radius:12px;padding:0 16px;display:flex;align-items:center;font-weight:600;color:#A3A09A;">Create</div><div style="height:56px;border-radius:12px;padding:0 16px;display:flex;align-items:center;font-weight:600;background:#33291A;color:#F2A93B">Community</div></div>
+<div style="flex:1;min-width:0;padding:40px 48px;display:flex;flex-direction:column;gap:22px">
+<div><h1 style="margin:0;font-family:Sora,sans-serif;font-weight:700;font-size:40px;line-height:50px">Community</h1><div style="color:#A3A09A;">Games and courses made by other families, for children from age 3.</div></div>
+<div style="display:flex;align-items:center;gap:16px"><div style="display:flex;padding:6px;border-radius:16px;background:#1E1E22"><span style="height:52px;padding:0 18px;border-radius:12px;font:600 20px/52px Inter,sans-serif;white-space:nowrap;color:#A3A09A;">Songs</span><span style="height:52px;padding:0 18px;border-radius:12px;font:600 20px/52px Inter,sans-serif;white-space:nowrap;color:#A3A09A;">Courses</span><span style="height:52px;padding:0 18px;border-radius:12px;font:600 20px/52px Inter,sans-serif;white-space:nowrap;background:#F2A93B;color:#1A1200">For kids</span><span style="height:52px;padding:0 18px;border-radius:12px;font:600 20px/52px Inter,sans-serif;white-space:nowrap;color:#A3A09A;">Light plug-ins</span><span style="height:52px;padding:0 18px;border-radius:12px;font:600 20px/52px Inter,sans-serif;white-space:nowrap;color:#A3A09A;">Players</span></div><span style="flex:1"></span><a href="Main.dc.html" style="box-sizing:border-box;height:64px;padding:0 28px;border-radius:14px;border:1px solid #3A3A41;color:#F2F0EC;font:600 22px/62px Inter,sans-serif;text-decoration:none;white-space:nowrap">Make one</a></div>
+<div style="display:flex;gap:12px"><sc-for list="{{filters}}" as="f" hint-placeholder-count="6"><button onClick="{{f.pick}}" style="height:52px;padding:0 22px;border-radius:26px;font:600 20px/30px Inter,sans-serif;background:{{f.bg}};color:{{f.fg}}">{{f.t}}</button></sc-for></div>
+<div style="display:flex;flex-direction:column;gap:12px"><sc-for list="{{items}}" as="x" hint-placeholder-count="5"><div style="box-sizing:border-box;border-radius:20px;background:#1E1E22;height:120px;padding:0 24px 0 20px;display:flex;align-items:center;gap:20px"><span style="width:80px;height:80px;border-radius:18px;background:{{x.bg}};display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="50" height="50" viewBox="0 0 100 100" aria-hidden="true" style="flex-shrink:0"><path d="{{x.cover}}" fill="#F2F0EC"/></svg></span><div style="flex:1;min-width:0"><div style="font:600 24px/34px Inter,sans-serif">{{x.t}}</div><div style="color:#A3A09A;">{{x.sub}}</div></div><span style="height:44px;padding:0 18px;border-radius:22px;background:#2E2E34;font:600 19px/44px Inter,sans-serif">{{x.age}}</span><button onClick="{{x.open}}" style="width:124px;height:64px;border-radius:14px;font-weight:600;background:{{x.bbg}};color:{{x.bfg}}">{{x.b}}</button></div></sc-for></div>
+</div>
+<sc-if value="{{open}}" hint-placeholder-val="{{false}}"><div style="position:absolute;inset:0;background:#000000B8;display:flex;align-items:center;justify-content:center"><div role="dialog" aria-label="Add" style="box-sizing:border-box;width:860px;border-radius:28px;background:#25252A;padding:36px;display:flex;flex-direction:column;gap:26px">
+<div style="display:flex;align-items:center;gap:20px"><span style="width:96px;height:96px;border-radius:20px;background:{{o.bg}};display:flex;align-items:center;justify-content:center;flex-shrink:0"><svg width="60" height="60" viewBox="0 0 100 100" aria-hidden="true" style="flex-shrink:0"><path d="{{o.cover}}" fill="#F2F0EC"/></svg></span><div style="flex:1"><h2 style="margin:0;font-family:Sora,sans-serif;font-weight:700;font-size:32px;line-height:42px">{{o.t}}</h2><div style="color:#A3A09A;">{{o.sub}}</div></div></div>
+<div style="display:flex;flex-direction:column;gap:14px"><span style="font-weight:600">Tap a stone to hear it</span><div style="display:flex;gap:18px"><sc-for list="{{ostones}}" as="s" hint-placeholder-count="5"><button aria-label="{{s.name}}" onClick="{{s.play}}" style="width:104px;height:104px;border-radius:50%;background:{{s.bg}};display:flex;align-items:center;justify-content:center"><svg width="68" height="68" viewBox="0 0 100 100" fill="none" aria-hidden="true"><path d="{{s.icon}}" stroke="{{s.ink}}" stroke-width="{{s.sw}}" stroke-linecap="round" stroke-linejoin="round"/></svg></button></sc-for></div></div>
+<div style="display:flex;flex-direction:column;gap:14px"><span style="font-weight:600">For which child?</span><div style="display:flex;gap:14px"><sc-for list="{{kids}}" as="k" hint-placeholder-count="2"><button onClick="{{k.pick}}" style="flex:1;height:84px;border-radius:16px;box-sizing:border-box;border:3px solid {{k.bd}};background:#1E1E22;display:flex;align-items:center;gap:16px;padding:0 18px;font-weight:600"><span style="width:52px;height:52px;border-radius:50%;background:{{k.c}};color:#1A1200;font:700 24px/52px Sora,sans-serif;text-align:center">{{k.i}}</span>{{k.t}}</button></sc-for></div></div>
+<div style="display:flex;gap:14px;align-items:flex-start;color:#C2BFB8"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#5FD08A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0"><path d="M5 13l4 4L19 7"/></svg><span>Only notes and built-in pictures. Your child never sees a text or an image from a stranger.</span></div>
+<div style="display:flex;gap:14px"><button onClick="{{add}}" style="height:64px;min-width:180px;padding:0 32px;border-radius:14px;font-weight:600;background:{{addBg}};color:{{addFg}}">{{addT}}</button><button onClick="{{close}}" style="height:64px;padding:0 28px;border-radius:14px;font:600 22px/32px Inter,sans-serif;white-space:nowrap;flex-shrink:0;border:1px solid #3A3A41;background:#1E1E22;color:#F2F0EC;">Report</button><button onClick="{{close}}" style="height:64px;padding:0 28px;border-radius:14px;font:600 22px/32px Inter,sans-serif;white-space:nowrap;flex-shrink:0;border:1px solid #3A3A41;background:#1E1E22;color:#F2F0EC;">Cancel</button></div>
+</div></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+state = { f: 'all', open: null, pick: ['Zoé'], added: { 2: ['Zoé'] }, hit: null };
+COVER = {"moon": "M58 14A38 38 0 1 0 84 64 31 31 0 0 1 58 14z", "star": "M50 8l13 27 30 4-22 21 6 30-27-15-27 15 6-30L7 39l30-4z", "bell": "M50 12a26 26 0 0 1 26 26v22l10 14H14l10-14V38a26 26 0 0 1 26-26zM40 80h20a10 10 0 0 1-20 0z", "boat": "M46 10v48H14zM54 22v36h28zM10 66h80l-14 22H24z", "house": "M50 12l40 34H78v40H58V62H42v24H22V46H10z", "heart": "M50 86C10 58 10 20 34 20q12 0 16 12 4-12 16-12c24 0 24 38-16 66z", "fish": "M12 50q30-36 58 0l20-20v40L70 50q-28 36-58 0z", "tree": "M50 8l28 36H66l20 26H58v20H42V70H14l20-26H22z"};
+C = ['#F2A93B', '#7AA7FF', '#FF7A59', '#4FD1C5', '#B49CFF', '#B8E05A', '#FF8FB1', '#F2A93B'];
+TOPS = ['M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z', 'M33 30V14h4v16zM35 16a7 7 0 1 1 .1 0z', 'M8 30L14 6 32 26zM62 30L56 6 38 26z', 'M17 30L22 10 30 22 35 4 40 22 48 10 53 30z', 'M20 30L35 2 50 30z', 'M33 30V18C18 18 14 8 14 4C28 4 34 10 35 16C36 10 42 4 56 4C56 8 52 18 37 18V30z', 'M35 20L12 8V32zM35 20L58 8V32z', 'M18 30a11 11 0 1 1 .1 0zM52 30a11 11 0 1 1 .1 0z'];
+N = ['do', 'ré', 'mi', 'fa', 'sol', 'la', 'si', 'do'];
+SEMI = [0, 2, 4, 5, 7, 9, 11, 12];
+timers = [];
+run = 0;
+componentWillUnmount() { this.timers.forEach(clearTimeout); if (this.ac) this.ac.close(); }
+later(f, ms) { const r = this.run; this.timers.push(setTimeout(() => { if (r === this.run) f(); }, ms)); }
+sound(semi) {
+  try {
+    const A = window.AudioContext || window.webkitAudioContext;
+    this.ac = this.ac || new A(); if (this.ac.state === 'suspended') this.ac.resume();
+    const t = this.ac.currentTime, g = this.ac.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    g.connect(this.ac.destination);
+    [[1, 'triangle'], [2, 'sine']].forEach(([m, type]) => { const o = this.ac.createOscillator(); o.type = type; o.frequency.value = 261.63 * m * Math.pow(2, semi / 12); o.connect(g); o.start(t); o.stop(t + 1.2); });
+  } catch (e) {}
+}
+sing(i, show = true) { this.sound(this.SEMI[i]); if (!show) return; this.setState({ hit: i }); this.later(() => this.setState((s) => s.hit === i ? { hit: null } : {}), 300); }
+tune(notes) { this.run++; notes.forEach((n, i) => this.later(() => this.sing(n), 80 + i * 420)); }
+pic(st, ink = '#1A1200') {
+  if (st.kind === 'ear') return { icon: 'M30 84V26M70 84V58', sw: 13, ink };
+  if (st.kind === 'wake') return { icon: 'M14 42q13 14 26 0M60 42q13 14 26 0M36 68q14 12 28 0', sw: 8, ink };
+  const n = st.notes.slice(0, 6), dx = n.length > 1 ? 72 / (n.length - 1) : 0;
+  return { icon: n.map((v, i) => 'M' + (n.length > 1 ? 14 + i * dx : 50) + ' ' + (78 - v * 8) + 'h.1').join('') || 'M50 32v36M32 50h36', sw: n.length ? 13 : 8, ink };
+}
+look(i, o) {
+  const w = o.w, cell = o.cell, up = o.up, sh = o.shut;
+  return { color: this.C[i], top: this.TOPS[i], rad: w * 0.34 + 'px ' + w * 0.34 + 'px ' + w * 0.16 + 'px ' + w * 0.16 + 'px', eyes: sh ? 'M15 12q7 6 14 0M41 12q7 6 14 0' : 'M22 12h.1M48 12h.1', ew: sh ? 4 : 10, mouth: up ? 'M35 27h.1' : 'M27 25q8 8 16 0', mw: up ? 13 : 4,
+    style: `position:absolute;display:flex;flex-direction:column;width:${w}px;height:${o.h}px;left:${o.x + i * cell + (cell - w) / 2}px;bottom:${o.bottom}px;opacity:${o.dim ? 0.3 : 1};transform:${up ? 'translateY(-' + o.jump + 'px)' : o.sway ? 'rotate(8deg)' : 'none'};transition:transform .16s ease-out,opacity .3s` };
+}
+keyset(o) {
+  const cell = o.cell;
+  return {
+    whites: this.C.map((c, i) => { const on = o.lit === i || this.state.hit === i; return { name: this.N[i], label: o.names ? this.N[i] : '', press: () => o.press(i), style: `position:absolute;left:${o.x + i * cell + 3}px;bottom:0;width:${cell - 6}px;height:${o.h}px;border-radius:0 0 18px 18px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:${o.h * 0.09}px;box-sizing:border-box;background:${on ? c : '#F2F0EC'};${o.lit === i ? 'box-shadow:0 0 40px 8px ' + c + ';z-index:1' : ''}`, dot: `width:${o.dot}px;height:${o.dot}px;border-radius:50%;background:${on ? '#FFFFFF' : c};color:#1A1200;font:700 20px/${o.dot}px Inter,sans-serif;text-align:center` }; }),
+    blacks: [[1, 1], [2, 3], [4, 6], [5, 8], [6, 10]].map(([x, semi]) => ({ press: () => this.sound(semi), style: `position:absolute;z-index:2;left:${o.x + x * cell - cell * 0.25}px;bottom:${o.h * 0.45}px;width:${cell * 0.5}px;height:${o.h * 0.55}px;border-radius:0 0 12px 12px;background:#25252A` }))
+  };
+}
+ITEMS = [{"id": 0, "t": "Frère Jacques", "cover": "bell", "bg": "#6B3A1E", "kind": "course", "age": "4", "by": "moonlit_keys", "st": [{"kind": "ear", "notes": [0, 4, 4, 0]}, {"kind": "learn", "notes": [0, 1, 2, 0]}, {"kind": "learn", "notes": [2, 3, 4]}, {"kind": "learn", "notes": [4, 5, 4, 3, 2, 0]}, {"kind": "song", "notes": [0, 1, 2, 0, 2, 3, 4]}]}, {"id": 1, "t": "Row, row, row your boat", "cover": "boat", "bg": "#25365C", "kind": "course", "age": "4", "by": "theo", "st": [{"kind": "learn", "notes": [0, 0, 0]}, {"kind": "learn", "notes": [0, 1, 2]}, {"kind": "learn", "notes": [2, 1, 2, 3, 4]}, {"kind": "song", "notes": [0, 0, 0, 1, 2, 2, 1, 2, 3, 4]}]}, {"id": 2, "t": "Wake up the farm", "cover": "house", "bg": "#4A2740", "kind": "game", "age": "3", "by": "lina", "st": [{"kind": "wake", "notes": [0, 2, 4, 7]}]}, {"id": 3, "t": "Tall and small", "cover": "tree", "bg": "#1F4A46", "kind": "game", "age": "3", "by": "mira", "st": [{"kind": "ear", "notes": [0, 7, 0, 7]}]}, {"id": 4, "t": "Ode to Joy, first steps", "cover": "heart", "bg": "#4A2740", "kind": "course", "age": "5", "by": "theo", "st": [{"kind": "learn", "notes": [2, 2, 3, 4]}, {"kind": "learn", "notes": [4, 3, 2, 1]}, {"kind": "learn", "notes": [0, 0, 1, 2, 2, 1, 1]}, {"kind": "song", "notes": [2, 2, 3, 4, 4, 3, 2, 1, 0, 0, 1, 2, 2, 1, 1]}]}];
+renderVals() {
+  const s = this.state, KIDS = [['Zoé', '#FF8FB1'], ['Noé', '#7AA7FF']];
+  const row = (x) => { const who = s.added[x.id]; return { ...x, cover: this.COVER[x.cover], sub: (x.kind === 'course' ? 'Course, ' + x.st.length + ' stones' : 'Game') + ', by ' + x.by, age: x.age + ' and up', b: who ? 'Added' : 'Add', bbg: who ? '#1E3A2A' : '#2E2E34', bfg: who ? '#7BE0A2' : '#F2F0EC', open: () => this.setState({ open: x.id, pick: who || ['Zoé'] }) }; };
+  const F = [['all', 'All'], ['game', 'Games'], ['course', 'Courses'], ['3', '3 and up'], ['4', '4 and up'], ['5', '5 and up']], o = s.open === null ? null : row(this.ITEMS[s.open]);
+  return { filters: F.map(([id, t]) => ({ t, bg: s.f === id ? '#F2F0EC' : '#1E1E22', fg: s.f === id ? '#1A1200' : '#C2BFB8', pick: () => this.setState({ f: id }) })),
+    items: this.ITEMS.filter((x) => s.f === 'all' || x.kind === s.f || x.age === s.f).map(row), open: !!o, o: o || {}, close: () => { this.run++; this.setState({ open: null }); },
+    ostones: o ? o.st.map((x, i) => ({ ...this.pic(x), name: 'Stone ' + (i + 1), bg: this.C[i], play: () => this.tune(x.notes) })) : [],
+    kids: KIDS.map(([t, c]) => { const on = s.pick.includes(t); return { t, c, i: t[0], bd: on ? '#F2A93B' : '#3A3A41', pick: () => this.setState({ pick: on ? s.pick.filter((k) => k !== t) : [...s.pick, t] }) }; }),
+    add: () => { if (s.pick.length) this.setState({ added: { ...s.added, [s.open]: s.pick }, open: null }); }, addT: s.pick.length ? 'Add for ' + s.pick.join(' and ') : 'Choose a child', addBg: s.pick.length ? '#F2A93B' : '#1E1E22', addFg: s.pick.length ? '#1A1200' : '#A3A09A' };
+}
+}
+</script>
+</body>
+</html>

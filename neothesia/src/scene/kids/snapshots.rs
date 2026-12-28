@@ -135,11 +135,27 @@ fn render_shot(width: f32, pct: u16, shot: &Shot) -> image::RgbaImage {
                 tilt,
                 hold: if shot.name == "asleep" { 0.4 } else { 0.0 },
                 still: true,
+                corners: true,
             },
             &Layout::new(vw()),
         );
         if shot.panel {
-            view::panel(0.7, 10, shot.game.marks());
+            let rows = rows(&shot.game);
+            if matches!(shot.name, "panel-added" | "panel-remove") {
+                let scroll = WidgetId::new("kids-panel").with("scroll");
+                scroll_start_at(scroll, 10_000.0);
+            }
+            let confirm = (shot.name == "panel-remove").then(|| rows[1].key.clone());
+            view::panel(
+                0.7,
+                10,
+                shot.game.marks(),
+                view::PanelPacks {
+                    child: Some("Zoé"),
+                    rows: &rows,
+                    confirm: confirm.as_deref(),
+                },
+            );
         }
     })
 }
@@ -169,6 +185,201 @@ fn write_kids_pngs() {
         if shot.name == "panel" {
             render_shot(1920.0, 130, &shot)
                 .save(out.join("kids-panel-130.png"))
+                .unwrap();
+        }
+    }
+}
+
+// ------------------------------------------------------------- added games and courses
+
+use super::logic::PlayPack;
+use crate::ui::kit::WidgetId;
+use crate::ui::kit::containers::scroll_start_at;
+use kids_pack::{Activity, PackKind, Picture};
+
+type Stones = &'static [(Activity, &'static [usize])];
+
+const FIVE: Stones = &[
+    (Activity::Ear, &[0, 4, 4, 0]),
+    (Activity::Learn, &[0, 1, 2, 0]),
+    (Activity::Learn, &[2, 3, 4]),
+    (Activity::Wake, &[4, 5, 3]),
+    (Activity::Light, &[0, 1, 2, 0, 2, 3, 4]),
+];
+const EIGHT: Stones = &[
+    (Activity::Ear, &[0, 7]),
+    (Activity::Learn, &[0, 0, 0, 1, 2]),
+    (Activity::Light, &[2, 1, 1, 0]),
+    (Activity::Wake, &[0, 2, 4]),
+    (Activity::Learn, &[4, 5, 4, 3, 2, 0]),
+    (Activity::Light, &[7, 6, 5, 4]),
+    (Activity::Ear, &[2, 4, 2, 4]),
+    (Activity::Learn, &[0, 1, 2, 3, 4, 5, 6, 7]),
+];
+
+fn pack(key: &str, kind: PackKind, picture: Picture, stones: Stones, alone: usize) -> PlayPack {
+    PlayPack {
+        key: key.into(),
+        kind,
+        picture,
+        stones: stones
+            .iter()
+            .enumerate()
+            .map(|(i, &(activity, notes))| super::logic::PlayStone {
+                id: i as u32,
+                activity,
+                notes: notes.into(),
+            })
+            .collect(),
+        marks: (0..stones.len())
+            .map(|i| if i < alone { Mark::Alone } else { Mark::NotYet })
+            .collect(),
+    }
+}
+
+const TITLES: [&str; 8] = [
+    "Frère Jacques",
+    "Row, row, row your boat",
+    "Wake up the farm",
+    "Tall and small",
+    "Twinkle, twinkle, little star",
+    "Au clair de la lune",
+    "Mary had a little lamb",
+    "London Bridge",
+];
+
+/// The first `n` of the fixture's packs.
+fn packs(n: usize) -> Vec<PlayPack> {
+    let pictures = [
+        Picture::Bell,
+        Picture::Boat,
+        Picture::House,
+        Picture::Tree,
+        Picture::Star,
+        Picture::Moon,
+        Picture::Heart,
+        Picture::Fish,
+    ];
+    let one: Stones = &[(Activity::Wake, &[0, 2, 4])];
+    (0..n)
+        .map(|i| {
+            let (kind, stones) = match i {
+                0 | 1 => (PackKind::Course, FIVE),
+                _ => (PackKind::Game, one),
+            };
+            let alone = match i {
+                0 => 2,
+                2 => 1,
+                _ => 0,
+            };
+            pack(TITLES[i], kind, pictures[i], stones, alone)
+        })
+        .collect()
+}
+
+fn with_packs(name: &'static str, packs: Vec<PlayPack>, screen: Screen) -> Shot {
+    let mut shot = shot(name, Screen::Home);
+    shot.game.set_packs(packs, 0.0);
+    shot.game.go(screen, 0.0);
+    shot
+}
+
+/// A game of one stone, on its stage.
+fn stage(name: &'static str, stones: Stones) -> Shot {
+    let one = vec![pack("a", PackKind::Game, Picture::Bell, stones, 0)];
+    with_packs(name, one, Screen::PackStone { pack: 0, stone: 0 })
+}
+
+fn sharing_shots() -> Vec<Shot> {
+    let home = with_packs("home", packs(4), Screen::Home);
+    let shelf = with_packs("shelf", packs(4), Screen::Packs);
+    let full = with_packs("shelf-7", packs(7), Screen::Packs);
+    let mut second = with_packs("shelf-7-page-2", packs(7), Screen::Packs);
+    second.game.turn_page(true);
+    let course = |stones, alone| vec![pack("a", PackKind::Course, Picture::Bell, stones, alone)];
+    let five = with_packs("path", course(FIVE, 2), Screen::PackPath(0));
+    let eight = with_packs("path-8", course(EIGHT, 7), Screen::PackPath(0));
+    let one = with_packs("path-1", course(&FIVE[..1], 0), Screen::PackPath(0));
+
+    let tune: Stones = &[(Activity::Learn, &[0, 1, 2, 0])];
+    let mut listen = stage("listen", tune);
+    listen.game.tick(0.81);
+    listen.jumps = Some(0);
+    let mut light = stage("learn-light", tune);
+    light.game.tick(8.0);
+    let mut solo = stage("solo", tune);
+    solo.game.tick(8.0);
+    for note in [0, 1, 2, 0] {
+        solo.game.press(Key::White(note), 8.0);
+    }
+    solo.game.tick(9.0);
+    solo.game.press(Key::White(0), 9.0);
+    let follow: Stones = &[(
+        Activity::Light,
+        &[0, 2, 4, 2, 0, 2, 4, 5, 4, 2, 0, 1, 2, 1, 0, 7],
+    )];
+    let mut lit = stage("light", follow);
+    lit.game.press(Key::White(0), 0.0);
+    lit.game.press(Key::White(2), 0.0);
+    let mut wake = stage("wake", &[(Activity::Wake, &[0, 2, 4, 7])]);
+    wake.game.press(Key::White(0), 0.0);
+    wake.game.press(Key::White(2), 0.0);
+    let mut ear = stage("ear", &[(Activity::Ear, &[0, 4, 4, 0])]);
+    ear.game.tick(1.0);
+
+    let mut panel = with_packs("panel", packs(4), Screen::PackPath(0));
+    panel.panel = true;
+    panel.game.set_marks(marks());
+    let mut listed = with_packs("panel-added", packs(4), Screen::Home);
+    listed.panel = true;
+    listed.game.set_marks(marks());
+    let mut confirm = with_packs("panel-remove", packs(4), Screen::Home);
+    confirm.panel = true;
+
+    vec![
+        home, shelf, full, second, five, eight, one, listen, light, solo, lit, wake, ear, panel,
+        listed, confirm,
+    ]
+}
+
+/// The panel's lines for the fixture, the last pack hidden.
+fn rows(game: &Game) -> Vec<view::PanelRow> {
+    game.packs()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| view::PanelRow {
+            key: p.key.clone(),
+            title: p.key.clone(),
+            picture: p.picture,
+            status: view::pack_status(p.kind, &p.marks),
+            hidden: i == 3,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "writes PNGs; needs a GPU adapter"]
+fn write_kids_sharing_pngs() {
+    let out = std::env::var_os("KIDS_SHARING_PNG_DIR")
+        .map(std::path::PathBuf::from)
+        .expect("set KIDS_SHARING_PNG_DIR to the directory to write into");
+    std::fs::create_dir_all(&out).unwrap();
+    for shot in sharing_shots() {
+        // 1920 for every state; the other sizes only where they change the layout: the panel
+        // at 130 % text and the eight stones on a narrow canvas.
+        let mut views = vec![(1920.0, 100)];
+        match shot.name {
+            "panel-added" => views.push((1920.0, 130)),
+            "path-8" => views.push((1440.0, 100)),
+            _ => {}
+        }
+        for (width, pct) in views {
+            let suffix = if pct == 100 { "" } else { "-130" };
+            render_shot(width, pct, &shot)
+                .save(out.join(format!(
+                    "kids-packs-{}-{}{suffix}.png",
+                    shot.name, width as u32
+                )))
                 .unwrap();
         }
     }

@@ -1,6 +1,10 @@
 //! The Community page: browse, download, share and report songs, courses and light plug-ins.
 
 pub mod data;
+pub mod kids_add;
+pub mod kids_list;
+pub mod kids_share;
+pub mod kids_view;
 pub mod list;
 pub mod nickname_form;
 pub mod players;
@@ -23,19 +27,22 @@ use crate::community::share::{
 use crate::community::{Op, Request, Response};
 use crate::context::Context;
 use crate::gfx::KeyCode;
+use crate::scene::kids::{Out, play_sounds};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
 use crate::ui::kit::focus;
 use crate::ui::shell::{SidebarItem, content_rect};
 use community_proto::api::{ApiErrorCode, ItemKind, ItemSummary, Report, ReportReason};
 use data::Tab;
+use kids_add::{AddAct, AddDialog, AddState};
+use kids_view::add_dialog;
 use list::{ListAction, ListState, Step};
 use nickname_form::NicknameForm;
 use players::{PlayersAction, PlayersState, ProfileState};
 use plugins::{ADDED_TOAST, AddForm, PluginShareForm};
-use plugins_view::{AddAction, ShareAction, add_dialog, plugin_share_dialog};
+use plugins_view::{AddAction, ShareAction, add_dialog as plugin_add_dialog, plugin_share_dialog};
 use share_form::ShareForm;
 use std::time::Duration;
-use view::{recovery_dialog, report_dialog, share_dialog};
+use view::{KidsAction, recovery_dialog, report_dialog, share_dialog};
 
 pub use share_form::RIGHTS_TEXT;
 pub(crate) use view::{DialogAction, nickname_dialog};
@@ -320,7 +327,7 @@ impl Dialogs {
                     self.open = None;
                     return None;
                 };
-                match add_dialog(form) {
+                match plugin_add_dialog(form) {
                     AddAction::Add => return form.take_install(),
                     AddAction::Report => {
                         self.report_item = Some(form.item.clone());
@@ -363,6 +370,15 @@ fn tab_requests(
     if to == Tab::Players {
         requests.extend(players_refresh());
     }
+    // A list that never arrived is asked for again: its error was cleared with the tab change.
+    let listed = matches!(to, Tab::Songs | Tab::Courses | Tab::Plugins);
+    if listed && requests.is_empty() && !list.loaded {
+        requests.push(list.request());
+    }
+    // Asked every time, so that what the children have is read again.
+    if to == Tab::ForKids {
+        requests.push(list.kids.request());
+    }
     requests
 }
 
@@ -373,6 +389,8 @@ fn switch_tab(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab
     let kind = match to {
         Tab::Songs => community_proto::api::ItemKind::Song,
         Tab::Courses => community_proto::api::ItemKind::Course,
+        // Its own list: see `tab_requests`.
+        Tab::ForKids => return Vec::new(),
         Tab::Plugins => community_proto::api::ItemKind::LightPlugin,
         Tab::Space => return Vec::new(),
         Tab::Players if players_loaded => return Vec::new(),
@@ -394,9 +412,24 @@ pub struct CommunityScene {
     profile: ProfileState,
     dlg: Dialogs,
     error: Option<(String, bool)>,
+    /// The "Add" dialog of a kids game or course.
+    kids_add: Option<AddDialog>,
+    /// A row was opened, and something was clicked in the dialog: done in `update`, since
+    /// both touch the children's folders.
+    kids_open: Option<ItemSummary>,
+    kids_act: Option<AddAct>,
+    /// Stone notes to start or stop.
+    sounds: Vec<Out>,
+    /// Where `update` leads next.
+    leave_to: Option<NeothesiaEvent>,
     /// Go back to the page the player came from.
     leave: bool,
     space_host: space_glue::SpaceHost,
+}
+
+/// The folder of the local players.
+fn profiles_root() -> std::path::PathBuf {
+    neothesia_core::utils::resources::installation_data_dir().unwrap_or_default()
 }
 
 impl CommunityScene {
@@ -410,6 +443,11 @@ impl CommunityScene {
             profile: ProfileState::default(),
             dlg: Dialogs::new(),
             error: None,
+            kids_add: None,
+            kids_open: None,
+            kids_act: None,
+            sounds: Vec::new(),
+            leave_to: None,
             leave: false,
             space_host: Default::default(),
         }
@@ -478,6 +516,18 @@ impl CommunityScene {
     pub fn for_player(ctx: &mut Context, nickname: String) -> Self {
         let mut scene = Self::new(ctx, None);
         let requests = scene.show_player(nickname);
+        if server_url().is_some() {
+            for r in requests {
+                ctx.community.submit(r);
+            }
+        }
+        scene
+    }
+
+    /// Open the page on the "For kids" tab.
+    pub fn for_kids(ctx: &mut Context) -> Self {
+        let mut scene = Self::new(ctx, None);
+        let requests = tab_requests(&mut scene.tab, &mut scene.list, false, Tab::ForKids);
         if server_url().is_some() {
             for r in requests {
                 ctx.community.submit(r);
@@ -565,7 +615,102 @@ impl CommunityScene {
 
     fn refresh(&mut self, ctx: &mut Context) {
         self.error = None;
-        ctx.community.submit(self.list.request());
+        ctx.community.submit(match self.tab {
+            Tab::ForKids => self.list.kids.request(),
+            _ => self.list.request(),
+        });
+    }
+
+    /// The search, sort, pages and Retry of "For kids"; false for any other choice.
+    fn kids_list_action(&mut self, action: &ListAction) -> Option<Vec<Request>> {
+        if self.tab != Tab::ForKids {
+            return None;
+        }
+        let kids = &mut self.list.kids;
+        match action {
+            ListAction::Search => kids.page = 0,
+            ListAction::Sort(sort) => {
+                kids.sort = *sort;
+                kids.page = 0;
+            }
+            ListAction::Prev if kids.page > 0 => kids.page -= 1,
+            ListAction::Next if kids.has_more => kids.page += 1,
+            ListAction::Prev | ListAction::Next => return Some(Vec::new()),
+            ListAction::Retry => {}
+            ListAction::Download(_) | ListAction::Report(_) => return None,
+        }
+        Some(vec![Request::Info, kids.request()])
+    }
+
+    fn handle_kids(&mut self, ctx: &mut Context, action: KidsAction) {
+        match action {
+            KidsAction::Chip(chip) => {
+                if self.list.kids.set_chip(chip) {
+                    self.error = None;
+                    ctx.community.submit(self.list.kids.request());
+                }
+            }
+            KidsAction::Open(item) => self.kids_open = Some(item),
+            KidsAction::Delete(item) => ctx.community.submit(Request::DeleteItem {
+                kind: item.kind,
+                id: item.id,
+            }),
+            KidsAction::MakeOne => self.leave_to = Some(NeothesiaEvent::ShowKidsEditor(None)),
+        }
+    }
+
+    /// Open the Add dialog and ask for the file.
+    fn open_add(&mut self, item: ItemSummary, root: &std::path::Path, own: bool) -> Request {
+        let id = item.id.clone();
+        self.close_add();
+        self.kids_add = Some(AddDialog::new(item, root, own));
+        Request::FetchKidsPack(id)
+    }
+
+    /// Close the Add dialog; its notes stop.
+    fn close_add(&mut self) {
+        if let Some(mut dialog) = self.kids_add.take() {
+            self.sounds.extend(dialog.tune.stop());
+        }
+    }
+
+    /// What was clicked in the Add dialog. Returns a line for a toast.
+    fn add_act(&mut self, ctx: &mut Context, act: AddAct) -> Option<String> {
+        let dialog = self.kids_add.as_mut()?;
+        match act {
+            AddAct::Cancel => self.close_add(),
+            AddAct::Stone(i) => {
+                if let AddState::Ready(pack) = &dialog.state
+                    && let Some(stone) = pack.stones.get(i)
+                {
+                    let notes = stone.notes.clone();
+                    self.sounds.extend(dialog.tune.start(i, &notes));
+                }
+            }
+            AddAct::Retry => {
+                dialog.state = AddState::Loading;
+                ctx.community
+                    .submit(Request::FetchKidsPack(dialog.item.id.clone()));
+            }
+            AddAct::Report => {
+                let item = dialog.item.clone();
+                self.close_add();
+                self.request_account_then(ctx, Next::Report(item));
+            }
+            AddAct::Add => match dialog.confirm()? {
+                Ok(said) => {
+                    self.close_add();
+                    self.list.kids.read_installed(&profiles_root());
+                    return Some(said);
+                }
+                Err(message) => {
+                    // Some children may have it by now.
+                    self.list.kids.read_installed(&profiles_root());
+                    return Some(message);
+                }
+            },
+        }
+        None
     }
 
     fn apply(&mut self, ctx: &mut Context, response: Response) {
@@ -625,6 +770,39 @@ impl CommunityScene {
                     self.submit(ctx, r);
                 }
             }
+            Response::KidsListed {
+                query,
+                filter,
+                page,
+            } => {
+                if self.list.kids.apply_page(&query, filter, page) {
+                    self.error = None;
+                    self.list.kids.read_installed(&profiles_root());
+                }
+            }
+            Response::KidsPack { id, pack } => {
+                if let Some(dialog) = &mut self.kids_add {
+                    dialog.answer(&id, Ok(pack));
+                }
+            }
+            Response::KidsPackFailed { id, error } => {
+                if let Some(dialog) = &mut self.kids_add {
+                    dialog.answer(&id, Err(&error));
+                }
+            }
+            Response::ItemDeleted {
+                kind: ItemKind::KidsPack,
+                id,
+            } => {
+                if let Some((_, pack)) = id.split_once('/')
+                    && let Some(dir) = crate::utils::config_root()
+                    && let Err(e) = crate::kids_packs::forget_shared(&dir, pack)
+                {
+                    log::warn!("{e}");
+                }
+                ctx.toast.show("Deleted from Community".to_string());
+                self.refresh(ctx);
+            }
             Response::Failed { op, error } => self.apply_failure(ctx, op, &error),
             _ => {}
         }
@@ -668,6 +846,7 @@ impl CommunityScene {
                 toast = Some(user_message(error));
             }
             (Op::Players | Op::Submit | Op::Stats, _) => {}
+            (Op::Delete, _) => toast = Some(user_message(error)),
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
             (Op::Share, Some(CommunityDialog::Share)) => self.dlg.share_failed(error),
             (Op::Share, Some(CommunityDialog::SharePlugin)) => {
@@ -701,6 +880,15 @@ impl CommunityScene {
     }
 
     fn handle_list_action(&mut self, ctx: &mut Context, action: ListAction) {
+        if let Some(requests) = self.kids_list_action(&action) {
+            if !requests.is_empty() {
+                self.error = None;
+            }
+            for r in requests {
+                ctx.community.submit(r);
+            }
+            return;
+        }
         let downloading = matches!(action, ListAction::Download(_));
         match self.list.act(action) {
             Step::Nothing => {}
@@ -731,7 +919,7 @@ impl CommunityScene {
                 self.space_host.asked = false;
             }
             let requests = tab_requests(&mut self.tab, &mut self.list, self.players.loaded, to);
-            if to != Tab::Players && !requests.is_empty() {
+            if to != Tab::Players {
                 self.error = None;
             }
             for r in requests {
@@ -740,6 +928,9 @@ impl CommunityScene {
         }
         if let Some(action) = out.list {
             self.handle_list_action(ctx, action);
+        }
+        if let Some(action) = out.kids {
+            self.handle_kids(ctx, action);
         }
         if let Some(action) = out.players {
             for r in self.players_step(action) {
@@ -788,17 +979,7 @@ impl PlyScene for CommunityScene {
         self.list.scroll_top = true;
     }
 
-    fn on_data_changed(&mut self, ctx: &mut Context) {
-        self.on_library_updated(ctx);
-    }
-
-    /// The files of this computer may have changed: ask for the space again.
-    fn on_library_updated(&mut self, _ctx: &mut Context) {
-        self.space_host.asked = false;
-        self.space_host.stale = true;
-    }
-
-    fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
+    fn update(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
         let on_space = self.tab == Tab::Space;
         let answers = ctx
             .community
@@ -811,10 +992,46 @@ impl PlyScene for CommunityScene {
                 self.apply(ctx, response);
             }
         }
+        if let Some(item) = self.kids_open.take() {
+            let own = ctx
+                .community
+                .account
+                .as_ref()
+                .is_some_and(|a| a.nickname == item.uploader);
+            let request = self.open_add(item, &profiles_root(), own);
+            ctx.community.submit(request);
+        }
+        if let Some(act) = self.kids_act.take()
+            && let Some(line) = self.add_act(ctx, act)
+        {
+            ctx.toast.show(line);
+        }
+        if let Some(dialog) = &mut self.kids_add {
+            self.sounds.extend(dialog.tune.tick(delta.as_secs_f64()));
+        }
+        play_sounds(ctx, std::mem::take(&mut self.sounds));
+        if let Some(event) = self.leave_to.take() {
+            return Some(event);
+        }
         if std::mem::take(&mut self.leave) {
             return Some(NeothesiaEvent::Back);
         }
         self.space_update(ctx)
+    }
+
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.on_library_updated(ctx);
+    }
+
+    /// The files of this computer may have changed: ask for the space again.
+    fn on_library_updated(&mut self, _ctx: &mut Context) {
+        self.space_host.asked = false;
+        self.space_host.stale = true;
+    }
+
+    fn on_leave(&mut self, ctx: &mut Context) {
+        self.close_add();
+        play_sounds(ctx, std::mem::take(&mut self.sounds));
     }
 
     fn render(&mut self, ctx: &mut Context) {
@@ -839,6 +1056,11 @@ impl PlyScene for CommunityScene {
         );
         self.handle_outcome(ctx, out);
         self.render_dialog(ctx);
+        if let Some(dialog) = &mut self.kids_add
+            && let Some(act) = add_dialog(dialog)
+        {
+            self.kids_act = Some(act);
+        }
         self.space_dialogs(ctx);
     }
 }
@@ -910,7 +1132,7 @@ pub const REPORT_REASONS: [(&str, ReportReason); 4] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use community_proto::api::{ApiError, ItemKind};
+    use community_proto::api::ApiError;
 
     fn api(code: ApiErrorCode, existing: Option<ItemSummary>) -> ClientError {
         ClientError::Api(ApiError {
@@ -1307,6 +1529,16 @@ mod tests {
         ));
         assert!(switch_tab(&mut tab, &mut list, true, Tab::Courses).is_empty());
         assert_eq!((tab, list.kind), (Tab::Courses, ItemKind::Course));
+    }
+
+    #[test]
+    fn a_list_that_never_arrived_is_asked_for_again() {
+        let mut tab = Tab::Space;
+        let mut list = ListState::new();
+        let songs = tab_requests(&mut tab, &mut list, false, Tab::Songs);
+        assert!(matches!(&songs[..], [Request::List { .. }]));
+        list.loaded = true;
+        assert!(tab_requests(&mut tab, &mut list, false, Tab::Songs).is_empty());
     }
 
     /// Draw `f` inside one kit frame of a headless 1920-wide canvas; returns the shape count.
@@ -1929,3 +2161,8 @@ mod tests {
         assert_eq!(scene.list.downloaded.get("ann/c"), Some(&1));
     }
 }
+
+#[cfg(test)]
+mod kids_shots;
+#[cfg(test)]
+mod kids_tests;

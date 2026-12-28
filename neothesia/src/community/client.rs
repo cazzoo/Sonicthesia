@@ -11,6 +11,7 @@ use community_proto::space::{
     BuyPlaces, Device, DeviceName, LinkClaim, LinkCode, SpaceInfo, SpaceSongMeta,
 };
 use community_proto::sync::{SyncRequest, SyncResponse};
+use kids_pack::PackKind;
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -53,6 +54,7 @@ fn kind_path(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Song => "songs",
         ItemKind::Course => "courses",
+        ItemKind::KidsPack => "kids-packs",
         ItemKind::LightPlugin => "light-plugins",
     }
 }
@@ -68,6 +70,37 @@ fn enc(s: &str) -> String {
         }
     }
     out
+}
+
+/// The id as it goes into an address.
+fn id_path(kind: ItemKind, id: &str) -> String {
+    match kind {
+        ItemKind::Song => enc(id),
+        // `<nick>/<id>`: the slash separates two path segments.
+        ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin => {
+            id.split('/').map(enc).collect::<Vec<_>>().join("/")
+        }
+    }
+}
+
+fn list_path(kind: ItemKind, q: &ListQuery) -> String {
+    let sort = match q.sort {
+        Sort::New => "new",
+        Sort::Popular => "popular",
+    };
+    let mut path = format!("/v1/{}?sort={sort}&page={}", kind_path(kind), q.page);
+    if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
+        path.push_str(&format!("&q={}", enc(text.trim())));
+    }
+    path
+}
+
+/// The filters only the list of kids packs has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KidsFilter {
+    pub kind: Option<PackKind>,
+    /// 3 to 6.
+    pub age: Option<u8>,
 }
 
 /// Build the multipart body of an upload: a JSON `meta` part and the `file` part.
@@ -275,25 +308,32 @@ impl Client {
     }
 
     pub fn list(&self, kind: ItemKind, q: &ListQuery) -> ClientResult<ListPage> {
-        let sort = match q.sort {
-            Sort::New => "new",
-            Sort::Popular => "popular",
-        };
-        let mut path = format!("/v1/{}?sort={sort}&page={}", kind_path(kind), q.page);
-        if let Some(text) = q.q.as_deref().filter(|t| !t.trim().is_empty()) {
-            path.push_str(&format!("&q={}", enc(text.trim())));
+        let path = list_path(kind, q);
+        Self::json(&self.send("GET", &path, false, None, b"")?)
+    }
+
+    /// The list of kids packs, filtered by kind (game, course) and age (3 to 6).
+    pub fn list_kids_packs(&self, q: &ListQuery, filter: KidsFilter) -> ClientResult<ListPage> {
+        let mut path = list_path(ItemKind::KidsPack, q);
+        match filter.kind {
+            Some(PackKind::Game) => path.push_str("&kind=game"),
+            Some(PackKind::Course) => path.push_str("&kind=course"),
+            None => {}
+        }
+        if let Some(age) = filter.age {
+            path.push_str(&format!("&age={age}"));
         }
         Self::json(&self.send("GET", &path, false, None, b"")?)
     }
 
+    /// Delete an item of one's own; the server refuses anyone else.
+    pub fn delete_item(&self, kind: ItemKind, id: &str) -> ClientResult<()> {
+        let path = format!("/v1/{}/{}", kind_path(kind), id_path(kind, id));
+        self.send("DELETE", &path, true, None, b"").map(|_| ())
+    }
+
     pub fn download(&self, kind: ItemKind, id: &str) -> ClientResult<Vec<u8>> {
-        let id = match kind {
-            ItemKind::Song => enc(id),
-            // `<nick>/<own id>`: the slash separates two path segments.
-            ItemKind::Course | ItemKind::LightPlugin => {
-                id.split('/').map(enc).collect::<Vec<_>>().join("/")
-            }
-        };
+        let id = id_path(kind, id);
         self.send(
             "GET",
             &format!("/v1/{}/{id}/file", kind_path(kind)),

@@ -80,6 +80,9 @@ pub trait PlyScene {
     /// Song details: set the practice loop (1-based, inclusive bars) and the Practice mode.
     fn set_loop_bars(&mut self, _bars: (u32, u32)) {}
 
+    /// Another scene is about to take this one's place.
+    fn on_leave(&mut self, _ctx: &mut Context) {}
+
     /// The window is closing: save what the scene holds back until it is left.
     fn on_window_close(&mut self, _ctx: &mut Context) {}
 

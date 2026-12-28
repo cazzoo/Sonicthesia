@@ -27,6 +27,7 @@ enum Command {
 enum KindArg {
     Song,
     Course,
+    KidsPack,
     LightPlugin,
 }
 
@@ -35,6 +36,7 @@ impl From<KindArg> for ItemKind {
         match k {
             KindArg::Song => ItemKind::Song,
             KindArg::Course => ItemKind::Course,
+            KindArg::KidsPack => ItemKind::KidsPack,
             KindArg::LightPlugin => ItemKind::LightPlugin,
         }
     }

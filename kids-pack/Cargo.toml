@@ -1,0 +1,8 @@
+[package]
+name = "kids-pack"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+ron.workspace = true
+serde = { workspace = true, features = ["derive"] }

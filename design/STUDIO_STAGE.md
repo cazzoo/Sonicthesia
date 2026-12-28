@@ -191,6 +191,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Button | `button(id, rect, &ButtonProps{label, kind, size, icon, loading, enabled})` | Actions. Kinds Primary, Secondary, Ghost, Link (accent text), InfoLink (on info surfaces), Danger, DangerOutline (a Secondary with a danger-tone label: the entry point of a destructive flow that then asks to confirm); sizes Large 56, Medium 48, Small 44. `button_width(&props)` sizes it to its label |
 | Icon button | `icon_button(id, rect, Icon, "Label", ButtonKind, enabled)` | Toolbar actions; the label names the button (it draws no tooltip itself; wrap it in `tooltip` where one is wanted) |
 | Play button | `play_button(id, cx, cy, diameter)` | The round play control |
+| Filter chip | `filter_chip(id, rect, label, selected)`, `filter_chip_width(label)` | One choice of a row of filters: a pill, light when in use (Community, "For kids") |
 | Painters | `paint_button(rect, &props, visual)`, `paint_icon_button(rect, icon, kind, visual)`, `paint_play_button(cx, cy, diameter, playing, visual)` | Drawing only, for a caller that does its own hit testing (the play HUD). The immediate widgets call the same painters, so there is one look. `Visual` carries hover, press, focus and enabled state |
 | Toggle | `toggle(id, rect, &mut bool, label, enabled)` | On/off settings |
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
@@ -256,6 +257,7 @@ Overlays and feedback (`overlay.rs`, `toast.rs`)
 | Tooltip | `tooltip(id, anchor, text)` / `tooltip_deferred(...)` | Names for icon-only controls |
 | Tooltip painters | `paint_tooltip(anchor, text, key)`, `paint_tooltip_below(anchor, text, key)`, `tooltip_below(id, anchor, text)` | Above the anchor (below when there is no room), or always below, kept on the canvas. `key` is the shortcut hint |
 | Dialog painters | `paint_dialog_panel(rect)`, `paint_scrim()` | The dialog surface and the scrim, for a card whose input is not the kit's (the pause card) |
+| Form modal without a title | `form_modal_bare(id, width, dismissable, body_h, \|body\| ...)`; `form_modal_bare_rect`, `form_modal_bare_body` | A form modal whose body draws its own heading: a picture beside a name, a centred message (kids add and share dialogs) |
 | Toasts | `Toasts::show(ToastKind, msg)`, `show_with_action(kind, msg, label, key)`, `take_actions()`, `render()` | Short messages at the bottom right. Info, Success and Warning disappear after 4 s; Errors stay until closed. At most 4 are visible; overflow drops the oldest non-error |
 
 Containers and navigation (`containers.rs`)
@@ -466,6 +468,17 @@ Create landing
 - The balance ("Balance: {n} min", "Buy minutes") appears once the server has answered. "Buy minutes" opens Transcribe with the packs open.
 - Escape order: dialog, then the editor or Transcribe back to the landing, then Back. Escape does nothing during a take.
 
+For a child (`neothesia/src/scene/create/kids/`)
+
+- The landing's "For a child" card, at the right of the header, opens "Make something for a child": A game, A course, and the drafts under "Already made" (Open, and Delete with a confirm). Mockup: `design/studio-stage/kids-sharing/Main.dc.html`.
+- The editor writes notes from a real keyboard in any octave, the computer keyboard or a click; only white keys count. A game has one stone, a course up to 8, a stone up to 16 notes.
+- The draft saves itself shortly after a change and when the page goes away. A new draft with no title and no note leaves no file. An unreadable draft is not listed and never deleted by itself.
+- "Give to a child" uses `ui/child_chooser.rs` (also for Community). Giving again updates the child's copy and keeps the marks.
+- "Share" saves the draft and opens the share form (see Community, "For kids"); the draft is read again when it closes. Rows under "Already made" say "shared" or "not shared yet".
+- "Try it" is `kids::Preview` on the whole stage, with an "Edit" button. Escape closes the picker or dialog, then the try-out, then the title field, then the editor, then the page.
+- The piano is kids mode's (`kids::view::paint_keys`, `kids::art`), smaller, with fixed key colours in every theme.
+- Snapshots: `KIDS_SHARING_PNG_DIR=$PWD/design/studio-stage/kids-sharing cargo test -p neothesia write_kids_editor_pngs -- --ignored`.
+
 Editor and dark-stage roll
 
 - The piano roll draws inside `with_theme(ThemeKind::Dark)`, or `HighContrast` in high-contrast mode. The page chrome follows the app theme.
@@ -478,11 +491,19 @@ Nav lock
 
 Community
 
-- Tabs: Songs, Courses and Players. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
+- Tabs: Songs, Courses, For kids, Light plug-ins, Players and My space. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
 - States: four `skeleton_row`s with "Loading...", "Nothing here yet." for an empty list, and an inline danger banner for other errors.
 - "Can't reach the server" is an `empty_state` with Retry. With no server URL in the build, the page shows "Community isn't available in this build" with no tabs.
 - The Players tab reloads Following and Feed after every Follow or Unfollow. Escape closes the open dialog or menu first, then the profile, then Back.
 - The recovery-code dialog closes only with "I saved it", not with Escape or the scrim.
+
+For kids (`scene/community/kids_{list,view,add,share}.rs`)
+
+- Filter chips (All, Games, Courses, 3, 4 and 5 and up), one at a time, combine with search, sort and pages. "Make one" opens the editor's start page.
+- A row has the pack's picture, title, "Course, 5 stones, by nickname", the age and Add, Added or Update; its menu has Report, and Delete for one's own.
+- The add dialog fetches the file on open (loading and error states), plays a stone on a tap and uses the child chooser. Update replaces the pack for every child who has the community copy and keeps their marks. A child given it from the editor on this computer counts as having it.
+- The share form (`KidsShareForm`) is drawn by the editor over itself: nickname first when there is none, then title, age (3 to 6) and the rights tick. Sharing the same draft again says "Share the update".
+- Snapshots: `kids_shots.rs`, pictures `kids-community-*` in `design/studio-stage/kids-sharing/`.
 
 Nickname avatars
 
@@ -658,6 +679,13 @@ The learning path
 - Characters jump lower in a lesson, so that they never cover the dots.
 - While the grown-ups' panel is open the lesson is held; closing it starts the listening again, or the wait.
 - Marks are saved as soon as a stone ends, in `kids-learning` in the player's folder, and shown under "Learning" in the grown-ups' panel. A mark never goes down.
+
+Added games and courses
+
+- A fifth door (purple, a gift and pictures) shows only when the child has at least one shown pack; with none the home has its four doors.
+- The shelf has 6 tiles a page (3 x 2), one picture each and no text, with a star when every stone was played alone. A game goes straight to its activity and back; a course opens a zigzag path of 1 to 8 stones with the same opening rule as the learning path.
+- Four activities: Learn, Follow the light, Who sang and Wake the notes. Packs are in `kids-packs/` in the child's folder (`kids_packs.rs`), each with its marks beside it. Kids mode never reaches the network.
+- The grown-ups' panel lists added packs with their progress, Shown or Hidden, and Remove with a confirm.
 
 Snapshots
 

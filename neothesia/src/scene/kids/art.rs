@@ -3,7 +3,10 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::gfx::{Color, Vec2, draw_convex, draw_line, draw_triangles};
+use kids_pack::{Activity, Picture};
+
+use crate::gfx::{Color, Vec2, draw_convex, draw_line, draw_rounded_rectangle, draw_triangles};
+use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 use neothesia_core::design::studio::NOTE_PALETTE;
 
@@ -23,6 +26,9 @@ pub const PINE: Color = Color::from_hex(0x1F4A46);
 pub const MEADOW: Color = Color::from_hex(0x2F6B45);
 pub const DUSK: Color = Color::from_hex(0x4A3A78);
 pub const CREAM: Color = Color::from_hex(0xF2F0EC);
+/// The black keys of the editor's keyboard, and one of them pressed.
+pub const EBONY: Color = Color::from_hex(0x25252A);
+pub const EBONY_LIT: Color = Color::from_hex(0x3A3A41);
 /// The door of the learning path.
 pub const BROWN: Color = Color::from_hex(0x6B3A1E);
 /// The path between the stones, a phase not current, a dot not yet played, and the icon of
@@ -466,6 +472,208 @@ fn picture(x: f32, y: f32, size: f32) -> Space {
     Space::new(pt(x, y), size / 100.0)
 }
 
+/// The door of the added games and courses.
+pub const VIOLET: Color = Color::from_hex(0x4B3F8F);
+
+/// The colours of a pack's picture: (the tile behind it, the drawing).
+pub fn picture_colors(which: Picture) -> (Color, Color) {
+    let (bg, ink) = match which {
+        Picture::Moon => (0x4A3A78, 0xF2F0EC),
+        Picture::Star => (0x2F6B45, 0xF2A93B),
+        Picture::Bell => (0x6B3A1E, 0xF2A93B),
+        Picture::Boat => (0x25365C, 0x7AA7FF),
+        Picture::House => (0x4A2740, 0xFF8FB1),
+        Picture::Heart => (0x5C2A2E, 0xFF7A59),
+        Picture::Fish => (0x1C3D57, 0x4FD1C5),
+        Picture::Tree => (0x1F4A46, 0xB8E05A),
+    };
+    (Color::from_hex(bg), Color::from_hex(ink))
+}
+
+/// A pack's picture in `color`, as large as fits in the middle of `rect`.
+pub fn draw_picture(rect: Rect, which: Picture, color: Color) {
+    let size = rect.w.min(rect.h);
+    let space = picture(
+        rect.x + (rect.w - size) / 2.0,
+        rect.y + (rect.h - size) / 2.0,
+        size,
+    );
+    let fill = |points: &[(f32, f32)]| {
+        let points: Vec<Vec2> = points.iter().map(|&(x, y)| pt(x, y)).collect();
+        space.polygon(&points, color);
+    };
+    match which {
+        Picture::Moon => {
+            let (top, tip) = (pt(58.0, 14.0), pt(84.0, 64.0));
+            let mut outline = vec![top];
+            outline.extend(svg_arc(top, tip, 38.0, true, false));
+            outline.extend(svg_arc(tip, top, 31.0, false, true));
+            outline.pop();
+            space.polygon(&outline, color);
+        }
+        Picture::Star => fill(&[
+            (50.0, 8.0),
+            (63.0, 35.0),
+            (93.0, 39.0),
+            (71.0, 60.0),
+            (77.0, 90.0),
+            (50.0, 75.0),
+            (23.0, 90.0),
+            (29.0, 60.0),
+            (7.0, 39.0),
+            (37.0, 35.0),
+        ]),
+        Picture::Bell => {
+            let mut body = vec![pt(50.0, 12.0)];
+            body.extend(svg_arc(pt(50.0, 12.0), pt(76.0, 38.0), 26.0, false, true));
+            body.extend([pt(76.0, 60.0), pt(86.0, 74.0), pt(14.0, 74.0)]);
+            body.extend([pt(24.0, 60.0), pt(24.0, 38.0)]);
+            body.extend(svg_arc(pt(24.0, 38.0), pt(50.0, 12.0), 26.0, false, true));
+            body.pop();
+            space.polygon(&body, color);
+            let mut clapper = vec![pt(40.0, 80.0), pt(60.0, 80.0)];
+            clapper.extend(svg_arc(pt(60.0, 80.0), pt(40.0, 80.0), 10.0, false, true));
+            clapper.pop();
+            space.polygon(&clapper, color);
+        }
+        Picture::Boat => {
+            fill(&[(46.0, 10.0), (46.0, 58.0), (14.0, 58.0)]);
+            fill(&[(54.0, 22.0), (82.0, 58.0), (54.0, 58.0)]);
+            fill(&[(10.0, 66.0), (90.0, 66.0), (76.0, 88.0), (24.0, 88.0)]);
+        }
+        Picture::House => fill(&[
+            (50.0, 12.0),
+            (90.0, 46.0),
+            (78.0, 46.0),
+            (78.0, 86.0),
+            (58.0, 86.0),
+            (58.0, 62.0),
+            (42.0, 62.0),
+            (42.0, 86.0),
+            (22.0, 86.0),
+            (22.0, 46.0),
+            (10.0, 46.0),
+        ]),
+        Picture::Heart => {
+            let mut outline = vec![pt(50.0, 86.0)];
+            outline.extend(cubic(
+                pt(50.0, 86.0),
+                pt(10.0, 58.0),
+                pt(10.0, 20.0),
+                pt(34.0, 20.0),
+            ));
+            outline.extend(&curve(pt(34.0, 20.0), pt(46.0, 20.0), pt(50.0, 32.0))[1..]);
+            outline.extend(&curve(pt(50.0, 32.0), pt(54.0, 20.0), pt(66.0, 20.0))[1..]);
+            outline.extend(cubic(
+                pt(66.0, 20.0),
+                pt(90.0, 20.0),
+                pt(90.0, 58.0),
+                pt(50.0, 86.0),
+            ));
+            outline.pop();
+            space.polygon(&outline, color);
+        }
+        // The tail apart from the body: they only touch at a point.
+        Picture::Fish => {
+            let mut body = curve(pt(12.0, 50.0), pt(42.0, 14.0), pt(70.0, 50.0));
+            body.extend(&curve(pt(70.0, 50.0), pt(42.0, 86.0), pt(12.0, 50.0))[1..]);
+            body.pop();
+            space.polygon(&body, color);
+            fill(&[(68.0, 50.0), (90.0, 30.0), (90.0, 70.0)]);
+        }
+        Picture::Tree => fill(&[
+            (50.0, 8.0),
+            (78.0, 44.0),
+            (66.0, 44.0),
+            (86.0, 70.0),
+            (58.0, 70.0),
+            (58.0, 90.0),
+            (42.0, 90.0),
+            (42.0, 70.0),
+            (14.0, 70.0),
+            (34.0, 44.0),
+            (22.0, 44.0),
+        ]),
+    }
+}
+
+/// The pictures on the door of the added packs: a boat, a bell, a heart and a gift box.
+pub fn door_gift(door: Rect) {
+    let unit = door.w / 240.0;
+    let at = |x: f32, y: f32, size: f32| {
+        Rect::new(
+            door.x + x * unit,
+            door.y + y * unit,
+            size * unit,
+            size * unit,
+        )
+    };
+    draw_picture(at(24.0, 26.0, 78.0), Picture::Boat, note_color(1));
+    draw_picture(at(138.0, 62.0, 78.0), Picture::Bell, note_color(0));
+    draw_picture(at(66.0, 112.0, 70.0), Picture::Heart, note_color(6));
+    let (w, h) = (170.0 * unit, 119.0 * unit);
+    let gift = Space::new(
+        pt(door.x + (door.w - w) / 2.0, door.bottom() - 20.0 * unit - h),
+        w / 200.0,
+    );
+    let lilac = note_color(4);
+    for (x, y, w, h, color) in [
+        (4.0, 8.0, 192.0, 36.0, lilac),
+        (16.0, 52.0, 168.0, 84.0, lilac),
+        (84.0, 8.0, 32.0, 36.0, CREAM),
+        (84.0, 52.0, 32.0, 84.0, CREAM),
+    ] {
+        gift.convex(&rounded(x, y, w, h, [0.0; 4]), color);
+    }
+}
+
+/// The colour of the stone at this place on a path.
+pub fn stone_color(i: usize) -> Color {
+    note_color(i % 8)
+}
+
+/// What a stone of a pack holds, `size` wide around `x`, `y`: two bars to tell who sang,
+/// closed eyes to wake, else up to six dots that follow the notes (a plus when there is
+/// none yet).
+pub fn pack_stone_icon(activity: Activity, notes: &[u8], x: f32, y: f32, size: f32, color: Color) {
+    let space = picture(x - size / 2.0, y - size / 2.0, size);
+    match activity {
+        Activity::Ear => stone_icon(0, x, y, size, color),
+        Activity::Wake => {
+            for (from, by, to) in [
+                ((14.0, 42.0), (27.0, 56.0), (40.0, 42.0)),
+                ((60.0, 42.0), (73.0, 56.0), (86.0, 42.0)),
+                ((36.0, 68.0), (50.0, 80.0), (64.0, 68.0)),
+            ] {
+                let eye = curve(pt(from.0, from.1), pt(by.0, by.1), pt(to.0, to.1));
+                space.stroke(&eye, 8.0, color);
+            }
+        }
+        Activity::Learn | Activity::Light => {
+            let notes = &notes[..notes.len().min(6)];
+            if notes.is_empty() {
+                space.stroke(&quad([(50.0, 32.0), (50.0, 68.0)]), 8.0, color);
+                space.stroke(&quad([(32.0, 50.0), (68.0, 50.0)]), 8.0, color);
+            }
+            for (i, &note) in notes.iter().enumerate() {
+                let x = match notes.len() {
+                    1 => 50.0,
+                    n => 14.0 + i as f32 * 72.0 / (n - 1) as f32,
+                };
+                space.disc(x, 78.0 - f32::from(note) * 8.0, 6.5, color);
+            }
+        }
+    }
+}
+
+/// The tile of a pack: its colour and its picture.
+pub fn pack_tile(rect: Rect, which: Picture, radius: f32) {
+    let (bg, ink) = picture_colors(which);
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius, bg);
+    let side = rect.w.min(rect.h) * 0.58;
+    draw_picture(rect.centered(side, side), which, ink);
+}
+
 /// Au clair de la lune: a crescent.
 pub fn moon(x: f32, y: f32, size: f32) {
     let (top, tip) = (pt(62.0, 10.0), pt(90.0, 66.0));
@@ -633,8 +841,12 @@ pub enum PhaseIcon {
 
 /// A phase's icon in dark ink, `size` wide around `x`, `y`.
 pub fn phase_icon(icon: PhaseIcon, x: f32, y: f32, size: f32) {
+    phase_icon_in(icon, x, y, size, c(theme().on_accent));
+}
+
+/// [`phase_icon`] in the colour `ink`.
+pub fn phase_icon_in(icon: PhaseIcon, x: f32, y: f32, size: f32, ink: Color) {
     let space = Space::new(pt(x - size / 2.0, y - size / 2.0), size / 24.0);
-    let ink = c(theme().on_accent);
     let line = |points: &[Vec2]| space.stroke(points, 2.4, ink);
     match icon {
         PhaseIcon::Ear => {

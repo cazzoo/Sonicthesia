@@ -1,4 +1,5 @@
-//! Preparing and uploading songs, courses and light plug-ins. No local path ever leaves the computer.
+//! Preparing and uploading songs, courses, kids packs and light plug-ins. No local path ever leaves
+//! the computer.
 
 use super::client::{Client, ClientError};
 use community_proto::api::{ApiErrorCode, ItemKind, ItemSummary, ShareMeta};
@@ -53,10 +54,26 @@ pub struct CourseShare {
     pub ron: String,
 }
 
+/// A draft ready to upload. Only [`prepare_kids_share`] makes one, from the player's own
+/// drafts, so a pack downloaded from someone else can never be shared again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KidsShare {
+    ron: String,
+}
+
+/// Read a finished draft for sharing. The server takes title and age from the file, so
+/// `meta` carries only the rights tick (and the title, to show).
+pub fn prepare_kids_share(data_dir: &Path, id: &str) -> Result<(KidsShare, ShareMeta), String> {
+    let draft = crate::kids_packs::load_draft(data_dir, id)?;
+    let ron = kids_pack::to_text(&draft)?;
+    Ok((KidsShare { ron }, default_meta(draft.title, String::new())))
+}
+
 /// What `run_share` uploads.
 pub enum ShareItem {
     Song(Vec<u8>),
     Course(CourseShare),
+    KidsPack(KidsShare),
     /// The text of a `.lightplugin` file.
     LightPlugin(Vec<u8>),
 }
@@ -148,6 +165,7 @@ pub fn run_share(
 ) -> Result<ItemSummary, ClientError> {
     match item {
         ShareItem::Song(bytes) => client.share(ItemKind::Song, bytes, meta),
+        ShareItem::KidsPack(pack) => client.share(ItemKind::KidsPack, pack.ron.into_bytes(), meta),
         ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta),
         ShareItem::Course(course) => {
             for (path, _) in &course.songs {

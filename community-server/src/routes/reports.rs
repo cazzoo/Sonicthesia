@@ -12,6 +12,7 @@ pub fn kind_str(k: ItemKind) -> &'static str {
     match k {
         ItemKind::Song => "song",
         ItemKind::Course => "course",
+        ItemKind::KidsPack => "kids_pack",
         ItemKind::LightPlugin => "light_plugin",
     }
 }

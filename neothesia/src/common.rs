@@ -178,8 +178,12 @@ pub enum NeothesiaEvent {
     ShowCreate {
         open: Option<std::path::PathBuf>,
     },
+    /// Make a game or a course for a child: on this draft, or on the start page.
+    ShowKidsEditor(Option<String>),
     /// Show the Community page.
     ShowCommunity,
+    /// Open the Community page on the "For kids" tab.
+    ShowKidsCommunity,
     /// "Get your space back" on a computer with no account. The page comes with the space
     /// settings; until then `app.rs` opens Settings > Community.
     ShowGetSpaceBack,

@@ -1,5 +1,10 @@
-//! One stone of the learning path: listen, play with the light, then without it. The first
-//! stone trains the ear instead. No drawing, and time is passed in as seconds.
+//! One stone of a path: listen, play with the light, then without it; or only follow the
+//! light; or wake the characters; or train the ear. Built-in stones and the stones of a pack
+//! run on the same rules. No drawing, and time is passed in as seconds.
+
+use std::rc::Rc;
+
+use kids_pack::Activity;
 
 use super::logic::Tune;
 
@@ -70,7 +75,9 @@ fn notes(stone: usize) -> &'static [usize] {
 
 #[derive(Debug)]
 pub struct Lesson {
-    stone: usize,
+    activity: Activity,
+    /// The characters to press, in order.
+    notes: Rc<[usize]>,
     phase: Phase,
     pos: usize,
     /// When the phase began, or the last right key.
@@ -86,21 +93,53 @@ pub struct Lesson {
 }
 
 impl Lesson {
+    /// A stone of the built-in path.
     pub fn new(stone: usize, now: f64) -> Self {
+        let activity = if stone == EAR {
+            Activity::Ear
+        } else {
+            Activity::Learn
+        };
+        Self::with(activity, notes(stone).into(), now)
+    }
+
+    /// `notes` are characters, and there is at least one.
+    pub fn with(activity: Activity, notes: Rc<[usize]>, now: f64) -> Self {
+        let one_pass = matches!(activity, Activity::Light | Activity::Wake);
         Self {
-            stone,
-            phase: Phase::Listen,
+            activity,
+            notes,
+            // With nothing to listen to first, the key is lit from the start.
+            phase: if one_pass {
+                Phase::Light
+            } else {
+                Phase::Listen
+            },
             pos: 0,
             since: now,
             sung: 0,
-            due: (stone == EAR).then_some(now + LEAD_SECS),
+            due: (activity == Activity::Ear).then_some(now + LEAD_SECS),
             help: false,
             helped: false,
         }
     }
 
+    pub fn activity(&self) -> Activity {
+        self.activity
+    }
+
     pub fn is_ear(&self) -> bool {
-        self.stone == EAR
+        self.activity == Activity::Ear
+    }
+
+    /// Whether this is one lit pass, with no listening and no playing alone.
+    pub fn is_one_pass(&self) -> bool {
+        matches!(self.activity, Activity::Light | Activity::Wake)
+    }
+
+    /// The notes already played in this phase.
+    pub fn played(&self) -> &[usize] {
+        &self.notes[..self.pos]
     }
 
     pub fn phase(&self) -> Phase {
@@ -113,8 +152,8 @@ impl Lesson {
     }
 
     /// The characters of this stone, in order.
-    pub fn notes(&self) -> &'static [usize] {
-        notes(self.stone)
+    pub fn notes(&self) -> &[usize] {
+        &self.notes
     }
 
     /// How many notes show as done: those sung while listening, those played otherwise.
@@ -148,7 +187,7 @@ impl Lesson {
     pub fn target(&self) -> Option<usize> {
         match self.phase {
             Phase::Listen => None,
-            Phase::Light | Phase::Solo => notes(self.stone).get(self.pos).copied(),
+            Phase::Light | Phase::Solo => self.notes.get(self.pos).copied(),
         }
     }
 
@@ -177,14 +216,14 @@ impl Lesson {
         self.pos += 1;
         self.since = now;
         self.help = false;
-        let complete = self.pos == notes(self.stone).len();
+        let complete = self.pos == self.notes.len();
         if self.is_ear() {
             self.due = (!complete).then_some(now + NEXT_SECS);
             if !complete {
                 self.phase = Phase::Listen;
             }
         }
-        if complete && self.phase == Phase::Solo {
+        if complete && (self.phase == Phase::Solo || self.is_one_pass()) {
             Pressed::Done
         } else {
             Pressed::Right
@@ -193,10 +232,13 @@ impl Lesson {
 
     /// Move time on. Returns the notes to sing now.
     pub fn tick(&mut self, now: f64) -> Vec<Sung> {
-        let notes = notes(self.stone);
+        let notes = self.notes.clone();
         let mut out = Vec::new();
+        if self.is_one_pass() {
+            return out;
+        }
         if self.is_ear() {
-            if self.due.is_some_and(|at| now >= at) {
+            if self.due.is_some_and(|at| now >= at) && self.pos < notes.len() {
                 self.due = None;
                 self.phase = Phase::Solo;
                 out.push(Sung {
@@ -240,6 +282,9 @@ impl Lesson {
 
     /// The ear button: hear it again. It is not help, and help already had stays counted.
     pub fn replay(&mut self, now: f64) {
+        if self.is_one_pass() {
+            return;
+        }
         if self.is_ear() {
             self.due = Some(now);
         } else {
