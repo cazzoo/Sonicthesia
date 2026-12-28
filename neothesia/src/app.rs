@@ -81,6 +81,8 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         | E::FinishFirstRun
         | E::LeaveKids
         | E::ShowFirstRun
+        // Passed on as another event.
+        | E::ShowGetSpaceBack
         | E::MidiInput { .. } => return None,
     })
 }
@@ -895,6 +897,11 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
+            NeothesiaEvent::ShowGetSpaceBack => {
+                self.event_queue.push(NeothesiaEvent::ShowSettingsSection(
+                    crate::scene::settings::SettingsSection::Community,
+                ));
+            }
             NeothesiaEvent::ShowCommunityPlugins => {
                 let scene = crate::scene::community::CommunityScene::for_plugins(&mut self.context);
                 self.set_scene(Box::new(scene));

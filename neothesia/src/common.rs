@@ -180,6 +180,9 @@ pub enum NeothesiaEvent {
     },
     /// Show the Community page.
     ShowCommunity,
+    /// "Get your space back" on a computer with no account. The page comes with the space
+    /// settings; until then `app.rs` opens Settings > Community.
+    ShowGetSpaceBack,
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
     /// Show the Community page on the light plug-ins.

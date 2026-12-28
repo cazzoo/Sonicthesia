@@ -371,6 +371,34 @@ fn a_downloaded_catalogue_song_joins_the_space() {
 }
 
 #[test]
+fn a_listing_names_a_song_downloaded_without_a_title_once() {
+    let srv = server();
+    let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
+    sharer.create_account("bob").unwrap();
+    let item = sharer
+        .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
+        .unwrap();
+    let mut a = Pc::new(&srv);
+    let dir = download::songs_dir_in(a.base.path());
+    let file = download::install_song_in(&dir, &midi(72)).unwrap();
+    assert_eq!(download::song_title(&file), None);
+    let list = || Request::List {
+        kind: ItemKind::Song,
+        query: ListQuery::default(),
+    };
+    assert!(matches!(a.ask(list()), Response::Listed { .. }));
+    assert_eq!(
+        download::song_title(&file).map(|t| t.0).as_deref(),
+        Some("Ode to Joy")
+    );
+    assert_eq!(file.file_stem().unwrap().to_str(), Some(item.id.as_str()));
+    // The library is scanned again, and only the first time.
+    a.ask(list());
+    let scans = a.events.iter().filter(|e| **e == AppEvent::SongsFetched);
+    assert_eq!(scans.count(), 1);
+}
+
+#[test]
 fn a_failed_pick_is_tried_again_at_the_next_sync() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));

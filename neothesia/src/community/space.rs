@@ -72,9 +72,22 @@ pub struct Space {
     fetching: bool,
     fetched: bool,
     sync_after_scan: bool,
+    /// A song page was opened from My space: the Community page reopens on that tab.
+    pub reopen: bool,
 }
 
 impl Space {
+    /// A downloaded file that is a song of the player's own, not a catalogue one.
+    pub fn is_private_song(&self, path: &Path) -> bool {
+        let Some(sha) = path.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        self.info
+            .iter()
+            .flat_map(|i| &i.songs)
+            .any(|s| s.id == sha && !s.from_catalogue)
+    }
+
     pub(super) fn load(base: Option<&Path>) -> Space {
         let info = base
             .and_then(|b| std::fs::read(b.join(INFO_FILE)).ok())
@@ -486,8 +499,32 @@ impl Worker {
         }
     }
 
+    /// Name the downloaded files that have no title yet (the library would show their
+    /// fingerprint). `songs` are `(sha, title, subtitle)`.
+    pub(super) fn name_songs<'a>(&self, songs: impl Iterator<Item = (&'a str, &'a str, &'a str)>) {
+        let Some(dir) = self.base.as_ref().map(|b| download::songs_dir_in(b)) else {
+            return;
+        };
+        for (sha, title, subtitle) in songs {
+            if local::song_path_in(&dir, sha).is_some()
+                && !dir.join(format!("{sha}.title")).exists()
+                && !title.trim().is_empty()
+            {
+                match download::save_song_title(&dir, sha, title, subtitle) {
+                    Ok(()) => self.named.set(true),
+                    Err(e) => log::warn!("could not name a downloaded song: {e}"),
+                }
+            }
+        }
+    }
+
     /// Keep `info` for later and say which of its songs are here.
     fn space_response(&self, info: SpaceInfo) -> Response {
+        self.name_songs(
+            info.songs
+                .iter()
+                .map(|s| (s.id.as_str(), s.title.as_str(), s.subtitle.as_str())),
+        );
         if let Some(path) = self.file_in_base(INFO_FILE)
             && let Ok(bytes) = serde_json::to_vec(&info)
             && let Err(e) = crate::create::store::write_atomic(&path, &bytes)
@@ -774,5 +811,39 @@ impl Worker {
             Ok(missing) => Response::Exported { path, missing },
             Err(error) => failed(Op::Export, error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use community_proto::space::SpaceSong;
+
+    #[test]
+    fn only_a_song_of_the_players_own_is_private() {
+        let song = |id: &str, from_catalogue| SpaceSong {
+            id: id.into(),
+            title: "t".into(),
+            subtitle: String::new(),
+            size: 1,
+            added_at: 0,
+            from_catalogue,
+            shared_by: None,
+        };
+        let space = Space {
+            info: Some(SpaceInfo {
+                songs: vec![song("mine", false), song("theirs", true)],
+                places_used: 1,
+                places_total: 20,
+                pack_places: 10,
+                pack_cost_secs: 600,
+                balance_secs: 0,
+            }),
+            ..Default::default()
+        };
+        assert!(space.is_private_song(Path::new("/s/mine.mid")));
+        assert!(!space.is_private_song(Path::new("/s/theirs.mid")));
+        assert!(!space.is_private_song(Path::new("/s/other.mid")));
+        assert!(!Space::default().is_private_song(Path::new("/s/mine.mid")));
     }
 }

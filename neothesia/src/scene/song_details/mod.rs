@@ -205,7 +205,9 @@ impl PlySongSelectedScene {
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
         let overflow = overflow_items(
             crate::community::server_url::server_url().is_some(),
-            crate::community::local::is_community_file(&file),
+            // A private song of the space is the player's own, wherever its file is.
+            crate::community::local::is_community_file(&file)
+                && !ctx.community.space.is_private_song(&file),
             own,
         );
         let song_has_both_hands = song.hands.has_both_hands();

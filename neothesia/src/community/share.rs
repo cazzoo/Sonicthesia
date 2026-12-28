@@ -97,7 +97,12 @@ fn default_meta(title: String, subtitle: String) -> ShareMeta {
 pub fn prepare_song_share(path: &Path) -> Result<(Vec<u8>, ShareMeta), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
     midly::Smf::parse(&bytes).map_err(|_| "this is not a valid MIDI file".to_string())?;
-    Ok((bytes, default_meta(file_stem(path), String::new())))
+    // A downloaded file is named by its bytes: its title is kept beside it.
+    let (title, subtitle) = match super::download::song_title(path) {
+        Some((title, composer)) => (title, composer.unwrap_or_default()),
+        None => (file_stem(path), String::new()),
+    };
+    Ok((bytes, default_meta(title, subtitle)))
 }
 
 /// Replace every `SongFile` source by the `CommunitySong` of the file's hash.

@@ -258,6 +258,8 @@ pub enum Response {
     SpaceReset,
     /// This computer was removed from its account and is signed out.
     DeviceRemoved,
+    /// Downloaded songs got their titles; comes on top of the request's own answer.
+    TitlesNamed,
     /// The songs and places; `local` maps the songs that are on this computer to their file.
     Space {
         info: Box<community_proto::space::SpaceInfo>,
@@ -459,6 +461,7 @@ impl CommunityState {
                     base,
                     account: None,
                     titles: HashMap::new(),
+                    named: Default::default(),
                 };
                 // The worker is tied to one player's database and key. After a change of
                 // player its `resp_tx` has no receiver: the running request ends on the old
@@ -475,6 +478,9 @@ impl CommunityState {
                         worker.sign_out_removed();
                     }
                     worker_pending.fetch_sub(1, Ordering::SeqCst);
+                    if worker.named.take() && resp_tx.send(Response::TitlesNamed).is_err() {
+                        break;
+                    }
                     // The extra answer goes first: the request's own answer follows.
                     if removed && resp_tx.send(Response::DeviceRemoved).is_err() {
                         break;
@@ -533,7 +539,11 @@ impl CommunityState {
     /// for [`poll_where`](Self::poll_where).
     pub fn pump(&mut self) {
         while let Ok(r) = self.rx.try_recv() {
-            // `DeviceRemoved` comes on top of the answer of the request that found it out.
+            // `DeviceRemoved` and `TitlesNamed` come on top of a request's own answer.
+            if matches!(r, Response::TitlesNamed) {
+                self.app_events.push(AppEvent::SongsFetched);
+                continue;
+            }
             let silent =
                 !matches!(r, Response::DeviceRemoved) && self.silent.pop_front().unwrap_or(false);
             self.take_space_answer(&r);
@@ -620,6 +630,8 @@ struct Worker {
     account: Option<String>,
     /// Title and subtitle of the catalogue songs listed, to name a downloaded one.
     titles: HashMap<String, (String, String)>,
+    /// A downloaded song got its title during this request: the library is scanned again.
+    named: std::cell::Cell<bool>,
 }
 
 impl Worker {
@@ -681,6 +693,11 @@ impl Worker {
             Request::List { kind, query } => match self.client.list(kind, &query) {
                 Ok(page) => {
                     if kind == ItemKind::Song {
+                        self.name_songs(
+                            page.items
+                                .iter()
+                                .map(|i| (i.id.as_str(), i.title.as_str(), i.subtitle.as_str())),
+                        );
                         self.titles.extend(
                             page.items
                                 .iter()

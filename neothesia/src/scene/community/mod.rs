@@ -7,6 +7,9 @@ pub mod players;
 pub mod plugins;
 pub mod plugins_view;
 pub mod share_form;
+pub mod space;
+mod space_glue;
+pub mod space_view;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
@@ -371,6 +374,7 @@ fn switch_tab(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab
         Tab::Songs => community_proto::api::ItemKind::Song,
         Tab::Courses => community_proto::api::ItemKind::Course,
         Tab::Plugins => community_proto::api::ItemKind::LightPlugin,
+        Tab::Space => return Vec::new(),
         Tab::Players if players_loaded => return Vec::new(),
         Tab::Players => return vec![Request::Players(String::new())],
     };
@@ -392,6 +396,7 @@ pub struct CommunityScene {
     error: Option<(String, bool)>,
     /// Go back to the page the player came from.
     leave: bool,
+    space_host: space_glue::SpaceHost,
 }
 
 impl CommunityScene {
@@ -406,11 +411,15 @@ impl CommunityScene {
             dlg: Dialogs::new(),
             error: None,
             leave: false,
+            space_host: Default::default(),
         }
     }
 
     pub fn new(ctx: &mut Context, target: Option<ShareTarget>) -> Self {
         let mut scene = Self::blank();
+        if std::mem::take(&mut ctx.community.space.reopen) && target.is_none() {
+            scene.tab = Tab::Space;
+        }
         if server_url().is_some() {
             ctx.community.submit(Request::Info);
             if !matches!(target, Some(ShareTarget::LightPlugin(_))) {
@@ -714,7 +723,13 @@ impl CommunityScene {
     }
 
     fn handle_outcome(&mut self, ctx: &mut Context, out: view::Outcome) {
+        if let Some(action) = out.space {
+            self.space_action(ctx, action);
+        }
         if let Some(to) = out.tab {
+            if to == Tab::Space {
+                self.space_host.asked = false;
+            }
             let requests = tab_requests(&mut self.tab, &mut self.list, self.players.loaded, to);
             if to != Tab::Players && !requests.is_empty() {
                 self.error = None;
@@ -773,11 +788,33 @@ impl PlyScene for CommunityScene {
         self.list.scroll_top = true;
     }
 
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.on_library_updated(ctx);
+    }
+
+    /// The files of this computer may have changed: ask for the space again.
+    fn on_library_updated(&mut self, _ctx: &mut Context) {
+        self.space_host.asked = false;
+        self.space_host.stale = true;
+    }
+
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
-        for response in ctx.community.poll_where(is_for_this_scene) {
-            self.apply(ctx, response);
+        let on_space = self.tab == Tab::Space;
+        let answers = ctx
+            .community
+            .poll_where(|r| is_for_this_scene(r) || (on_space && space::is_credit_answer(r)));
+        for response in answers {
+            if response.is_space() || space::is_credit_answer(&response) {
+                let effects = self.ui.space.apply(response);
+                self.space_effects(ctx, effects);
+            } else {
+                self.apply(ctx, response);
+            }
         }
-        std::mem::take(&mut self.leave).then_some(NeothesiaEvent::Back)
+        if std::mem::take(&mut self.leave) {
+            return Some(NeothesiaEvent::Back);
+        }
+        self.space_update(ctx)
     }
 
     fn render(&mut self, ctx: &mut Context) {
@@ -802,6 +839,7 @@ impl PlyScene for CommunityScene {
         );
         self.handle_outcome(ctx, out);
         self.render_dialog(ctx);
+        self.space_dialogs(ctx);
     }
 }
 
