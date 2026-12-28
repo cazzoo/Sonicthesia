@@ -180,6 +180,10 @@ pub enum NeothesiaEvent {
     },
     /// Show the Community page.
     ShowCommunity,
+    /// Open the Community page on the "For kids" tab.
+    ShowKidsCommunity,
+    /// Open the editor of kids games and courses: its start page, or this draft.
+    ShowKidsEditor(#[allow(dead_code)] Option<String>),
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
     /// Open the Community page on the Share form for a song or course.

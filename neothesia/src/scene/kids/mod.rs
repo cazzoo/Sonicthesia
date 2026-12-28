@@ -171,6 +171,11 @@ fn hit(l: &Layout, game: &Game, x: f32, y: f32) -> Option<Target> {
     }
 }
 
+/// The note the white key at `i` (0 is C, 7 the C above) sounds in kids mode.
+pub fn white_note(i: u8) -> u8 {
+    note_of(Key::White(usize::from(i.min(7))))
+}
+
 fn note_of(key: Key) -> u8 {
     BASE_NOTE
         + match key {

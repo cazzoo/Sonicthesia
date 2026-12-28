@@ -62,8 +62,10 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::ShowCourse(id) => Some(RouteKey::Courses(Some(id.clone()))),
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
-        E::ShowCreate { .. } => Some(RouteKey::Create),
-        E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
+        E::ShowCreate { .. } | E::ShowKidsEditor(_) => Some(RouteKey::Create),
+        E::ShowCommunity | E::ShowKidsCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => {
+            Some(RouteKey::Community)
+        }
         E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
         E::StartSession { .. }
@@ -677,6 +679,7 @@ impl Sonicthesia {
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);
         self.switcher.close();
+        self.current_scene.on_leave(&mut self.context);
         self.transition = crate::ui::shell::transition::should_transition(
             &self.current_scene.layout(),
             &scene.layout(),
@@ -842,6 +845,12 @@ impl Sonicthesia {
                 self.set_scene(Box::new(scene));
             }
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
+            // The editor is not there yet: Create.
+            NeothesiaEvent::ShowKidsEditor(_) => self.open(Route::Create),
+            NeothesiaEvent::ShowKidsCommunity => {
+                let scene = crate::scene::community::CommunityScene::for_kids(&mut self.context);
+                self.set_scene(Box::new(scene));
+            }
             NeothesiaEvent::ShowPlayer(nick) => {
                 let scene =
                     crate::scene::community::CommunityScene::for_player(&mut self.context, nick);

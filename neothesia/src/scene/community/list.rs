@@ -1,6 +1,7 @@
 //! The browse list: state (which page, which sort, what is downloaded) and what a click on
 //! it asks for. The drawing is in `view.rs`.
 
+use super::kids_list::KidsList;
 use crate::community::{Request, client::ClientError};
 use crate::ui::kit::text_input::TextInput;
 use community_proto::api::{ItemKind, ItemSummary, ListPage, ListQuery, Sort};
@@ -46,6 +47,8 @@ pub struct ListState {
     pub loaded: bool,
     /// A new page arrived: the view scrolls back to the top.
     pub scroll_top: bool,
+    /// The "For kids" tab, which has its own filters and rows.
+    pub kids: KidsList,
 }
 
 impl ListState {
@@ -60,6 +63,7 @@ impl ListState {
             downloaded: HashMap::new(),
             loaded: false,
             scroll_top: false,
+            kids: KidsList::new(),
         }
     }
 
