@@ -7,6 +7,7 @@ use community_proto::api::{
 };
 use community_proto::auth::Identity;
 use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
+use community_proto::sync::{SyncRequest, SyncResponse};
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -255,6 +256,20 @@ impl Client {
 
     pub fn delete_account(&self) -> ClientResult<()> {
         self.send("DELETE", "/v1/accounts/me", true, None, b"")
+            .map(|_| ())
+    }
+
+    /// `POST /v1/sync`.
+    #[allow(dead_code)] // The worker uses it next.
+    pub fn sync(&self, req: &SyncRequest) -> ClientResult<SyncResponse> {
+        let body = serde_json::to_vec(req).expect("serialises");
+        Self::json(&self.send("POST", "/v1/sync", true, Some("application/json"), &body)?)
+    }
+
+    /// Delete the online space: songs and synced records.
+    #[allow(dead_code)] // The worker uses it next.
+    pub fn delete_space(&self) -> ClientResult<()> {
+        self.send("DELETE", "/v1/space", true, None, b"")
             .map(|_| ())
     }
 

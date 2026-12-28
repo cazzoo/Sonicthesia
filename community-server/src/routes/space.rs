@@ -8,6 +8,7 @@ use crate::credits;
 use crate::error::{ApiFail, ApiResult};
 use crate::routes::devices::space_account;
 use crate::routes::items::{catalogue_uploader, read_multipart, remove_file_if_unused};
+use crate::routes::sync;
 use crate::validate;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -277,6 +278,41 @@ pub async fn remove(
         // Still under the database lock, so nobody can start to use the file meanwhile.
         remove_file_if_unused(&state, c, &sha);
         Ok(Json(info))
+    })
+}
+
+/// Delete the records and songs of an account. Returns the files that may now be unused: give
+/// them to `remove_file_if_unused` once the transaction is committed.
+pub(crate) fn drop_content(c: &Connection, key: &str) -> rusqlite::Result<Vec<String>> {
+    let shas = c
+        .prepare("SELECT sha FROM space_songs WHERE account_key = ?1")?
+        .query_map(params![key], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    c.execute(
+        "DELETE FROM space_songs WHERE account_key = ?1",
+        params![key],
+    )?;
+    c.execute(
+        "DELETE FROM sync_records WHERE account_key = ?1",
+        params![key],
+    )?;
+    Ok(shas)
+}
+
+/// Delete the online space. The account, its credits, bought places and computers stay.
+pub async fn delete_space(State(state): State<AppState>, s: Signed) -> ApiResult<Json<()>> {
+    let now = state.now();
+    state.with_db(|c| {
+        let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+        space_account(&tx, &s, now)?;
+        let shas = drop_content(&tx, &s.key)?;
+        // A new epoch, so that no computer uploads everything again by itself.
+        sync::replace_epoch(&tx, &s.key)?;
+        tx.commit()?;
+        for sha in shas {
+            remove_file_if_unused(&state, c, &sha);
+        }
+        Ok(Json(()))
     })
 }
 

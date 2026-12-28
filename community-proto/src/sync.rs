@@ -33,12 +33,17 @@ pub struct Accepted {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncRequest {
     pub since: i64,
+    /// The epoch of the space the sender has been syncing with; `None` only before the first
+    /// sync (`since` 0). Another epoch means the space was deleted meanwhile (`space_reset`).
+    #[serde(default)]
+    pub epoch: Option<String>,
     pub push: Vec<PushRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncResponse {
     pub rev: i64,
+    pub epoch: String,
     pub accepted: Vec<Accepted>,
     pub conflicts: Vec<Record>,
     pub changes: Vec<Record>,

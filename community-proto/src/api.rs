@@ -32,6 +32,8 @@ pub enum ApiErrorCode {
     LinkCodeInvalid,
     /// No place left in the personal space.
     SpaceFull,
+    /// The online space was deleted since this computer last synced.
+    SpaceReset,
     Unknown,
 }
 
@@ -282,6 +284,7 @@ mod tests {
             (ApiErrorCode::DeviceRemoved, "device_removed"),
             (ApiErrorCode::LinkCodeInvalid, "link_code_invalid"),
             (ApiErrorCode::SpaceFull, "space_full"),
+            (ApiErrorCode::SpaceReset, "space_reset"),
         ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{n}\""));
         }

@@ -16,6 +16,12 @@ Branch: `claude/project-thread-3sddws`. The server is not deployed, so its schem
 8. **Merges** must be commutative and idempotent. Events are unions by random id; counters take the maximum (two computers used offline at the same time can lose a play count, never a score or XP).
 9. Not synced: devices, audio, sound banks, folders, window, `resume_state`, child profiles, own (unshared) courses, recordings' editor drafts.
 
+## Rulings made during the build
+
+- A pushed record that the server does not have, with `base_rev > 0`, is a conflict returned with `rev` 0, an empty body and `deleted` false. The client drops its shadow row for `rev` 0.
+- **Epoch.** `sync_state` has `epoch TEXT` (random hex, made at the first sync, replaced, not removed, by `DELETE /v1/space`). `SyncRequest` has `epoch: Option<String>`, `SyncResponse` `epoch: String`. A request whose epoch differs from the server's is refused with `SpaceReset` (409) and nothing is written; no epoch is accepted only with `since` 0. The client engine keeps the epoch in `sync_meta`, sends it, and forgets it in `reset`. It means another computer deleted the online space, so this one must not upload everything again by itself: the worker (Task 5) switches sync off and asks again.
+- Account deletion also drops devices, link codes, space songs (blobs if unused), records and sync state.
+
 ## Task 1. Server: devices and linking (`community-proto`, `community-server`)
 Tables:
 ```sql

@@ -157,6 +157,25 @@ CREATE TABLE IF NOT EXISTS space_places(
     created_at INTEGER NOT NULL,
     UNIQUE(account_key, request_id)
 );
+-- Synced records of an account. The server never reads a body.
+CREATE TABLE IF NOT EXISTS sync_records(
+    account_key TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    id TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    deleted INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(account_key, collection, id)
+);
+CREATE INDEX IF NOT EXISTS sync_records_rev ON sync_records(account_key, rev);
+-- Last revision and body bytes of an account. `epoch` changes when the space is deleted.
+CREATE TABLE IF NOT EXISTS sync_state(
+    account_key TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    epoch TEXT NOT NULL
+);
 -- Upload ids: a repeated (player, upload id) returns the first job instead of charging again.
 CREATE TABLE IF NOT EXISTS uploads(
     player_key TEXT NOT NULL,

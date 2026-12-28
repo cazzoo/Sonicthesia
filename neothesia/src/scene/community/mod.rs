@@ -78,6 +78,7 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::DeviceRemoved => "This computer was removed from your space".to_string(),
             ApiErrorCode::LinkCodeInvalid => "That code is wrong or has expired".to_string(),
             ApiErrorCode::SpaceFull => "Your space is full".to_string(),
+            ApiErrorCode::SpaceReset => "Your online space was deleted".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
@@ -1735,6 +1736,10 @@ mod tests {
             | NoAudio
             | TooLong
             | TranscriptionUnavailable
+            | DeviceRemoved
+            | LinkCodeInvalid
+            | SpaceFull
+            | SpaceReset
             | Unknown => c,
         };
         let codes = [
@@ -1759,6 +1764,10 @@ mod tests {
             NoAudio,
             TooLong,
             TranscriptionUnavailable,
+            DeviceRemoved,
+            LinkCodeInvalid,
+            SpaceFull,
+            SpaceReset,
             Unknown,
         ];
         let mut seen = std::collections::HashSet::new();
@@ -1771,7 +1780,7 @@ mod tests {
             );
             assert!(seen.insert(msg), "{c:?} shares its text with another code");
         }
-        assert_eq!(seen.len(), 22);
+        assert_eq!(seen.len(), 26);
 
         assert_eq!(
             user_message(&ClientError::Unreachable),

@@ -64,6 +64,18 @@ impl FromRequest<AppState> for SignedUpload {
     }
 }
 
+/// Like `Signed`, with the body limit of `POST /v1/sync`. Used by that route only.
+pub struct SignedSync(pub Signed);
+
+impl FromRequest<AppState> for SignedSync {
+    type Rejection = ApiFail;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<SignedSync, ApiFail> {
+        let limit = crate::routes::sync::MAX_PUSH_BYTES;
+        Signed::extract(req, state, limit).await.map(SignedSync)
+    }
+}
+
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the handlers
 impl Signed {
     async fn extract(req: Request, state: &AppState, limit: usize) -> Result<Signed, ApiFail> {

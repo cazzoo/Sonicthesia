@@ -126,6 +126,7 @@ fn exchange<T: SyncTransport>(
 ) -> Result<bool, SyncError<T::Error>> {
     let req = SyncRequest {
         since: shadow::since(conn)?,
+        epoch: shadow::meta(conn, "epoch")?,
         push,
     };
     let resp = transport.exchange(&req).map_err(SyncError::Transport)?;
@@ -134,6 +135,7 @@ fn exchange<T: SyncTransport>(
     shadow::store(&tx, &resp.conflicts)?;
     shadow::store(&tx, &resp.changes)?;
     shadow::set_meta(&tx, "since", &resp.rev.to_string())?;
+    shadow::set_meta(&tx, "epoch", &resp.epoch)?;
     tx.commit()?;
     report.pushed += resp.accepted.len();
     report.pulled += resp.conflicts.len() + resp.changes.len();

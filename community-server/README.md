@@ -1,7 +1,8 @@
 # Community server
 
 Self-hostable server for sharing songs (MIDI), courses and light plug-ins with the Neothesia
-community page.
+community page. It also keeps each player's personal space, so they find their songs and progress again
+on another computer (see "Privacy").
 It stores metadata in SQLite and files on disk. No email, names or raw IP addresses are stored
 or logged; the IP is only used as a salted hash, with a salt that is random per day and kept in
 memory.
@@ -63,6 +64,15 @@ per-address account limit, so mistyped or taken nicknames do not use it up. Repo
 need an existing, non-banned account. The download counter counts each address once per day. The
 upload and account counters and the replay cache are in memory and reset on restart. A generated
 lesson may expand to at most 4000 notes.
+
+### The personal space
+
+`[space]` keys: `free_places` (default 20) is the number of places every account has,
+`pack_places` (default 10) the places added by one purchase, kept for good, and
+`place_cost_minutes` (default 1) the minutes of credit one place costs. Only a song that is not
+in the catalogue takes a place. When a withdrawn catalogue song puts an account over its limit,
+nothing is removed; only adding is refused. An account may change its songs 200 times a day and
+keep at most 1000 of them.
 
 ### Transcription
 
@@ -170,8 +180,59 @@ Leaderboards and friends:
   profile with the five best scores.
 - `GET /v1/feed` (signed): followed players' best scores from the last 14 days, newest first.
 
+Linked computers and the personal space (all signed):
+
+- `POST /v1/link/start`: a code (`XXXX-XXXX`, 10 minutes, one use) to link another computer.
+  `POST /v1/link/claim` `{code, name}`, signed with the new computer's key, returns the account.
+  At most 10 wrong codes an hour per address and 100 overall.
+- `GET /v1/space/devices`, `PUT /v1/space/devices/me` `{name}`,
+  `DELETE /v1/space/devices/{key}` (not the calling computer). At most 10 computers. A removed
+  computer's key is refused everywhere (`device_removed`).
+- `GET /v1/space`: songs, places and credit balance.
+- `POST /v1/space/songs` (multipart `meta` `{title, subtitle}` and `file`): keep a song.
+  `PUT /v1/space/songs/{sha256}` `{title, subtitle}` keeps a catalogue song without uploading it.
+  `GET /v1/space/songs/{sha256}/file` (owner only), `DELETE /v1/space/songs/{sha256}`.
+- `POST /v1/space/places` `{request_id}`: buy a pack of places with credits; the same
+  `request_id` is charged once.
+- `POST /v1/sync` `{since, epoch, push}`: exchange progress records. A push is taken only when
+  its `base_rev` is the record's current revision; otherwise the current record comes back in
+  `conflicts` (revision 0: the server has none). `changes` lists the records after `since`, a
+  page at a time (`more`). `epoch` is the one of the last answer (none only with `since` 0); after
+  `DELETE /v1/space` the old one is refused (`space_reset`), so no computer uploads everything
+  again by itself. At most 500 records and 2 MiB per push, 256 KiB per record, 100,000 records
+  and 64 MiB per account.
+- `DELETE /v1/space`: delete the songs and records.
+
 Rank is 1 plus the number of players with a strictly higher score; ties share a rank, earliest
 first. Scores carry no title; song titles shown come from live shared songs only.
+
+## Privacy
+
+Besides the account (nickname and public key) and what the player shares, the server keeps the
+personal space of players who use it:
+
+- the linked computers: their public key, the name the player sees, and when each was added and
+  last seen;
+- the songs the player added: the MIDI file, its title and subtitle;
+- progress records: scores, recent performances, experience, streaks, achievements, lesson
+  progress, hand assignments and a few display preferences. Their content is not read by the
+  server;
+- places bought.
+
+Songs and records are sent to their owner only. They are not end-to-end encrypted: whoever
+operates the server can technically read them, in the database and in the files folder. Say so to
+your players.
+
+How it is deleted:
+
+- `DELETE /v1/space` ("delete my online space") removes the songs and records. The account,
+  credits, bought places and linked computers stay.
+- Deleting the account (`DELETE /v1/accounts/me`) also removes the linked computers, link codes
+  and sync state.
+- A file is removed from disk once no catalogue item and no other space uses it. A takedown
+  removes it from every space.
+
+Copies in your backups are yours to expire.
 
 ## Pointing the game at a server
 

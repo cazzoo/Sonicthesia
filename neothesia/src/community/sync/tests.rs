@@ -3,6 +3,8 @@
 use super::records::*;
 use super::*;
 use crate::coach::recorder::{KEEP_RUNS, RunRecorder};
+use crate::community::client::{Client, ClientError};
+use crate::community::testutil::start_server;
 use crate::course::progress::LessonProgress;
 use crate::course::smf::Hand;
 use crate::progress::challenges::{ChallengeContext, daily_set, swap, week_start, weekly};
@@ -10,6 +12,8 @@ use crate::progress::engine::Engine;
 use crate::progress::events::ProgressEvent;
 use crate::progress::store;
 use crate::song_library::database::{SongRepository, SqliteSongRepository};
+use community_proto::api::ApiErrorCode;
+use community_proto::auth::Identity;
 use community_proto::sync::Accepted;
 use neothesia_core::config::{Config, NoteNaming};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +28,8 @@ struct Server {
     race: Vec<PushRecord>,
     pushes: Vec<PushRecord>,
     down: bool,
+    /// Changes when "another computer" deletes the space.
+    epoch: u32,
 }
 
 impl Server {
@@ -78,6 +84,10 @@ impl SyncTransport for Server {
         if self.down {
             return Err("offline".into());
         }
+        let epoch = self.epoch.to_string();
+        if req.epoch.as_ref().map_or(req.since != 0, |e| *e != epoch) {
+            return Err("space_reset".into());
+        }
         if !req.push.is_empty() {
             for p in std::mem::take(&mut self.race) {
                 self.write(&p);
@@ -95,8 +105,14 @@ impl SyncTransport for Server {
                     id: p.id.clone(),
                     rev: self.write(p),
                 });
-            } else if let Some(r) = self.records.get(&key) {
-                conflicts.push(r.clone());
+            } else {
+                conflicts.push(self.records.get(&key).cloned().unwrap_or(Record {
+                    collection: p.collection.clone(),
+                    id: p.id.clone(),
+                    rev: 0,
+                    body: String::new(),
+                    deleted: false,
+                }));
             }
         }
         let skip: BTreeSet<(&str, &str)> = req
@@ -120,6 +136,7 @@ impl SyncTransport for Server {
         };
         Ok(SyncResponse {
             rev,
+            epoch,
             accepted,
             conflicts,
             changes,
@@ -1058,4 +1075,62 @@ fn packed_notes_round_trip() {
     assert_eq!(text.len(), 12, "9 bytes");
     assert_eq!(unpack_notes(&text).unwrap(), notes);
     assert_eq!(unpack_notes("AAAA"), None);
+}
+
+#[test]
+fn a_deleted_space_is_not_filled_again_by_itself() {
+    let mut server = Server::new();
+    let mut a = Device::with_songs(&["Ode to Joy"]);
+    a.play("Ode to Joy", 900, 1, 100);
+    a.sync(&mut server);
+    server.records.clear();
+    server.rev = 0;
+    server.epoch += 1;
+    let again = sync(&a.conn, "player", &mut server, None);
+    assert!(matches!(again, Err(SyncError::Transport(e)) if e == "space_reset"));
+    assert!(server.records.is_empty());
+    // Asked again, the worker forgets what the server had.
+    reset(&a.conn).unwrap();
+    assert!(a.sync(&mut server).pushed > 0);
+}
+
+struct Http<'a>(&'a Client);
+
+impl SyncTransport for Http<'_> {
+    type Error = ClientError;
+
+    fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, ClientError> {
+        self.0.sync(req)
+    }
+}
+
+#[test]
+fn two_computers_converge_through_the_real_server() {
+    let srv = start_server(|_| {});
+    // One client for both: two with one key could sign the same request twice.
+    let client = Client::new(srv.url.clone(), Some(Identity::generate()));
+    let account = client.create_account("Alice").unwrap().public_key;
+    let run = |d: &Device| sync(&d.conn, &account, &mut Http(&client), None);
+
+    let a = Device::with_songs(&["Ode to Joy", "Greensleeves"]);
+    let b = Device::with_songs(&["Ode to Joy", "Greensleeves"]);
+    a.play("Ode to Joy", 900, 1, 100);
+    b.play("Greensleeves", 700, 2, 200);
+    b.play("Ode to Joy", 500, 2, 300);
+    assert!(run(&a).unwrap().pushed > 0);
+    assert!(run(&b).unwrap().pushed > 0);
+    run(&a).unwrap();
+    assert_converged(&[&a, &b]);
+    assert_eq!(run(&a).unwrap().pushed, 0);
+    assert_eq!(run(&b).unwrap().pushed, 0);
+
+    client.delete_space().unwrap();
+    match run(&a) {
+        Err(SyncError::Transport(ClientError::Api(e))) => {
+            assert_eq!(e.code, ApiErrorCode::SpaceReset)
+        }
+        other => panic!("expected SpaceReset, got {other:?}"),
+    }
+    reset(&a.conn).unwrap();
+    assert!(run(&a).unwrap().pushed > 0);
 }
