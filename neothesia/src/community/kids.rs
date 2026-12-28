@@ -65,19 +65,22 @@ pub struct Installed {
     pub lowest_version: u32,
 }
 
-/// The children who have the pack `<nick>/<id>`, `None` when none has it. `root` is the
-/// profiles' root. Reads files: call it on events, not while drawing.
+/// The children who have the pack `<nick>/<id>`, `None` when none has it. A child given it
+/// by its maker on this computer (kept under `<id>`; ids are random) has it too, and is never
+/// behind: the editor is where that copy is updated. `root` is the profiles' root. Reads
+/// files: call it on events, not while drawing.
 pub fn installed(root: &Path, server_id: &str) -> Option<Installed> {
     let (nick, id) = split_id(server_id)?;
     let key = format!("{nick}@{id}");
     let mut found: Option<Installed> = None;
     for child in kids_packs::children(root) {
         let added = kids_packs::added(&child.data_dir);
-        let Some(pack) = added.into_iter().find(|a| a.key == key) else {
-            continue;
+        let version = match added.iter().find(|a| a.key == key) {
+            // A lost state reads as version 0, so that an update repairs it.
+            Some(pack) => pack.state.origin.as_ref().map_or(0, |o| o.version),
+            None if added.iter().any(|a| a.key == id) => u32::MAX,
+            None => continue,
         };
-        // A lost state reads as version 0, so that an update repairs it.
-        let version = pack.state.origin.map_or(0, |o| o.version);
         let entry = found.get_or_insert_with(|| Installed {
             children: Vec::new(),
             lowest_version: version,
@@ -90,12 +93,12 @@ pub fn installed(root: &Path, server_id: &str) -> Option<Installed> {
 
 /// Replace the pack for every child who has it, keeping their marks. Returns how many.
 pub fn update(root: &Path, server_id: &str, version: u32, pack: &Pack) -> Result<usize, String> {
-    let Some(installed) = installed(root, server_id) else {
-        return Ok(0);
-    };
+    let (nick, id) = split_id(server_id).ok_or("bad pack id")?;
+    let key = format!("{nick}@{id}");
+    // Only the community copies: one given by its maker would get a second copy.
     let dirs: Vec<PathBuf> = kids_packs::children(root)
         .into_iter()
-        .filter(|c| installed.children.contains(&c.id))
+        .filter(|c| kids_packs::added(&c.data_dir).iter().any(|a| a.key == key))
         .map(|c| c.data_dir)
         .collect();
     add(&dirs, server_id, version, pack)?;

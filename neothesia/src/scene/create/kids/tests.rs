@@ -514,3 +514,26 @@ fn made_shared_added_played_updated_and_deleted() {
     assert!(listed(&mut st, root, KidsChip::All, "").items.is_empty());
     assert_eq!(kids_packs::added(&nova.data_dir).len(), 1);
 }
+
+#[test]
+fn a_child_given_it_from_the_editor_is_not_offered_it_again() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = ProfileStore::open(root.path()).unwrap();
+    let nova = store.create("Nova").unwrap().id.clone();
+    store.set_kids(&nova, true).unwrap();
+    let mut scene = game(root.path());
+    scene.apply(Act::Give, 0.0);
+    scene.apply(Act::GiveNow, 0.0);
+    let pack = scene.draft.as_ref().unwrap().finished().unwrap();
+    let server_id = format!("moonlit_keys/{}", pack.id);
+
+    let installed = crate::community::kids::installed(root.path(), &server_id).unwrap();
+    assert_eq!(installed.children, std::slice::from_ref(&nova));
+    assert!(installed.lowest_version > 1000, "never an update");
+    assert_eq!(
+        crate::community::kids::update(root.path(), &server_id, 2, &pack),
+        Ok(0)
+    );
+    let child = kids_packs::children(root.path()).remove(0);
+    assert_eq!(kids_packs::added(&child.data_dir).len(), 1);
+}
