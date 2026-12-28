@@ -7,9 +7,6 @@
 //! and writes the title and age back to it: save the draft before making the form and read it
 //! again when it ends.
 
-// The editor, which owns this form, comes in a later change.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 
 use community_proto::api::ItemKind;

@@ -2,9 +2,6 @@
 //! with their marks. Everything lives in `<player data folder>/kids-packs/`. A broken file is
 //! skipped and logged, never stopping the others.
 
-// Used by the kids screens, the editor and Community, which come in later changes.
-#![allow(dead_code)]
-
 use crate::profiles::{ProfileStore, kids_minutes};
 use crate::scene::kids::learn::Mark;
 use community_proto::ids::validate_nickname;

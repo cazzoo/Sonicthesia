@@ -7,6 +7,7 @@ mod data;
 mod snapshots;
 mod view;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ use crate::context::Context;
 use crate::gfx::{prelude::*, window_focus_lost};
 use crate::kids_packs::{self, Child};
 use crate::output_manager::OutputConnection;
+use crate::scene::community::kids_share::{KidsShareEnd, KidsShareForm};
 use crate::scene::kids::logic::{BLACKS, CHARACTERS, Game, Key, Screen};
 use crate::scene::kids::{Out, Preview, note_of, play_sounds};
 use crate::scene::ply_scene::{PlyScene, SceneLayout};
@@ -41,17 +43,14 @@ const BLACK_KEY: &str = "A black key adds nothing. Only the white keys count.";
 const FULL_COURSE: &str = "A course holds 8 stones at most.";
 const NOT_SAVED: &str = "Could not save. Check that the profile folder can be written to.";
 
-/// The Share button is shown once the share form exists.
-fn share_ready() -> bool {
-    false
-}
-
 /// What is to be told or done with the app, which only `update` has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Effect {
     Done(String),
     Failed(String),
     Back,
+    /// Open the share form on this draft.
+    Share(String),
 }
 
 /// "Listen": the notes of the stone, one after the other.
@@ -89,6 +88,10 @@ pub struct KidsEditorScene {
     root: Option<PathBuf>,
     /// The drafts the start page lists.
     drafts: Vec<Pack>,
+    /// The ids of those that were shared.
+    shared: HashSet<String>,
+    /// The share form, while open.
+    sharing: Option<KidsShareForm>,
     /// The draft being edited; `None` shows the start page.
     draft: Option<Draft>,
     title: TextInput,
@@ -120,7 +123,8 @@ impl KidsEditorScene {
     pub fn new(open: Option<String>) -> Self {
         Self::with_dirs(
             neothesia_core::utils::resources::user_config_dir(),
-            crate::utils::config_root(),
+            // Not the player's folder: the list of players is the installation's.
+            neothesia_core::utils::resources::installation_data_dir(),
             open,
         )
     }
@@ -132,6 +136,8 @@ impl KidsEditorScene {
             dir,
             root,
             drafts: Vec::new(),
+            shared: HashSet::new(),
+            sharing: None,
             draft: None,
             title: TextInput::new(TITLE_MAX, "Title, for grown-ups")
                 .allowing(kids_pack::title_char),
@@ -164,6 +170,13 @@ impl KidsEditorScene {
             .as_deref()
             .map(kids_packs::list_drafts)
             .unwrap_or_default();
+        let dir = self.dir.as_deref();
+        self.shared = self
+            .drafts
+            .iter()
+            .filter(|p| dir.is_some_and(|d| kids_packs::shared_as(d, &p.id).is_some()))
+            .map(|p| p.id.clone())
+            .collect();
     }
 
     /// An unreadable draft is left as it is, and the start page shows instead.
@@ -241,7 +254,7 @@ impl KidsEditorScene {
 
     /// Whether something is over the editor, which then takes no note.
     fn covered(&self) -> bool {
-        self.picking || self.giving.is_some() || self.overlays.is_open()
+        self.picking || self.giving.is_some() || self.sharing.is_some() || self.overlays.is_open()
     }
 
     /// A note of a real or computer keyboard. The app already sounds it.
@@ -351,16 +364,36 @@ impl KidsEditorScene {
         }
     }
 
-    /// Save the draft and open the share form, which comes in a later change: that is the
-    /// one place to add it (see [`share_ready`]).
+    /// Save the draft and ask for the share form, which needs the app.
     fn open_share(&mut self) {
         match self.draft.as_ref().map(Draft::finished) {
-            Some(Ok(_)) => {
+            Some(Ok(pack)) => {
                 self.release_all();
                 self.save();
+                // The form reads the file: not one that is behind the page.
+                if !self.save_failed {
+                    focus::blur();
+                    self.effects.push(Effect::Share(pack.id));
+                }
             }
             Some(Err(why)) => self.refuse(why),
             None => {}
+        }
+    }
+
+    /// The share form ended: it wrote the title and the age, so the draft is read again.
+    fn share_ended(&mut self, end: KidsShareEnd) -> Option<NeothesiaEvent> {
+        self.sharing = None;
+        if let Some((id, at)) = self.draft.as_ref().map(|d| (d.id().to_string(), d.at())) {
+            self.open_draft(&id);
+            self.change_selection(at);
+        }
+        match end {
+            KidsShareEnd::Closed => None,
+            KidsShareEnd::SeeInCommunity => {
+                self.leave();
+                Some(NeothesiaEvent::ShowKidsCommunity)
+            }
         }
     }
 
@@ -566,7 +599,7 @@ impl KidsEditorScene {
             return;
         }
         match &self.draft {
-            None => view::start(content, &self.drafts, &mut self.acts),
+            None => view::start(content, &self.drafts, &self.shared, &mut self.acts),
             Some(draft) => {
                 let lay = EditorLayout::new(content, draft.is_course());
                 let (lit, black_lit) = self.lit(now);
@@ -586,7 +619,6 @@ impl KidsEditorScene {
                     lit,
                     black_lit,
                     lift,
-                    share: share_ready(),
                 };
                 view::editor(&lay, &props, &mut self.title, &mut self.acts);
                 if self.picking {
@@ -611,6 +643,7 @@ impl KidsEditorScene {
                 self.acts.push(Act::ClosePicker);
             }
         } else if self.giving.is_none()
+            && self.sharing.is_none()
             && !self.overlays.is_open()
             && self.draft.is_some()
             && focus::consume_unclaimed(KeyCode::Escape)
@@ -717,6 +750,13 @@ impl PlyScene for KidsEditorScene {
 
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.conn = Some(ctx.output_manager.connection().clone());
+        // The share form first: it takes its own account answers.
+        if let Some(end) = self.sharing.as_mut().and_then(|form| form.update(ctx))
+            && let Some(event) = self.share_ended(end)
+        {
+            play_sounds(ctx, std::mem::take(&mut self.out));
+            return Some(event);
+        }
         let now = get_time();
         self.take_title(now);
         for act in std::mem::take(&mut self.acts) {
@@ -730,12 +770,13 @@ impl PlyScene for KidsEditorScene {
                 Effect::Done(text) => ctx.toast.success(text),
                 Effect::Failed(text) => ctx.toast.warning(text),
                 Effect::Back => event = Some(NeothesiaEvent::Back),
+                Effect::Share(id) => self.sharing = Some(KidsShareForm::new(ctx, &id)),
             }
         }
         event
     }
 
-    fn render(&mut self, _ctx: &mut Context) {
+    fn render(&mut self, ctx: &mut Context) {
         let now = get_time();
         let content = match self.preview {
             Some(_) => crate::ui::layout::Rect::new(0.0, 0.0, vw(), 1080.0),
@@ -743,6 +784,10 @@ impl PlyScene for KidsEditorScene {
         };
         self.read_mouse(content, now);
         self.draw(content, now);
+        // Over everything else.
+        if let Some(form) = &mut self.sharing {
+            form.render(ctx);
+        }
     }
 }
 

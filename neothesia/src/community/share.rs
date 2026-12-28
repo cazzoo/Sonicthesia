@@ -57,7 +57,6 @@ pub struct KidsShare {
     ron: String,
 }
 
-#[allow(dead_code)] // for the share form, which comes in a later change
 /// Read a finished draft for sharing. The server takes title and age from the file, so
 /// `meta` carries only the rights tick (and the title, to show).
 pub fn prepare_kids_share(data_dir: &Path, id: &str) -> Result<(KidsShare, ShareMeta), String> {

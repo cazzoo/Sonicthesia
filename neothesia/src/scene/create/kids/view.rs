@@ -2,6 +2,8 @@
 //! only: it reads what the scene holds and says what was asked for as [`Act`]s. The piano and
 //! the characters are the ones of kids mode.
 
+use std::collections::HashSet;
+
 use kids_pack::{Activity, Pack, PackKind, Picture};
 use neothesia_core::design::studio::{TextStyle, radius, size, space};
 
@@ -173,7 +175,7 @@ fn centred(text: &str, rect: Rect, style: TextStyle, color: Color) {
 // ------------------------------------------------------------------------------ start page
 
 /// The start page: a game, a course, and the drafts already made.
-pub fn start(content: Rect, drafts: &[Pack], acts: &mut Vec<Act>) {
+pub fn start(content: Rect, drafts: &[Pack], shared: &HashSet<String>, acts: &mut Vec<Act>) {
     let x = content.x + SIDE;
     let w = content.w - 2.0 * SIDE;
     let head_h = TextStyle::H1.spec().line_height + TextStyle::Small.spec().line_height;
@@ -213,7 +215,8 @@ pub fn start(content: Rect, drafts: &[Pack], acts: &mut Vec<Act>) {
             );
         }
         for pack in drafts {
-            draft_row(Rect::new(x, y, w, ROW_H), pack, acts);
+            let shared = shared.contains(&pack.id);
+            draft_row(Rect::new(x, y, w, ROW_H), pack, shared, acts);
             y += ROW_H + space::S12;
         }
     });
@@ -263,7 +266,7 @@ fn choice(rect: Rect, kind: PackKind) -> bool {
     })
 }
 
-fn draft_row(rect: Rect, pack: &Pack, acts: &mut Vec<Act>) {
+fn draft_row(rect: Rect, pack: &Pack, shared: bool, acts: &mut Vec<Act>) {
     let widget = |name: &str| id(name).with(&pack.id);
     paint_card(rect, true);
     let cover = Rect::new(
@@ -306,8 +309,9 @@ fn draft_row(rect: Rect, pack: &Pack, acts: &mut Vec<Act>) {
     let top = rect.y + (rect.h - title_h - sub_h) / 2.0;
     let title = shown_title(pack);
     draw_styled_ellipsized(title, tx, top, room, TextStyle::BodyStrong, c(theme().text));
+    let state = if shared { "shared" } else { "not shared yet" };
     draw_styled_ellipsized(
-        &kind_line(pack),
+        &format!("{}, {state}", kind_line(pack)),
         tx,
         top + title_h,
         room,
@@ -411,7 +415,6 @@ pub struct EditorProps<'a> {
     pub black_lit: Option<usize>,
     /// How high each character is, in px.
     pub lift: [f32; CHARACTERS],
-    pub share: bool,
 }
 
 pub fn editor(lay: &EditorLayout, p: &EditorProps, title: &mut TextInput, acts: &mut Vec<Act>) {
@@ -451,10 +454,8 @@ fn header(r: Rect, p: &EditorProps, title: &mut TextInput, acts: &mut Vec<Act>) 
     let mut right = r.right();
     let try_it = props("Try it", ButtonKind::Primary, Some(Icon::Play));
     button_from_right("try", &mut right, r.y, &try_it, acts, Act::Try);
-    if p.share {
-        let share = props("Share", ButtonKind::Secondary, None);
-        button_from_right("share", &mut right, r.y, &share, acts, Act::Share);
-    }
+    let share = props("Share", ButtonKind::Secondary, None);
+    button_from_right("share", &mut right, r.y, &share, acts, Act::Share);
     let give = props("Give to a child", ButtonKind::Secondary, None);
     button_from_right("give", &mut right, r.y, &give, acts, Act::Give);
     let left = picture.right() + space::S12;

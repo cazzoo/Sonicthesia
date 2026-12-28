@@ -286,15 +286,86 @@ fn escape_closes_the_picker_then_the_preview_then_goes_back() {
 }
 
 #[test]
-fn share_stays_hidden_and_text_stays_whole_at_130() {
+fn the_buttons_stay_whole_at_130() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = game(dir.path());
     let texts: Vec<String> = drawn_at_scale(130, || scene.draw(CONTENT, 0.0))
         .into_iter()
         .map(|d| d.text)
         .collect();
-    assert!(!texts.iter().any(|t| t == "Share"));
-    for label in ["Give to a child", "Try it", "Listen", "Undo"] {
+    for label in ["Give to a child", "Share", "Try it", "Listen", "Undo"] {
         assert!(texts.iter().any(|t| t == label), "{label}: {texts:?}");
     }
+}
+
+#[test]
+fn share_asks_for_the_form_only_for_a_finished_saved_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = game(dir.path());
+    scene.title.text.clear();
+    scene.take_title(0.0);
+    scene.apply(Act::Share, 0.0);
+    assert_eq!(scene.effects, [Effect::Failed(NO_TITLE.into())]);
+    scene.effects.clear();
+
+    scene.title.text = "Boat ride".into();
+    scene.take_title(0.0);
+    scene.apply(Act::Share, 0.0);
+    let id = scene.draft.as_ref().unwrap().id().to_string();
+    assert_eq!(scene.effects, [Effect::Share(id.clone())]);
+    let saved = kids_packs::load_draft(dir.path(), &id).unwrap();
+    assert_eq!(saved.title, "Boat ride", "the form reads the file");
+}
+
+#[test]
+fn what_the_share_form_wrote_is_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = game(dir.path());
+    scene.save();
+    let id = scene.draft.as_ref().unwrap().id().to_string();
+    let mut written = kids_packs::load_draft(dir.path(), &id).unwrap();
+    written.title = "A better title".into();
+    written.age = 6;
+    kids_packs::save_draft(dir.path(), &written).unwrap();
+
+    assert!(scene.share_ended(KidsShareEnd::Closed).is_none());
+    assert_eq!(scene.title.text, "A better title");
+    assert_eq!(scene.draft.as_ref().unwrap().pack(), &written);
+    // Leaving must not put the old title back.
+    let event = scene.share_ended(KidsShareEnd::SeeInCommunity);
+    assert!(matches!(event, Some(NeothesiaEvent::ShowKidsCommunity)));
+    drop(scene);
+    assert_eq!(kids_packs::load_draft(dir.path(), &id).unwrap(), written);
+}
+
+#[test]
+fn the_start_page_says_which_were_shared_and_deleting_forgets_it() {
+    crate::ui::kit::reset();
+    let dir = tempfile::tempdir().unwrap();
+    drop(game(dir.path()));
+    let mut scene = scene(dir.path(), None);
+    let id = scene.drafts[0].id.clone();
+    let texts = |scene: &mut KidsEditorScene| -> Vec<String> {
+        drawn_at_scale(100, || scene.draw(CONTENT, 0.0))
+            .into_iter()
+            .map(|d| d.text)
+            .collect()
+    };
+    assert!(
+        texts(&mut scene)
+            .iter()
+            .any(|t| t == "Game, not shared yet")
+    );
+    kids_packs::mark_shared(dir.path(), &id, "ann").unwrap();
+    scene.list_drafts();
+    assert!(texts(&mut scene).iter().any(|t| t == "Game, shared"));
+
+    scene.apply(Act::AskDelete(id.clone()), 0.0);
+    scene.answer(OverlayResult::DialogPrimary);
+    assert_eq!(kids_packs::shared_as(dir.path(), &id), None);
+    assert_eq!(
+        std::fs::read_dir(drafts_dir(dir.path())).unwrap().count(),
+        0
+    );
+    crate::ui::kit::reset();
 }

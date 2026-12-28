@@ -5,8 +5,6 @@
 pub(crate) mod art;
 pub mod learn;
 pub mod logic;
-// Used by the editor, which comes in a later change.
-#[allow(dead_code)]
 mod preview;
 #[cfg(test)]
 mod snapshots;

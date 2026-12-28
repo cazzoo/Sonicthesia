@@ -2,9 +2,6 @@
 //! The editor's "Give to a child" and Community's "Add" share it. The state is pure; the owner
 //! reads the profiles (`kids_packs::children` and `who_has`) when it opens, never in `render`.
 
-// Community uses it too, from a later change.
-#![allow(dead_code)]
-
 use std::collections::BTreeSet;
 
 use neothesia_core::design::studio::{TextStyle, radius, space};

@@ -1,9 +1,6 @@
 //! Community kids packs: fetching one, giving it to children, and which children have it.
 //! The version a child has lives beside their pack (`kids_packs`), not in `community_items`.
 
-// Used by the Community tab, which comes in a later change.
-#![allow(dead_code)]
-
 use super::client::{Client, ClientError, ClientResult};
 use crate::kids_packs::{self, Origin};
 use community_proto::api::ItemKind;
