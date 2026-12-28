@@ -146,14 +146,15 @@ fn run(args: Args) -> Result<i32, String> {
     println!("Launching {title} at {} with {data}.", short(&sha));
     let ci_on_linux = !build && cfg!(target_os = "linux");
     let hint = "it may need a newer glibc than yours. Try --build.";
-    let (code, ran) = version.launch().map_err(|e| {
+    let (code, ran) = version.launch(&args.app_args).map_err(|e| {
         if ci_on_linux {
             format!("{e}; {hint}")
         } else {
             e
         }
     })?;
-    if code != 0 && ci_on_linux && ran < Duration::from_secs(5) {
+    // With arguments a quick failure is the app's own answer (a diagnostic, say).
+    if code != 0 && args.app_args.is_empty() && ci_on_linux && ran < Duration::from_secs(5) {
         eprintln!("The CI build stopped at once: {hint}");
     }
     Ok(code)
