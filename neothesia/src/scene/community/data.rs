@@ -10,6 +10,7 @@ pub enum Tab {
     Songs,
     Courses,
     ForKids,
+    Plugins,
     Players,
 }
 
@@ -19,6 +20,7 @@ impl Tab {
             Tab::Songs => "Songs",
             Tab::Courses => "Courses",
             Tab::ForKids => "For kids",
+            Tab::Plugins => "Light plug-ins",
             Tab::Players => "Players",
         }
     }
@@ -258,6 +260,7 @@ mod tests {
         assert_eq!(Tab::Songs.label(), "Songs");
         assert_eq!(Tab::Courses.label(), "Courses");
         assert_eq!(Tab::ForKids.label(), "For kids");
+        assert_eq!(Tab::Plugins.label(), "Light plug-ins");
         assert_eq!(Tab::Players.label(), "Players");
     }
 

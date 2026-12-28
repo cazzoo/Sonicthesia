@@ -39,6 +39,7 @@ fn kind_of(s: &str) -> rusqlite::Result<ItemKind> {
         "song" => Ok(ItemKind::Song),
         "course" => Ok(ItemKind::Course),
         "kids_pack" => Ok(ItemKind::KidsPack),
+        "light_plugin" => Ok(ItemKind::LightPlugin),
         other => Err(rusqlite::Error::FromSqlConversionFailure(
             0,
             rusqlite::types::Type::Text,
@@ -197,6 +198,14 @@ pub async fn list_kids_packs(
     list(&s, ItemKind::KidsPack, query, tags)
 }
 
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn list_light_plugins(
+    State(s): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<ListPage>> {
+    list(&s, ItemKind::LightPlugin, q, [None, None])
+}
+
 fn song_path_id(id: String) -> String {
     id.to_ascii_lowercase()
 }
@@ -217,6 +226,21 @@ pub async fn get_kids_pack(
 ) -> ApiResult<Json<ItemSummary>> {
     let id = kids_path_id(&nick, &pack);
     s.with_db(|c| find_visible(c, ItemKind::KidsPack, &id))
+        .map(Json)
+}
+
+/// Light plug-ins are namespaced by uploader, like courses.
+fn light_plugin_path_id(nick: &str, plugin: &str) -> String {
+    course_server_id(&nick.to_ascii_lowercase(), plugin)
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn get_light_plugin(
+    State(s): State<AppState>,
+    Path((nick, plugin)): Path<(String, String)>,
+) -> ApiResult<Json<ItemSummary>> {
+    let id = light_plugin_path_id(&nick, &plugin);
+    s.with_db(|c| find_visible(c, ItemKind::LightPlugin, &id))
         .map(Json)
 }
 
@@ -273,7 +297,9 @@ async fn download(
     let bytes = tokio::fs::read(state.file_path(&sha)).await?;
     let ct = match kind {
         ItemKind::Song => "audio/midi",
-        ItemKind::Course | ItemKind::KidsPack => "text/plain; charset=utf-8",
+        ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin => {
+            "text/plain; charset=utf-8"
+        }
     };
     Ok(([(CONTENT_TYPE, ct)], bytes).into_response())
 }
@@ -307,6 +333,21 @@ pub async fn kids_pack_file(
     Path((nick, pack)): Path<(String, String)>,
 ) -> ApiResult<Response> {
     download(&s, &parts, ItemKind::KidsPack, &kids_path_id(&nick, &pack)).await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn light_plugin_file(
+    State(s): State<AppState>,
+    parts: Parts,
+    Path((nick, plugin)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    download(
+        &s,
+        &parts,
+        ItemKind::LightPlugin,
+        &light_plugin_path_id(&nick, &plugin),
+    )
+    .await
 }
 
 /// Split a signed multipart body into its `meta` JSON and `file` bytes.
@@ -360,18 +401,7 @@ enum Checked {
     Song,
     Course(validate::CourseFile),
     KidsPack(kids_pack::Pack),
-}
-
-fn daily_limit() -> ApiFail {
-    ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached")
-}
-
-fn noun(kind: ItemKind) -> &'static str {
-    match kind {
-        ItemKind::Song => "song",
-        ItemKind::Course => "course",
-        ItemKind::KidsPack => "kids pack",
-    }
+    LightPlugin(light_plugins::LightPlugin),
 }
 
 async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response> {
@@ -412,12 +442,27 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     // 3 + 4. size and parse
     // Parsing is CPU work: keep it off the async workers.
     let (limits_owned, bytes) = (limits.clone(), bytes);
+    // The permit goes with the thread, which runs on even if the request is dropped.
+    let permit = match kind {
+        ItemKind::LightPlugin => Some(
+            state
+                .plugin_checks()
+                .acquire_owned()
+                .await
+                .map_err(|_| ApiFail::new(ApiErrorCode::Unknown, "internal error"))?,
+        ),
+        ItemKind::Song | ItemKind::Course | ItemKind::KidsPack => None,
+    };
     let (checked, bytes) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let r = match kind {
             ItemKind::Song => validate::check_midi(&bytes, &limits_owned).map(|_| Checked::Song),
             ItemKind::Course => validate::check_course(&bytes, &limits_owned).map(Checked::Course),
             ItemKind::KidsPack => {
                 validate::check_kids_pack(&bytes, &limits_owned).map(Checked::KidsPack)
+            }
+            ItemKind::LightPlugin => {
+                validate::check_light_plugin(&bytes, &limits_owned).map(Checked::LightPlugin)
             }
         };
         (r, bytes)
@@ -439,6 +484,14 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             (
                 song_id(&bytes),
                 course_server_id(&acct.nickname, &pack.id),
+                Vec::new(),
+            )
+        }
+        Checked::LightPlugin(plugin) => {
+            meta = validate::light_plugin_meta(&plugin, meta.rights_confirmed);
+            (
+                song_id(&bytes),
+                course_server_id(&acct.nickname, &plugin.id),
                 Vec::new(),
             )
         }
@@ -567,8 +620,10 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
                 old_sha = Some(prev.clone());
                 false
             }
-            // 7. course or kids pack owned by someone else
-            (Some((owner, ..)), ItemKind::Course | ItemKind::KidsPack) if *owner != key => {
+            // 7. course, kids pack or light plug-in owned by someone else
+            (Some((owner, ..)), ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin)
+                if *owner != key =>
+            {
                 return Err(ApiFail::new(
                     ApiErrorCode::NotOwner,
                     format!("this {} id belongs to another account", noun(kind)),
@@ -651,6 +706,19 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     Ok((status, Json(summary)).into_response())
 }
 
+fn daily_limit() -> ApiFail {
+    ApiFail::new(ApiErrorCode::RateLimited, "daily upload limit reached")
+}
+
+fn noun(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Song => "song",
+        ItemKind::Course => "course",
+        ItemKind::KidsPack => "kids pack",
+        ItemKind::LightPlugin => "light plug-in",
+    }
+}
+
 pub async fn share_song(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::Song, s).await
 }
@@ -662,6 +730,11 @@ pub async fn share_course(State(state): State<AppState>, s: Signed) -> ApiResult
 #[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
 pub async fn share_kids_pack(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
     share(state, ItemKind::KidsPack, s).await
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn share_light_plugin(State(state): State<AppState>, s: Signed) -> ApiResult<Response> {
+    share(state, ItemKind::LightPlugin, s).await
 }
 
 fn owner_delete(state: &AppState, key: &str, kind: ItemKind, id: &str) -> ApiResult<Json<()>> {
@@ -719,5 +792,19 @@ pub async fn delete_kids_pack(
         &s.key,
         ItemKind::KidsPack,
         &kids_path_id(&nick, &pack),
+    )
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the other handlers
+pub async fn delete_light_plugin(
+    State(state): State<AppState>,
+    Path((nick, plugin)): Path<(String, String)>,
+    s: Signed,
+) -> ApiResult<Json<()>> {
+    owner_delete(
+        &state,
+        &s.key,
+        ItemKind::LightPlugin,
+        &light_plugin_path_id(&nick, &plugin),
     )
 }

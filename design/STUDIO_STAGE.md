@@ -46,7 +46,8 @@ Hand shades (`HAND_RIGHT_SHADES`, `HAND_LEFT_SHADES` in `design/studio.rs`), one
 
 ## Type
 
-Sora (headings) and Inter (everything else), bundled static TTFs. Text is drawn only with
+Sora (headings) and Inter (everything else), bundled static TTFs; JetBrains Mono for code only
+(the code editor). Text is drawn only with
 `draw_styled`, `draw_styled_ellipsized` or `draw_wrapped` and a `TextStyle`. Nothing is smaller than
 `Caption`. Any text that can be too long ends in an ellipsis and never overflows its rect. Take line
 heights from `TextStyle::X.spec().line_height`.
@@ -196,6 +197,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Code editor | `code_editor(id, rect, &mut CodeEditorState, error_line, read_only) -> CodeEditorResponse{changed, focused}` (`code_editor.rs`); `paint_code_editor` | Plug-in scripts: multi-line, monospaced (JetBrains Mono), line numbers, syntax colours. While editing it takes every key; Escape stops editing so Tab moves on |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
 | Segmented, maybe unset | `segmented_fit_pick(id, rect, &["Left hand", "Right hand"], Option<usize>, compact, enabled) -> Option<usize>` | A choice that can be empty or mixed (no pill); returns the segment picked this frame, even the one already shown |
@@ -234,7 +236,7 @@ Display (`display.rs`, `progress.rs`, `media.rs`, `images.rs`)
 | Spinner | `spinner(cx, cy, d, ChipTone)` | A step that is busy with no known progress (Transcribe uploading) |
 | Week chart | `bar_chart_week(rect, minutes: [u32; 7], day_labels, today)` | Practice time |
 | Bar series | `bar_series(rect, &values, gap, radius, \|i, v\| Color)` | Bottom-aligned bars of 0..=1 values (at least 3 px high), coloured per bar: charts and histograms |
-| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
+| Icons | `draw_icon(Icon, cx, cy, size, color)`; `Icon::` Play, Pause, Back, ChevronDown, ChevronUp, ChevronRight, Check, Close, Search, Plus, Minus, Folder, Loop, Trash, Star, Info, Warning, Error, Settings, Music, Home, Learn, Create, Community, Profile, Grid, List, Keys, Sort, Clock, Trophy, Lock, More, Eye, EyeOff, Retry, Flame, Lightbulb, Download, Key, Undo, Redo, and the settings set Mic, Palette, Plug, Speaker, SpeakerOff, Accessibility, TextSize, Motion, Headphones, Monitor, Logout, External, Upload, Contrast | Line icons on a 24-unit grid, stroked at `size / 12`; Flame and Lightbulb are small outlines with a filled part |
 | Setting row | `setting_row(id, rect, &SettingRow{title, help, leading, lead, control_w, first, enabled, extra_h}) -> control Rect`; `setting_row_height(&props, w)`; `setting_row_extra(rect, &props) -> Rect`; `setting_row_lead(rect) -> Rect` | A row of a settings card: 48 px icon box (`lead`: `Accent` by default, `Neutral` for a raised grey tile, `Reserved` for the room of the box with nothing painted, so the caller can paint an avatar in the `setting_row_lead` rect), `BodyStrong` title, wrapped `Small` help, a hairline above unless `first`. Min height 72 with 16 px padding; the returned rect is the right-aligned, 44 px high, centred slot for the toggle, select or segmented. `extra_h` reserves room under the help (12 px gap) for content the caller paints in the `setting_row_extra` rect, such as the Text size preview; the row grows by it. Not interactive itself; disabled draws at 40 % |
 | Settings card | `settings_card(rect, "OVERLINE") -> content Rect`; `settings_card_height(content_h)`, `settings_card_content(rect)`, `settings_card_content_w(card_w)` | The card of a settings page: padding 20 / 28 / 12, the overline in a 44 px header. Put `setting_row`s or `choice_tile`s in the returned rect. The three helpers are the pure geometry (card height for a content height, the content rect of a card, its width) for laying cards out before drawing |
 | Choice tile | `choice_tile(id, rect, label, tag, selected, \|preview_rect\| ...) -> Response`; `choice_tile_height(preview_h)`, `paint_choice_tile(..)` | A radio tile with a drawn preview (app and piano themes): 2 px `accent` border and a 28 px check badge when selected, 1 px `border` otherwise, a focus ring, an optional neutral tag chip. `clicked` means chosen; the caller sets the selection |
@@ -282,12 +284,12 @@ Toasts go through the kit: the app's `ToastManager` (`neothesia/src/ui/toast.rs`
 ## Dev gallery and environment variables
 
 - `SONICTHESIA_DEV_KIT=1 cargo run -p neothesia` opens the Kit gallery instead of the normal start
-  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage; the Stage page shows the toggle chips, transport, panels and tooltip). PageUp and PageDown change page, T
+  scene (`scene/kit_gallery.rs`, pages in `ui/kit/gallery.rs`: Controls, Display, Media, Overlays, Settings, Stage, Code; the Stage page shows the toggle chips, transport, panels and tooltip). PageUp and PageDown change page, T
   changes theme, Esc goes back.
 - `SONICTHESIA_THEME` (`dark`, `light`, `high_contrast`) and `SONICTHESIA_REDUCE_MOTION=1` are start overrides: they win over the saved Appearance and Accessibility settings for that session and are never saved. Light and High contrast are ordinary choices in Settings; `SONICTHESIA_DEV_THEMES` is gone.
 - Snapshot variables, all absolute paths: `SETTINGS_PNG_DIR`, `MIC_PNG_DIR` and `TEXT_SCALE_PNG_DIR` (batch 5, written to `design/studio-stage/5/`), plus the earlier `LIBRARY_PNG_DIR`, `DETAILS_PNG_DIR`, `SCORE_PNG_DIR`, `PROFILE_PNG_DIR`, `LEARN_PNG_DIR`, `CREATE_PNG_DIR` and `COMMUNITY_PNG_DIR`. Batch 6 adds `PLAY_PNG_DIR` (`write_play_pngs`) and `FREEPLAY_PNG_DIR` (`write_free_play_pngs`), written to `design/studio-stage/6/`. `TEXT_SCALE_ALL=1` also writes the uncommitted 130 % shots and `TEXT_SCALE_PCT=100` renders the same screens unscaled, to compare a defect with the baseline.
 - Screenshots: `cargo test -p neothesia write_kit_gallery_pngs -- --ignored` writes
-  `design/studio-stage/0b/gallery-<page>-<theme>.png` (6 pages x 3 themes). See
+  `design/studio-stage/0b/gallery-<page>-<theme>.png` (7 pages x 3 themes). See
   `docs/superpowers/notes/2026-12-20-screenshot-harness.md`.
 - The GPU-free test `gallery_draws_every_page_in_every_theme_without_panic` runs in plain
   `cargo test`.
@@ -507,6 +509,28 @@ Nickname avatars
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
 
+## Light plug-ins
+
+A plug-in says how a light-up keyboard is lit. Screens: the editor
+(`neothesia/src/scene/light_plugin_editor/`, `FullFlex`, no sidebar), the page under Settings > Devices
+(`scene/settings/plugins.rs`) and the Light plug-ins tab of Community (`scene/community/plugins*.rs`).
+Screenshots: `design/studio-stage/light-plugins/`.
+
+Editor
+
+- Header: Back, the name (editable) with what the player is doing under it, Rules / Code, Set up the lights, Share, Use on my keyboard. A community plug-in is read-only and has Make my own copy instead of Set up the lights and Share.
+- Rules: one row per rule, "If [when] [hand] then [what] [colour]". A word opens its choices under the list; the rule that decides a key has an amber border. Code: the script that sends the lights, with the words it may use.
+- Try it, under both tabs: 61 keys and a song that waits for one note at a time. The real keyboard shows the same lights.
+- Set up the lights is a full page of its own (`setup.rs`, pure; `setup_view.rs`): press a key, is it lit (six ways), which colour, ready, or "its own recipe".
+- It saves by itself once the check passes. A broken version is never written over a good one, so leaving then asks first. Share saves first and refuses a broken plug-in.
+- Replacing code written by hand with the set-up asks with `open_confirm`.
+- Share opens the Community page on its dialog. Closing the dialog goes Back to where the player came from; the editor then reads the plug-in again (`Route::LightPluginEditor`).
+
+Settings and Community
+
+- Settings > Devices has a Light plug-ins card that opens a page of its own: connected keyboards, My plug-ins, New, Open a file, Get more (only with a community server). The LUMI is built in.
+- Community lists plug-ins made for a connected keyboard first, with a Guided or Code chip. Add shows what the plug-in can and cannot do, and its code, before it is installed.
+
 ## Settings and mic calibration
 
 Settings is `neothesia/src/scene/settings/` and sits in the shell (`SidebarItem::Settings`). It follows the `mod.rs` / `data.rs` / `view.rs` split, with one file per section for the cards. The page state and the interactions are pure (`data.rs`, `settings/interaction.rs`); `render` only draws and queues `SettingsInteraction`s, and `update` applies them to the config and the devices. Mic calibration is `neothesia/src/scene/mic_calibration/`, a full-screen flow with the same split.
@@ -595,6 +619,16 @@ Free Play
 - The keys take the same names and colours as in the play view; with no song, the hand is split at middle C (below is the left hand).
 - A press has to start on the keys to play; a release always reaches the keyboard. The volume is saved when the popover closes or the scene is left.
 - Device toasts use the kit: Success for connected and Warning for disconnected.
+
+Note views
+
+- Six views: Falling, 3D highway, Sheet music, Sheet + falling, Side scroll and Keys only (`render/note_view/`). The choice is the "Note view" grid of the play view's Settings popover (also in a lesson) and the one in Settings, Appearance; it is kept per player. Changing it never pauses, seeks or resets the score.
+- `KeyboardFrame` says where a view wants the keyboard: none (along the bottom), `Horizontal { rect }` (Keys only) or `Upright { rect, low, high }` (Side scroll, one row a semitone, the song's range). The keyboard component stays the only owner of key state: the player's presses and the game's notes are separate sources.
+- Keys only: each key fills before its note and stays full until the player holds it, also while the game sounds it. On a window at least 900 points high the keys take 36 % of the canvas and a visualiser stands between them and the control pill (its top comes from the HUD layout). On a smaller window the keys are as tall as the note area, and the Wait cue sits on their top, clear of the names.
+- The visualiser is driven by the notes, never by the sound, so the same moment gives the same picture. It has 84 bars in the colour of the strongest note, and a few sparks a note. Notes the player does not play count 40 %. While the song waits the levels hold and the bars still tremble. Reduce motion: no trembling, no sparks.
+- Side scroll: hit labels stand on a panel. A LUMI range wholly off the song's keys is announced at the nearest end.
+- The Fall speed slider is off (40 %, "Not used in this view") in Sheet music and Keys only.
+- The music symbols are Bravura (SIL OFL, unmodified in `assets/fonts` with its licence).
 
 Snapshots
 

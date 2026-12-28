@@ -1,5 +1,9 @@
 //! The Settings page's pure state: the sections, their copy, and which interactions leave the page.
 
+use crate::community::share::ShareTarget;
+use light_plugins::LightPlugin;
+
+use super::plugins::PluginsView;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +11,7 @@ use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
 use neothesia_core::config::{
     ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, KeyNames, LumiSettingsV1,
-    MicSettingsV1, NoteColours, OctaveModeV1, ToneV1,
+    MicSettingsV1, NoteColours, NoteView, OctaveModeV1, ToneV1,
 };
 use neothesia_core::design::studio::ThemeKind;
 
@@ -118,6 +122,13 @@ pub fn leave_event(interaction: &SettingsInteraction) -> Option<NeothesiaEvent> 
         SettingsInteraction::Back => Some(NeothesiaEvent::ResumeFromSettings),
         SettingsInteraction::CalibrateMicrophone => Some(NeothesiaEvent::ShowMicCalibration),
         SettingsInteraction::RunSetup => Some(NeothesiaEvent::ShowFirstRun),
+        SettingsInteraction::LightPluginEdit(key) => {
+            Some(NeothesiaEvent::ShowLightPluginEditor { key: key.clone() })
+        }
+        SettingsInteraction::ShareLightPlugin(key) => Some(NeothesiaEvent::ShareToCommunity(
+            ShareTarget::LightPlugin(key.clone()),
+        )),
+        SettingsInteraction::GetLightPlugins => Some(NeothesiaEvent::ShowCommunityPlugins),
         _ => None,
     }
 }
@@ -666,6 +677,8 @@ pub struct Live {
     pub built_in: Vec<BuiltIn>,
     pub scan: ScanView,
     pub community: CommunityView,
+    /// The Light plug-ins page, when open: the plug-ins and whether there is a server.
+    pub plugins: Option<(Vec<(String, LightPlugin)>, bool)>,
 }
 
 impl Default for Live {
@@ -681,6 +694,7 @@ impl Default for Live {
             built_in: Vec::new(),
             scan: ScanView::default(),
             community: CommunityView::default(),
+            plugins: None,
         }
     }
 }
@@ -725,6 +739,8 @@ pub struct Values {
     pub key_names: KeyNames,
     /// Whether names are written on the falling notes.
     pub note_labels: bool,
+    /// How the notes are shown in play.
+    pub note_view: NoteView,
     pub reduce_motion: bool,
     pub text_scale: u16,
     pub glance: Vec<GlanceRow>,
@@ -758,6 +774,8 @@ pub struct Values {
     pub built_in: Vec<BuiltIn>,
     pub scan: ScanView,
     pub community: CommunityView,
+    /// The Light plug-ins page shown instead of the Devices list.
+    pub plugins: Option<PluginsView>,
 }
 
 impl Values {
@@ -794,13 +812,19 @@ impl Values {
             })
         });
         let range = config.piano_range();
+        let plugins = live
+            .plugins
+            .as_ref()
+            .map(|(list, get_more)| PluginsView::read(config, &live.devices, list, *get_more));
         Self {
+            plugins,
             theme: chosen_theme(config),
             follow_system: config.follow_system_theme(),
             piano_theme: config.piano_theme_name().to_string(),
             note_style: NoteStyle::from_config(config),
             key_names: config.key_names(),
             note_labels: config.note_labels(),
+            note_view: config.note_view(),
             reduce_motion: config.reduce_motion(),
             text_scale: config.text_scale(),
             glance,
@@ -883,6 +907,7 @@ pub fn apply(
         SettingsInteraction::KeyNamesSelected(names) => config.set_key_names(*names),
         SettingsInteraction::FallingNoteNames(on) => config.set_note_labels(*on),
         SettingsInteraction::NoteColoursSelected(colours) => config.set_note_colours(*colours),
+        SettingsInteraction::NoteViewSelected(view) => config.set_note_view(*view),
         SettingsInteraction::PianoRangeChanged(lo, hi) => {
             config.set_piano_range_start(*lo);
             config.set_piano_range_end(*hi);

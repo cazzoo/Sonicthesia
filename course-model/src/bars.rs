@@ -124,6 +124,21 @@ impl BarMap {
         seg.pulse as f64 + (bar - seg.bar) as f64 * seg.pulses_per_bar as f64
     }
 
+    /// Quarter notes from the start of the song to song time `secs`.
+    pub fn secs_to_quarters(&self, secs: f64) -> f64 {
+        self.secs_to_pulses(secs) / self.ppq
+    }
+
+    /// Song time in seconds at `quarters` quarter notes from the start.
+    pub fn quarters_to_secs(&self, quarters: f64) -> f64 {
+        self.pulses_to_secs(quarters * self.ppq)
+    }
+
+    /// Start of `bar` (1-based) in quarter notes from the start of the song.
+    pub fn bar_start_quarters(&self, bar: u32) -> f64 {
+        self.bar_start_pulse(bar) / self.ppq
+    }
+
     /// 1-based bar containing song time `t` (seconds); times before the start are bar 1.
     pub fn bar_at(&self, t: f32) -> u32 {
         if !t.is_finite() || t <= 0.0 {
@@ -218,6 +233,15 @@ mod tests {
         assert!((b.bar_range_secs(2, 2).0 - 3.0).abs() < 1e-4);
         assert_eq!(b.bar_at(2.9), 1);
         assert_eq!(b.bar_at(3.1), 2);
+    }
+
+    #[test]
+    fn quarters_follow_tempo_and_signature() {
+        let b = BarMap::new(480, &[(0, 500_000), (3840, 1_000_000)], &[(0, 3, 4)]);
+        assert_eq!(b.secs_to_quarters(2.0), 4.0);
+        assert_eq!(b.secs_to_quarters(5.0), 9.0);
+        assert_eq!(b.quarters_to_secs(9.0), 5.0);
+        assert_eq!(b.bar_start_quarters(3), 6.0);
     }
 
     #[test]

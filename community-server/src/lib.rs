@@ -1,4 +1,5 @@
-//! Community library server: accounts, signed requests, songs, courses and kids packs.
+//! Community library server: accounts, signed requests, songs, courses, kids packs and light
+//! plug-ins.
 
 pub mod admin;
 pub mod auth;
@@ -34,7 +35,11 @@ pub struct AppState {
     transcriber: Option<Arc<dyn transcribe::Transcriber>>,
     queue: Option<Arc<Mutex<std::sync::mpsc::Sender<String>>>>,
     progress: transcribe::Progress,
+    plugin_checks: Arc<tokio::sync::Semaphore>,
 }
+
+/// Light plug-ins run in the sandbox while being checked: only this many at once.
+const PLUGIN_CHECKS: usize = 2;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -91,6 +96,11 @@ impl AppState {
         self.progress.clone()
     }
 
+    /// The permits for checking uploaded light plug-ins.
+    pub fn plugin_checks(&self) -> Arc<tokio::sync::Semaphore> {
+        self.plugin_checks.clone()
+    }
+
     /// Hand a queued job to the workers.
     pub fn enqueue(&self, id: &str) -> bool {
         match &self.queue {
@@ -139,6 +149,7 @@ impl AppState {
             transcriber: None,
             queue: None,
             progress: Default::default(),
+            plugin_checks: Arc::new(tokio::sync::Semaphore::new(PLUGIN_CHECKS)),
         })
     }
 

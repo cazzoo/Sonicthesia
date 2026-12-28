@@ -51,6 +51,7 @@ fn kind_path(kind: ItemKind) -> &'static str {
         ItemKind::Song => "songs",
         ItemKind::Course => "courses",
         ItemKind::KidsPack => "kids-packs",
+        ItemKind::LightPlugin => "light-plugins",
     }
 }
 
@@ -72,7 +73,7 @@ fn id_path(kind: ItemKind, id: &str) -> String {
     match kind {
         ItemKind::Song => enc(id),
         // `<nick>/<id>`: the slash separates two path segments.
-        ItemKind::Course | ItemKind::KidsPack => {
+        ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin => {
             id.split('/').map(enc).collect::<Vec<_>>().join("/")
         }
     }

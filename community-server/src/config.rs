@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct Limits {
     pub max_midi_bytes: usize,
     pub max_course_bytes: usize,
+    pub max_light_plugin_bytes: usize,
     pub max_title_chars: usize,
     pub max_tags: usize,
     pub max_tag_chars: usize,
@@ -27,6 +28,7 @@ impl Default for Limits {
         Limits {
             max_midi_bytes: 2 * 1024 * 1024,
             max_course_bytes: 256 * 1024,
+            max_light_plugin_bytes: light_plugins::MAX_FILE_BYTES,
             max_title_chars: 80,
             max_tags: 8,
             max_tag_chars: 24,
@@ -43,7 +45,10 @@ impl Default for Limits {
 impl Limits {
     /// Largest request body the server reads (file plus multipart overhead).
     pub fn max_body(&self) -> usize {
-        self.max_midi_bytes.max(self.max_course_bytes) + 64 * 1024
+        self.max_midi_bytes
+            .max(self.max_course_bytes)
+            .max(self.max_light_plugin_bytes)
+            + 64 * 1024
     }
 }
 

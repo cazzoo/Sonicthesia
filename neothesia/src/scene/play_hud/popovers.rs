@@ -2,20 +2,26 @@
 //!
 //! Layout and slider maths are pure; [`Popovers`] turns presses into actions and draws.
 
-use crate::gfx::{draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width};
+use crate::gfx::{
+    draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled, text_width, with_opacity,
+};
 use crate::ui::kit::Visual;
+use crate::ui::kit::choice_grid::{choice_grid_height, choice_grid_rects, paint_choice_button};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::segmented::{paint_segmented_fit, paint_slider, segmented_fit_rects};
 use crate::ui::kit::stage::paint_popover_panel;
 use crate::ui::theme::{c, theme};
-use neothesia_core::config::{NoteColours, NoteNaming};
+use neothesia_core::config::{NoteColours, NoteNaming, NoteView};
 use neothesia_core::design::studio::{TextStyle, radius};
 
 use super::layout::{HudLayout, Rect};
 use super::logic::{GAIN_MAX, Modal};
 use super::pointer::{Pointer, interact};
 use super::{HudAction, HudView};
+
+/// The opacity of a control that is off.
+const OFF_ALPHA: f32 = 0.4;
 
 /// The waterfall's fall speed range, in the config's own unit (pixels per second).
 pub const FALL_MIN: f32 = 100.0;
@@ -77,6 +83,8 @@ pub struct PopLayout {
     pub all_settings: Option<Rect>,
     /// Settings: the note names and colours choices.
     pub choices: Vec<Rect>,
+    /// Settings: the note view buttons, at the top.
+    pub views: Vec<Rect>,
 }
 
 const PAD: f32 = 24.0;
@@ -89,6 +97,7 @@ const CHOICE_GAP: f32 = 16.0;
 /// The kit slider's knob; the drawn track reaches half of it past the span.
 const KNOB: f32 = 24.0;
 const PANEL_W: (f32, f32) = (300.0, 450.0);
+const VIEWS_TITLE: &str = "Note view";
 
 /// The segmented choices of the settings popover: the title and the options of each.
 const CHOICES: [(&str, &[&str]); 2] = [
@@ -130,6 +139,7 @@ pub fn pop_layout(
     modal: Modal,
     l: &HudLayout,
     locked: bool,
+    view_count: usize,
     canvas_w: f32,
     canvas_h: f32,
 ) -> Option<PopLayout> {
@@ -150,13 +160,30 @@ pub fn pop_layout(
     } else {
         0
     };
-    let h = PAD
+    let rest = PAD
         + header
         + ROW_H
         + captions
         + PAD
         + choice_count as f32 * choice_h
         + if has_row { ROW_GAP + ROW_H } else { 0.0 };
+    let view_count = if modal == Modal::Settings {
+        view_count
+    } else {
+        0
+    };
+    let views_h = |cols| match view_count {
+        0 => 0.0,
+        n => title + TITLE_GAP + choice_grid_height(n, cols) + CHOICE_GAP,
+    };
+    // Two columns, three when the popover would not fit the canvas.
+    let cols = if rest + views_h(2) > canvas_h - 2.0 * MARGIN {
+        3
+    } else {
+        2
+    };
+    let above = views_h(cols);
+    let h = rest + above;
     let w = if modal == Modal::Volume {
         PANEL_W.0
     } else {
@@ -165,7 +192,7 @@ pub fn pop_layout(
     let panel = popover_rect(anchor, w, h, canvas_w, canvas_h);
     let slider = Rect::new(
         panel.x + PAD + KNOB / 2.0,
-        panel.y + PAD + header,
+        panel.y + PAD + above + header,
         panel.w - 2.0 * PAD - KNOB,
         ROW_H,
     );
@@ -186,6 +213,16 @@ pub fn pop_layout(
         panel.w - 2.0 * PAD,
         ROW_H,
     );
+    let views = choice_grid_rects(
+        panel.x + PAD,
+        panel.y + PAD + title + TITLE_GAP,
+        panel.w - 2.0 * PAD,
+        view_count,
+        cols,
+    )
+    .into_iter()
+    .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+    .collect();
     Some(match modal {
         Modal::Volume => PopLayout {
             panel,
@@ -193,6 +230,7 @@ pub fn pop_layout(
             mute: Some(row),
             all_settings: None,
             choices,
+            views,
         },
         _ => PopLayout {
             panel,
@@ -200,9 +238,18 @@ pub fn pop_layout(
             mute: None,
             all_settings: has_row.then_some(row),
             choices,
+            views,
         },
     })
 }
+
+/// Whether the notes of this view move at the fall speed.
+fn uses_fall_speed(view: NoteView) -> bool {
+    !matches!(view.shown(), NoteView::Sheet | NoteView::KeysOnly)
+}
+
+/// Why the slider is off, under it.
+const UNUSED: &str = "Not used in this view";
 
 #[derive(Default)]
 pub struct Popovers {
@@ -219,20 +266,26 @@ impl Popovers {
         p: &Pointer,
         actions: &mut Vec<HudAction>,
     ) {
-        let Some(pl) = pop_layout(view.modal, l, view.locked, canvas.0, canvas.1) else {
+        let Some(pl) = popover(view, l, canvas) else {
             self.dragging = false;
             return;
         };
-        if !p.down {
+        let off = view.modal == Modal::Settings && !uses_fall_speed(view.note_view);
+        if !p.down || off {
             self.dragging = false;
         }
         if p.just_pressed {
             if slider_hit(&pl.slider).contains(p.x, p.y) {
-                self.dragging = true;
+                self.dragging = !off;
             } else if pl.mute.is_some_and(|r| r.contains(p.x, p.y)) {
                 actions.push(HudAction::ToggleMute);
             } else if pl.all_settings.is_some_and(|r| r.contains(p.x, p.y)) {
                 actions.push(HudAction::AllSettings);
+            }
+            for (r, v) in pl.views.iter().zip(view.views) {
+                if r.contains(p.x, p.y) {
+                    actions.push(HudAction::SetNoteView(*v));
+                }
             }
             for (i, r) in pl.choices.iter().enumerate() {
                 let segments = segmented_fit_rects(r.kit(), CHOICES[i].1, true);
@@ -251,7 +304,7 @@ impl Popovers {
     }
 
     pub fn render(&self, l: &HudLayout, view: &HudView, canvas: (f32, f32), p: &Pointer) {
-        let Some(pl) = pop_layout(view.modal, l, view.locked, canvas.0, canvas.1) else {
+        let Some(pl) = popover(view, l, canvas) else {
             return;
         };
         let pal = theme();
@@ -280,27 +333,51 @@ impl Popovers {
             }
         };
         let header = TextStyle::BodyStrong.spec().line_height;
-        let top = r.y + PAD;
-        let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
-        draw_styled(
-            overline,
-            r.x + PAD,
-            overline_top,
-            TextStyle::Overline,
-            c(pal.text_muted),
-        );
-        let value_w = text_width(&value, TextStyle::BodyStrong);
-        draw_styled(
-            &value,
-            r.right() - PAD - value_w,
-            top,
-            TextStyle::BodyStrong,
-            c(pal.text),
-        );
+        if let Some(first) = pl.views.first() {
+            let line = TextStyle::Overline.spec().line_height;
+            draw_styled(
+                VIEWS_TITLE,
+                first.x,
+                first.y - TITLE_GAP - line,
+                TextStyle::Overline,
+                c(pal.text_muted),
+            );
+        }
+        for (r, v) in pl.views.iter().zip(view.views) {
+            let hover = interact(*r, p, true);
+            let visual = Visual {
+                hover: if hover.hovered { 1.0 } else { 0.0 },
+                ..Visual::default()
+            };
+            paint_choice_button(r.kit(), v.label(), visual, *v == view.note_view.shown());
+        }
+        // The fall speed means nothing in some views: drawn off, with why under it.
+        let off = view.modal == Modal::Settings && !uses_fall_speed(view.note_view);
+        let dim = if off { OFF_ALPHA } else { 1.0 };
+        // The slider's header sits right above its track.
+        let top = pl.slider.y - header;
+        with_opacity(dim, || {
+            let overline_top = top + (header - TextStyle::Overline.spec().line_height) / 2.0;
+            draw_styled(
+                overline,
+                r.x + PAD,
+                overline_top,
+                TextStyle::Overline,
+                c(pal.text_muted),
+            );
+            let value_w = text_width(&value, TextStyle::BodyStrong);
+            draw_styled(
+                &value,
+                r.right() - PAD - value_w,
+                top,
+                TextStyle::BodyStrong,
+                c(pal.text),
+            );
+        });
 
         let track = pl.slider;
         let paint = Rect::new(track.x - KNOB / 2.0, track.y, track.w + KNOB, track.h);
-        let over = slider_hit(&track).contains(p.x, p.y);
+        let over = !off && slider_hit(&track).contains(p.x, p.y);
         let held = self.dragging && p.down;
         paint_slider(
             paint.kit(),
@@ -308,10 +385,23 @@ impl Popovers {
             Visual {
                 hover: if over || held { 1.0 } else { 0.0 },
                 pressed: held,
+                disabled: off,
                 ..Visual::default()
             },
         );
         let captions_top = track.bottom();
+        if off {
+            let w = text_width(UNUSED, TextStyle::Caption);
+            draw_styled(
+                UNUSED,
+                r.x + (r.w - w) / 2.0,
+                captions_top,
+                TextStyle::Caption,
+                c(pal.text_muted),
+            );
+        }
+        // The ends say nothing while the reason stands there.
+        let (low, high) = if off { ("", "") } else { (low, high) };
         draw_styled(
             low,
             r.x + PAD,
@@ -401,6 +491,18 @@ impl Popovers {
     }
 }
 
+/// The layout of the popover `view` has open.
+fn popover(view: &HudView, l: &HudLayout, canvas: (f32, f32)) -> Option<PopLayout> {
+    pop_layout(
+        view.modal,
+        l,
+        view.locked,
+        view.views.len(),
+        canvas.0,
+        canvas.1,
+    )
+}
+
 /// A row inside the popover: on `surface` when it is a `filled` row, with a hover fill.
 fn paint_row(r: Rect, hovered: bool, filled: bool) {
     let pal = theme();
@@ -418,6 +520,7 @@ fn paint_row(r: Rect, hovered: bool, filled: bool) {
 mod tests {
     use super::*;
     use crate::scene::play_hud::layout::{Rect, hud_layout};
+    use neothesia_core::config::NoteView;
 
     fn inside(r: &Rect, w: f32, h: f32) -> bool {
         r.x >= 0.0 && r.y >= 0.0 && r.right() <= w && r.bottom() <= h
@@ -439,6 +542,51 @@ mod tests {
         ] {
             let r = popover_rect(anchor, 320.0, 220.0, 1280.0, 720.0);
             assert!(inside(&r, 1280.0, 720.0), "{r:?} leaves a small canvas");
+        }
+    }
+
+    #[test]
+    fn the_fall_speed_slider_is_off_where_no_note_falls() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let views = NoteView::BUILT;
+        for (chosen, used) in [
+            (NoteView::Falling, true),
+            (NoteView::Highway, true),
+            (NoteView::Sheet, false),
+            (NoteView::SheetFalling, true),
+            (NoteView::SideScroll, true),
+            (NoteView::KeysOnly, false),
+        ] {
+            let view = HudView {
+                modal: Modal::Settings,
+                note_view: chosen,
+                views,
+                fall_speed: 400.0,
+                ..Default::default()
+            };
+            let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+            let pl = popover(&view, &l, (1920.0, 1080.0)).unwrap();
+            let press = Pointer {
+                x: pl.slider.center().0 + 40.0,
+                y: pl.slider.center().1,
+                down: true,
+                just_pressed: true,
+            };
+            let mut actions = Vec::new();
+            Popovers::default().update(&l, &view, (1920.0, 1080.0), &press, &mut actions);
+            let moved = actions
+                .iter()
+                .any(|a| matches!(a, HudAction::SetFallSpeed(_)));
+            assert_eq!(moved, used, "{chosen:?}");
+
+            let drawn = drawn_at_scale(100, || {
+                Popovers::default().render(&l, &view, (1920.0, 1080.0), &Pointer::default())
+            });
+            let says = |t: &str| drawn.iter().any(|d| d.text == t);
+            assert_eq!(says(UNUSED), !used, "{chosen:?}");
+            assert_eq!(says("Slower"), used, "{chosen:?}");
+            let header = drawn.iter().find(|d| d.text == "FALL SPEED").unwrap();
+            assert_eq!(header.alpha < 0.5, !used, "{chosen:?}");
         }
     }
 
@@ -478,13 +626,15 @@ mod tests {
                     gain: 1.25,
                     fall_speed: 1000.0,
                     names_on: true,
+                    views: &NoteView::ALL,
                     ..Default::default()
                 };
                 let mut areas = Vec::new();
                 let drawn = drawn_at_scale(pct, || {
                     let l = hud_layout(1920.0, 1080.0, 844.0, pct as f32 / 100.0);
-                    let pl = pop_layout(modal, &l, locked, 1920.0, 1080.0).unwrap();
+                    let pl = pop_layout(modal, &l, locked, 6, 1920.0, 1080.0).unwrap();
                     areas = vec![("panel", pl.panel.kit())];
+                    areas.extend(pl.views.iter().map(|r| ("view", r.kit())));
                     areas.extend(pl.mute.map(|r| ("mute", r.kit())));
                     areas.extend(pl.all_settings.map(|r| ("settings link", r.kit())));
                     areas.extend(pl.choices.iter().map(|r| ("choice", r.kit())));
@@ -507,7 +657,7 @@ mod tests {
                 locked,
                 ..Default::default()
             };
-            let pl = pop_layout(Modal::Settings, &l, locked, 1920.0, 1080.0).unwrap();
+            let pl = pop_layout(Modal::Settings, &l, locked, 0, 1920.0, 1080.0).unwrap();
             assert_eq!(pl.choices.len(), 2);
             let press = |x: f32, y: f32| {
                 let p = Pointer {
@@ -538,15 +688,70 @@ mod tests {
     }
 
     #[test]
+    fn six_views_fit_the_narrowest_canvas_at_every_text_scale() {
+        use neothesia_core::design::studio::with_text_scale;
+        for pct in [100u16, 115, 130] {
+            for locked in [false, true] {
+                with_text_scale(pct, || {
+                    let l = hud_layout(1440.0, 1080.0, 844.0, pct as f32 / 100.0);
+                    let pl = pop_layout(Modal::Settings, &l, locked, 6, 1440.0, 1080.0).unwrap();
+                    assert!(inside(&pl.panel, 1440.0, 1080.0), "{pct}: {:?}", pl.panel);
+                    assert!(
+                        !pl.panel.intersects(&l.popover_anchor_settings),
+                        "{pct}: covers its button"
+                    );
+                    assert_eq!(pl.views.len(), 6);
+                    for r in &pl.views {
+                        assert!(r.h >= 44.0 && r.bottom() < pl.slider.y);
+                        assert!(r.x >= pl.panel.x && r.right() <= pl.panel.right());
+                        assert!(r.y >= pl.panel.y);
+                    }
+                    assert!(
+                        pl.all_settings
+                            .map_or(pl.choices[1].bottom(), |r| r.bottom())
+                            <= pl.panel.bottom()
+                    );
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_button_sends_its_view_and_the_grid_shows_in_a_lesson_too() {
+        let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
+        for locked in [false, true] {
+            let view = HudView {
+                modal: Modal::Settings,
+                locked,
+                views: NoteView::BUILT,
+                ..Default::default()
+            };
+            let pl = popover(&view, &l, (1920.0, 1080.0)).unwrap();
+            assert_eq!(pl.views.len(), NoteView::BUILT.len());
+            for (r, v) in pl.views.iter().zip(NoteView::BUILT) {
+                let p = Pointer {
+                    x: r.center().0,
+                    y: r.center().1,
+                    down: true,
+                    just_pressed: true,
+                };
+                let mut actions = Vec::new();
+                Popovers::default().update(&l, &view, (1920.0, 1080.0), &p, &mut actions);
+                assert_eq!(actions, [HudAction::SetNoteView(*v)]);
+            }
+        }
+    }
+
+    #[test]
     fn popover_rows_and_slider_are_at_least_44_high() {
         let l = hud_layout(1920.0, 1080.0, 844.0, 1.0);
         for (modal, locked) in [(Modal::Volume, false), (Modal::Settings, false)] {
-            let pl = pop_layout(modal, &l, locked, 1920.0, 1080.0).unwrap();
+            let pl = pop_layout(modal, &l, locked, 2, 1920.0, 1080.0).unwrap();
             assert!(pl.slider.h >= 44.0);
             assert!(pl.mute.or(pl.all_settings).unwrap().h >= 44.0);
             assert!(inside(&pl.panel, 1920.0, 1080.0));
         }
-        let lesson = pop_layout(Modal::Settings, &l, true, 1920.0, 1080.0).unwrap();
+        let lesson = pop_layout(Modal::Settings, &l, true, 2, 1920.0, 1080.0).unwrap();
         assert!(
             lesson.all_settings.is_none(),
             "a lesson hides the link to all settings"

@@ -124,7 +124,7 @@ pub fn cancel_press() {
 
 /// Whether the pointer is over `rect` for a widget on the current layer: inside the pointer
 /// clip, and not under a higher layer.
-pub(super) fn pointer_over(rect: Rect) -> bool {
+pub(crate) fn pointer_over(rect: Rect) -> bool {
     let pos = input::pointer().pos;
     rect.contains(pos.0, pos.1) && !outside_pointer_clip(pos) && !blocked(current_layer(), pos)
 }

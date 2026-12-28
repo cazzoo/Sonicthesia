@@ -3,6 +3,17 @@ use std::path::PathBuf;
 use ::devices::{DeviceId, DeviceSettings};
 
 pub enum SettingsInteraction {
+    /// Open or close Devices > Light plug-ins.
+    ShowLightPlugins(bool),
+    /// Choose a keyboard's plug-in; `None` is no lights.
+    LightPluginAssign(::devices::DeviceId, Option<String>),
+    /// Edit a plug-in, or a new one with `None`.
+    LightPluginEdit(Option<String>),
+    LightPluginDelete(String),
+    /// Add a plug-in from a file.
+    LightPluginImport,
+    ShareLightPlugin(String),
+    GetLightPlugins,
     AddSongDirectory,
     RemoveSongDirectory(usize),
     /// Scan the song folders again ("Scan now").
@@ -62,6 +73,8 @@ pub enum SettingsInteraction {
     /// Names on the falling notes, or not.
     FallingNoteNames(bool),
     NoteColoursSelected(neothesia_core::config::NoteColours),
+    /// How the notes are shown in play.
+    NoteViewSelected(neothesia_core::config::NoteView),
     /// Open a web page. Sent from `render` and carried out in `update`.
     OpenUrl(&'static str),
     /// Show another section of the page.

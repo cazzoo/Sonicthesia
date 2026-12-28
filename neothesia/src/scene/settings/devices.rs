@@ -18,6 +18,7 @@ use super::data::{
     colour_labels, hint_lead_label, meter_level, mic_input_options, mic_input_value,
     octave_from_index, octave_index, octave_labels, signed_db,
 };
+use super::plugins;
 use super::view::{Cards, Outcome, SettingsUi, id};
 use crate::computer_keyboard::key_labels;
 use crate::gfx::{draw_rounded_rectangle, draw_styled, ellipsize, text_width, wrap_lines};
@@ -204,6 +205,28 @@ fn keyboards_content_h(values: &Values, w: f32) -> f32 {
         2.0 * EMPTY_PAD + empty_h(w)
     } else {
         values.devices.iter().map(|d| key_row_h(d, w)).sum()
+    }
+}
+
+// ---------------------------------------------------------------- light plug-ins
+
+fn open_lights() -> ButtonProps<'static> {
+    ButtonProps {
+        label: "Open",
+        kind: ButtonKind::Secondary,
+        size: ButtonSize::Small,
+        ..Default::default()
+    }
+}
+
+fn lights_row() -> SettingRow<'static> {
+    SettingRow {
+        title: "Light plug-ins",
+        help: Some("Choose how each light-up keyboard is lit."),
+        leading: Some(Icon::Lightbulb),
+        control_w: button_width(&open_lights()),
+        first: true,
+        ..Default::default()
     }
 }
 
@@ -518,6 +541,9 @@ pub(super) fn calibration_parts(mic: &MicView, row: Rect) -> (f32, Rect) {
 
 pub(super) struct ListLayout {
     pub cards: [Rect; 3],
+    /// The way to the Light plug-ins page, and its row.
+    pub lights_card: Rect,
+    pub lights_row: Rect,
     pub keys: Vec<KeyRow>,
     /// The "No keyboards found" state, when there is no keyboard.
     pub empty: Option<Rect>,
@@ -665,6 +691,8 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let layout_h = setting_row_height(&layout_row(&help), inner);
     let mut stack = Cards::new(rect);
     let keyboards = stack.next(settings_card_height(keyboards_content_h(values, inner)));
+    let lights_h = setting_row_height(&lights_row(), inner);
+    let lights_card = stack.next(settings_card_height(lights_h));
     let computer = stack.next(settings_card_height(keys_h + layout_h + LAYOUT_CONTROL_H));
     let mic_content = Rect::new(0.0, 0.0, inner, 0.0);
     let mic_h = mic_layout(&values.mic, mic_content).content_h;
@@ -706,6 +734,11 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     let mic = mic_layout(&values.mic, settings_card_content(mic_card));
     Layout::List(Box::new(ListLayout {
         cards: [keyboards, computer, mic_card],
+        lights_card,
+        lights_row: {
+            let body = settings_card_content(lights_card);
+            Rect::new(body.x, body.y, body.w, lights_h)
+        },
         keys,
         empty,
         computer_row,
@@ -729,6 +762,9 @@ fn legend_width(inner: f32) -> f32 {
 
 /// The height of the section's cards at width `w`.
 pub fn height(values: &Values, w: f32) -> f32 {
+    if let Some(view) = &values.plugins {
+        return plugins::height(view, w);
+    }
     match layout(values, Rect::new(0.0, 0.0, w, 0.0)) {
         Layout::Lumi(l) => l.card.h,
         Layout::List(l) => l.cards[2].bottom() - l.cards[0].y,
@@ -1217,6 +1253,9 @@ fn seconds(v: f32) -> String {
 }
 
 pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
+    if let Some(view) = &values.plugins {
+        return plugins::draw(ui, view, rect, out);
+    }
     match layout(values, rect) {
         Layout::Lumi(l) => {
             if let Some(lumi) = &values.lumi {
@@ -1232,6 +1271,14 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
                         draw_key_row(row, kl, i == 0, out);
                     }
                 }
+            }
+
+            settings_card(l.lights_card, "Lights");
+            let row = lights_row();
+            let control = setting_row(id("light_plugins"), l.lights_row, &row);
+            if button(id("light_plugins_open"), control, &open_lights()).clicked {
+                out.interactions
+                    .push(SettingsInteraction::ShowLightPlugins(true));
             }
 
             settings_card(l.cards[1], "Computer keyboard");

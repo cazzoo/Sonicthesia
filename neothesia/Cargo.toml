@@ -21,6 +21,7 @@ env_logger.workspace = true
 neothesia-core.workspace = true
 midi-file.workspace = true
 course-model.workspace = true
+sheet-model.workspace = true
 community-proto.workspace = true
 kids-pack.workspace = true
 # Audio decoding only: no model runtime in the game.
@@ -35,6 +36,7 @@ ron.workspace = true
 midi-io.workspace = true
 devices.workspace = true
 lumi.workspace = true
+light-plugins = { path = "../light-plugins" }
 futures-channel.workspace = true
 futures = "0.3"
 

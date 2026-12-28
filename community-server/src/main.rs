@@ -28,6 +28,7 @@ enum KindArg {
     Song,
     Course,
     KidsPack,
+    LightPlugin,
 }
 
 impl From<KindArg> for ItemKind {
@@ -36,6 +37,7 @@ impl From<KindArg> for ItemKind {
             KindArg::Song => ItemKind::Song,
             KindArg::Course => ItemKind::Course,
             KindArg::KidsPack => ItemKind::KidsPack,
+            KindArg::LightPlugin => ItemKind::LightPlugin,
         }
     }
 }

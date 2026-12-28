@@ -10,8 +10,10 @@ members = [
   "lumi",
   "course-model",
   "kids-pack",
+  "sheet-model",
   "community-proto",
   "community-server",
+  "light-plugins",
   "tools/try-pr",
 ]
 
@@ -32,6 +34,7 @@ lumi = { path = "./lumi" }
 piano-layout = { path = "./piano-layout" }
 course-model = { path = "./course-model" }
 kids-pack = { path = "./kids-pack" }
+sheet-model = { path = "./sheet-model" }
 community-proto = { path = "./community-proto" }
 
 anyhow = "1"

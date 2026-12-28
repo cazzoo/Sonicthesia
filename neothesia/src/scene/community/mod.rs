@@ -1,4 +1,4 @@
-//! The Community page: browse, download, share and report songs and courses.
+//! The Community page: browse, download, share and report songs, courses and light plug-ins.
 
 pub mod data;
 pub mod kids_add;
@@ -8,6 +8,8 @@ pub mod kids_view;
 pub mod list;
 pub mod nickname_form;
 pub mod players;
+pub mod plugins;
+pub mod plugins_view;
 pub mod share_form;
 pub mod view;
 #[cfg(test)]
@@ -33,6 +35,8 @@ use kids_view::add_dialog;
 use list::{ListAction, ListState, Step};
 use nickname_form::NicknameForm;
 use players::{PlayersAction, PlayersState, ProfileState};
+use plugins::{ADDED_TOAST, AddForm, PluginShareForm};
+use plugins_view::{AddAction, ShareAction, add_dialog as plugin_add_dialog, plugin_share_dialog};
 use share_form::ShareForm;
 use std::time::Duration;
 use view::{KidsAction, recovery_dialog, report_dialog, share_dialog};
@@ -83,6 +87,16 @@ pub fn user_message(e: &ClientError) -> String {
     }
 }
 
+/// Like `user_message`, in the words of a plug-in.
+fn plugin_share_message(e: &ClientError) -> String {
+    match e {
+        ClientError::Api(api) if api.code == ApiErrorCode::Struck => {
+            "This plug-in was removed after a report and can't be shared again".to_string()
+        }
+        _ => user_message(e),
+    }
+}
+
 /// The answers this scene takes while it is the open page: its own, plus Following and the
 /// feed (which `is_community_scene` leaves to the Profile page, a page that is not open then).
 /// Board, transcription and score answers stay in the inbox for their pages.
@@ -97,6 +111,8 @@ enum Next {
     SignIn,
     Share,
     Report(ItemSummary),
+    /// Back to the plug-in's Share dialog, which then uploads.
+    PublishPlugin,
 }
 
 /// The dialog drawn over the page.
@@ -107,6 +123,8 @@ enum CommunityDialog {
     RecoveryCode(String),
     Share,
     Report(ReportForm),
+    AddPlugin,
+    SharePlugin,
 }
 
 /// The report dialog: the item, the reason picked and whether the report is on its way.
@@ -142,6 +160,12 @@ struct Dialogs {
     open: Option<CommunityDialog>,
     nickname: NicknameForm,
     share: Option<ShareForm>,
+    add: Option<AddForm>,
+    plugin_share: Option<PluginShareForm>,
+    /// What the plug-in Share dialog asked of the scene this frame.
+    share_action: Option<ShareAction>,
+    /// The plug-in whose Report button was pressed.
+    report_item: Option<ItemSummary>,
     /// Where to go once the account check (or creation) is done.
     next: Option<Next>,
     awaiting_account: bool,
@@ -153,6 +177,10 @@ impl Dialogs {
             open: None,
             nickname: NicknameForm::new(),
             share: None,
+            add: None,
+            plugin_share: None,
+            share_action: None,
+            report_item: None,
             next: None,
             awaiting_account: false,
         }
@@ -183,6 +211,10 @@ impl Dialogs {
             Next::Share if self.share.is_some() => Some(CommunityDialog::Share),
             Next::Share => None,
             Next::Report(item) => Some(CommunityDialog::Report(ReportForm::new(item))),
+            Next::PublishPlugin => self
+                .plugin_share
+                .is_some()
+                .then_some(CommunityDialog::SharePlugin),
         };
     }
 
@@ -216,7 +248,11 @@ impl Dialogs {
 
     fn cancel_nickname(&mut self) {
         self.next = None;
-        self.open = None;
+        // A plug-in's Share dialog is still there underneath: it can still save a file.
+        self.open = self.plugin_share.as_mut().map(|f| {
+            f.publish_pending = false;
+            CommunityDialog::SharePlugin
+        });
     }
 
     fn cancel_share(&mut self) {
@@ -230,6 +266,21 @@ impl Dialogs {
             f.submitting = false;
             f.error = Some(user_message(error));
         }
+    }
+
+    fn open_add(&mut self, form: AddForm) {
+        self.add = Some(form);
+        self.open = Some(CommunityDialog::AddPlugin);
+    }
+
+    fn open_plugin_share(&mut self, form: PluginShareForm) {
+        self.plugin_share = Some(form);
+        self.open = Some(CommunityDialog::SharePlugin);
+    }
+
+    fn close_add(&mut self) {
+        self.add = None;
+        self.open = None;
     }
 
     /// Draw the open dialog; returns the request it asks for.
@@ -264,6 +315,31 @@ impl Dialogs {
                 DialogAction::Cancel => self.open = None,
                 _ => {}
             },
+            CommunityDialog::AddPlugin => {
+                let Some(form) = self.add.as_mut() else {
+                    self.open = None;
+                    return None;
+                };
+                match plugin_add_dialog(form) {
+                    AddAction::Add => return form.take_install(),
+                    AddAction::Report => {
+                        self.report_item = Some(form.item.clone());
+                        self.close_add();
+                    }
+                    AddAction::Cancel => self.close_add(),
+                    AddAction::None => {}
+                }
+            }
+            CommunityDialog::SharePlugin => {
+                let Some(form) = self.plugin_share.as_mut() else {
+                    self.open = None;
+                    return None;
+                };
+                if form.publish_pending && has_account {
+                    return form.take_request();
+                }
+                self.share_action = plugin_share_dialog(form);
+            }
         }
         None
     }
@@ -303,6 +379,7 @@ fn switch_tab(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab
         Tab::Courses => community_proto::api::ItemKind::Course,
         // Its own list: see `tab_requests`.
         Tab::ForKids => return Vec::new(),
+        Tab::Plugins => community_proto::api::ItemKind::LightPlugin,
         Tab::Players if players_loaded => return Vec::new(),
         Tab::Players => return vec![Request::Players(String::new())],
     };
@@ -332,6 +409,8 @@ pub struct CommunityScene {
     sounds: Vec<Out>,
     /// Where `update` leads next.
     leave_to: Option<NeothesiaEvent>,
+    /// Go back to the page the player came from.
+    leave: bool,
 }
 
 /// The folder of the local players.
@@ -355,6 +434,7 @@ impl CommunityScene {
             kids_act: None,
             sounds: Vec::new(),
             leave_to: None,
+            leave: false,
         }
     }
 
@@ -362,19 +442,53 @@ impl CommunityScene {
         let mut scene = Self::blank();
         if server_url().is_some() {
             ctx.community.submit(Request::Info);
-            ctx.community.submit(scene.list.request());
+            if !matches!(target, Some(ShareTarget::LightPlugin(_))) {
+                ctx.community.submit(scene.list.request());
+            }
             // The header pill reads the nickname.
             if target.is_none() && ctx.community.account.is_none() && ctx.community.has_key {
                 ctx.community.submit(Request::LoadAccount);
             }
         }
-        if let Some(target) = target {
+        if let Some(ShareTarget::LightPlugin(key)) = &target {
+            match crate::light_plugins::store::load(key) {
+                Ok(plugin) => scene.dlg.open_plugin_share(PluginShareForm::new(
+                    key.clone(),
+                    plugin,
+                    server_url().is_some(),
+                )),
+                Err(m) => scene.error = Some((m, false)),
+            }
+            scene.tab = Tab::Plugins;
+            scene.list.set_kind(ItemKind::LightPlugin);
+            if server_url().is_some() {
+                ctx.community.submit(scene.list.request());
+                if ctx.community.account.is_none() && ctx.community.has_key {
+                    ctx.community.submit(Request::LoadAccount);
+                }
+            }
+        } else if let Some(target) = target {
             match prepare_share(&target) {
                 Ok(form) => {
                     scene.dlg.share = Some(form);
                     scene.request_account_then(ctx, Next::Share);
                 }
                 Err(m) => scene.error = Some((m, false)),
+            }
+        }
+        scene
+    }
+
+    /// Open the page on the shared light plug-ins.
+    pub fn for_plugins(ctx: &mut Context) -> Self {
+        let mut scene = Self::blank();
+        scene.tab = Tab::Plugins;
+        scene.list.set_kind(ItemKind::LightPlugin);
+        if server_url().is_some() {
+            ctx.community.submit(Request::Info);
+            ctx.community.submit(scene.list.request());
+            if ctx.community.account.is_none() && ctx.community.has_key {
+                ctx.community.submit(Request::LoadAccount);
             }
         }
         scene
@@ -594,11 +708,31 @@ impl CommunityScene {
             } => {
                 self.error = None;
                 self.list.apply_page(kind, page, downloaded);
+                if kind == ItemKind::LightPlugin && self.list.kind == kind {
+                    let keyboards = plugins::connected_keyboards(&ctx.midi_input.devices());
+                    plugins::matching_first(&mut self.list.items, &keyboards);
+                }
             }
-            Response::Downloaded { id, version, .. } => {
-                self.list.mark_downloaded(&id, version);
+            Response::Downloaded { kind, id, version } => {
+                if self.apply_downloaded(kind, &id, version) {
+                    ctx.toast.show(ADDED_TOAST.to_string());
+                }
             }
-            Response::Shared(_) => {
+            Response::LightPluginFile { id, text, .. } => {
+                if let Some(form) = self.dlg.add.as_mut() {
+                    form.receive(&id, text);
+                }
+            }
+            Response::Shared(item) => {
+                if item.kind == ItemKind::LightPlugin {
+                    ctx.toast
+                        .show("Shared. Other players can find it now".to_string());
+                    self.dlg.plugin_share = None;
+                    self.tab = Tab::Plugins;
+                    if self.list.kind != ItemKind::LightPlugin {
+                        self.list.set_kind(ItemKind::LightPlugin);
+                    }
+                }
                 self.dlg.share = None;
                 self.dlg.open = None;
                 self.refresh(ctx);
@@ -656,6 +790,21 @@ impl CommunityScene {
         }
     }
 
+    /// A download or install went through; true when a light plug-in was added.
+    fn apply_downloaded(&mut self, kind: ItemKind, id: &str, version: u32) -> bool {
+        // Courses and plug-ins are both named `nick/id`: mark only the list of that kind.
+        if kind == self.list.kind {
+            self.list.mark_downloaded(id, version);
+        }
+        if kind != ItemKind::LightPlugin {
+            return false;
+        }
+        if self.dlg.add.as_ref().is_some_and(|f| f.item.id == id) {
+            self.dlg.close_add();
+        }
+        true
+    }
+
     fn apply_failure(&mut self, ctx: &mut Context, op: Op, error: &ClientError) {
         if let Some(line) = self.failure_line(op, error, ctx.community.account.is_some()) {
             ctx.toast.show(line);
@@ -682,6 +831,23 @@ impl CommunityScene {
             (Op::Delete, _) => toast = Some(user_message(error)),
             (Op::Account, Some(CommunityDialog::Nickname)) => self.dlg.nickname.apply_error(error),
             (Op::Share, Some(CommunityDialog::Share)) => self.dlg.share_failed(error),
+            (Op::Share, Some(CommunityDialog::SharePlugin)) => {
+                if let Some(f) = self.dlg.plugin_share.as_mut() {
+                    f.submitting = false;
+                    f.error = Some(plugin_share_message(error));
+                }
+            }
+            (Op::Download, Some(CommunityDialog::AddPlugin)) => {
+                if let Some(f) = self.dlg.add.as_mut() {
+                    f.installing = false;
+                    let message = user_message(error);
+                    if matches!(f.fetched, plugins::Fetched::Waiting) {
+                        f.fetched = plugins::Fetched::Failed(message);
+                    } else {
+                        f.error = Some(message);
+                    }
+                }
+            }
             _ => {
                 self.error = Some(list::error_line(error));
                 if op == Op::Account {
@@ -718,6 +884,11 @@ impl CommunityScene {
                 }
             }
             Step::Report(item) => self.request_account_then(ctx, Next::Report(item)),
+            Step::AddPlugin(item, update) => {
+                let form = AddForm::new(item, update);
+                ctx.community.submit(form.fetch_request());
+                self.dlg.open_add(form);
+            }
         }
     }
 
@@ -755,6 +926,7 @@ fn prepare_share(target: &ShareTarget) -> Result<ShareForm, String> {
             let (bytes, meta) = prepare_song_share(path)?;
             Ok(ShareForm::for_song(bytes, &meta))
         }
+        ShareTarget::LightPlugin(_) => Err("A light plug-in has its own dialog".to_string()),
         ShareTarget::Course(id) => {
             let (course, text) = user_courses()
                 .into_iter()
@@ -805,7 +977,9 @@ impl PlyScene for CommunityScene {
             self.sounds.extend(dialog.tune.tick(delta.as_secs_f64()));
         }
         play_sounds(ctx, std::mem::take(&mut self.sounds));
-        self.leave_to.take()
+        self.leave_to
+            .take()
+            .or_else(|| std::mem::take(&mut self.leave).then_some(NeothesiaEvent::Back))
     }
 
     fn on_leave(&mut self, ctx: &mut Context) {
@@ -848,6 +1022,54 @@ impl CommunityScene {
     fn render_dialog(&mut self, ctx: &mut Context) {
         if let Some(request) = self.dlg.render(ctx.community.account.is_some()) {
             ctx.community.submit(request);
+        }
+        if let Some(item) = self.dlg.report_item.take() {
+            self.request_account_then(ctx, Next::Report(item));
+        }
+        if let Some(action) = self.dlg.share_action.take() {
+            self.plugin_share_step(ctx, action);
+        }
+    }
+
+    /// Share, save as a file or close; the keyboard words are saved in each case.
+    fn plugin_share_step(&mut self, ctx: &mut Context, action: ShareAction) {
+        use crate::light_plugins::store;
+        let Some(form) = self.dlg.plugin_share.as_mut() else {
+            return;
+        };
+        if let Some(plugin) = form.take_changes()
+            && let Err(e) = store::save(Some(&form.key), &plugin)
+        {
+            form.error = Some(format!("Couldn't save: {e}"));
+            return;
+        }
+        match action {
+            ShareAction::Close => {
+                self.dlg.plugin_share = None;
+                self.dlg.open = None;
+                // The dialog was opened from the editor or the settings: back there.
+                self.leave = true;
+            }
+            ShareAction::Publish => {
+                form.publish_pending = true;
+                form.error = None;
+                self.request_account_then(ctx, Next::PublishPlugin);
+            }
+            ShareAction::SaveFile => {
+                let picked = rfd::FileDialog::new()
+                    .set_file_name(format!("{}.lightplugin", form.key))
+                    .add_filter("Light plug-in", &["lightplugin"])
+                    .save_file();
+                if let Some(path) = picked {
+                    match store::export(&form.key, &path) {
+                        Ok(()) => {
+                            form.error = None;
+                            ctx.toast.show("Saved the file".to_string());
+                        }
+                        Err(e) => form.error = Some(format!("Couldn't save the file: {e}")),
+                    }
+                }
+            }
         }
     }
 }
@@ -1801,6 +2023,76 @@ mod tests {
             user_message(&api(AlreadyShared, Some(existing))),
             "Already shared by alice"
         );
+    }
+
+    fn plugin_share() -> PluginShareForm {
+        let p = plugins::tests::plugin("mine", "Mine", "Glow", false);
+        PluginShareForm::new("mine".into(), p, true)
+    }
+
+    #[test]
+    fn publishing_a_plug_in_without_an_account_asks_for_a_nickname_then_uploads() {
+        let mut d = Dialogs::new();
+        d.open_plugin_share(plugin_share());
+        let f = d.plugin_share.as_mut().unwrap();
+        f.rights = true;
+        f.publish_pending = true;
+        assert!(!d.ask(false, false, Next::PublishPlugin));
+        assert_eq!(d.open, Some(CommunityDialog::Nickname));
+        d.account(Some("CODE".into()), true);
+        d.finish_recovery(true);
+        assert_eq!(d.open, Some(CommunityDialog::SharePlugin));
+        headless(|| {
+            assert!(matches!(d.render(true), Some(Request::Share { .. })) || d.open.is_some());
+        });
+        assert!(d.plugin_share.as_ref().unwrap().submitting);
+    }
+
+    #[test]
+    fn cancelling_the_nickname_goes_back_to_the_plug_ins_share_dialog() {
+        let mut d = Dialogs::new();
+        d.open_plugin_share(plugin_share());
+        d.plugin_share.as_mut().unwrap().publish_pending = true;
+        d.ask(false, false, Next::PublishPlugin);
+        d.cancel_nickname();
+        assert_eq!(d.open, Some(CommunityDialog::SharePlugin));
+        assert!(!d.plugin_share.as_ref().unwrap().publish_pending);
+    }
+
+    #[test]
+    fn a_refused_plug_in_share_or_install_stays_in_its_dialog() {
+        let mut scene = CommunityScene::blank();
+        scene.dlg.open_plugin_share(plugin_share());
+        scene.failure_line(Op::Share, &api(ApiErrorCode::Struck, None), true);
+        let f = scene.dlg.plugin_share.as_ref().unwrap();
+        assert!(
+            f.error
+                .as_deref()
+                .unwrap()
+                .starts_with("This plug-in was removed")
+        );
+        let item = plugins::tests::item("glow", "Glow", "", "ann", "blocks");
+        scene.dlg.open_add(AddForm::new(item, false));
+        scene.failure_line(Op::Download, &ClientError::Unreachable, true);
+        assert_eq!(scene.dlg.open, Some(CommunityDialog::AddPlugin));
+        assert!(matches!(
+            &scene.dlg.add.as_ref().unwrap().fetched,
+            plugins::Fetched::Failed(m) if m == "Can't reach the server"
+        ));
+        assert!(scene.error.is_none());
+    }
+
+    #[test]
+    fn a_finished_install_closes_the_add_dialog_and_marks_only_the_plug_in_list() {
+        let mut scene = CommunityScene::blank();
+        let item = plugins::tests::item("glow", "Glow", "", "ann", "blocks");
+        scene.dlg.open_add(AddForm::new(item.clone(), false));
+        scene.list.set_kind(ItemKind::Course);
+        assert!(scene.apply_downloaded(ItemKind::LightPlugin, &item.id, 2));
+        assert_eq!(scene.dlg.open, None);
+        assert!(scene.list.downloaded.is_empty(), "not the course list");
+        assert!(!scene.apply_downloaded(ItemKind::Course, "ann/c", 1));
+        assert_eq!(scene.list.downloaded.get("ann/c"), Some(&1));
     }
 }
 

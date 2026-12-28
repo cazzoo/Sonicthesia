@@ -36,6 +36,9 @@ const SORA_700: &[u8] = font_bytes!("Sora-Bold.ttf");
 const SORA_800: &[u8] = font_bytes!("Sora-ExtraBold.ttf");
 const INTER_500: &[u8] = font_bytes!("Inter-Medium.ttf");
 const INTER_600: &[u8] = font_bytes!("Inter-SemiBold.ttf");
+/// Bravura (SIL OFL, `assets/fonts/OFL-Bravura.txt`): the music symbols, at SMuFL points.
+const BRAVURA: &[u8] = font_bytes!("Bravura.otf");
+const MONO: &[u8] = font_bytes!("JetBrainsMono-Regular.ttf");
 
 /// Which typeface to draw with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,10 @@ pub enum Font {
     Sora800,
     Inter500,
     Inter600,
+    /// Music symbols only.
+    Music,
+    /// JetBrains Mono, for code.
+    Mono,
 }
 
 impl Font {
@@ -58,6 +65,8 @@ impl Font {
             Font::Sora800 => FontFamily::Name("sora-800".into()),
             Font::Inter500 => FontFamily::Name("inter-500".into()),
             Font::Inter600 => FontFamily::Name("inter-600".into()),
+            Font::Music => FontFamily::Name("music".into()),
+            Font::Mono => FontFamily::Name("mono".into()),
         }
     }
 }
@@ -96,6 +105,8 @@ pub fn font_definitions() -> FontDefinitions {
         ("Sora-ExtraBold", SORA_800),
         ("Inter-Medium", INTER_500),
         ("Inter-SemiBold", INTER_600),
+        ("Bravura", BRAVURA),
+        ("JetBrainsMono-Regular", MONO),
     ] {
         defs.font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -127,6 +138,8 @@ pub fn font_definitions() -> FontDefinitions {
     for (family, first) in [
         ("inter-500", "Inter-Medium"),
         ("inter-600", "Inter-SemiBold"),
+        ("music", "Bravura"),
+        ("mono", "JetBrainsMono-Regular"),
     ] {
         defs.families
             .insert(FontFamily::Name(family.into()), with_fallbacks(&[first]));
@@ -260,6 +273,21 @@ pub(super) fn draw_spaced(
     dims
 }
 
+/// Draw a SMuFL symbol with its origin exactly at `(x, y)`, on a staff whose lines are
+/// `space` apart. One em of a SMuFL font is four staff spaces and its origins sit on the
+/// baseline.
+pub fn draw_glyph(glyph: char, x: f32, y: f32, space: f32, color: Color) {
+    let mut buffer = [0; 4];
+    draw(
+        glyph.encode_utf8(&mut buffer),
+        x,
+        y,
+        4.0 * space,
+        Font::Music,
+        color,
+    );
+}
+
 /// Draw `text` in the body font with its baseline at `y`.
 pub fn draw_text(text: &str, x: f32, y: f32, font_size: f32, color: Color) -> TextDimensions {
     draw(text, x, y, font_size, Font::Body, color)
@@ -288,6 +316,64 @@ pub fn measure_text(text: &str, font: Option<&Font>, font_size: u16, scale: f32)
 
 pub fn measure(text: &str, font: Font, size: f32) -> TextDimensions {
     measure_spaced(text, font, size, 0.0)
+}
+
+/// The current virtual-canvas scale (1 outside the virtual camera).
+fn current_transform() -> Transform {
+    super::FRAME.with_borrow(|f| {
+        f.as_ref().map_or(Transform::IDENTITY, |f| {
+            if f.virtual_on {
+                f.transform
+            } else {
+                Transform::IDENTITY
+            }
+        })
+    })
+}
+
+/// Where each character of `line` starts in the code font, in virtual px from the start of
+/// the line, plus the width of the whole line: `chars + 1` values.
+pub fn code_line_xs(line: &str, size: f32) -> Vec<f32> {
+    let scale = current_transform().scale;
+    let galley = layout(
+        &context(),
+        line,
+        Font::Mono,
+        size * scale,
+        egui::Color32::WHITE,
+        0.0,
+    );
+    let mut xs = vec![0.0];
+    if let Some(row) = galley.rows.first() {
+        xs = row.row.glyphs.iter().map(|g| g.pos.x / scale).collect();
+        xs.push(row.row.size.x / scale);
+    }
+    xs
+}
+
+/// Draw one line of code, `spans` being consecutive pieces in their colours, vertically
+/// centred in `[top, top + line_h]`.
+pub fn draw_code_line(spans: &[(&str, Color)], x: f32, top: f32, line_h: f32, size: f32) {
+    if spans.iter().all(|(s, _)| s.is_empty()) || size <= 0.0 {
+        return;
+    }
+    paint(|t: &Transform, shapes| {
+        let ctx = context();
+        let font_id = FontId::new(size * t.scale, Font::Mono.family());
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        for (text, color) in spans {
+            let format = egui::TextFormat {
+                font_id: font_id.clone(),
+                color: color.to_egui(),
+                ..Default::default()
+            };
+            job.append(text, 0.0, format);
+        }
+        let galley = ctx.fonts_mut(|f| f.layout_job(job));
+        let pos = t.apply(x, top) + egui::vec2(0.0, (line_h * t.scale - galley.size().y) / 2.0);
+        shapes.push(Shape::galley(pos, galley, egui::Color32::WHITE));
+    });
 }
 
 /// Height of the first text row of `text` (the glyph box), in virtual px.
@@ -385,7 +471,19 @@ mod tests {
         }
     }
 
-    const NEW_FONTS: [Font; 5] = [
+    #[test]
+    fn the_code_font_is_monospaced() {
+        let narrow = code_line_xs("iiii", 18.0);
+        let wide = code_line_xs("WWWW", 18.0);
+        assert_eq!(narrow.len(), 5);
+        assert!(narrow[4] > 0.0);
+        assert!((narrow[4] - wide[4]).abs() < 0.5, "{narrow:?} {wide:?}");
+        assert_eq!(code_line_xs("", 18.0), [0.0]);
+        assert_eq!(code_line_xs("é\tx", 18.0).len(), 4);
+    }
+
+    const NEW_FONTS: [Font; 6] = [
+        Font::Mono,
         Font::Sora600,
         Font::Sora700,
         Font::Sora800,

@@ -20,6 +20,7 @@ fn kind_str(kind: ItemKind) -> &'static str {
         ItemKind::Song => "song",
         ItemKind::Course => "course",
         ItemKind::KidsPack => "kids_pack",
+        ItemKind::LightPlugin => "light_plugin",
     }
 }
 

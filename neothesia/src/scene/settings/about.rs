@@ -72,7 +72,7 @@ fn licence_rows() -> Vec<LinkRow> {
             link: Some((link("View licence", None), LICENCE_URL)),
         },
         LinkRow {
-            title: "Sora and Inter fonts",
+            title: "Sora, Inter and JetBrains Mono fonts",
             help: "SIL Open Font License 1.1".into(),
             link: Some((link("View licence", None), FONT_LICENCE_URL)),
         },

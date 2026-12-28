@@ -55,6 +55,10 @@ pub trait PlyScene {
         self.handle_midi_event_at(channel, message, time_offset_secs);
     }
 
+    /// Every device event as it was received, with the device it came from, for the scenes
+    /// that care which keyboard was played.
+    fn handle_device_event(&mut self, _event: &devices::DeviceEvent) {}
+
     /// Called when the background library scan has finished
     fn on_library_updated(&mut self, _ctx: &mut Context) {}
 

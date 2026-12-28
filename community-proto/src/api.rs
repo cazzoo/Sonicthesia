@@ -45,6 +45,8 @@ pub enum ItemKind {
     Course,
     /// A game or a course for a child (a `kids-pack` file).
     KidsPack,
+    /// How a light-up keyboard is lit (a `.lightplugin` file).
+    LightPlugin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +54,8 @@ pub struct ItemSummary {
     pub kind: ItemKind,
     pub id: String,
     pub title: String,
-    /// Artist for a song, description for a course, "Game" or "Course, 5 stones" for a kids pack.
+    /// Artist for a song, description for a course, "Game" or "Course, 5 stones" for a kids pack,
+    /// keyboard name for a light plug-in.
     pub subtitle: String,
     pub difficulty: u8,
     pub tags: Vec<String>,
@@ -257,6 +260,7 @@ mod tests {
             (ItemKind::Song, "song"),
             (ItemKind::Course, "course"),
             (ItemKind::KidsPack, "kids_pack"),
+            (ItemKind::LightPlugin, "light_plugin"),
         ] {
             assert_eq!(serde_json::to_string(&k).unwrap(), format!("\"{n}\""));
         }

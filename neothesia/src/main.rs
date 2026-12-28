@@ -27,6 +27,7 @@ mod create;
 mod effects;
 mod frame_stats;
 mod gfx;
+mod light_plugins;
 mod nav;
 mod note_style;
 mod progress;

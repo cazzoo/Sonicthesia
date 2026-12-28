@@ -12,6 +12,8 @@ pub struct MidiFile {
     pub measures: Arc<[std::time::Duration]>,
     /// Time signature changes in pulse order; empty means 4/4 throughout.
     pub time_signatures: Arc<[TimeSignatureEvent]>,
+    /// Key signature changes in pulse order; empty when the file states none.
+    pub key_signatures: Arc<[KeySignatureEvent]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +24,39 @@ pub struct TimeSignatureEvent {
     pub denominator: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeySignatureEvent {
+    pub absolute_pulses: u64,
+    /// Sharps when positive, flats when negative (-7 to 7).
+    pub fifths: i8,
+    pub minor: bool,
+}
+
+/// The key signatures of all tracks; the last one wins at one pulse.
+fn parse_key_signatures(tracks: &[Vec<midly::TrackEvent>]) -> Vec<KeySignatureEvent> {
+    let mut found: std::collections::BTreeMap<u64, KeySignatureEvent> = Default::default();
+    for events in tracks {
+        let mut pulses = 0u64;
+        for e in events {
+            pulses += e.delta.as_int() as u64;
+            if let midly::TrackEventKind::Meta(midly::MetaMessage::KeySignature(fifths, minor)) =
+                e.kind
+                && (-7..=7).contains(&fifths)
+            {
+                found.insert(
+                    pulses,
+                    KeySignatureEvent {
+                        absolute_pulses: pulses,
+                        fifths,
+                        minor,
+                    },
+                );
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
 fn parse_time_signatures(tracks: &[Vec<midly::TrackEvent>]) -> Vec<TimeSignatureEvent> {
     let mut found: std::collections::BTreeMap<u64, TimeSignatureEvent> = Default::default();
     for events in tracks {
@@ -30,17 +65,17 @@ fn parse_time_signatures(tracks: &[Vec<midly::TrackEvent>]) -> Vec<TimeSignature
             pulses += e.delta.as_int() as u64;
             if let midly::TrackEventKind::Meta(midly::MetaMessage::TimeSignature(n, d, _, _)) =
                 &e.kind
+                && *n > 0
+                && *d < 8
             {
-                if *n > 0 && *d < 8 {
-                    found.insert(
-                        pulses,
-                        TimeSignatureEvent {
-                            absolute_pulses: pulses,
-                            numerator: *n,
-                            denominator: 1u8 << *d,
-                        },
-                    );
-                }
+                found.insert(
+                    pulses,
+                    TimeSignatureEvent {
+                        absolute_pulses: pulses,
+                        numerator: *n,
+                        denominator: 1u8 << *d,
+                    },
+                );
             }
         }
     }
@@ -136,6 +171,7 @@ impl MidiFile {
             _ => tracks,
         };
         let time_signatures = parse_time_signatures(&smf.tracks);
+        let key_signatures = parse_key_signatures(&smf.tracks);
 
         Ok(Self {
             name,
@@ -145,6 +181,7 @@ impl MidiFile {
             tempo_track,
             measures: measures.into(),
             time_signatures: time_signatures.into(),
+            key_signatures: key_signatures.into(),
         })
     }
 }
@@ -181,6 +218,43 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn key_signatures_parsed() {
+        // Two tracks: the later one wins at pulse 0; 8 sharps is no key.
+        let mut data = b"MThd\x00\x00\x00\x06\x00\x01\x00\x02\x01\xe0".to_vec();
+        let first: Vec<u8> = vec![
+            0x00, 0xff, 0x59, 0x02, 2, 0, //
+            0x83, 0x60, 0xff, 0x59, 0x02, 8, 0, // delta 480
+            0x00, 0xff, 0x2f, 0x00,
+        ];
+        let second: Vec<u8> = vec![
+            0x00, 0xff, 0x59, 0x02, 0xfd, 1, // three flats, minor
+            0x87, 0x40, 0xff, 0x59, 0x02, 1, 0, // delta 960
+            0x00, 0xff, 0x2f, 0x00,
+        ];
+        for track in [first, second] {
+            data.extend_from_slice(b"MTrk");
+            data.extend_from_slice(&(track.len() as u32).to_be_bytes());
+            data.extend_from_slice(&track);
+        }
+        let f = MidiFile::from_bytes("x", &data).unwrap();
+        let key = |absolute_pulses, fifths, minor| KeySignatureEvent {
+            absolute_pulses,
+            fifths,
+            minor,
+        };
+        assert_eq!(
+            f.key_signatures.as_ref(),
+            &[key(0, -3, true), key(960, 1, false)]
+        );
+    }
+
+    #[test]
+    fn no_key_signature_is_empty() {
+        let f = format_0(&[(0, 0x90, 60, Some(80)), (10, 0x80, 60, Some(0))]);
+        assert!(f.key_signatures.is_empty());
     }
 
     /// A format-0 file of `events`: (delta ticks < 128, status, data1, data2).

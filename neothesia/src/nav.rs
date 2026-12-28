@@ -28,6 +28,10 @@ pub enum Route {
     Profile,
     Settings,
     FreePlay(Option<Box<Song>>),
+    /// The editor on a saved plug-in; Share leaves it for the Community page and Back returns.
+    LightPluginEditor {
+        key: String,
+    },
 }
 
 /// What makes two routes the same page.
@@ -44,6 +48,7 @@ pub enum RouteKey {
     Profile,
     Settings,
     FreePlay,
+    LightPluginEditor(String),
 }
 
 /// Identity of a song page: its file path, else its name.
@@ -68,6 +73,7 @@ impl Route {
             Route::Settings => "Settings",
             Route::FreePlay(_) => "Free play",
             Route::Song(_) => "Song",
+            Route::LightPluginEditor { .. } => "Plug-in",
         }
     }
 
@@ -84,6 +90,7 @@ impl Route {
             Route::Profile => RouteKey::Profile,
             Route::Settings => RouteKey::Settings,
             Route::FreePlay(_) => RouteKey::FreePlay,
+            Route::LightPluginEditor { key } => RouteKey::LightPluginEditor(key.clone()),
         }
     }
 }

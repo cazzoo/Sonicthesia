@@ -94,6 +94,8 @@ Local player profiles (on branch `feat/local-player-profiles`): each player has 
 
 Kids games and courses (plan `docs/superpowers/plans/2026-12-28-kids-sharing.md`, mockups in `design/studio-stage/kids-sharing/`, user page `docs/pages/kids-games.md`): built on branch `claude/project-thread-a6mojn`, awaiting review and merge. A grown-up makes a game or course in Create, "For a child" (`scene/create/kids/`), tries it, gives it to a child of this computer and shares it in Community, "For kids" (`scene/community/kids_*.rs`); kids mode plays it behind a fifth door. The file format and its checks are the `kids-pack` crate, used by the app and by `community-server`. Profile-wide paths differ: the list of players is in `installation_data_dir()`, a player's own files in `user_config_dir()`; tests cannot tell them apart, because both are the test root.
 
+Play has six ways to show the notes (falling, 3D highway, sheet music, sheet with falling notes, side scroll, keys only), built on the working branch and awaiting review and merge (plan `docs/superpowers/plans/2026-12-27-note-views.md`, "Note views" in `design/STUDIO_STAGE.md`).
+
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
 
 ## Next steps

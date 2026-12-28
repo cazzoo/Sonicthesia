@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,7 +8,7 @@ pub use model::{
     Accidentals, BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice,
     ComputerKeyboardLayout, KeyNames, KnownDeviceV1, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY,
     LUMI_UI_SENSITIVITY, LumiSettingsV1, LumiSongColours, MicSettingsV1, NoteColours, NoteNaming,
-    OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
+    NoteView, OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
 };
 use model::{
     AppearanceConfig, AppearanceConfigV1, DevicesConfig, DevicesConfigV1, FilterState, History,
@@ -251,6 +252,7 @@ impl Config {
             .synth_config
             .set_soundfont_folders(self.synth_config.soundfont_folders().clone());
         fresh.devices.known_devices = std::mem::take(&mut self.devices.known_devices);
+        fresh.devices.light_plugins = std::mem::take(&mut self.devices.light_plugins);
         fresh.share_scores = self.share_scores;
         fresh.setup_completed = self.setup_completed;
         fresh.history = self.history.clone();
@@ -511,6 +513,25 @@ impl Config {
 
     pub fn set_known_devices(&mut self, v: Vec<KnownDeviceV1>) {
         self.devices.known_devices = v;
+    }
+
+    /// The light plug-in of each keyboard: device id to plug-in key.
+    pub fn light_plugins(&self) -> &BTreeMap<String, String> {
+        &self.devices.light_plugins
+    }
+
+    /// Give a keyboard a plug-in, or take it away with `None`.
+    pub fn set_light_plugin(&mut self, device_id: &str, key: Option<&str>) {
+        match key {
+            Some(key) => {
+                self.devices
+                    .light_plugins
+                    .insert(device_id.to_owned(), key.to_owned());
+            }
+            None => {
+                self.devices.light_plugins.remove(device_id);
+            }
+        }
     }
 
     pub fn legacy_input(&self) -> Option<&str> {
@@ -793,6 +814,15 @@ impl Config {
         self.waterfall.colours = Some(colours);
     }
 
+    /// The chosen note view; `NoteView::shown` says what is drawn for it.
+    pub fn note_view(&self) -> NoteView {
+        self.waterfall.view
+    }
+
+    pub fn set_note_view(&mut self, view: NoteView) {
+        self.waterfall.view = view;
+    }
+
     pub fn speed_multiplier(&self) -> f32 {
         self.playback.speed_multiplier
     }
@@ -966,6 +996,33 @@ mod tests {
         let lumi = back.lumi_settings("L").unwrap();
         assert_eq!(lumi.song_colours, LumiSongColours::ByHand);
         assert!(lumi.soft_keys);
+    }
+
+    #[test]
+    fn the_note_view_is_kept_and_an_unknown_one_reads_as_falling() {
+        assert_eq!(parse("()").note_view(), NoteView::Falling);
+        let old = parse("(waterfall: V1(animation_speed: 300.0))");
+        assert_eq!(old.note_view(), NoteView::Falling);
+        let later = parse(r#"(waterfall: V1(view: "Hologram", animation_speed: 300.0))"#);
+        assert_eq!(later.note_view(), NoteView::Falling);
+        assert_eq!(later.animation_speed(), 300.0, "the rest is kept");
+
+        let dir = temp_dir("view");
+        let path = dir.join("settings.ron");
+        for view in NoteView::ALL {
+            let mut cfg = Config::at_path(&path);
+            cfg.set_note_view(view);
+            cfg.save();
+            assert_eq!(Config::at_path(&path).note_view(), view);
+        }
+    }
+
+    #[test]
+    fn every_view_is_built_and_draws_as_itself() {
+        assert_eq!(NoteView::BUILT, NoteView::ALL);
+        for view in NoteView::ALL {
+            assert_eq!(view.shown(), view);
+        }
     }
 
     #[test]
@@ -1342,6 +1399,24 @@ mod tests {
         );
         let m = cfg.mic_settings("Microphone").unwrap();
         assert_eq!((m.latency_ms, m.noise_floor_db), (90.0, -60.0));
+    }
+
+    #[test]
+    fn a_keyboards_light_plugin_is_saved_and_survives_a_reset() {
+        let dir = temp_dir("light");
+        let path = dir.join("settings.ron");
+        let mut config = Config::at_path(&path);
+        assert!(config.light_plugins().is_empty());
+        config.set_light_plugin("Lumina 61", Some("my-keys"));
+        config.set_light_plugin("Other", Some("x"));
+        config.set_light_plugin("Other", None);
+        config.save();
+        let mut read = Config::at_path(&path);
+        read.reset_settings();
+        assert_eq!(
+            read.light_plugins().iter().collect::<Vec<_>>(),
+            [(&"Lumina 61".to_string(), &"my-keys".to_string())]
+        );
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
