@@ -138,6 +138,10 @@ impl CourseScene {
 }
 
 impl PlyScene for CourseScene {
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.refresh(ctx);
+    }
+
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::Courses {
             course: Some(self.course_id.clone()),

@@ -26,6 +26,14 @@ pub enum ApiErrorCode {
     NoAudio,
     TooLong,
     TranscriptionUnavailable,
+    /// This computer's key was removed from its account.
+    DeviceRemoved,
+    /// A link code that is wrong, used or expired.
+    LinkCodeInvalid,
+    /// No place left in the personal space.
+    SpaceFull,
+    /// The online space was deleted since this computer last synced.
+    SpaceReset,
     Unknown,
 }
 
@@ -277,6 +285,10 @@ mod tests {
                 ApiErrorCode::TranscriptionUnavailable,
                 "transcription_unavailable",
             ),
+            (ApiErrorCode::DeviceRemoved, "device_removed"),
+            (ApiErrorCode::LinkCodeInvalid, "link_code_invalid"),
+            (ApiErrorCode::SpaceFull, "space_full"),
+            (ApiErrorCode::SpaceReset, "space_reset"),
         ] {
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{n}\""));
         }

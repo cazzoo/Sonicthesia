@@ -41,6 +41,8 @@ const HEADER_GAP: f32 = 24.0;
 
 /// What the screen shows this frame.
 pub struct ViewModel<'a> {
+    /// The build has a server: the welcome step offers to get a space back.
+    pub space_back: bool,
     /// How the key test names notes.
     pub note_style: crate::note_style::NoteStyle,
     pub step: Step,
@@ -63,6 +65,8 @@ pub struct ViewModel<'a> {
 /// What the player chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// "Get your space back", on the welcome step.
+    GetSpaceBack,
     Next,
     Back,
     /// "Skip setup" in the top bar.
@@ -100,7 +104,7 @@ pub fn draw(vm: &ViewModel, canvas: Rect, overlays: &mut Overlays) -> Option<Act
     let (foot, main) = rest.split_bottom(FOOTER_H);
     let mut action = header(vm.step, head);
     action = match vm.step {
-        Step::Welcome => welcome(main),
+        Step::Welcome => welcome(main, vm.space_back),
         Step::Keyboard => keyboard(vm, main),
         Step::Songs => songs(vm, main),
         Step::SoundCheck => sound_check(vm, main, overlays),
@@ -303,7 +307,7 @@ fn overline(text: &str, x: f32, y: f32) {
 }
 
 /// Welcome: the title and a line of copy on the left, falling-note art on the right.
-fn welcome(main: Rect) -> Option<Action> {
+fn welcome(main: Rect, space_back: bool) -> Option<Action> {
     let p = theme();
     let area = Rect::new(
         main.x + MAIN_PAD_X,
@@ -315,7 +319,12 @@ fn welcome(main: Rect) -> Option<Action> {
     let text = cols[0];
     let lines = crate::gfx::wrap_lines("Let's get you playing", TextStyle::Display, text.w, Some(3))
         .len() as f32;
-    let block_h = 20.0 + 20.0 + lines * 74.0 + 20.0 + 3.0 * 28.0;
+    let entry_h = if space_back {
+        space::S24 + ButtonSize::Medium.height()
+    } else {
+        0.0
+    };
+    let block_h = 20.0 + 20.0 + lines * 74.0 + 20.0 + 3.0 * 28.0 + entry_h;
     let mut y = text.y + ((text.h - block_h) / 2.0).max(0.0);
     overline("Welcome", text.x, y);
     y += 20.0 + 20.0;
@@ -328,7 +337,7 @@ fn welcome(main: Rect) -> Option<Action> {
         c(p.text),
         Some(3),
     ) + 20.0;
-    draw_wrapped(
+    y += draw_wrapped(
         "A few quick steps: connect your keyboard, add your songs and check the sound. It takes about two minutes.",
         text.x,
         y,
@@ -338,7 +347,24 @@ fn welcome(main: Rect) -> Option<Action> {
         Some(3),
     );
     paint_art(cols[1]);
-    None
+    if !space_back {
+        return None;
+    }
+    let props = props(
+        "Get your space back",
+        ButtonKind::Secondary,
+        ButtonSize::Medium,
+        Some(Icon::Download),
+    );
+    let rect = Rect::new(
+        text.x,
+        y + space::S24,
+        button_width(&props),
+        ButtonSize::Medium.height(),
+    );
+    button(id("space_back"), rect, &props)
+        .clicked
+        .then_some(Action::GetSpaceBack)
 }
 
 /// Decorative falling notes over a row of keys, the same every time.
@@ -933,6 +959,7 @@ mod tests {
     fn keyboard_card_text(layout: ComputerKeyboardLayout, on: bool) -> Vec<String> {
         let (devices, folders, outputs) = (devices(), Vec::new(), Vec::new());
         let vm = ViewModel {
+            space_back: true,
             step: Step::Keyboard,
             devices: &devices,
             mic_on: false,
@@ -1005,6 +1032,7 @@ mod tests {
                 for step in Step::ALL {
                     for played in [None, Some((60, 82))] {
                         let vm = ViewModel {
+                            space_back: true,
                             step,
                             devices: &devices,
                             mic_on: false,
@@ -1048,6 +1076,7 @@ mod tests {
 
     fn songs_vm<'a>(folders: &'a [(String, String)], devices: &'a [DeviceRow]) -> ViewModel<'a> {
         ViewModel {
+            space_back: true,
             step: Step::Songs,
             devices,
             mic_on: false,
@@ -1081,6 +1110,7 @@ mod tests {
             let done = drawn_at_scale(pct, || {
                 draw(
                     &ViewModel {
+                        space_back: true,
                         step: Step::Done,
                         ..songs_vm(&folders, &devices)
                     },

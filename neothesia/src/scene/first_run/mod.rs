@@ -55,6 +55,13 @@ impl FirstRunScene {
         }
     }
 
+    /// The setup, past its welcome.
+    pub fn at_keyboard() -> Self {
+        let mut scene = Self::new();
+        scene.flow.next();
+        scene
+    }
+
     /// Make the device at `index` of the MIDI list the only enabled MIDI input.
     fn select_device(ctx: &mut Context, index: usize) {
         let list: Vec<_> = ctx
@@ -126,6 +133,7 @@ impl PlyScene for FirstRunScene {
                 Outcome::Finished => return Some(NeothesiaEvent::FinishFirstRun),
             },
             Action::Finish => return Some(NeothesiaEvent::FinishFirstRun),
+            Action::GetSpaceBack => return Some(NeothesiaEvent::ShowGetSpaceBackFromSetup),
             Action::SelectDevice(i) => Self::select_device(ctx, i),
             Action::ToggleMic => Self::toggle_mic(ctx),
             Action::ToggleComputerKeyboard => {
@@ -161,6 +169,7 @@ impl PlyScene for FirstRunScene {
         }
         let (outputs, output_selected) = output_options(&self.output_names, ctx.config.output());
         let vm = ViewModel {
+            space_back: crate::community::server_url::server_url().is_some(),
             step: self.flow.step(),
             devices: &rows,
             mic_on: mic_enabled(&devices),
@@ -264,6 +273,7 @@ mod tests {
                     for empty in [false, true] {
                         kit::reset();
                         let vm = ViewModel {
+                            space_back: true,
                             step,
                             devices: if empty { &[] } else { &devices },
                             mic_on: empty,
@@ -322,6 +332,7 @@ mod tests {
         let devices = rows();
         let (folders, outputs) = (fixture_folders(), fixture_outputs());
         let vm = ViewModel {
+            space_back: true,
             step,
             devices: &devices,
             mic_on: false,
@@ -450,6 +461,7 @@ mod tests {
         let shot = |step, w| {
             kit::reset();
             let vm = ViewModel {
+                space_back: true,
                 step,
                 devices: &devices,
                 mic_on: false,
@@ -573,6 +585,7 @@ mod tests {
         for (step, kind, name, keyboard_on, layout) in shots {
             kit::reset();
             let vm = ViewModel {
+                space_back: true,
                 step,
                 devices: &devices,
                 mic_on: false,

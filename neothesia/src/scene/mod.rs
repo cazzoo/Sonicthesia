@@ -21,6 +21,7 @@ pub mod profile_picker;
 pub mod score;
 pub mod settings;
 pub mod song_details;
+pub mod space_back;
 pub use free_play::PlyFreeplayScene;
 pub use library::PlySongLibraryScene;
 pub use mic_calibration::MicCalibrationScene;

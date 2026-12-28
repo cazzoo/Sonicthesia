@@ -8,6 +8,7 @@ pub const JOB: &str = "job";
 pub const REFUND: &str = "refund";
 pub const ADMIN: &str = "admin";
 pub const CHARGEBACK: &str = "chargeback";
+pub const PLACES: &str = "places";
 
 pub fn balance(c: &Connection, key: &str) -> rusqlite::Result<i64> {
     c.query_row(

@@ -33,6 +33,35 @@ pub fn install_song_in(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+fn is_sha(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Keep the title of an installed community song next to it (its file is named by its
+/// bytes). Write it before the library sees the file.
+pub fn save_song_title(dir: &Path, sha: &str, title: &str, subtitle: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let line = |s: &str| s.replace(['\n', '\r'], " ");
+    std::fs::write(
+        dir.join(format!("{sha}.title")),
+        format!("{}\n{}", line(title), line(subtitle)),
+    )
+}
+
+/// The `(title, composer)` saved for a community song file.
+pub fn song_title(path: &Path) -> Option<(String, Option<String>)> {
+    if !path.file_stem()?.to_str().is_some_and(is_sha) {
+        return None;
+    }
+    let text = std::fs::read_to_string(path.with_extension("title")).ok()?;
+    let mut lines = text.lines();
+    let title = lines.next()?.trim();
+    let composer = lines.next().map(str::trim).filter(|s| !s.is_empty());
+    (!title.is_empty()).then(|| (title.to_string(), composer.map(String::from)))
+}
+
 /// Re-id a downloaded course so it can never clash with the player's own.
 pub fn localize_course(nick: &str, ron_text: &str) -> Result<(String, String), String> {
     let nick = validate_nickname(nick).map_err(|_| "bad uploader name".to_string())?;
@@ -109,6 +138,24 @@ Course(
         assert_eq!(
             a.file_name().unwrap().to_str().unwrap(),
             format!("{}.mid", song_id(b"MThd-fake"))
+        );
+    }
+
+    #[test]
+    fn a_saved_title_names_a_song_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = install_song_in(dir.path(), b"MThd-fake").unwrap();
+        assert_eq!(song_title(&path), None);
+        save_song_title(
+            dir.path(),
+            &song_id(b"MThd-fake"),
+            "Ode\nto Joy",
+            "Beethoven",
+        )
+        .unwrap();
+        assert_eq!(
+            song_title(&path),
+            Some(("Ode to Joy".into(), Some("Beethoven".into())))
         );
     }
 

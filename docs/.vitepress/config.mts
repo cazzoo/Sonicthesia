@@ -18,6 +18,7 @@ export default defineConfig({
           { text: "Shortcuts", link: "/pages/shortcuts" },
           { text: "Games for children", link: "/pages/kids-games" },
           { text: "Light plug-ins", link: "/pages/light-plugins" },
+          { text: "Your space", link: "/pages/your-space" },
           { text: "Customization", link: "/pages/customization" },
           { text: "Video Encoding", link: "/pages/video-encoding" },
         ],

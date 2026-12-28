@@ -197,6 +197,7 @@ Controls (`button.rs`, `toggle.rs`, `text_input.rs`, `segmented.rs`)
 | Checkbox | `checkbox(id, rect, &mut Check, label, enabled)` | Multi-choice, `Check::{Off, On, Mixed}` |
 | Radio group | `radio_group(id, rect, &["A", "B"], &mut idx, enabled)` | One of a few options |
 | Text field | `text_field(id, rect, &mut TextInput, error: Option<&str>, enabled)` | Single-line text; `TextInput::new(max_chars, placeholder)` |
+| Code field | `code_field(id, rect, &mut TextInput, error: bool, enabled)` (`CODE_FIELD_H`) | A short code read off another screen (the link code): tall, centred, large |
 | Code editor | `code_editor(id, rect, &mut CodeEditorState, error_line, read_only) -> CodeEditorResponse{changed, focused}` (`code_editor.rs`); `paint_code_editor` | Plug-in scripts: multi-line, monospaced (JetBrains Mono), line numbers, syntax colours. While editing it takes every key; Escape stops editing so Tab moves on |
 | Search field | `search_field(id, rect, &mut TextInput, enabled)` | Filtering lists |
 | Segmented | `segmented(id, rect, &["Easy", "Hard"], &mut idx, enabled)` | Switching a view or mode |
@@ -508,6 +509,20 @@ Nickname avatars
 
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
+
+## Synced space
+
+Mockups are in the project's `espace-perso` mockup folder; the screenshots are in `design/studio-stage/4/`
+(`my-space-*`, `space-back-*`) and `design/studio-stage/5/` (`settings-community-*`). The player page is
+`docs/pages/your-space.md`.
+
+- **My space** is the last Community tab (`scene/community/space.rs`, `space_view.rs`): songs and places,
+  the profile and progress aside, and the devices. States: not signed in, sync off (a card to turn it on),
+  offline (actions disabled), full (a dialog) and error.
+- **Settings > Community** has `MY SPACE`, `MY DEVICES` and `MY DATA`. A link code shows in place of
+  "Link a device" with the time left.
+- **Get your space back** (`scene/space_back/`) is full screen, with no sidebar. It is the one way to join
+  an account on a new computer: a link code (`code_field`, see the kit index) or a recovery code.
 
 ## Light plug-ins
 

@@ -13,6 +13,7 @@ mod devices;
 mod folders;
 mod general;
 mod midi;
+mod my_space;
 mod piano_sound;
 mod plugins;
 pub mod view;
@@ -352,12 +353,27 @@ impl SettingsScene {
         self.community.start(ctx);
         for response in ctx
             .community
-            .poll_where(crate::community::Response::is_account_page)
+            .poll_where(|r| r.is_account_page() || r.is_space())
         {
             if let Some(message) = self.community.apply(&response) {
                 ctx.toast.show(message);
             }
         }
+        self.community.update_space(ctx);
+    }
+
+    /// Ask where to write the copy of the space.
+    fn save_space_copy(&mut self, ctx: &mut Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Zip", &["zip"])
+            .set_file_name("sonicthesia-space.zip")
+            .save_file()
+        else {
+            return;
+        };
+        self.community.begin_export();
+        ctx.community
+            .submit(crate::community::Request::ExportSpace(path));
     }
 
     fn handle_interaction(&mut self, ctx: &mut Context, interaction: SettingsInteraction) {
@@ -413,14 +429,31 @@ impl SettingsScene {
                 ctx.config.set_share_scores(on);
                 ctx.config.save();
             }
+            SettingsInteraction::SpaceSync(on) => {
+                ctx.config.set_sync_space(Some(on));
+                ctx.config.save();
+                if on {
+                    ctx.community.sync_now();
+                }
+            }
+            SettingsInteraction::RenameDevice(name) => ctx
+                .community
+                .submit(crate::community::Request::RenameDevice(name)),
+            SettingsInteraction::RemoveDevice(key) => ctx
+                .community
+                .submit(crate::community::Request::RemoveDevice(key)),
+            SettingsInteraction::LinkDevice => {
+                if self.community.begin_link() {
+                    ctx.community.submit(crate::community::Request::LinkStart);
+                }
+            }
+            SettingsInteraction::SaveSpaceCopy => self.save_space_copy(ctx),
+            SettingsInteraction::DeleteSpace => {
+                ctx.community.submit(crate::community::Request::DeleteSpace)
+            }
             SettingsInteraction::ToggleRecoveryCode => {
                 self.community
                     .toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
-            }
-            SettingsInteraction::RestoreAccount(code) => {
-                self.community.begin_restore();
-                ctx.community
-                    .submit(crate::community::Request::Restore(code));
             }
             SettingsInteraction::ForgetAccount => {
                 ctx.community.submit(crate::community::Request::Forget)
@@ -585,6 +618,8 @@ impl SettingsScene {
             SettingsInteraction::LightPluginEdit(_)
             | SettingsInteraction::ShareLightPlugin(_)
             | SettingsInteraction::GetLightPlugins
+            | SettingsInteraction::AddPlaces
+            | SettingsInteraction::GetSpaceBack
             | SettingsInteraction::RunSetup
             | SettingsInteraction::CalibrateMicrophone
             | SettingsInteraction::Back => {}
@@ -742,6 +777,10 @@ impl PlyScene for SettingsScene {
                             | SettingsInteraction::GetLightPlugins
                     ) {
                         ctx.light_plugins_page = true;
+                    }
+                    if matches!(interaction, SettingsInteraction::AddPlaces) {
+                        // Community opens on My space.
+                        ctx.community.space.reopen = true;
                     }
                     event = event.or(Some(e));
                 }

@@ -12,6 +12,12 @@ pub mod ranked;
 pub mod scores;
 pub mod server_url;
 pub mod share;
+// The My space page and the settings (the next steps of the synced space) call the rest.
+#[allow(dead_code)]
+pub mod space;
+pub mod sync;
+pub mod sync_schedule;
+mod zip;
 
 use client::{Client, ClientError, KidsFilter};
 use community_proto::api::{
@@ -54,6 +60,18 @@ pub enum Op {
     TranscribeStart,
     /// Polling or cancelling a job.
     TranscribeJob,
+    /// Reading the songs and places of the personal space.
+    SpaceInfo,
+    SpaceAdd,
+    SpaceRemove,
+    SpaceDownload,
+    BuyPlaces,
+    /// Listing, renaming or removing linked computers.
+    Devices,
+    /// Making or using a link code, or getting the space back.
+    Link,
+    DeleteSpace,
+    Export,
 }
 
 /// The song of a board: a local file (fingerprinted on the worker) or a known id.
@@ -70,8 +88,6 @@ pub enum Request {
     /// The same, for the app itself: nothing is shown to any page.
     RefreshAccount,
     CreateAccount(String),
-    /// Use the identity of this recovery code and look its account up.
-    Restore(String),
     DeleteAccount,
     /// Remove the key from this computer.
     Forget,
@@ -149,6 +165,41 @@ pub enum Request {
     },
     JobState(String),
     CancelJob(String),
+    /// Sync the progress; `prefs` is the current value of the settings.
+    Sync {
+        prefs: sync::Prefs,
+    },
+    SpaceInfo,
+    /// Upload a song of this computer to the space.
+    SpaceAdd {
+        path: PathBuf,
+        title: String,
+        subtitle: String,
+    },
+    SpaceRemove(String),
+    /// Download a song of the space that is missing here.
+    SpaceDownload(String),
+    /// Keep a downloaded catalogue song in the space too; never answered to a page.
+    SpacePick(String),
+    /// One step of the background downloads after a sync; never answered to a page.
+    Fetch(space::Fetch),
+    BuyPlaces {
+        request_id: String,
+    },
+    Devices,
+    RenameDevice(String),
+    RemoveDevice(String),
+    LinkStart,
+    /// Join an account with a code made on another computer.
+    LinkClaim {
+        code: String,
+        name: String,
+    },
+    /// "Get your space back" with a recovery code: look its account up, then download every
+    /// song of the space and switch syncing on.
+    RestoreSpace(String),
+    DeleteSpace,
+    ExportSpace(PathBuf),
 }
 
 pub enum Response {
@@ -233,6 +284,43 @@ pub enum Response {
         id: String,
         state: community_proto::credits::JobState,
     },
+    /// A sync ended. Kept out of the pages' inbox: see [`space::Space`].
+    Synced(Result<Box<space::SyncDone>, ClientError>),
+    /// The online space was deleted elsewhere (or here): syncing is off until asked again.
+    SpaceReset,
+    /// This computer was removed from its account and is signed out.
+    DeviceRemoved,
+    /// Downloaded songs got their titles; comes on top of the request's own answer.
+    TitlesNamed,
+    /// The songs and places; `local` maps the songs that are on this computer to their file.
+    Space {
+        info: Box<community_proto::space::SpaceInfo>,
+        local: HashMap<String, PathBuf>,
+    },
+    SpaceDownloaded {
+        sha: String,
+        path: PathBuf,
+    },
+    SpacePicked,
+    Fetched {
+        item: space::Fetch,
+        error: Option<ClientError>,
+    },
+    Devices(Vec<community_proto::space::Device>),
+    LinkCode(community_proto::space::LinkCode),
+    Linked {
+        account: Account,
+        /// False: this computer could not write the key, so it lasts until the app closes.
+        key_saved: bool,
+    },
+    /// Got the space back with a recovery code.
+    Recovered(Account),
+    SpaceDeleted,
+    /// The export was written; `missing` songs could not be put in it.
+    Exported {
+        path: PathBuf,
+        missing: usize,
+    },
     Failed {
         op: Op,
         error: ClientError,
@@ -277,6 +365,33 @@ impl Response {
         )
     }
 
+    /// My space and the space settings.
+    pub fn is_space(&self) -> bool {
+        matches!(
+            self,
+            Response::Space { .. }
+                | Response::SpaceDownloaded { .. }
+                | Response::Devices(_)
+                | Response::LinkCode(_)
+                | Response::Linked { .. }
+                | Response::Recovered(_)
+                | Response::SpaceDeleted
+                | Response::Exported { .. }
+                | Response::Failed {
+                    op: Op::SpaceInfo
+                        | Op::SpaceAdd
+                        | Op::SpaceRemove
+                        | Op::SpaceDownload
+                        | Op::BuyPlaces
+                        | Op::Devices
+                        | Op::Link
+                        | Op::DeleteSpace
+                        | Op::Export,
+                    ..
+                }
+        )
+    }
+
     /// Settings > Community.
     pub fn is_account_page(&self) -> bool {
         matches!(
@@ -312,11 +427,27 @@ impl Response {
 }
 
 /// App-wide effects of an answer, applied by the app whichever page is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
     /// A download finished: new song files may be there.
     Downloaded,
     Shared,
+    /// An account was made or linked here: progress is synced from now on.
+    SignedIn,
+    /// The account was forgotten or deleted, or the online space was: sync is asked again.
+    SignedOut,
+    /// Another computer removed this one.
+    Removed,
+    /// The background downloads brought song files.
+    SongsFetched,
+    /// A sync ended: `changed` local records, and the preferences to apply with the value
+    /// that was sent.
+    Synced {
+        changed: usize,
+        prefs: Option<Box<(sync::Prefs, sync::Prefs)>>,
+    },
+    /// A sync failed part way: the database may have changed anyway.
+    SyncFailed,
 }
 
 /// Handle to the worker thread.
@@ -335,6 +466,9 @@ pub struct CommunityState {
     /// One entry per request in flight, in order: its answer is for the app only.
     silent: std::collections::VecDeque<bool>,
     app_events: Vec<AppEvent>,
+    /// The personal space: status, last known songs and places, and the sync schedule.
+    pub space: space::Space,
+    has_server: bool,
 }
 
 /// Answers kept for a scene that has not polled yet.
@@ -351,6 +485,8 @@ impl CommunityState {
             .as_ref()
             .and_then(|b| keystore::load_at(&keystore::key_path_in(b)));
         let has_key = identity.is_some();
+        let space = space::Space::load(base.as_deref());
+        let has_server = server.is_some();
         let client = Client::new(server.unwrap_or_default().to_string(), identity);
         let spawned = std::thread::Builder::new()
             .name("community".into())
@@ -359,10 +495,30 @@ impl CommunityState {
                     client,
                     db_path,
                     base,
+                    account: None,
+                    titles: HashMap::new(),
+                    named: Default::default(),
                 };
+                // The worker is tied to one player's database and key. After a change of
+                // player its `resp_tx` has no receiver: the running request ends on the old
+                // player's files, its answer is dropped, and the thread stops.
                 while let Ok(req) = req_rx.recv() {
+                    // Trying another identity must not sign this one out.
+                    let own_identity =
+                        !matches!(req, Request::RestoreSpace(_) | Request::LinkClaim { .. });
                     let resp = worker.handle(req);
+                    let removed = own_identity && space::is_removed(&resp);
+                    if removed {
+                        worker.sign_out_removed();
+                    }
                     worker_pending.fetch_sub(1, Ordering::SeqCst);
+                    if worker.named.take() && resp_tx.send(Response::TitlesNamed).is_err() {
+                        break;
+                    }
+                    // The extra answer goes first: the request's own answer follows.
+                    if removed && resp_tx.send(Response::DeviceRemoved).is_err() {
+                        break;
+                    }
                     if resp_tx.send(resp).is_err() {
                         break;
                     }
@@ -382,6 +538,8 @@ impl CommunityState {
             inbox: Vec::new(),
             silent: Default::default(),
             app_events: Vec::new(),
+            space,
+            has_server,
         }
     }
 
@@ -392,8 +550,20 @@ impl CommunityState {
         }
         let silent = matches!(
             req,
-            Request::SendPending | Request::RefreshAccount | Request::PushStats(_)
+            Request::SendPending
+                | Request::RefreshAccount
+                | Request::PushStats(_)
+                | Request::Sync { .. }
+                | Request::SpacePick(_)
+                | Request::Fetch(_)
         );
+        if matches!(req, Request::Sync { .. }) {
+            self.space.sync_started();
+        }
+        // Another computer is about to join: send what changed here since the last sync.
+        if matches!(req, Request::LinkStart) {
+            self.sync_now();
+        }
         self.pending.fetch_add(1, Ordering::SeqCst);
         self.silent.push_back(silent);
         if self.tx.send(req).is_err() {
@@ -407,17 +577,20 @@ impl CommunityState {
     /// for [`poll_where`](Self::poll_where).
     pub fn pump(&mut self) {
         while let Ok(r) = self.rx.try_recv() {
-            let silent = self.silent.pop_front().unwrap_or(false);
+            // `DeviceRemoved` and `TitlesNamed` come on top of a request's own answer.
+            if matches!(r, Response::TitlesNamed) {
+                self.app_events.push(AppEvent::SongsFetched);
+                continue;
+            }
+            let silent =
+                !matches!(r, Response::DeviceRemoved) && self.silent.pop_front().unwrap_or(false);
+            self.take_space_answer(&r);
             match &r {
                 Response::Account { account, .. } => {
                     self.account = Some(account.clone());
                     self.has_key = true;
                 }
-                Response::NoAccount | Response::AccountRemoved => self.account = None,
-                Response::Forgotten => {
-                    self.account = None;
-                    self.has_key = false;
-                }
+                Response::NoAccount => self.account = None,
                 Response::Info(info) => self.takedown_contact = info.takedown_contact.clone(),
                 Response::Scores(results) => {
                     for (path, outcome) in results {
@@ -439,7 +612,12 @@ impl CommunityState {
                 } => continue,
                 _ => {}
             }
-            if silent {
+            if silent
+                || matches!(
+                    r,
+                    Response::Synced(_) | Response::SpaceReset | Response::DeviceRemoved
+                )
+            {
                 continue;
             }
             self.inbox.push(r);
@@ -486,6 +664,12 @@ struct Worker {
     client: Client,
     db_path: PathBuf,
     base: Option<PathBuf>,
+    /// The account id of the identity, once the server said it.
+    account: Option<String>,
+    /// Title and subtitle of the catalogue songs listed, to name a downloaded one.
+    titles: HashMap<String, (String, String)>,
+    /// A downloaded song got its title during this request: the library is scanned again.
+    named: std::cell::Cell<bool>,
 }
 
 impl Worker {
@@ -510,30 +694,9 @@ impl Worker {
             },
             Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
             Request::CreateAccount(nick) => self.create_account(&nick),
-            Request::Restore(code) => match Identity::from_recovery_code(&code) {
-                Ok(id) => {
-                    let backup = self.client.identity().map(keystore::duplicate);
-                    self.client.set_identity(Some(id));
-                    let resp = self.load_account(None);
-                    match &resp {
-                        Response::Account { .. } => {
-                            if let Some(id) = self.client.identity() {
-                                self.save_key(id);
-                            }
-                        }
-                        _ => self.client.set_identity(backup),
-                    }
-                    resp
-                }
-                Err(message) => Response::Failed {
-                    op: Op::Account,
-                    error: ClientError::BadResponse(message),
-                },
-            },
             Request::DeleteAccount => match self.client.delete_account() {
                 Ok(()) => {
-                    self.forget_key();
-                    self.client.set_identity(None);
+                    self.sign_out();
                     Response::AccountRemoved
                 }
                 Err(error) => Response::Failed {
@@ -542,12 +705,23 @@ impl Worker {
                 },
             },
             Request::Forget => {
-                self.forget_key();
-                self.client.set_identity(None);
+                self.sign_out();
                 Response::Forgotten
             }
             Request::List { kind, query } => match self.client.list(kind, &query) {
                 Ok(page) => {
+                    if kind == ItemKind::Song {
+                        self.name_songs(
+                            page.items
+                                .iter()
+                                .map(|i| (i.id.as_str(), i.title.as_str(), i.subtitle.as_str())),
+                        );
+                        self.titles.extend(
+                            page.items
+                                .iter()
+                                .map(|i| (i.id.clone(), (i.title.clone(), i.subtitle.clone()))),
+                        );
+                    }
                     let mut downloaded: HashMap<String, u32> = self
                         .db()
                         .map(|c| local::all_versions(&c, kind).into_iter().collect())
@@ -754,7 +928,44 @@ impl Worker {
                     error,
                 },
             },
+            Request::Sync { prefs } => self.sync(prefs),
+            Request::SpaceInfo => self.space_info(),
+            Request::SpaceAdd {
+                path,
+                title,
+                subtitle,
+            } => self.space_add(&path, title, subtitle),
+            Request::SpaceRemove(sha) => self.space_remove(&sha),
+            Request::SpaceDownload(sha) => self.space_download(sha),
+            Request::SpacePick(sha) => self.space_pick(&sha),
+            Request::Fetch(item) => self.fetch(item),
+            Request::BuyPlaces { request_id } => self.buy_places(&request_id),
+            Request::Devices => self.devices(),
+            Request::RenameDevice(name) => {
+                let done = self.client.rename_device(&name);
+                self.devices_after(done)
+            }
+            Request::RemoveDevice(key) => {
+                let done = self.client.remove_device(&key);
+                self.devices_after(done)
+            }
+            Request::LinkStart => match self.client.link_start() {
+                Ok(code) => Response::LinkCode(code),
+                Err(error) => Response::Failed {
+                    op: Op::Link,
+                    error,
+                },
+            },
+            Request::LinkClaim { code, name } => self.link_claim(&code, &name),
+            Request::RestoreSpace(code) => self.restore_space(&code),
+            Request::DeleteSpace => self.delete_space(),
+            Request::ExportSpace(path) => self.export_space(path),
         }
+    }
+
+    fn set_identity(&mut self, id: Option<Identity>) {
+        self.account = None;
+        self.client.set_identity(id);
     }
 
     /// Send every pending score; answers with what happened to each song's score. A retryable
@@ -829,12 +1040,15 @@ impl Worker {
         items
     }
 
-    fn save_key(&self, id: &Identity) {
+    /// Whether the key is now on disk (true without a config folder: nothing to save).
+    fn save_key(&self, id: &Identity) -> bool {
         if let Some(b) = &self.base
             && let Err(e) = keystore::save_at(&keystore::key_path_in(b), id)
         {
             log::warn!("could not save the key: {e}");
+            return false;
         }
+        true
     }
 
     fn forget_key(&self) {
@@ -852,12 +1066,23 @@ impl Worker {
             return Response::NoAccount;
         }
         match self.client.account_for_key() {
-            Ok(account) => Response::Account {
-                account,
-                recovery_code,
-            },
+            Ok(account) => {
+                self.account = Some(account.public_key.clone());
+                Response::Account {
+                    account,
+                    recovery_code,
+                }
+            }
             Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::NotFound => {
-                Response::NoAccount
+                // A removed computer reads as no account here: a signed route tells them
+                // apart.
+                match self.client.devices() {
+                    Err(error) if space::is_device_removed(&error) => Response::Failed {
+                        op: Op::Account,
+                        error,
+                    },
+                    _ => Response::NoAccount,
+                }
             }
             Err(error) => Response::Failed {
                 op: Op::Account,
@@ -870,13 +1095,18 @@ impl Worker {
         let fresh = self.client.identity().is_none();
         let previous = self.client.identity().map(keystore::duplicate);
         if fresh {
-            self.client.set_identity(Some(Identity::generate()));
+            self.set_identity(Some(Identity::generate()));
         }
         match self.client.create_account(nick) {
             Ok(account) => {
                 let id = self.client.identity().expect("identity set above");
                 self.save_key(id);
                 let code = id.recovery_code();
+                self.account = Some(account.public_key.clone());
+                // Names this computer in the list of devices; it can be renamed there.
+                if let Err(e) = self.client.rename_device(space::default_device_name()) {
+                    log::debug!("could not name this computer: {e:?}");
+                }
                 Response::Account {
                     account,
                     recovery_code: Some(code),
@@ -884,7 +1114,7 @@ impl Worker {
             }
             Err(error) => {
                 if fresh {
-                    self.client.set_identity(previous);
+                    self.set_identity(previous);
                 }
                 Response::Failed {
                     op: Op::Account,
@@ -931,7 +1161,12 @@ impl Worker {
         Ok(())
     }
 
-    fn download(&mut self, kind: ItemKind, id: &str, version: u32) -> Result<(), ClientError> {
+    pub(super) fn download(
+        &mut self,
+        kind: ItemKind,
+        id: &str,
+        version: u32,
+    ) -> Result<(), ClientError> {
         let bad = |m: String| ClientError::BadResponse(m);
         let base = self
             .base
@@ -943,6 +1178,10 @@ impl Worker {
             ItemKind::Song => {
                 if community_proto::ids::song_id(&bytes) != id {
                     return Err(bad("the server sent a different file than asked for".into()));
+                }
+                if let Some((title, subtitle)) = self.titles.get(id) {
+                    download::save_song_title(&songs, id, title, subtitle)
+                        .map_err(|e| bad(e.to_string()))?;
                 }
                 let path =
                     download::install_song_in(&songs, &bytes).map_err(|e| bad(e.to_string()))?;
@@ -1018,6 +1257,8 @@ pub fn scan_directories(configured: Vec<PathBuf>) -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(test)]
+mod space_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

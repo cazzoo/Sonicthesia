@@ -15,6 +15,8 @@ use super::nickname_form::NicknameForm;
 use super::players::{PlayersAction, PlayersState, ProfileState, UNKNOWN_SONG};
 use super::plugins::{kind_chip, row_line};
 use super::share_form::ShareForm;
+use super::space::SpaceState;
+use super::space_view::{self, SpaceAction};
 use super::{REPORT_REASONS, ReportForm};
 use crate::gfx::{
     draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_shadow, draw_styled,
@@ -50,12 +52,13 @@ use crate::ui::theme::{c, theme, theme_kind};
 use community_proto::api::{Account, ItemKind, ItemSummary, PlayerSummary, Sort};
 use neothesia_core::design::studio::ThemeKind;
 
-const TABS: [Tab; 5] = [
+const TABS: [Tab; 6] = [
     Tab::Songs,
     Tab::Courses,
     Tab::ForKids,
     Tab::Plugins,
     Tab::Players,
+    Tab::Space,
 ];
 const SORTS: [(Sort, &str); 2] = [(Sort::New, "Newest"), (Sort::Popular, "Most downloaded")];
 
@@ -124,6 +127,8 @@ pub struct Outcome {
     pub sign_in: bool,
     /// A choice on the "For kids" tab. Its search, sort, pages and retry come in `list`.
     pub kids: Option<KidsAction>,
+    /// A choice on My space.
+    pub space: Option<SpaceAction>,
 }
 
 /// What the player chose among the kids games and courses.
@@ -156,6 +161,8 @@ pub struct CommunityUi {
     menu_item: Option<ItemSummary>,
     /// The item whose removal is being confirmed.
     delete_item: Option<ItemSummary>,
+    /// What My space shows.
+    pub space: SpaceState,
 }
 
 // ---------------------------------------------------------------- layout
@@ -211,44 +218,53 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
             footer: None,
         };
     }
-    let browsing = tab != Tab::Players;
+    let tabs_w = segmented_fit_width(&tab_labels(), false).min(w);
+    let tabs = Rect::new(x, controls_y, tabs_w, CONTROL_H);
+    let browsing = !matches!(tab, Tab::Players | Tab::Space);
     let kids = tab == Tab::ForKids;
-    let right_w = match tab {
-        Tab::Songs | Tab::Courses | Tab::Plugins => sort_width(),
-        Tab::ForKids => button_width(&make_props()),
-        Tab::Players => 0.0,
-    };
     let placeholder = match tab {
         Tab::Courses => "Search shared courses",
         Tab::Songs => "Search shared songs",
         Tab::ForKids => "Search games and courses",
         Tab::Plugins => "Search shared plug-ins",
         Tab::Players => "Search players",
+        Tab::Space => "",
     };
-    let search_w = (if content.right() < WIDE_FROM {
+    let full_w = if content.right() < WIDE_FROM {
         SEARCH_W_RAIL
     } else {
         SEARCH_W
-    })
-    .max(search_field_width(placeholder));
-    let tabs_w = segmented_fit_width(&tab_labels(), false).min(w);
-    let tabs = Rect::new(x, controls_y, tabs_w, CONTROL_H);
-    let right_edge = x + w;
-    let right =
-        (right_w > 0.0).then(|| Rect::new(right_edge - right_w, controls_y, right_w, CONTROL_H));
-    let mut last = controls_y + CONTROL_H;
-    // With many tabs or large text the search takes a row of its own.
-    let search = Some(if search_fits_beside(tabs_w, search_w, right_w, w) {
-        Rect::new(tabs.right() + CONTROL_GAP, controls_y, search_w, CONTROL_H)
-    } else {
-        let r = Rect::new(x, last + CONTROL_GAP, search_w.min(w), CONTROL_H);
-        last = r.bottom();
-        r
-    });
-    let (mut sort, make) = match tab {
-        Tab::ForKids => (None, right),
-        _ => (right, None),
     };
+    let right_edge = x + w;
+    let min_w = search_field_width(placeholder);
+    // At the end of the search's row: the sort, or "Make one" on "For kids" (whose sort
+    // goes with its filters).
+    let right_w = match tab {
+        Tab::ForKids => Some(button_width(&make_props())),
+        _ => browsing.then(sort_width),
+    };
+    let right_room = right_w.map_or(0.0, |r| r + CONTROL_GAP);
+    // Beside the tabs when it fits there, narrowed if need be; else on a row of its own.
+    let beside = right_edge - (tabs.right() + CONTROL_GAP) - right_room;
+    let second_row = tab != Tab::Space && beside < min_w;
+    // "Make one" stays at the end of the tabs' row whenever the tabs leave room for it.
+    let make_on_tabs_row = kids && tabs_w + right_room <= w;
+    let (search_x, search_y, room) = if second_row {
+        let room = if make_on_tabs_row { w } else { w - right_room };
+        (x, controls_y + CONTROL_H + CONTROL_GAP, room)
+    } else {
+        (tabs.right() + CONTROL_GAP, controls_y, beside)
+    };
+    let search_w = full_w.max(min_w).min(room.max(min_w));
+    let search = (tab != Tab::Space).then(|| Rect::new(search_x, search_y, search_w, CONTROL_H));
+    let right_y = if make_on_tabs_row {
+        controls_y
+    } else {
+        search_y
+    };
+    let right = right_w.map(|rw| Rect::new(right_edge - rw, right_y, rw, CONTROL_H));
+    let (mut sort, make) = if kids { (None, right) } else { (right, None) };
+    let mut last = search_y + CONTROL_H;
     let mut chips = None;
     if kids {
         let sort_w = sort_width();
@@ -282,16 +298,6 @@ pub fn page_layout(content: Rect, tab: Tab, body: &ListBody) -> PageLayout {
         card,
         footer,
     }
-}
-
-/// The search stays on the tabs' row when there is room for it and what is on the right.
-fn search_fits_beside(tabs_w: f32, search_w: f32, right_w: f32, w: f32) -> bool {
-    let right = if right_w > 0.0 {
-        CONTROL_GAP + right_w
-    } else {
-        0.0
-    };
-    tabs_w + CONTROL_GAP + search_w + right <= w
 }
 
 fn make_props() -> ButtonProps<'static> {
@@ -484,14 +490,23 @@ pub fn draw(
         profile_page(profile, props, content, &mut out);
     } else {
         let lay = page_layout(content, tab, &body);
-        let subtitle = if tab == Tab::ForKids {
-            KIDS_SUBTITLE
+        let space_tab = tab == Tab::Space && body != ListBody::Unavailable;
+        if space_tab && ui.space.signed_in {
+            space_view::header(&ui.space, lay.header, TITLE);
         } else {
-            SUBTITLE
-        };
-        header(&lay, subtitle, props, &mut out);
+            let subtitle = if tab == Tab::ForKids {
+                KIDS_SUBTITLE
+            } else {
+                SUBTITLE
+            };
+            header(&lay, subtitle, props, &mut out);
+        }
         controls(ui, list, players, tab, &lay, &mut out);
-        if players_tab {
+        if space_tab {
+            let mut menu = ui.space.menu_sha.take();
+            out.space = space_view::draw(&ui.space, &mut ui.overlays, &mut menu, lay.card);
+            ui.space.menu_sha = menu;
+        } else if players_tab {
             players_page(players, props, &lay, &mut out);
         } else {
             let wide = content.right() >= WIDE_FROM;
@@ -507,7 +522,16 @@ pub fn draw(
             }
         }
     }
-    match ui.overlays.draw() {
+    let result = ui.overlays.draw();
+    if tab == Tab::Space {
+        if let Some(r) = &result {
+            let action = space_view::overlay_result(&mut ui.space, &mut ui.overlays, r);
+            out.space = action.or(out.space.take());
+        }
+        pop_pointer_clip();
+        return out;
+    }
+    match result {
         Some(OverlayResult::MenuChose(_)) => {
             if let Some(item) = ui.menu_item.take() {
                 if is_own_kids_pack(&item, props.account) {
@@ -3431,38 +3455,31 @@ pub(crate) mod tests {
         a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
     }
 
-    /// Two more tabs come from other branches: six must still fit, the search giving way.
     #[test]
-    fn six_tabs_fit_and_the_search_takes_its_own_row_when_they_do_not_fit_beside_it() {
+    fn six_tabs_fit_and_nothing_lands_on_them() {
         use crate::ui::kit::testing::drawn_at_scale;
-        let six = [
-            "Songs",
-            "Courses",
-            "For kids",
-            "Light plug-ins",
-            "My space",
-            "Players",
-        ];
-        for window in [1440.0, 1920.0] {
-            drawn_at_scale(130, || {
+        for (window, scale) in [(1440.0, 100), (1440.0, 130), (1920.0, 100), (1920.0, 130)] {
+            drawn_at_scale(scale, || {
                 let w = content(window).w - 2.0 * space::PAGE_X;
-                let tabs = segmented_fit_width(&six, false);
-                assert!(tabs <= w, "{tabs} of {w} at {window}");
-                let search = search_field_width("Search games and courses").max(SEARCH_W_RAIL);
-                let make = button_width(&make_props());
-                if window == 1440.0 {
-                    assert!(!search_fits_beside(tabs, search, make, w));
-                }
+                let tabs = segmented_fit_width(&tab_labels(), false);
+                assert!(tabs <= w, "{tabs} of {w} at {window}, {scale} %");
                 for tab in TABS {
                     let l = lay(window, tab, &ListBody::Empty);
                     let tabs = l.tabs.unwrap();
-                    for r in [l.search, l.sort, l.make, l.chips].into_iter().flatten() {
-                        assert!(!crosses(r, tabs), "{tab:?}: {r:?} on the tabs");
-                        assert!(r.right() <= tabs.x + w + 0.5, "{tab:?}: {r:?}");
+                    let controls: Vec<Rect> = [l.search, l.sort, l.make, l.chips]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                    for (i, r) in controls.iter().enumerate() {
+                        assert!(!crosses(*r, tabs), "{tab:?}: {r:?} on the tabs");
+                        assert!(
+                            r.x >= tabs.x && r.right() <= tabs.x + w + 0.5,
+                            "{tab:?}: {r:?}"
+                        );
                         assert!(r.bottom() <= l.card.y, "{tab:?}: {r:?} under the card");
-                    }
-                    if let (Some(chips), Some(sort)) = (l.chips, l.sort) {
-                        assert!(!crosses(chips, sort), "{tab:?}");
+                        for other in &controls[i + 1..] {
+                            assert!(!crosses(*r, *other), "{tab:?}: {r:?} on {other:?}");
+                        }
                     }
                 }
             });
@@ -4682,6 +4699,57 @@ pub(crate) mod tests {
         window: f32,
         dialog: &mut dyn FnMut(),
     ) -> image::RgbaImage {
+        render_ui(
+            CommunityUi::default(),
+            l,
+            pl,
+            pr,
+            tab,
+            p,
+            kind,
+            window,
+            dialog,
+        )
+    }
+
+    /// The My space tab showing `state`, with its open dialog.
+    pub(in crate::scene::community) fn render_space(
+        state: SpaceState,
+        kind: ThemeKind,
+        window: f32,
+    ) -> image::RgbaImage {
+        let signed = account();
+        let ui = CommunityUi {
+            space: state,
+            ..CommunityUi::default()
+        };
+        let account = ui.space.signed_in.then_some(&signed);
+        let mut l = list(ItemKind::Song);
+        render_ui(
+            ui,
+            &mut l,
+            &mut PlayersState::new(),
+            &ProfileState::default(),
+            Tab::Space,
+            &props(account, None),
+            kind,
+            window,
+            &mut || {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_ui(
+        mut ui: CommunityUi,
+        l: &mut ListState,
+        pl: &mut PlayersState,
+        pr: &ProfileState,
+        tab: Tab,
+        p: &Props,
+        kind: ThemeKind,
+        window: f32,
+        dialog: &mut dyn FnMut(),
+    ) -> image::RgbaImage {
         use crate::gfx;
         crate::ui::kit::reset();
         let shell = shell_layout(window);
@@ -4690,7 +4758,6 @@ pub(crate) mod tests {
             detail: "USB MIDI \u{b7} ready".into(),
             connected: true,
         };
-        let mut ui = CommunityUi::default();
         let image = crate::ui::theme::with_theme(kind, || {
             let mut harness = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(window, gfx::VIRTUAL_H))
@@ -4710,7 +4777,9 @@ pub(crate) mod tests {
                         &device,
                         &Default::default(),
                     );
+                    crate::ui::shell::set_content_rect(Some(shell.content));
                     draw(&mut ui, l, pl, pr, tab, p, shell.content);
+                    crate::scene::community::space_view::dialogs(&mut ui.space);
                     dialog();
                     crate::ui::kit::end_frame();
                     gfx::end_frame();

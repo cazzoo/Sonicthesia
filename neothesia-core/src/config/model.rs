@@ -33,6 +33,9 @@ pub struct Model {
     /// Send ranked scores to the community server.
     #[serde(default = "default_share_scores")]
     pub share_scores: bool,
+    /// Keep progress in the online personal space. `None`: the player was never asked.
+    #[serde(default)]
+    pub sync_space: Option<bool>,
     /// UI theme id (`"dark"`, `"light"`, `"high_contrast"`).
     #[serde(default = "default_ui_theme")]
     pub ui_theme: String,
@@ -184,6 +187,7 @@ impl Default for Model {
             sound: Default::default(),
             community_server: Default::default(),
             share_scores: true,
+            sync_space: None,
             setup_completed: None,
             ui_theme: default_ui_theme(),
             library_view: None,

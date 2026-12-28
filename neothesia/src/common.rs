@@ -184,6 +184,13 @@ pub enum NeothesiaEvent {
     ShowCommunity,
     /// Open the Community page on the "For kids" tab.
     ShowKidsCommunity,
+    /// "Get your space back" on a computer with no account. The page comes with the space
+    /// settings; until then `app.rs` opens Settings > Community.
+    ShowGetSpaceBack,
+    /// The same page, reached from the welcome step of first run.
+    ShowGetSpaceBackFromSetup,
+    /// Back in first run, past the welcome step.
+    ContinueFirstRun,
     /// Open the Community page on this player's profile.
     ShowPlayer(String),
     /// Show the Community page on the light plug-ins.

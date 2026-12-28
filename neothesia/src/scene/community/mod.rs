@@ -11,6 +11,9 @@ pub mod players;
 pub mod plugins;
 pub mod plugins_view;
 pub mod share_form;
+pub mod space;
+mod space_glue;
+pub mod space_view;
 pub mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
@@ -82,6 +85,10 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::TranscriptionUnavailable => {
                 "Transcription is not available right now".to_string()
             }
+            ApiErrorCode::DeviceRemoved => "This computer was removed from your space".to_string(),
+            ApiErrorCode::LinkCodeInvalid => "That code is wrong or has expired".to_string(),
+            ApiErrorCode::SpaceFull => "Your space is full".to_string(),
+            ApiErrorCode::SpaceReset => "Your online space was deleted".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }
@@ -380,6 +387,7 @@ fn switch_tab(tab: &mut Tab, list: &mut ListState, players_loaded: bool, to: Tab
         // Its own list: see `tab_requests`.
         Tab::ForKids => return Vec::new(),
         Tab::Plugins => community_proto::api::ItemKind::LightPlugin,
+        Tab::Space => return Vec::new(),
         Tab::Players if players_loaded => return Vec::new(),
         Tab::Players => return vec![Request::Players(String::new())],
     };
@@ -411,6 +419,7 @@ pub struct CommunityScene {
     leave_to: Option<NeothesiaEvent>,
     /// Go back to the page the player came from.
     leave: bool,
+    space_host: space_glue::SpaceHost,
 }
 
 /// The folder of the local players.
@@ -435,11 +444,15 @@ impl CommunityScene {
             sounds: Vec::new(),
             leave_to: None,
             leave: false,
+            space_host: Default::default(),
         }
     }
 
     pub fn new(ctx: &mut Context, target: Option<ShareTarget>) -> Self {
         let mut scene = Self::blank();
+        if std::mem::take(&mut ctx.community.space.reopen) && target.is_none() {
+            scene.tab = Tab::Space;
+        }
         if server_url().is_some() {
             ctx.community.submit(Request::Info);
             if !matches!(target, Some(ShareTarget::LightPlugin(_))) {
@@ -893,7 +906,13 @@ impl CommunityScene {
     }
 
     fn handle_outcome(&mut self, ctx: &mut Context, out: view::Outcome) {
+        if let Some(action) = out.space {
+            self.space_action(ctx, action);
+        }
         if let Some(to) = out.tab {
+            if to == Tab::Space {
+                self.space_host.asked = false;
+            }
             let requests = tab_requests(&mut self.tab, &mut self.list, self.players.loaded, to);
             if to != Tab::Players {
                 self.error = None;
@@ -956,8 +975,17 @@ impl PlyScene for CommunityScene {
     }
 
     fn update(&mut self, ctx: &mut Context, delta: Duration) -> Option<NeothesiaEvent> {
-        for response in ctx.community.poll_where(is_for_this_scene) {
-            self.apply(ctx, response);
+        let on_space = self.tab == Tab::Space;
+        let answers = ctx
+            .community
+            .poll_where(|r| is_for_this_scene(r) || (on_space && space::is_credit_answer(r)));
+        for response in answers {
+            if response.is_space() || space::is_credit_answer(&response) {
+                let effects = self.ui.space.apply(response);
+                self.space_effects(ctx, effects);
+            } else {
+                self.apply(ctx, response);
+            }
         }
         if let Some(item) = self.kids_open.take() {
             let own = ctx
@@ -977,9 +1005,23 @@ impl PlyScene for CommunityScene {
             self.sounds.extend(dialog.tune.tick(delta.as_secs_f64()));
         }
         play_sounds(ctx, std::mem::take(&mut self.sounds));
-        self.leave_to
-            .take()
-            .or_else(|| std::mem::take(&mut self.leave).then_some(NeothesiaEvent::Back))
+        if let Some(event) = self.leave_to.take() {
+            return Some(event);
+        }
+        if std::mem::take(&mut self.leave) {
+            return Some(NeothesiaEvent::Back);
+        }
+        self.space_update(ctx)
+    }
+
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.on_library_updated(ctx);
+    }
+
+    /// The files of this computer may have changed: ask for the space again.
+    fn on_library_updated(&mut self, _ctx: &mut Context) {
+        self.space_host.asked = false;
+        self.space_host.stale = true;
     }
 
     fn on_leave(&mut self, ctx: &mut Context) {
@@ -1014,6 +1056,7 @@ impl PlyScene for CommunityScene {
         {
             self.kids_act = Some(act);
         }
+        self.space_dialogs(ctx);
     }
 }
 
@@ -1948,6 +1991,10 @@ mod tests {
             | NoAudio
             | TooLong
             | TranscriptionUnavailable
+            | DeviceRemoved
+            | LinkCodeInvalid
+            | SpaceFull
+            | SpaceReset
             | Unknown => c,
         };
         let codes = [
@@ -1972,6 +2019,10 @@ mod tests {
             NoAudio,
             TooLong,
             TranscriptionUnavailable,
+            DeviceRemoved,
+            LinkCodeInvalid,
+            SpaceFull,
+            SpaceReset,
             Unknown,
         ];
         let mut seen = std::collections::HashSet::new();
@@ -1984,7 +2035,7 @@ mod tests {
             );
             assert!(seen.insert(msg), "{c:?} shares its text with another code");
         }
-        assert_eq!(seen.len(), 22);
+        assert_eq!(seen.len(), 26);
 
         assert_eq!(
             user_message(&ClientError::Unreachable),

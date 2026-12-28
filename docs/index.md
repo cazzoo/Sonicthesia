@@ -39,6 +39,10 @@ If you have any questions, feel free to join my Discord
 
 [<img alt="Discord" src="https://img.shields.io/discord/273176778946641920?logo=discord&style=for-the-badge&color=%23a051ee">](https://discord.gg/sgeZuVA)
 
+## Your space
+
+Keep your profile, progress and songs with your account: see [Your space](/pages/your-space).
+
 ## Screenshots
 
 ![image](https://github.com/PolyMeilex/Neothesia/assets/20758186/65483bab-0b74-4fd4-90b1-fdd00508b676)

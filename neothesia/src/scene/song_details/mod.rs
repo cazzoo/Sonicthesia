@@ -205,7 +205,9 @@ impl PlySongSelectedScene {
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
         let overflow = overflow_items(
             crate::community::server_url::server_url().is_some(),
-            crate::community::local::is_community_file(&file),
+            // A private song of the space is the player's own, wherever its file is.
+            crate::community::local::is_community_file(&file)
+                && !ctx.community.space.is_private_song(&file),
             own,
         );
         let song_has_both_hands = song.hands.has_both_hands();
@@ -279,6 +281,22 @@ impl PlySongSelectedScene {
 }
 
 impl PlyScene for PlySongSelectedScene {
+    /// The scores, runs and resume point a sync may have brought.
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        let entry = load_entry(&ctx.song_library_db, &self.song);
+        let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
+        self.data = SongDetailsData::build(&entry, &self.song, resume.as_ref(), &self.section.bars);
+        let scores = if entry.id > 0 {
+            ctx.song_library_db
+                .get_high_scores(entry.id, 20)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.side.runs = local_runs(&scores);
+        self.side.progress = load_progress(&ctx.song_library_db, &self.song, &self.section.bars);
+    }
+
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.update_leaderboard(ctx);
         // The visibility toggles of the Tracks card go to the song that gets played.

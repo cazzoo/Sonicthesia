@@ -14,7 +14,8 @@ use crate::song::Song;
 pub const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS track_roles (
         song_key TEXT PRIMARY KEY,
-        roles TEXT NOT NULL
+        roles TEXT NOT NULL,
+        changed_at INTEGER NOT NULL DEFAULT 0
     );
 ";
 
@@ -51,10 +52,13 @@ pub fn hand_map(file: &MidiFile, saved: Option<&[TrackRole]>) -> HandMap {
 impl SqliteSongRepository {
     pub fn save_track_roles(&self, song: &Path, roles: &[TrackRole]) -> Result<()> {
         let text: String = roles.iter().map(|r| letter(*r)).collect();
+        // When the player chose them (unix milliseconds): the newest choice wins across
+        // computers.
+        let now = chrono::Utc::now().timestamp_millis();
         self.connection()?.execute(
-            "INSERT INTO track_roles (song_key, roles) VALUES (?1, ?2)
-             ON CONFLICT(song_key) DO UPDATE SET roles = ?2",
-            params![song.to_string_lossy(), text],
+            "INSERT INTO track_roles (song_key, roles, changed_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(song_key) DO UPDATE SET roles = ?2, changed_at = ?3",
+            params![song.to_string_lossy(), text, now],
         )?;
         Ok(())
     }
