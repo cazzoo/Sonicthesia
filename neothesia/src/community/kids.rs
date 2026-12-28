@@ -2,7 +2,7 @@
 //! The version a child has lives beside their pack (`kids_packs`), not in `community_items`.
 
 use super::client::{Client, ClientError, ClientResult};
-use crate::kids_packs::{self, Origin};
+use crate::kids_packs::{self, Child, Origin};
 use community_proto::api::ItemKind;
 use community_proto::ids::validate_nickname;
 use kids_pack::{MAX_BYTES, Pack, valid_id};
@@ -91,14 +91,24 @@ pub fn installed(root: &Path, server_id: &str) -> Option<Installed> {
     found
 }
 
-/// Replace the pack for every child who has it, keeping their marks. Returns how many.
-pub fn update(root: &Path, server_id: &str, version: u32, pack: &Pack) -> Result<usize, String> {
-    let (nick, id) = split_id(server_id).ok_or("bad pack id")?;
+/// The children who have the community copy of `<nick>/<id>`: those [`update`] reaches. A
+/// copy given by its maker is not one, or it would get a second copy.
+pub fn community_copies(root: &Path, server_id: &str) -> Vec<Child> {
+    let Some((nick, id)) = split_id(server_id) else {
+        return Vec::new();
+    };
     let key = format!("{nick}@{id}");
-    // Only the community copies: one given by its maker would get a second copy.
-    let dirs: Vec<PathBuf> = kids_packs::children(root)
+    kids_packs::children(root)
         .into_iter()
         .filter(|c| kids_packs::added(&c.data_dir).iter().any(|a| a.key == key))
+        .collect()
+}
+
+/// Replace the pack for every child who has it, keeping their marks. Returns how many.
+pub fn update(root: &Path, server_id: &str, version: u32, pack: &Pack) -> Result<usize, String> {
+    split_id(server_id).ok_or("bad pack id")?;
+    let dirs: Vec<PathBuf> = community_copies(root, server_id)
+        .into_iter()
         .map(|c| c.data_dir)
         .collect();
     add(&dirs, server_id, version, pack)?;

@@ -96,6 +96,8 @@ pub struct AddDialog {
     /// The uploader is this player: nothing to report.
     pub own: bool,
     status: KidsStatus,
+    /// The ids of the children an update reaches.
+    copies: Vec<String>,
     /// The children's data folders, by id.
     dirs: Vec<(String, PathBuf)>,
     root: PathBuf,
@@ -144,6 +146,7 @@ impl AddDialog {
             tune: Tune::default(),
             own,
             status: KidsStatus::Add,
+            copies: Vec::new(),
             dirs: Vec::new(),
             root: root.to_path_buf(),
         };
@@ -158,6 +161,10 @@ impl AddDialog {
             Some(i) if i.lowest_version < self.item.version => KidsStatus::Update,
             Some(_) => KidsStatus::Added,
         };
+        self.copies = kids::community_copies(&self.root, &self.item.id)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
         let have = installed.map(|i| i.children).unwrap_or_default();
         let children = kids_packs::children(&self.root);
         self.chooser = ChildChooser::from_parts(
@@ -197,7 +204,10 @@ impl AddDialog {
         if self.status == KidsStatus::Update {
             let names: Vec<&str> = children
                 .iter()
-                .filter(|c| c.has_it || self.chooser.is_picked(&c.id))
+                // The ones updated, and the picked ones who get it now.
+                .filter(|c| {
+                    self.copies.contains(&c.id) || (!c.has_it && self.chooser.is_picked(&c.id))
+                })
                 .map(|c| c.name.as_str())
                 .collect();
             return (format!("Update for {}", named(&names)), true);

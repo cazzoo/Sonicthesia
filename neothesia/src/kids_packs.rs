@@ -366,6 +366,35 @@ pub fn give(child_dir: &Path, pack: &Pack, origin: Option<Origin>) -> Result<Str
     Ok(key)
 }
 
+/// The key under which a child has a pack of the maker's own: their community copy
+/// `<nick>@<id>` first, else `<id>`. `maker` is the nickname of this computer's account;
+/// another author's pack with the same id is not the maker's, and without an account no
+/// community copy is.
+fn own_key(dir: &Path, id: &str, maker: Option<&str>) -> Option<String> {
+    let community = maker
+        .and_then(|nick| validate_nickname(nick).ok())
+        .map(|nick| format!("{nick}@{id}"));
+    community
+        .into_iter()
+        .chain([id.to_string()])
+        .find(|key| child_pack(dir, key).is_some())
+}
+
+/// [`give`] by the maker. A child who has their community copy gets the pack written over
+/// it, with its origin and marks left as they are.
+pub fn give_own(child_dir: &Path, pack: &Pack, maker: Option<&str>) -> Result<String, String> {
+    let community = folder(child_dir, false)?.and_then(|dir| {
+        let key = own_key(&dir, &pack.id, maker).filter(|key| key.contains('@'))?;
+        Some((dir, key))
+    });
+    let Some((dir, key)) = community else {
+        return give(child_dir, pack, None);
+    };
+    let text = kids_pack::to_text(pack)?;
+    write_file(&dir.join(format!("{key}{PACK_EXT}")), &text)?;
+    Ok(key)
+}
+
 /// The packs a child has, hidden ones too, by title then key.
 pub fn added(child_dir: &Path) -> Vec<Added> {
     let dir = match folder(child_dir, false) {
@@ -456,12 +485,12 @@ pub fn children(root: &Path) -> Vec<Child> {
         .collect()
 }
 
-/// The ids of the children who have this pack.
-pub fn who_has(root: &Path, key: &str) -> Vec<String> {
+/// The ids of the children who have this pack of the maker's own (see [`give_own`]).
+pub fn who_has(root: &Path, id: &str, maker: Option<&str>) -> Vec<String> {
     children(root)
         .into_iter()
         .filter(|child| {
-            matches!(folder(&child.data_dir, false), Ok(Some(dir)) if child_pack(&dir, key).is_some())
+            matches!(folder(&child.data_dir, false), Ok(Some(dir)) if own_key(&dir, id, maker).is_some())
         })
         .map(|child| child.id)
         .collect()
@@ -749,17 +778,20 @@ mod tests {
         let (a, b) = (&kids[0].data_dir, &kids[1].data_dir);
         let shared = pack("aaaaaaaa", "x");
         let key = give(a, &shared, None).unwrap();
-        assert_eq!(who_has(root.path(), &key), std::slice::from_ref(&nova));
+        assert_eq!(
+            who_has(root.path(), &key, None),
+            std::slice::from_ref(&nova)
+        );
         give(b, &shared, None).unwrap();
-        assert_eq!(who_has(root.path(), &key), [nova, pim.clone()]);
+        assert_eq!(who_has(root.path(), &key, None), [nova, pim.clone()]);
 
         save_mark(a, &key, 1, Mark::Alone, 3).unwrap();
         set_hidden(a, &key, true).unwrap();
         assert!(marks(b, &key).is_empty());
         assert!(!added(b)[0].state.hidden);
         remove(a, &key).unwrap();
-        assert_eq!(who_has(root.path(), &key), [pim]);
-        assert!(who_has(root.path(), "../etc").is_empty());
+        assert_eq!(who_has(root.path(), &key, None), [pim]);
+        assert!(who_has(root.path(), "../etc", None).is_empty());
     }
 
     #[cfg(unix)]

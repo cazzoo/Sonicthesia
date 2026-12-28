@@ -137,6 +137,23 @@ fn an_update_reaches_every_child_who_has_it_and_keeps_their_marks() {
 }
 
 #[test]
+fn updated_for_names_only_the_children_who_were_updated() {
+    let root = tempfile::tempdir().unwrap();
+    let nova = child(root.path(), "Nova");
+    let pim = child(root.path(), "Pim");
+    let mut d = ready(root.path(), 1);
+    d.chooser.toggle(&nova.id);
+    d.confirm().unwrap().unwrap();
+    // Given to Pim by its maker: not the community copy, so not updated from here.
+    let own = pack("Fr\u{e8}re Jacques", 5);
+    kids_packs::give(&pim.data_dir, &own, None).unwrap();
+
+    let mut d = ready(root.path(), 2);
+    assert_eq!(d.primary(), ("Update for Nova".to_string(), true));
+    assert_eq!(d.confirm(), Some(Ok("Updated for Nova".to_string())));
+}
+
+#[test]
 fn with_no_child_there_is_nothing_to_add() {
     let root = tempfile::tempdir().unwrap();
     let d = ready(root.path(), 1);
