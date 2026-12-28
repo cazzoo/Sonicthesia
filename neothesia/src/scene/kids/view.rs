@@ -459,32 +459,50 @@ fn characters(view: &Scenery, l: &Layout, bg: Color) {
     }
 }
 
-fn keyboard(view: &Scenery, l: &Layout) {
-    let game = view.game;
-    let gap = c(theme().bg);
-    draw_rounded_rectangle(0.0, l.keys_top, l.w, H - l.keys_top, 0.0, gap);
-    let target = game.target();
-    let white_radius = 1.4 * CQW;
+/// The colours of a keyboard: the white keys, the black ones, and a black one pressed.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyColors {
+    pub white: Color,
+    pub black: Color,
+    pub black_lit: Color,
+}
+
+/// Where a keyboard of characters goes and what it shows. The editor draws a smaller one.
+pub struct Keys<'a> {
+    pub whites: &'a [Rect],
+    pub blacks: &'a [Rect],
+    pub colors: KeyColors,
+    pub radius: f32,
+    pub black_radius: f32,
+    /// The coloured dot of each white key: its diameter and the height of its centre.
+    pub dot_d: f32,
+    pub dot_y: f32,
+    /// The white key asked for, which glows.
+    pub target: Option<usize>,
+    /// How far the glowing key is into its breath, from 0 to 1.
+    pub breath: f32,
+}
+
+/// The white keys, each with its dot, then the black ones. `lit` says which are pressed.
+pub fn paint_keys(keys: &Keys, lit: impl Fn(Key) -> bool) {
     // The target goes last, so that its glow lies over its neighbours.
-    let order = (0..CHARACTERS).filter(|&i| target != Some(i)).chain(target);
+    let target = keys.target;
+    let order = (0..keys.whites.len())
+        .filter(|&i| target != Some(i))
+        .chain(target);
     for i in order {
-        let r = l.whites[i];
+        let r = keys.whites[i];
         let is_target = target == Some(i);
-        let on = is_target || game.lit(Key::White(i), view.now);
+        let on = is_target || lit(Key::White(i));
         let note = art::note_color(i);
-        let mut fill = if on { note } else { c(theme().text) };
+        let mut fill = if on { note } else { keys.colors.white };
         if is_target {
-            let breath = if view.still {
-                0.5
-            } else {
-                0.5 - 0.5 * (view.now as f32 * TAU / 1.2).cos()
-            };
-            fill = art::tint(art::CREAM, 0.14 * breath, note);
+            fill = art::tint(art::CREAM, 0.14 * keys.breath, note);
             let mut glow = note;
             glow.a = 0.75;
             draw_glow(
                 [r.x, r.y, r.w, r.h],
-                white_radius,
+                keys.radius,
                 3.0 * CQW,
                 0.6 * CQW,
                 glow,
@@ -495,7 +513,7 @@ fn keyboard(view: &Scenery, l: &Layout) {
             r.y,
             r.w,
             r.h,
-            [0.0, 0.0, white_radius, white_radius],
+            [0.0, 0.0, keys.radius, keys.radius],
             fill,
         );
         let dot = if on {
@@ -503,16 +521,44 @@ fn keyboard(view: &Scenery, l: &Layout) {
         } else {
             note
         };
-        draw_circle(l.centre(i), H - 1.6 * CQW - DOT_D / 2.0, DOT_D / 2.0, dot);
+        draw_circle(r.x + r.w / 2.0, keys.dot_y, keys.dot_d / 2.0, dot);
     }
-    for (b, r) in l.blacks.iter().enumerate() {
-        let fill = if game.lit(Key::Black(b), view.now) {
-            c(theme().border)
+    for (b, r) in keys.blacks.iter().enumerate() {
+        let fill = if lit(Key::Black(b)) {
+            keys.colors.black_lit
         } else {
-            c(theme().surface_raised)
+            keys.colors.black
         };
-        draw_rounded_rectangle_corners(r.x, r.y, r.w, r.h, [0.0, 0.0, CQW, CQW], fill);
+        let radii = [0.0, 0.0, keys.black_radius, keys.black_radius];
+        draw_rounded_rectangle_corners(r.x, r.y, r.w, r.h, radii, fill);
     }
+}
+
+fn keyboard(view: &Scenery, l: &Layout) {
+    let game = view.game;
+    let gap = c(theme().bg);
+    draw_rounded_rectangle(0.0, l.keys_top, l.w, H - l.keys_top, 0.0, gap);
+    let breath = if view.still {
+        0.5
+    } else {
+        0.5 - 0.5 * (view.now as f32 * TAU / 1.2).cos()
+    };
+    let keys = Keys {
+        whites: &l.whites,
+        blacks: &l.blacks,
+        colors: KeyColors {
+            white: c(theme().text),
+            black: c(theme().surface_raised),
+            black_lit: c(theme().border),
+        },
+        radius: 1.4 * CQW,
+        black_radius: CQW,
+        dot_d: DOT_D,
+        dot_y: H - 1.6 * CQW - DOT_D / 2.0,
+        target: game.target(),
+        breath,
+    };
+    paint_keys(&keys, |key| game.lit(key, view.now));
 }
 
 fn corner_button(r: Rect, icon: Icon, color: Color) {

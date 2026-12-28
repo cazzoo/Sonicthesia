@@ -2,7 +2,7 @@
 //! notes, first song, the learning path), and a fifth for the games and courses a grown-up
 //! added, where every note is a character. No score, no error and no progression event.
 
-mod art;
+pub(crate) mod art;
 pub mod learn;
 pub mod logic;
 // Used by the editor, which comes in a later change.
@@ -10,7 +10,7 @@ pub mod logic;
 mod preview;
 #[cfg(test)]
 mod snapshots;
-mod view;
+pub(crate) mod view;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -171,7 +171,7 @@ fn hit(l: &Layout, game: &Game, x: f32, y: f32) -> Option<Target> {
     }
 }
 
-fn note_of(key: Key) -> u8 {
+pub(crate) fn note_of(key: Key) -> u8 {
     BASE_NOTE
         + match key {
             Key::White(i) => SEMITONES[i],

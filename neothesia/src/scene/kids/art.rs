@@ -26,6 +26,9 @@ pub const PINE: Color = Color::from_hex(0x1F4A46);
 pub const MEADOW: Color = Color::from_hex(0x2F6B45);
 pub const DUSK: Color = Color::from_hex(0x4A3A78);
 pub const CREAM: Color = Color::from_hex(0xF2F0EC);
+/// The black keys of the editor's keyboard, and one of them pressed.
+pub const EBONY: Color = Color::from_hex(0x25252A);
+pub const EBONY_LIT: Color = Color::from_hex(0x3A3A41);
 /// The door of the learning path.
 pub const BROWN: Color = Color::from_hex(0x6B3A1E);
 /// The path between the stones, a phase not current, a dot not yet played, and the icon of
@@ -838,8 +841,12 @@ pub enum PhaseIcon {
 
 /// A phase's icon in dark ink, `size` wide around `x`, `y`.
 pub fn phase_icon(icon: PhaseIcon, x: f32, y: f32, size: f32) {
+    phase_icon_in(icon, x, y, size, c(theme().on_accent));
+}
+
+/// [`phase_icon`] in the colour `ink`.
+pub fn phase_icon_in(icon: PhaseIcon, x: f32, y: f32, size: f32, ink: Color) {
     let space = Space::new(pt(x - size / 2.0, y - size / 2.0), size / 24.0);
-    let ink = c(theme().on_accent);
     let line = |points: &[Vec2]| space.stroke(points, 2.4, ink);
     match icon {
         PhaseIcon::Ear => {

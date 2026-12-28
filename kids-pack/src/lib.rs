@@ -148,6 +148,11 @@ fn hidden_char(c: char) -> bool {
         )
 }
 
+/// Whether a title may hold this character: it shows, and does not reorder the text around it.
+pub fn title_char(c: char) -> bool {
+    !hidden_char(c)
+}
+
 impl Pack {
     /// The rules of a finished pack, the only kind a child is given or anyone shares.
     pub fn validate(&self) -> Result<(), String> {
