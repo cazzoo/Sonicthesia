@@ -101,6 +101,10 @@ pub struct Context {
     /// Progression engine (XP, streak, challenges, achievements); `None` if its storage
     /// could not be opened.
     pub progress: Option<crate::progress::engine::Engine>,
+    /// A sync changed the database: `progress` is read again before its next use.
+    progress_stale: bool,
+    /// The running library scan was started by the background downloads: no toast.
+    pub quiet_scan: bool,
     pub progress_toasts: crate::progress::toasts::ToastQueue,
     pub celebration: crate::progress::toasts::CelebrationGate,
     /// Rewards earned since the score screen last took them.
@@ -166,9 +170,75 @@ fn disabled_library_path_in(test_root: Option<&std::path::Path>) -> std::path::P
     }
 }
 
+/// Replace the engine by one read from the database again. Keeps the old one, and returns
+/// false, when the database cannot be read; a disabled progression stays disabled.
+fn reload_engine(
+    slot: &mut Option<crate::progress::engine::Engine>,
+    connect: impl FnOnce() -> Option<rusqlite::Connection>,
+    now: i64,
+    offset: i32,
+) -> bool {
+    if slot.is_none() {
+        return true;
+    }
+    let fresh = connect().and_then(|c| {
+        crate::progress::engine::Engine::open(c, now, offset)
+            .map_err(|e| log::warn!("Could not reload the progression: {e}"))
+            .ok()
+    });
+    match fresh {
+        Some(engine) => {
+            *slot = Some(engine);
+            true
+        }
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reloaded_engine_keeps_synced_values_when_it_records_a_song() {
+        use crate::progress::engine::Engine;
+        use crate::progress::events::ProgressEvent;
+        use crate::progress::store;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("lib.db");
+        crate::song_library::database::SqliteSongRepository::new(db.clone()).unwrap();
+        let connect = || rusqlite::Connection::open(&db).ok();
+        let now = 1_700_000_000;
+        let song = || ProgressEvent::RunFinished {
+            song_key: "/songs/ode.mid".into(),
+            timed: true,
+            speed: 1.0,
+            active_secs: 60.0,
+            notes_played: 100,
+            notes_hit: 90,
+            accuracy: 0.9,
+            max_streak: 20,
+            perfect: false,
+            at_full_speed: true,
+            devices: Vec::new(),
+        };
+        let synced = |c: &rusqlite::Connection| {
+            store::set_state(c, "stat:notes_hit", 5000).unwrap();
+        };
+        let notes = |c: &rusqlite::Connection| store::load_stats(c).unwrap().get("notes_hit");
+
+        // Without a reload the engine writes its own total over the synced one.
+        let mut engine = Engine::open(connect().unwrap(), now, 0).unwrap();
+        synced(&connect().unwrap());
+        engine.handle(song(), now);
+        assert_eq!(notes(&connect().unwrap()), 90);
+
+        let mut slot = Some(Engine::open(connect().unwrap(), now, 0).unwrap());
+        synced(&connect().unwrap());
+        assert!(reload_engine(&mut slot, connect, now, 0));
+        slot.as_mut().unwrap().handle(song(), now);
+        assert_eq!(notes(&connect().unwrap()), 5090);
+    }
 
     #[test]
     fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
@@ -261,6 +331,8 @@ impl Context {
             lesson: None,
             practice_queue: Vec::new(),
             progress: None,
+            progress_stale: false,
+            quiet_scan: false,
             progress_toasts: Default::default(),
             celebration: Default::default(),
             run_rewards: Vec::new(),
@@ -311,10 +383,47 @@ impl Context {
     }
 
     /// Take in the worker's answers and apply what concerns the whole app, whichever page is
-    /// open: the toast for a download or share, and the library rescan for new song files.
-    pub fn pump_community(&mut self) {
+    /// open: the toast for a download or share, the library rescan for new song files, and
+    /// what a sync of the personal space brought. Returns whether local data changed, so the
+    /// open page must read it again.
+    pub fn pump_community(&mut self) -> bool {
         use crate::community::AppEvent;
         let events = self.community.take_app_events();
+        let mut changed = false;
+        for event in &events {
+            match event {
+                AppEvent::SignedIn => self.set_sync_space(Some(true)),
+                AppEvent::SignedOut => {
+                    self.set_sync_space(None);
+                    self.synced_data_changed();
+                }
+                AppEvent::Removed => {
+                    self.set_sync_space(None);
+                    self.synced_data_changed();
+                    self.toast
+                        .warning("This computer was removed from your space.".to_string());
+                }
+                AppEvent::Synced {
+                    changed: records,
+                    prefs,
+                } => {
+                    self.synced_data_changed();
+                    changed |= *records > 0;
+                    if let Some(p) = prefs
+                        && crate::community::space::apply_synced_prefs(&mut self.config, &p.0, &p.1)
+                    {
+                        self.config.save();
+                        changed = true;
+                    }
+                }
+                AppEvent::SyncFailed => self.synced_data_changed(),
+                AppEvent::SongsFetched => {
+                    self.rescan_library();
+                    self.quiet_scan = true;
+                }
+                AppEvent::Downloaded | AppEvent::Shared => {}
+            }
+        }
         if events.contains(&AppEvent::Downloaded) {
             self.toast.show("Downloaded".to_string());
             // New song files (also the ones a course brings) join the library.
@@ -323,6 +432,46 @@ impl Context {
         if events.contains(&AppEvent::Shared) {
             self.toast.show("Shared with the community".to_string());
         }
+        changed
+    }
+
+    fn set_sync_space(&mut self, on: Option<bool>) {
+        if self.config.sync_space() != on {
+            self.config.set_sync_space(on);
+            self.config.save();
+        }
+    }
+
+    /// The worker may have written to the database: what is cached from it is out of date.
+    fn synced_data_changed(&mut self) {
+        self.progress_stale = true;
+        self.community.space_taken_in();
+    }
+
+    /// Read the progression again if a sync changed, or may be changing, the database. Call
+    /// before using `progress`: a stale engine would write its old totals over synced ones.
+    pub fn fresh_progress(&mut self) {
+        if !(self.progress_stale || self.community.sync_may_be_writing()) {
+            return;
+        }
+        let db = &self.song_library_db;
+        let (now, offset) = crate::progress::clock_now();
+        if reload_engine(&mut self.progress, || db.connection().ok(), now, offset) {
+            self.progress_stale = false;
+        }
+    }
+
+    /// Start the sync or background download that is due. Call every frame.
+    pub fn space_tick(&mut self, in_play: bool, shell_page: bool, kids: bool) {
+        let config = &self.config;
+        let sync_on = !kids && config.sync_space() == Some(true);
+        self.community.tick(
+            std::time::Instant::now(),
+            sync_on,
+            in_play,
+            shell_page,
+            || crate::community::sync::Prefs::from_config(config),
+        );
     }
 
     /// Read the players again, after one was added, renamed or removed.
@@ -337,6 +486,7 @@ impl Context {
 
     /// Scan the song folders again in the background.
     pub fn rescan_library(&mut self) {
+        self.quiet_scan = false;
         self.library_scan = Some(crate::song_library::BackgroundScan::start(
             self.song_library_db.path().to_path_buf(),
             crate::community::scan_directories(self.config.song_directories().to_vec()),
@@ -368,6 +518,7 @@ impl Context {
     /// and the rewards are kept for the score screen. Never affects play.
     pub fn progress_event(&mut self, ev: crate::progress::events::ProgressEvent) {
         let (now, _) = crate::progress::clock_now();
+        self.fresh_progress();
         let rewards = match self.progress.as_mut() {
             Some(engine) => engine.handle(ev, now),
             None => return,
@@ -409,6 +560,7 @@ impl Context {
     /// Day rollover check; call on scene changes.
     pub fn progress_touch(&mut self) {
         let (now, _) = crate::progress::clock_now();
+        self.fresh_progress();
         let rewards = match self.progress.as_mut() {
             Some(engine) => engine.touch(now),
             None => return,

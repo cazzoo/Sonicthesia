@@ -649,8 +649,9 @@ fn a_shared_light_plugin_is_listed_fetched_installed_and_then_updated() {
     load(&mut st, &mut list);
     assert_eq!(list.row_status(&list.items[0]), RowStatus::Downloaded);
 
-    // Its page says so itself: no app-wide toast, no library rescan.
-    assert_eq!(st.take_app_events(), Vec::new());
+    // Its page says so itself: no app-wide toast, no library rescan. The one event is the
+    // account this test made.
+    assert_eq!(st.take_app_events(), vec![super::AppEvent::SignedIn]);
 
     // Deleted since: it can be added again.
     std::fs::remove_file(&file).unwrap();

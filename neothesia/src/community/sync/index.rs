@@ -60,6 +60,14 @@ impl SongIndex {
         Some(sha)
     }
 
+    /// One existing path of each song.
+    pub fn all_paths(&self) -> std::collections::HashMap<String, std::path::PathBuf> {
+        self.paths
+            .iter()
+            .filter_map(|(sha, p)| Some((sha.clone(), p.first()?.into())))
+            .collect()
+    }
+
     pub fn sha(&self, path: &str) -> Option<&str> {
         self.sha_of.get(path).map(String::as_str)
     }

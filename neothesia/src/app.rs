@@ -430,14 +430,18 @@ impl Sonicthesia {
         if crate::profiles::take_repair_notice() {
             self.context.toast.error(REGISTRY_REPAIRED);
         }
-        self.context.pump_community();
+        if self.context.pump_community() && !self.in_play() {
+            self.context.fresh_progress();
+            self.current_scene.on_data_changed(&mut self.context);
+        }
 
         let scan_result = self.context.library_scan.as_mut().and_then(|s| s.poll());
         match scan_result {
             Some(Ok(n)) => {
                 self.context.library_scan = None;
                 self.current_scene.on_library_updated(&mut self.context);
-                if !self.kids {
+                self.context.community.library_scanned();
+                if !self.kids && !self.context.quiet_scan {
                     self.context.toast.show(format!("Library: {n} songs"));
                 }
             }
@@ -581,6 +585,20 @@ impl Sonicthesia {
         while let Some(event) = self.event_queue.pop() {
             self.handle_event(event);
         }
+
+        // Last: a song finished this frame is saved before a sync reads it.
+        let shell_page = matches!(
+            self.current_scene.layout(),
+            crate::scene::ply_scene::SceneLayout::Shell(_)
+        );
+        self.context
+            .space_tick(self.in_play(), shell_page, self.kids);
+    }
+
+    /// A song, a lesson rung or Free Play is on screen.
+    fn in_play(&self) -> bool {
+        self.song_playing
+            || self.current_scene.layout() == crate::scene::ply_scene::SceneLayout::Stage
     }
 
     /// Run the LUMI and plug-in drivers once and send what they produced.
@@ -762,6 +780,12 @@ impl Sonicthesia {
             crate::ui::shell::transition::Direction::Forward
         };
         self.sync_lumi_lifecycle(&event);
+        if matches!(
+            event,
+            NeothesiaEvent::ShowScore { .. } | NeothesiaEvent::LessonRungDone { .. }
+        ) {
+            self.context.community.song_finished();
+        }
         if !matches!(
             event,
             NeothesiaEvent::MidiInput { .. } | NeothesiaEvent::LeaveKids

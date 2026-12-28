@@ -85,6 +85,7 @@ impl Model {
             sound,
             community_server,
             share_scores,
+            sync_space,
             ui_theme,
             setup_completed,
             library_view,
@@ -111,6 +112,7 @@ impl Model {
             sound: Some(sound),
             community_server,
             share_scores,
+            sync_space,
             ui_theme,
             setup_completed,
             library_view,
@@ -132,6 +134,7 @@ impl Model {
             sound,
             community_server: self.community_server,
             share_scores: self.share_scores,
+            sync_space: self.sync_space,
             ui_theme: self.ui_theme,
             setup_completed: self.setup_completed,
             library_view: self.library_view,
@@ -182,6 +185,7 @@ pub struct Config {
     sound: SoundConfigV1,
     community_server: Option<String>,
     share_scores: bool,
+    sync_space: Option<bool>,
     ui_theme: String,
     setup_completed: Option<bool>,
     library_view: Option<String>,
@@ -241,8 +245,8 @@ impl Config {
     }
 
     /// "Reset settings": back to the defaults, keeping the song and soundfont folders, the
-    /// known devices (with their mic and LUMI settings), the score-sharing flag, the setup
-    /// flag, the history, the community server and the detected keyboard layout.
+    /// known devices (with their mic and LUMI settings), the score-sharing and sync flags,
+    /// the setup flag, the history, the community server and the detected keyboard layout.
     pub fn reset_settings(&mut self) {
         let mut fresh = Model::default().build();
         fresh
@@ -254,6 +258,7 @@ impl Config {
         fresh.devices.known_devices = std::mem::take(&mut self.devices.known_devices);
         fresh.devices.light_plugins = std::mem::take(&mut self.devices.light_plugins);
         fresh.share_scores = self.share_scores;
+        fresh.sync_space = self.sync_space;
         fresh.setup_completed = self.setup_completed;
         fresh.history = self.history.clone();
         fresh.community_server = self.community_server.take();
@@ -340,6 +345,15 @@ impl Config {
 
     pub fn set_share_scores(&mut self, on: bool) {
         self.share_scores = on;
+    }
+
+    /// Whether progress is kept in the personal space; `None` when the player was never asked.
+    pub fn sync_space(&self) -> Option<bool> {
+        self.sync_space
+    }
+
+    pub fn set_sync_space(&mut self, on: Option<bool>) {
+        self.sync_space = on;
     }
 
     /// Whether the first-run setup should show: there was no settings file, or setup was
@@ -1290,6 +1304,16 @@ mod tests {
         cfg.set_share_scores(false);
         assert!(!cfg.share_scores());
         assert!(!parse("(share_scores: false)").share_scores());
+    }
+
+    #[test]
+    fn sync_space_is_unasked_until_set() {
+        assert_eq!(parse("(share_scores: true)").sync_space(), None);
+        assert_eq!(parse("(sync_space: Some(false))").sync_space(), Some(false));
+        let mut cfg = Config::from_model_default();
+        cfg.set_sync_space(Some(true));
+        cfg.reset_settings();
+        assert_eq!(cfg.sync_space(), Some(true));
     }
 
     #[test]

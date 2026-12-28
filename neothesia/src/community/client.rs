@@ -7,6 +7,9 @@ use community_proto::api::{
 };
 use community_proto::auth::Identity;
 use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
+use community_proto::space::{
+    BuyPlaces, Device, DeviceName, LinkClaim, LinkCode, SpaceInfo, SpaceSongMeta,
+};
 use community_proto::sync::{SyncRequest, SyncResponse};
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
@@ -68,7 +71,7 @@ fn enc(s: &str) -> String {
 }
 
 /// Build the multipart body of an upload: a JSON `meta` part and the `file` part.
-pub fn multipart(file: &[u8], meta: &ShareMeta) -> (String, Vec<u8>) {
+pub fn multipart(file: &[u8], meta: &impl serde::Serialize) -> (String, Vec<u8>) {
     let boundary = format!("sonic{}", community_proto::ids::song_id(file));
     let meta_json = serde_json::to_vec(meta).expect("meta serialises");
     let mut body = Vec::with_capacity(file.len() + meta_json.len() + 256);
@@ -260,14 +263,12 @@ impl Client {
     }
 
     /// `POST /v1/sync`.
-    #[allow(dead_code)] // The worker uses it next.
     pub fn sync(&self, req: &SyncRequest) -> ClientResult<SyncResponse> {
         let body = serde_json::to_vec(req).expect("serialises");
         Self::json(&self.send("POST", "/v1/sync", true, Some("application/json"), &body)?)
     }
 
     /// Delete the online space: songs and synced records.
-    #[allow(dead_code)] // The worker uses it next.
     pub fn delete_space(&self) -> ClientResult<()> {
         self.send("DELETE", "/v1/space", true, None, b"")
             .map(|_| ())
@@ -442,5 +443,79 @@ impl Client {
             None,
             b"",
         )?)
+    }
+}
+
+/// The personal space: linked computers, songs and places.
+impl Client {
+    fn post_json<B: serde::Serialize, T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &B,
+    ) -> ClientResult<T> {
+        let body = serde_json::to_vec(body).expect("serialises");
+        Self::json(&self.send(method, path, true, Some("application/json"), &body)?)
+    }
+
+    pub fn link_start(&self) -> ClientResult<LinkCode> {
+        Self::json(&self.send("POST", "/v1/link/start", true, None, b"")?)
+    }
+
+    /// Sent with the key of the new computer.
+    pub fn link_claim(&self, code: &str, name: &str) -> ClientResult<Account> {
+        let claim = LinkClaim {
+            code: code.to_string(),
+            name: name.to_string(),
+        };
+        self.post_json("POST", "/v1/link/claim", &claim)
+    }
+
+    pub fn devices(&self) -> ClientResult<Vec<Device>> {
+        Self::json(&self.send("GET", "/v1/space/devices", true, None, b"")?)
+    }
+
+    pub fn rename_device(&self, name: &str) -> ClientResult<()> {
+        let name = DeviceName {
+            name: name.to_string(),
+        };
+        self.post_json("PUT", "/v1/space/devices/me", &name)
+    }
+
+    pub fn remove_device(&self, device_key: &str) -> ClientResult<()> {
+        let path = format!("/v1/space/devices/{}", enc(device_key));
+        self.send("DELETE", &path, true, None, b"").map(|_| ())
+    }
+
+    pub fn space(&self) -> ClientResult<SpaceInfo> {
+        Self::json(&self.send("GET", "/v1/space", true, None, b"")?)
+    }
+
+    pub fn space_upload(&self, file: &[u8], meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
+        let (ct, body) = multipart(file, meta);
+        Self::json(&self.send("POST", "/v1/space/songs", true, Some(&ct), &body)?)
+    }
+
+    /// Keep a catalogue song in the space, without uploading it.
+    pub fn space_pick(&self, sha: &str, meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
+        self.post_json("PUT", &format!("/v1/space/songs/{}", enc(sha)), meta)
+    }
+
+    pub fn space_file(&self, sha: &str) -> ClientResult<Vec<u8>> {
+        let path = format!("/v1/space/songs/{}/file", enc(sha));
+        self.send("GET", &path, true, None, b"")
+    }
+
+    pub fn space_remove(&self, sha: &str) -> ClientResult<SpaceInfo> {
+        let path = format!("/v1/space/songs/{}", enc(sha));
+        Self::json(&self.send("DELETE", &path, true, None, b"")?)
+    }
+
+    /// The same `request_id` never charges twice.
+    pub fn buy_places(&self, request_id: &str) -> ClientResult<SpaceInfo> {
+        let buy = BuyPlaces {
+            request_id: request_id.to_string(),
+        };
+        self.post_json("POST", "/v1/space/places", &buy)
     }
 }

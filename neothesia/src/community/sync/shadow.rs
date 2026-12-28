@@ -148,6 +148,7 @@ pub fn store(conn: &Connection, records: &[Record]) -> Result<()> {
 }
 
 /// [`store`] in one transaction.
+#[allow(dead_code)] // the engine stores pages itself; kept for tests
 pub fn store_changes(conn: &Connection, records: &[Record]) -> Result<()> {
     let tx = write_tx(conn)?;
     store(&tx, records)?;
@@ -179,6 +180,7 @@ pub fn accept_in(conn: &Connection, accepted: &[Accepted], pushes: &[PushRecord]
     Ok(())
 }
 
+#[allow(dead_code)] // the engine accepts inside its own transaction
 pub fn accept(conn: &Connection, accepted: &[Accepted], pushes: &[PushRecord]) -> Result<()> {
     let tx = write_tx(conn)?;
     accept_in(&tx, accepted, pushes)?;

@@ -62,6 +62,12 @@ pub trait PlyScene {
     /// Called when the background library scan has finished
     fn on_library_updated(&mut self, _ctx: &mut Context) {}
 
+    /// A sync of the personal space changed local data or settings: read again what the page
+    /// shows. Never called during play.
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.on_library_updated(ctx);
+    }
+
     /// The page this scene shows, for Back; `None` for screens that are not pages
     /// (playing, score, lesson cards, mic calibration).
     fn route(&self) -> Option<crate::nav::Route> {

@@ -59,6 +59,13 @@ pub struct ProfileScene {
     library: bool,
 }
 
+fn recent_runs(ctx: &Context) -> Vec<RecentRun> {
+    ctx.song_library_db
+        .recent_runs_all(RUNS_LOADED)
+        .map_err(|e| log::warn!("Profile: could not read recent runs: {e}"))
+        .unwrap_or_default()
+}
+
 impl ProfileScene {
     pub fn new(ctx: &mut Context) -> Self {
         ctx.progress_touch();
@@ -74,11 +81,7 @@ impl ProfileScene {
             view: None,
             swap: None,
             community: false,
-            runs: ctx
-                .song_library_db
-                .recent_runs_all(RUNS_LOADED)
-                .map_err(|e| log::warn!("Profile: could not read recent runs: {e}"))
-                .unwrap_or_default(),
+            runs: recent_runs(ctx),
             now: crate::progress::clock_now().0,
             state: PageState::default(),
             open_run: None,
@@ -103,6 +106,12 @@ impl ProfileScene {
 }
 
 impl PlyScene for ProfileScene {
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.snap = ctx.progress.as_ref().map(|e| e.snapshot());
+        self.runs = recent_runs(ctx);
+        self.rebuild();
+    }
+
     fn route(&self) -> Option<crate::nav::Route> {
         Some(crate::nav::Route::Profile)
     }
@@ -119,6 +128,9 @@ impl PlyScene for ProfileScene {
                 self.following = Some(list.len() as u32);
                 self.rebuild();
             }
+        }
+        if self.swap.is_some() {
+            ctx.fresh_progress();
         }
         if let Some(i) = self.swap.take()
             && let Some(engine) = ctx.progress.as_mut()

@@ -19,10 +19,9 @@ mod tests;
 pub use apply::{Applied, apply};
 pub use outgoing::outgoing;
 pub use prefs::Prefs;
-// The worker uses these next.
-pub use shadow::migrate;
-#[allow(unused_imports)]
-pub use shadow::{accept, reset, store_changes};
+#[cfg(test)]
+pub use shadow::store_changes;
+pub use shadow::{migrate, reset};
 
 use community_proto::sync::{PushRecord, Record, SyncRequest, SyncResponse};
 use rusqlite::Connection;
@@ -67,6 +66,14 @@ pub fn open(db_path: &Path) -> rusqlite::Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(conn)
+}
+
+/// The fingerprints of every song file of this computer that the library or its history
+/// knows, with one path each.
+pub fn local_songs(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::HashMap<String, std::path::PathBuf>> {
+    Ok(index::SongIndex::build(conn)?.all_paths())
 }
 
 /// Every record of this computer as it would be in the space (without preferences), for

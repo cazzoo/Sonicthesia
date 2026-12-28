@@ -162,6 +162,7 @@ impl ScoreScene {
         advice: &crate::coach::advice::Advice,
     ) {
         let now = crate::progress::clock_now().0;
+        ctx.fresh_progress();
         let Some(engine) = ctx.progress.as_mut() else {
             return;
         };

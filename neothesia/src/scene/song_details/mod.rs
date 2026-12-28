@@ -279,6 +279,22 @@ impl PlySongSelectedScene {
 }
 
 impl PlyScene for PlySongSelectedScene {
+    /// The scores, runs and resume point a sync may have brought.
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        let entry = load_entry(&ctx.song_library_db, &self.song);
+        let resume = ctx.progress.as_ref().and_then(|e| e.load_resume());
+        self.data = SongDetailsData::build(&entry, &self.song, resume.as_ref(), &self.section.bars);
+        let scores = if entry.id > 0 {
+            ctx.song_library_db
+                .get_high_scores(entry.id, 20)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.side.runs = local_runs(&scores);
+        self.side.progress = load_progress(&ctx.song_library_db, &self.song, &self.section.bars);
+    }
+
     fn update(&mut self, ctx: &mut Context, _delta: Duration) -> Option<NeothesiaEvent> {
         self.update_leaderboard(ctx);
         // The visibility toggles of the Tracks card go to the song that gets played.
