@@ -2128,6 +2128,12 @@ pub(crate) mod tests {
             send(l.labels_toggle),
             SettingsInteraction::FallingNoteNames(true)
         ));
+        let highway = l.view_buttons[1];
+        assert!(highway.h >= 44.0 && highway.bottom() <= l.cards[2].bottom());
+        assert!(matches!(
+            send(first(highway)),
+            SettingsInteraction::NoteViewSelected(neothesia_core::config::NoteView::Highway)
+        ));
     }
 
     #[test]

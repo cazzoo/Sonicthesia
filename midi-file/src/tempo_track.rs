@@ -104,6 +104,10 @@ impl TempoTrack {
     pub fn len(&self) -> usize {
         self.events.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
 }
 
 fn pulse_to_duration(pulses: u64, tempo: u32, pulses_per_quarter_note: u16) -> Duration {

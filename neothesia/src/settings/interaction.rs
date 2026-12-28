@@ -73,6 +73,8 @@ pub enum SettingsInteraction {
     /// Names on the falling notes, or not.
     FallingNoteNames(bool),
     NoteColoursSelected(neothesia_core::config::NoteColours),
+    /// How the notes are shown in play.
+    NoteViewSelected(neothesia_core::config::NoteView),
     /// Open a web page. Sent from `render` and carried out in `update`.
     OpenUrl(&'static str),
     /// Show another section of the page.

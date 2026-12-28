@@ -9,6 +9,7 @@ members = [
   "devices",
   "lumi",
   "course-model",
+  "sheet-model",
   "community-proto",
   "community-server",
   "light-plugins",
@@ -31,6 +32,7 @@ devices = { path = "./devices" }
 lumi = { path = "./lumi" }
 piano-layout = { path = "./piano-layout" }
 course-model = { path = "./course-model" }
+sheet-model = { path = "./sheet-model" }
 community-proto = { path = "./community-proto" }
 
 anyhow = "1"
