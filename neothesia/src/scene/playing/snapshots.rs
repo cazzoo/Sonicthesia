@@ -19,6 +19,19 @@ pub(crate) fn render_png(
     kind: ThemeKind,
     pct: u16,
     hover: Option<(f32, f32)>,
+    draw: impl FnMut(),
+) -> image::RgbaImage {
+    let window = (w, crate::gfx::VIRTUAL_H);
+    render_window_png(window, w, kind, pct, hover, draw)
+}
+
+/// Like [`render_png`] for a window of `window` points showing a canvas `w` px wide.
+fn render_window_png(
+    window: (f32, f32),
+    w: f32,
+    kind: ThemeKind,
+    pct: u16,
+    hover: Option<(f32, f32)>,
     mut draw: impl FnMut(),
 ) -> image::RgbaImage {
     use crate::gfx;
@@ -28,7 +41,7 @@ pub(crate) fn render_png(
     let image = with_text_scale(pct, || {
         crate::ui::theme::with_theme(stage_theme(kind), || {
             let mut harness = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(w, gfx::VIRTUAL_H))
+                .with_size(egui::vec2(window.0, window.1))
                 .with_pixels_per_point(1.0)
                 .wgpu()
                 .build_ui(|ui| {
@@ -155,12 +168,38 @@ enum State {
     Volume,
     Settings,
     Idle,
+    /// The right hand alone, chosen with the Hands control.
+    RightHand,
     /// Solfège names everywhere, coloured by hand.
     Solfege,
     /// One colour per note, the left hand's bars hollow.
     PerNote,
-    /// The right hand alone, chosen with the Hands control.
-    RightHand,
+    /// The road in perspective.
+    Highway,
+    /// The road with names, one colour per note.
+    HighwayNotes,
+    /// The scrolling staff.
+    Sheet,
+    /// The staff with names on the heads.
+    SheetNames,
+    /// The staff in a passage full of notes.
+    SheetDense,
+    /// The staff above the falling notes.
+    Duo,
+    /// Notes running towards an upright keyboard.
+    SideScroll,
+    /// The same with names.
+    SideNames,
+    /// Keys filling up under the visualiser.
+    Keys,
+    /// The same with names.
+    KeysNames,
+    /// One colour per note.
+    KeysPerNote,
+    /// A small window: tall keys and no visualiser.
+    KeysSmall,
+    /// The popover with every note view, on the narrowest canvas.
+    Views,
 }
 
 impl State {
@@ -173,9 +212,22 @@ impl State {
             State::Volume => "volume",
             State::Settings => "settings",
             State::Idle => "idle",
+            State::RightHand => "right-hand",
             State::Solfege => "solfege",
             State::PerNote => "per_note",
-            State::RightHand => "right-hand",
+            State::Highway => "highway",
+            State::HighwayNotes => "highway-notes",
+            State::Sheet => "sheet",
+            State::SheetNames => "sheet-names",
+            State::SheetDense => "sheet-dense",
+            State::Duo => "duo",
+            State::SideScroll => "side-scroll",
+            State::SideNames => "side-scroll-names",
+            State::Keys => "keys",
+            State::KeysNames => "keys-names",
+            State::KeysPerNote => "keys-per_note",
+            State::KeysSmall => "keys-small",
+            State::Views => "views",
         }
     }
 }
@@ -244,7 +296,32 @@ fn shots() -> Vec<Shot> {
         width: 1920.0,
         pct: 130,
     });
-    for state in [State::Solfege, State::PerNote] {
+    out.push(Shot {
+        state: State::RightHand,
+        kind: ThemeKind::Dark,
+        width: 1920.0,
+        pct: 100,
+    });
+    for (kind, width) in [
+        (ThemeKind::Dark, 1920.0),
+        (ThemeKind::Dark, 1440.0),
+        (ThemeKind::Light, 1920.0),
+        (ThemeKind::HighContrast, 1920.0),
+    ] {
+        out.push(Shot {
+            state: State::Highway,
+            kind,
+            width,
+            pct: 100,
+        });
+    }
+    out.push(Shot {
+        state: State::Settings,
+        kind: ThemeKind::Dark,
+        width: 1440.0,
+        pct: 130,
+    });
+    for state in [State::Solfege, State::PerNote, State::HighwayNotes] {
         out.push(Shot {
             state,
             kind: ThemeKind::Dark,
@@ -252,11 +329,38 @@ fn shots() -> Vec<Shot> {
             pct: 100,
         });
     }
+    for (state, kind, width) in [
+        (State::Sheet, ThemeKind::Dark, 1920.0),
+        (State::Sheet, ThemeKind::Dark, 1440.0),
+        (State::Sheet, ThemeKind::Light, 1920.0),
+        (State::Sheet, ThemeKind::HighContrast, 1920.0),
+        (State::SheetNames, ThemeKind::Dark, 1920.0),
+        (State::SheetDense, ThemeKind::Dark, 1920.0),
+        (State::Duo, ThemeKind::Dark, 1920.0),
+        (State::Duo, ThemeKind::Dark, 1440.0),
+        (State::SideScroll, ThemeKind::Dark, 1920.0),
+        (State::SideScroll, ThemeKind::Dark, 1440.0),
+        (State::SideScroll, ThemeKind::Light, 1920.0),
+        (State::SideNames, ThemeKind::Dark, 1920.0),
+        (State::Keys, ThemeKind::Dark, 1920.0),
+        (State::Keys, ThemeKind::Dark, 2560.0),
+        (State::Keys, ThemeKind::Light, 1920.0),
+        (State::KeysNames, ThemeKind::Dark, 1920.0),
+        (State::KeysPerNote, ThemeKind::Dark, 1920.0),
+        (State::KeysSmall, ThemeKind::Dark, 1920.0),
+    ] {
+        out.push(Shot {
+            state,
+            kind,
+            width,
+            pct: 100,
+        });
+    }
     out.push(Shot {
-        state: State::RightHand,
+        state: State::Views,
         kind: ThemeKind::Dark,
-        width: 1920.0,
-        pct: 100,
+        width: 1440.0,
+        pct: 130,
     });
     out
 }
@@ -275,14 +379,50 @@ fn lesson_play() -> crate::scene::courses::LessonPlay {
 }
 
 fn scene_for(state: State) -> PlyPlayingScene {
-    use neothesia_core::config::{KeyNames, NoteColours, NoteNaming};
+    use neothesia_core::config::{KeyNames, NoteColours, NoteNaming, NoteView};
     let mut config = Config::for_tests();
-    if matches!(state, State::Solfege | State::PerNote) {
+    if matches!(state, State::Highway | State::HighwayNotes) {
+        config.set_note_view(NoteView::Highway);
+    }
+    if matches!(state, State::Sheet | State::SheetNames | State::SheetDense) {
+        config.set_note_view(NoteView::Sheet);
+    }
+    if state == State::Duo {
+        config.set_note_view(NoteView::SheetFalling);
+    }
+    if matches!(state, State::SideScroll | State::SideNames) {
+        config.set_note_view(NoteView::SideScroll);
+    }
+    if matches!(
+        state,
+        State::Keys | State::KeysNames | State::KeysPerNote | State::KeysSmall
+    ) {
+        config.set_note_view(NoteView::KeysOnly);
+    }
+    if state == State::Views {
+        config.set_note_view(NoteView::KeysOnly);
+    }
+    if matches!(
+        state,
+        State::SideNames | State::KeysNames | State::KeysPerNote
+    ) {
         config.set_note_naming(NoteNaming::Solfege);
         config.set_key_names(KeyNames::All);
         config.set_note_labels(true);
     }
-    if state == State::PerNote {
+    if state == State::KeysPerNote {
+        config.set_note_colours(NoteColours::PerNote);
+    }
+    if state == State::SheetNames {
+        config.set_key_names(KeyNames::All);
+        config.set_note_labels(true);
+    }
+    if matches!(state, State::Solfege | State::PerNote | State::HighwayNotes) {
+        config.set_note_naming(NoteNaming::Solfege);
+        config.set_key_names(KeyNames::All);
+        config.set_note_labels(true);
+    }
+    if matches!(state, State::PerNote | State::HighwayNotes) {
         config.set_note_colours(NoteColours::PerNote);
     }
     let mut scene = if state == State::Lesson {
@@ -306,6 +446,8 @@ fn scene_for(state: State) -> PlyPlayingScene {
         scene
     };
     scene.build_waterfall(&config);
+    scene.sync_sheet();
+    scene.sheet.wait();
     scene
 }
 
@@ -318,7 +460,23 @@ fn pose(view: &mut HudView, state: State) {
     view.accuracy = 96.4;
     view.gain = 0.8;
     match state {
-        State::Play | State::Idle | State::RightHand | State::Solfege | State::PerNote => {}
+        State::Play
+        | State::Idle
+        | State::RightHand
+        | State::Solfege
+        | State::PerNote
+        | State::Highway
+        | State::HighwayNotes
+        | State::Sheet
+        | State::SheetNames
+        | State::SheetDense
+        | State::Duo
+        | State::SideScroll
+        | State::SideNames
+        | State::Keys
+        | State::KeysNames
+        | State::KeysPerNote
+        | State::KeysSmall => {}
         State::Paused => {
             view.paused = true;
             view.modal = Modal::Pause;
@@ -340,7 +498,7 @@ fn pose(view: &mut HudView, state: State) {
             view.paused = true;
             view.modal = Modal::Volume;
         }
-        State::Settings => {
+        State::Settings | State::Views => {
             view.paused = true;
             view.modal = Modal::Settings;
         }
@@ -361,20 +519,73 @@ fn render_shot(shot: &Shot) -> image::RgbaImage {
     scene
         .hud
         .pose(alpha, hover.map(|_| (Control::Wait, 0.6)), 0.0);
-    render_png(w, shot.kind, pct, hover, || {
+    let new_view = matches!(
+        state,
+        State::SideScroll
+            | State::SideNames
+            | State::Keys
+            | State::KeysNames
+            | State::KeysPerNote
+            | State::KeysSmall
+            | State::Views
+    );
+    // A small window shows the same canvas in fewer points.
+    let window = if state == State::KeysSmall {
+        (1280.0, 720.0)
+    } else {
+        (w, 1080.0)
+    };
+    render_window_png(window, w, shot.kind, pct, hover, || {
         // The keys follow the canvas width.
         scene.piano_keyboard.update_window_size();
-        if state != State::Lesson {
+        if state != State::Lesson && !new_view {
             for note in [72, 79] {
                 scene.piano_keyboard.handle_note_event(note, 90);
             }
             scene.piano_keyboard.update(1.0);
         }
         if let Some(waterfall) = &mut scene.waterfall {
-            waterfall.update(if state == State::Lesson { -0.4 } else { 1.7 });
+            waterfall.update(match state {
+                State::Lesson => -0.4,
+                // Well into the song, where the staff has a past; the ninth phrase is busy.
+                State::Sheet | State::SheetNames | State::Duo => 8.05,
+                State::SheetDense => 50.6,
+                State::SideScroll | State::SideNames => 47.3,
+                State::Keys
+                | State::KeysNames
+                | State::KeysPerNote
+                | State::KeysSmall
+                | State::Views => 51.15,
+                _ => 1.7,
+            });
+        }
+        scene.place_keyboard();
+        if new_view {
+            // Visualiser and sparks as they move.
+            crate::ui::theme::set_reduce_motion(false);
+            let playing = scene
+                .waterfall
+                .as_ref()
+                .map(|w| (w.current_time(), w.get_active_notes()));
+            if let Some((now, playing)) = playing {
+                scene.playback_time = now;
+                for (note, velocity) in playing {
+                    scene.piano_keyboard.handle_song_note(note, velocity);
+                }
+                scene.piano_keyboard.update(1.0);
+            }
         }
         scene.feed_key_hands();
         scene.feedback = Feedback::default();
+        if state == State::SideScroll
+            && let Some(note) = scene
+                .waterfall
+                .as_ref()
+                .and_then(|w| w.get_active_notes().first().map(|n| n.0))
+            && let Some(anchor) = scene.piano_keyboard.key_anchor(note)
+        {
+            scene.feedback.push_hit(TimingQuality::Perfect, anchor);
+        }
         if state == State::Play
             && let Some(anchor) = scene.piano_keyboard.key_anchor(79)
         {

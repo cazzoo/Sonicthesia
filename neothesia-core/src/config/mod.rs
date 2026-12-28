@@ -8,7 +8,7 @@ pub use model::{
     Accidentals, BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice,
     ComputerKeyboardLayout, KeyNames, KnownDeviceV1, LUMI_UI_BRIGHTNESS, LUMI_UI_FIXED_VELOCITY,
     LUMI_UI_SENSITIVITY, LumiSettingsV1, LumiSongColours, MicSettingsV1, NoteColours, NoteNaming,
-    OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
+    NoteView, OctaveModeV1, RoomV1, SoundConfigV1, ToneV1, TouchV1, resolve_selection,
 };
 use model::{
     AppearanceConfig, AppearanceConfigV1, DevicesConfig, DevicesConfigV1, FilterState, History,
@@ -828,6 +828,15 @@ impl Config {
         self.waterfall.colours = Some(colours);
     }
 
+    /// The chosen note view; `NoteView::shown` says what is drawn for it.
+    pub fn note_view(&self) -> NoteView {
+        self.waterfall.view
+    }
+
+    pub fn set_note_view(&mut self, view: NoteView) {
+        self.waterfall.view = view;
+    }
+
     pub fn speed_multiplier(&self) -> f32 {
         self.playback.speed_multiplier
     }
@@ -1001,6 +1010,33 @@ mod tests {
         let lumi = back.lumi_settings("L").unwrap();
         assert_eq!(lumi.song_colours, LumiSongColours::ByHand);
         assert!(lumi.soft_keys);
+    }
+
+    #[test]
+    fn the_note_view_is_kept_and_an_unknown_one_reads_as_falling() {
+        assert_eq!(parse("()").note_view(), NoteView::Falling);
+        let old = parse("(waterfall: V1(animation_speed: 300.0))");
+        assert_eq!(old.note_view(), NoteView::Falling);
+        let later = parse(r#"(waterfall: V1(view: "Hologram", animation_speed: 300.0))"#);
+        assert_eq!(later.note_view(), NoteView::Falling);
+        assert_eq!(later.animation_speed(), 300.0, "the rest is kept");
+
+        let dir = temp_dir("view");
+        let path = dir.join("settings.ron");
+        for view in NoteView::ALL {
+            let mut cfg = Config::at_path(&path);
+            cfg.set_note_view(view);
+            cfg.save();
+            assert_eq!(Config::at_path(&path).note_view(), view);
+        }
+    }
+
+    #[test]
+    fn every_view_is_built_and_draws_as_itself() {
+        assert_eq!(NoteView::BUILT, NoteView::ALL);
+        for view in NoteView::ALL {
+            assert_eq!(view.shown(), view);
+        }
     }
 
     #[test]

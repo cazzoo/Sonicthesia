@@ -11,7 +11,7 @@ use ::devices::mic::MicStatus;
 use ::devices::{DeviceId, DeviceInfo, DeviceKind, DeviceSettings, MIC_ID};
 use neothesia_core::config::{
     ColourModeV1, ComputerKeyboardChoice, ComputerKeyboardLayout, Config, KeyNames, LumiSettingsV1,
-    MicSettingsV1, NoteColours, OctaveModeV1, ToneV1,
+    MicSettingsV1, NoteColours, NoteView, OctaveModeV1, ToneV1,
 };
 use neothesia_core::design::studio::ThemeKind;
 
@@ -739,6 +739,8 @@ pub struct Values {
     pub key_names: KeyNames,
     /// Whether names are written on the falling notes.
     pub note_labels: bool,
+    /// How the notes are shown in play.
+    pub note_view: NoteView,
     pub reduce_motion: bool,
     pub text_scale: u16,
     pub glance: Vec<GlanceRow>,
@@ -822,6 +824,7 @@ impl Values {
             note_style: NoteStyle::from_config(config),
             key_names: config.key_names(),
             note_labels: config.note_labels(),
+            note_view: config.note_view(),
             reduce_motion: config.reduce_motion(),
             text_scale: config.text_scale(),
             glance,
@@ -904,6 +907,7 @@ pub fn apply(
         SettingsInteraction::KeyNamesSelected(names) => config.set_key_names(*names),
         SettingsInteraction::FallingNoteNames(on) => config.set_note_labels(*on),
         SettingsInteraction::NoteColoursSelected(colours) => config.set_note_colours(*colours),
+        SettingsInteraction::NoteViewSelected(view) => config.set_note_view(*view),
         SettingsInteraction::PianoRangeChanged(lo, hi) => {
             config.set_piano_range_start(*lo);
             config.set_piano_range_end(*hi);

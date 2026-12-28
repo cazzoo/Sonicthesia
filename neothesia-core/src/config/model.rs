@@ -226,6 +226,98 @@ pub struct WaterfallConfigV1 {
     /// `None` until the player chooses; see `Config::note_colours`.
     #[serde(default)]
     pub colours: Option<NoteColours>,
+
+    /// How the notes are shown in play.
+    #[serde(default)]
+    pub view: NoteView,
+}
+
+/// The way notes are shown in play. Stored by name; a name this build does not know reads
+/// as `Falling`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "String", into = "String")]
+pub enum NoteView {
+    /// Notes fall towards the keys.
+    #[default]
+    Falling,
+    /// A road in perspective.
+    Highway,
+    /// A scrolling grand staff.
+    Sheet,
+    /// The staff above, falling notes below.
+    SheetFalling,
+    /// A horizontal roll with the keyboard upright on the left.
+    SideScroll,
+    /// The keys fill up.
+    KeysOnly,
+}
+
+impl NoteView {
+    pub const ALL: [Self; 6] = [
+        Self::Falling,
+        Self::Highway,
+        Self::Sheet,
+        Self::SheetFalling,
+        Self::SideScroll,
+        Self::KeysOnly,
+    ];
+
+    /// The views that can be chosen now.
+    pub const BUILT: &[Self] = &[
+        Self::Falling,
+        Self::Highway,
+        Self::Sheet,
+        Self::SheetFalling,
+        Self::SideScroll,
+        Self::KeysOnly,
+    ];
+
+    /// The view drawn for this choice: itself once built, else `Falling`.
+    pub fn shown(self) -> Self {
+        if Self::BUILT.contains(&self) {
+            self
+        } else {
+            Self::Falling
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Falling => "Falling",
+            Self::Highway => "3D highway",
+            Self::Sheet => "Sheet music",
+            Self::SheetFalling => "Sheet + falling",
+            Self::SideScroll => "Side scroll",
+            Self::KeysOnly => "Keys only",
+        }
+    }
+
+    /// The stored name.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Falling => "Falling",
+            Self::Highway => "Highway",
+            Self::Sheet => "Sheet",
+            Self::SheetFalling => "SheetFalling",
+            Self::SideScroll => "SideScroll",
+            Self::KeysOnly => "KeysOnly",
+        }
+    }
+}
+
+impl From<String> for NoteView {
+    fn from(name: String) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.id() == name)
+            .unwrap_or_default()
+    }
+}
+
+impl From<NoteView> for String {
+    fn from(view: NoteView) -> Self {
+        view.id().to_string()
+    }
 }
 
 /// The names notes are written with.
@@ -292,6 +384,7 @@ impl Default for WaterfallConfig {
             accidentals: Accidentals::default(),
             key_names: KeyNames::default(),
             colours: None,
+            view: NoteView::default(),
         })
     }
 }
