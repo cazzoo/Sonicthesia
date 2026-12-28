@@ -63,6 +63,7 @@ fn destination(event: &NeothesiaEvent) -> Option<Option<RouteKey>> {
         E::StartPractice => Some(RouteKey::Practice),
         E::ShowProfile => Some(RouteKey::Profile),
         E::ShowCreate { .. } => Some(RouteKey::Create),
+        E::ShowKidsEditor(_) => Some(RouteKey::KidsEditor),
         E::ShowCommunity | E::ShowPlayer(_) | E::ShareToCommunity(_) => Some(RouteKey::Community),
         E::ShowSettings | E::ShowSettingsSection(_) => Some(RouteKey::Settings),
         E::FreePlay(_) => Some(RouteKey::FreePlay),
@@ -647,6 +648,9 @@ impl Sonicthesia {
             )),
             Route::Profile => Box::new(crate::scene::ProfileScene::new(ctx)),
             Route::Create => Box::new(crate::scene::create::CreateScene::new(ctx, None)),
+            Route::KidsEditor(draft) => {
+                Box::new(crate::scene::create::kids::KidsEditorScene::new(draft))
+            }
             Route::Community => Box::new(crate::scene::community::CommunityScene::new(ctx, None)),
             Route::Settings => Box::new(crate::scene::settings::SettingsScene::new(ctx)),
             Route::FreePlay(song) => Box::new(PlyFreeplayScene::new(song.map(|s| *s), ctx)),
@@ -841,6 +845,7 @@ impl Sonicthesia {
                 let scene = crate::scene::create::CreateScene::new(&mut self.context, Some(path));
                 self.set_scene(Box::new(scene));
             }
+            NeothesiaEvent::ShowKidsEditor(draft) => self.open(Route::KidsEditor(draft)),
             NeothesiaEvent::ShowCommunity => self.open(Route::Community),
             NeothesiaEvent::ShowPlayer(nick) => {
                 let scene =

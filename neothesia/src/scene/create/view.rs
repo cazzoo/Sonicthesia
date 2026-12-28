@@ -15,6 +15,7 @@ use crate::gfx::{
     Color, draw_circle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_styled,
     draw_styled_ellipsized, ellipsize, text_width, wrap_lines,
 };
+use crate::scene::kids::pack_tile;
 use crate::ui::kit::WidgetId;
 use crate::ui::kit::button::{
     ButtonKind, ButtonProps, ButtonSize, button, button_width, danger_text, icon_button, with_alpha,
@@ -26,6 +27,7 @@ use crate::ui::kit::focus;
 use crate::ui::kit::form::{FormModal, form_modal, form_modal_rect};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::paint_generated_cover;
+use crate::ui::kit::interact::{interact, paint_focus_ring};
 use crate::ui::kit::overlay::{ConfirmSpec, MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::segmented::{segmented_fit, segmented_fit_rects, segmented_fit_width, stepper};
 use crate::ui::kit::text_input::text_field;
@@ -33,8 +35,14 @@ use crate::ui::kit::toggle::toggle;
 use crate::ui::layout::Rect;
 use crate::ui::shell::content_rect;
 use crate::ui::theme::{c, theme};
+use kids_pack::Picture;
 
 const TITLE: &str = "Create";
+const KIDS_TITLE: &str = "For a child";
+const KIDS_BODY: &str = "Make a game or a course";
+/// The tile of the "For a child" card, its chevron and the padding around them.
+const KIDS_TILE: f32 = 48.0;
+const KIDS_CHEVRON: f32 = 20.0;
 const SUBTITLE: &str = "Record a take, transcribe audio, or start from an empty roll.";
 const BANNER_TITLE: &str = "Unsaved recording waiting";
 const BANNER_BODY: &str = "Resume it, or discard it to start something new.";
@@ -117,6 +125,8 @@ pub struct Outcome {
     pub share: Option<PathBuf>,
     /// "Open in Library", from the link or a row's menu.
     pub library: bool,
+    /// "For a child": make a game or a course.
+    pub kids: bool,
 }
 
 impl Outcome {
@@ -133,6 +143,7 @@ impl Outcome {
         self.edit = other.edit.or(self.edit.take());
         self.share = other.share.or(self.share.take());
         self.library |= other.library;
+        self.kids |= other.kids;
     }
 }
 
@@ -220,6 +231,8 @@ pub fn max_rows(wide: bool) -> usize {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Landing {
     pub header: Rect,
+    /// The way to games and courses for a child, at the right of the header.
+    pub kids: Rect,
     pub banner: Option<Rect>,
     pub record: Rect,
     pub transcribe: Rect,
@@ -371,7 +384,10 @@ pub fn landing_layout(
         roll_h = (top_h - space::CARD_GAP - tx_min).max(roll_need().min(roll_h));
         tx_h = (top_h - space::CARD_GAP - roll_h).max(0.0);
     }
+    let kids_w = kids_card_w().min(w);
+    let kids = Rect::new(header.right() - kids_w, header.y, kids_w, header.h);
     Landing {
+        kids,
         header,
         banner,
         record: Rect::new(x, y, left_w, top_h),
@@ -793,6 +809,7 @@ pub fn draw(ui: &mut CreateUi, settings: &mut RecordSettings, p: &Props, content
     let mut out = Outcome::default();
     let lay = landing_layout(content, p.draft_waiting, p.recordings.len(), p.balance);
     header(&lay);
+    kids_card(lay.kids, &mut out);
     if let Some(r) = lay.banner {
         banner(r, &mut out);
     }
@@ -807,8 +824,56 @@ pub fn draw(ui: &mut CreateUi, settings: &mut RecordSettings, p: &Props, content
     out
 }
 
+/// As wide as its words need.
+fn kids_card_w() -> f32 {
+    let words =
+        text_width(KIDS_TITLE, TextStyle::BodyStrong).max(text_width(KIDS_BODY, TextStyle::Small));
+    3.0 * space::S12 + KIDS_TILE + words + space::S16 + KIDS_CHEVRON + space::S12
+}
+
+/// One more way in, beside the title: a card like the others that is one button.
+fn kids_card(r: Rect, out: &mut Outcome) {
+    let pal = theme();
+    let res = interact(id("kids"), r, true, true);
+    paint_card(r, true);
+    if res.hovered {
+        draw_rounded_rectangle(r.x, r.y, r.w, r.h, radius::CARD, c(pal.surface_hover));
+    }
+    if res.visual.focused {
+        paint_focus_ring(r, radius::CARD, c(pal.bg));
+    }
+    let cy = r.y + r.h / 2.0;
+    let tile = Rect::new(r.x + space::S12, cy - KIDS_TILE / 2.0, KIDS_TILE, KIDS_TILE);
+    pack_tile(tile, Picture::Star, radius::CONTROL);
+    let x = tile.right() + space::S12;
+    let room = (r.right() - x - space::S16 - KIDS_CHEVRON - space::S12).max(0.0);
+    let (title_h, body_h) = (
+        TextStyle::BodyStrong.spec().line_height,
+        TextStyle::Small.spec().line_height,
+    );
+    let top = cy - (title_h + body_h) / 2.0;
+    draw_styled_ellipsized(KIDS_TITLE, x, top, room, TextStyle::BodyStrong, c(pal.text));
+    draw_styled_ellipsized(
+        KIDS_BODY,
+        x,
+        top + title_h,
+        room,
+        TextStyle::Small,
+        c(pal.text_muted),
+    );
+    draw_icon(
+        Icon::ChevronRight,
+        r.right() - space::S12 - KIDS_CHEVRON / 2.0,
+        cy,
+        KIDS_CHEVRON,
+        c(pal.text_muted),
+    );
+    out.kids |= res.clicked;
+}
+
 fn header(lay: &Landing) {
-    let (pal, h) = (theme(), lay.header);
+    let (pal, mut h) = (theme(), lay.header);
+    h.w = (lay.kids.x - space::S16 - h.x).max(0.0);
     draw_styled_ellipsized(TITLE, h.x, h.y, h.w, TextStyle::H1, c(pal.text));
     let sub_y = h.y + TextStyle::H1.spec().line_height + space::S4;
     draw_styled_ellipsized(

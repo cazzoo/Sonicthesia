@@ -3,6 +3,7 @@
 
 mod data;
 mod editor;
+pub(crate) mod kids;
 mod piano_roll;
 mod record;
 mod save_form;
@@ -848,6 +849,9 @@ impl CreateScene {
             } else if let Some(path) = out.edit {
                 self.open_file(ctx, path);
             }
+        }
+        if out.kids && self.take.is_none() {
+            return Some(NeothesiaEvent::ShowKidsEditor(None));
         }
         leave_event(
             self.take.is_some(),

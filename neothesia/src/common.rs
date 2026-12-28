@@ -178,6 +178,8 @@ pub enum NeothesiaEvent {
     ShowCreate {
         open: Option<std::path::PathBuf>,
     },
+    /// Make a game or a course for a child: on this draft, or on the start page.
+    ShowKidsEditor(Option<String>),
     /// Show the Community page.
     ShowCommunity,
     /// Open the Community page on this player's profile.
