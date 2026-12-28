@@ -53,6 +53,12 @@ enum Effect {
     Share(String),
 }
 
+/// What the confirm on screen asks about.
+enum Asking {
+    Delete(String),
+    Leave,
+}
+
 /// "Listen": the notes of the stone, one after the other.
 struct Listening {
     notes: Vec<u8>,
@@ -104,13 +110,16 @@ pub struct KidsEditorScene {
     picking: bool,
     giving: Option<Giving>,
     overlays: Overlays,
-    /// The draft the confirm asks about.
-    deleting: Option<String>,
+    asking: Option<Asking>,
+    /// The nickname of this computer's account, which the maker's community copies carry.
+    maker: Option<String>,
     hints: Hints,
     /// When the draft last changed and is not saved yet.
     changed: Option<f64>,
     /// A failed save was told; not again until one works.
     save_failed: bool,
+    /// Back was refused because of it: the next one offers to leave anyway.
+    back_refused: bool,
     acts: Vec<Act>,
     out: Vec<Out>,
     effects: Vec<Effect>,
@@ -148,10 +157,12 @@ impl KidsEditorScene {
             picking: false,
             giving: None,
             overlays: Overlays::default(),
-            deleting: None,
+            asking: None,
+            maker: None,
             hints: Hints::default(),
             changed: None,
             save_failed: false,
+            back_refused: false,
             acts: Vec::new(),
             out: Vec::new(),
             effects: Vec::new(),
@@ -196,6 +207,7 @@ impl KidsEditorScene {
         self.draft = Some(draft);
         self.hints = Hints::default();
         self.changed = None;
+        self.back_refused = false;
     }
 
     /// Write the draft now, if it changed.
@@ -205,7 +217,10 @@ impl KidsEditorScene {
             return;
         };
         match draft.save(dir) {
-            Ok(()) => self.save_failed = false,
+            Ok(()) => {
+                self.save_failed = false;
+                self.back_refused = false;
+            }
             Err(e) => {
                 log::warn!("Could not save the draft: {e}");
                 if !std::mem::replace(&mut self.save_failed, true) {
@@ -230,6 +245,14 @@ impl KidsEditorScene {
         self.hints.refused = false;
     }
 
+    /// Say what became of a note that was to be written.
+    fn wrote(&mut self, written: bool, now: f64) {
+        match written {
+            true => self.changed = Some(now),
+            false => self.hints.full = true,
+        }
+    }
+
     /// Write the white key `key` into the stone. A black key only says why it does not count.
     fn write(&mut self, key: Key, now: f64) {
         match key {
@@ -244,10 +267,7 @@ impl KidsEditorScene {
                 if let Some(draft) = &mut self.draft {
                     written = draft.add_note(white as u8);
                 }
-                match written {
-                    true => self.changed = Some(now),
-                    false => self.hints.full = true,
-                }
+                self.wrote(written, now);
             }
         }
     }
@@ -262,9 +282,17 @@ impl KidsEditorScene {
         if let Some(preview) = &mut self.preview {
             preview.midi(note, now);
         } else if self.draft.is_some() && !self.covered() {
+            // Which keys are black does not depend on the octave.
             let key = self.piano.key_for(note);
-            self.piano.press_note(note, now);
-            self.write(key, now);
+            if let Key::Black(_) = key {
+                self.piano.press(key, now);
+                return self.write(key, now);
+            }
+            self.forget_hints();
+            let written = self.draft.as_mut().and_then(|d| d.play_note(note));
+            self.piano
+                .press(written.map_or(key, |w| Key::White(w.into())), now);
+            self.wrote(written.is_some(), now);
         }
     }
 
@@ -326,7 +354,7 @@ impl KidsEditorScene {
         let (children, have) = match &self.root {
             Some(root) => (
                 kids_packs::children(root),
-                kids_packs::who_has(root, &pack.id),
+                kids_packs::who_has(root, &pack.id, self.maker.as_deref()),
             ),
             None => Default::default(),
         };
@@ -349,7 +377,7 @@ impl KidsEditorScene {
         let picked = giving.chooser.picked();
         let mut given = Vec::new();
         for child in giving.children.iter().filter(|c| picked.contains(&c.id)) {
-            match kids_packs::give(&child.data_dir, &giving.pack, None) {
+            match kids_packs::give_own(&child.data_dir, &giving.pack, self.maker.as_deref()) {
                 Ok(_) => given.push(child.name.as_str()),
                 Err(e) => {
                     log::warn!("Could not give the pack: {e}");
@@ -420,8 +448,31 @@ impl KidsEditorScene {
             return;
         }
         self.release_all();
+        let told = self.save_failed;
         self.save();
+        if !self.save_failed {
+            return self.close_editor();
+        }
+        if std::mem::replace(&mut self.back_refused, true) {
+            self.overlays.open_confirm(DialogSpec {
+                title: "Leave without saving?".into(),
+                body: "What changed since the last save will be lost.".into(),
+                primary: "Leave without saving".into(),
+                secondary: None,
+                danger: true,
+                icon: None,
+            });
+            self.asking = Some(Asking::Leave);
+        } else if told {
+            // A first failure was just told by `save`.
+            self.effects.push(Effect::Failed(NOT_SAVED.into()));
+        }
+    }
+
+    /// Back to the start page.
+    fn close_editor(&mut self) {
         self.draft = None;
+        self.changed = None;
         self.picking = false;
         self.giving = None;
         self.list_drafts();
@@ -439,15 +490,20 @@ impl KidsEditorScene {
             danger: true,
             icon: Some(Icon::Trash),
         });
-        self.deleting = Some(id);
+        self.asking = Some(Asking::Delete(id));
     }
 
     fn answer(&mut self, result: OverlayResult) {
-        let id = self.deleting.take();
+        let asked = self.asking.take();
         if result != OverlayResult::DialogPrimary {
             return;
         }
-        if let (Some(dir), Some(id)) = (&self.dir, id)
+        let id = match asked {
+            Some(Asking::Delete(id)) => id,
+            Some(Asking::Leave) => return self.close_editor(),
+            None => return,
+        };
+        if let Some(dir) = &self.dir
             && let Err(e) = kids_packs::delete_draft(dir, &id)
         {
             log::warn!("Could not delete the draft: {e}");
@@ -522,6 +578,7 @@ impl KidsEditorScene {
             Act::Share => self.open_share(),
             Act::Try => self.try_it(now),
             Act::EndPreview => self.end_preview(),
+            Act::Answered(result) => self.answer(result),
         }
     }
 
@@ -630,7 +687,8 @@ impl KidsEditorScene {
             view::give(&mut giving.chooser, &mut self.acts);
         }
         if let Some(result) = self.overlays.draw() {
-            self.answer(result);
+            // Answering touches files: not while drawing.
+            self.acts.push(Act::Answered(result));
         }
         self.escape();
     }
@@ -757,6 +815,8 @@ impl PlyScene for KidsEditorScene {
             play_sounds(ctx, std::mem::take(&mut self.out));
             return Some(event);
         }
+        let account = ctx.community.account.as_ref();
+        self.maker = account.map(|a| a.nickname.clone());
         let now = get_time();
         self.take_title(now);
         for act in std::mem::take(&mut self.acts) {

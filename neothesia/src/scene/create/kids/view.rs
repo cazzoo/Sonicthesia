@@ -25,6 +25,7 @@ use crate::ui::kit::display::{paint_card, paint_dashed_rect};
 use crate::ui::kit::form::{FormModal, form_modal};
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::interact::{Layer, interact, modal_rect, paint_focus_ring, with_layer};
+use crate::ui::kit::overlay::OverlayResult;
 use crate::ui::kit::stage::paint_popover_panel;
 use crate::ui::kit::text_input::{TextInput, text_field};
 use crate::ui::layout::Rect;
@@ -107,6 +108,8 @@ pub enum Act {
     Share,
     Try,
     EndPreview,
+    /// The confirm was answered.
+    Answered(OverlayResult),
 }
 
 fn id(name: &str) -> WidgetId {

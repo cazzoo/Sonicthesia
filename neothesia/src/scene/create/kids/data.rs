@@ -57,6 +57,56 @@ fn new_stone(taken: &[Stone]) -> Stone {
     }
 }
 
+/// The semitone of each white key above its C.
+const SEMITONES: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+
+/// What the notes played on a keyboard have told about the octave of the stone, to tell the
+/// low C from the high one.
+#[derive(Debug, Clone, Default)]
+struct Octave {
+    /// The MIDI note of the low C.
+    low: Option<u8>,
+    /// While it is unknown, the Cs written as the low one for now: place and MIDI note.
+    cs: Vec<(usize, u8)>,
+}
+
+impl Octave {
+    /// The white key a note of a white key stands for. `notes` are those written so far:
+    /// a C among them is made the high one once the note shows that it was.
+    fn take(&mut self, note: u8, notes: &mut [u8]) -> Option<u8> {
+        let pc = note % 12;
+        let white = SEMITONES.iter().position(|&s| s == pc)? as u8;
+        // Outside the known octave: this note's own is taken, as if nothing was known.
+        if self
+            .low
+            .is_some_and(|low| !(low..=low.saturating_add(12)).contains(&note))
+        {
+            *self = Self::default();
+        }
+        if let Some(low) = self.low {
+            return Some(if note > low && pc == 0 { 7 } else { white });
+        }
+        let (low, white) = match (pc, self.cs.first()) {
+            (0, Some(&(_, first))) if note == first.saturating_add(12) => (first, 7),
+            (0, Some(&(_, first))) if first == note.saturating_add(12) => (note, 0),
+            (0, _) => {
+                self.cs.push((notes.len(), note));
+                return Some(0);
+            }
+            _ => (note - pc, white),
+        };
+        for (at, c) in self.cs.drain(..) {
+            if c == low.saturating_add(12)
+                && let Some(written) = notes.get_mut(at)
+            {
+                *written = 7;
+            }
+        }
+        self.low = Some(low);
+        Some(white)
+    }
+}
+
 /// Why the draft cannot be given or shared, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unfinished {
@@ -73,6 +123,9 @@ pub struct Draft {
     saved: Option<Pack>,
     /// Made here and now: it is not kept while it holds nothing.
     new: bool,
+    octave: Octave,
+    /// The notes and the octave before each note written on this stone, for Undo.
+    history: Vec<(Vec<u8>, Octave)>,
 }
 
 impl Draft {
@@ -95,6 +148,8 @@ impl Draft {
             at: 0,
             saved: None,
             new: true,
+            octave: Octave::default(),
+            history: Vec::new(),
         }
     }
 
@@ -106,6 +161,8 @@ impl Draft {
             at: 0,
             saved,
             new: false,
+            octave: Octave::default(),
+            history: Vec::new(),
         };
         if draft.pack.stones.is_empty() {
             draft.pack.stones.push(new_stone(&[]));
@@ -134,26 +191,64 @@ impl Draft {
     }
 
     pub fn select(&mut self, stone: usize) {
-        self.at = stone.min(self.pack.stones.len() - 1);
+        let stone = stone.min(self.pack.stones.len() - 1);
+        if stone != self.at {
+            self.forget_octave();
+        }
+        self.at = stone;
+    }
+
+    /// Another stone: what its notes told about the octave does not hold for it.
+    fn forget_octave(&mut self) {
+        self.octave = Octave::default();
+        self.history.clear();
     }
 
     pub fn is_course(&self) -> bool {
         self.pack.kind == PackKind::Course
     }
 
-    /// Write a note, a white key from C. False when the stone is full.
+    /// Write a note, a white key from C: the key that was clicked. False when the stone is
+    /// full.
     pub fn add_note(&mut self, white: u8) -> bool {
-        let stone = self.stone_mut();
-        if stone.notes.len() >= MAX_NOTES || white >= kids_pack::KEYS {
+        if self.stone().notes.len() >= MAX_NOTES || white >= kids_pack::KEYS {
             return false;
         }
-        stone.notes.push(white);
+        let before = (self.stone().notes.clone(), self.octave.clone());
+        self.history.push(before);
+        self.stone_mut().notes.push(white);
         true
+    }
+
+    /// Write a note of a keyboard, played in any octave, and return the white key written.
+    /// `None` for a black key, or when the stone is full.
+    pub fn play_note(&mut self, note: u8) -> Option<u8> {
+        if self.stone().notes.len() >= MAX_NOTES {
+            return None;
+        }
+        let before = (self.stone().notes.clone(), self.octave.clone());
+        let notes = &mut self.pack.stones[self.at].notes;
+        let white = self.octave.take(note, notes)?;
+        notes.push(white);
+        self.history.push(before);
+        Some(white)
     }
 
     /// Take the last note of this stone back.
     pub fn undo(&mut self) {
-        self.stone_mut().notes.pop();
+        match self.history.pop() {
+            Some((notes, octave)) => {
+                self.stone_mut().notes = notes;
+                self.octave = octave;
+            }
+            // Written before this stone was opened.
+            None => {
+                self.stone_mut().notes.pop();
+            }
+        }
+        if self.stone().notes.is_empty() {
+            self.octave = Octave::default();
+        }
     }
 
     pub fn set_activity(&mut self, activity: Activity) {
@@ -169,6 +264,7 @@ impl Draft {
         if self.can_add_stone() {
             let stone = new_stone(&self.pack.stones);
             self.pack.stones.push(stone);
+            self.forget_octave();
             self.at = self.pack.stones.len() - 1;
         }
     }
@@ -180,6 +276,7 @@ impl Draft {
     pub fn remove_stone(&mut self) {
         if self.can_remove_stone() {
             self.pack.stones.remove(self.at);
+            self.forget_octave();
             self.at = self.at.saturating_sub(1);
         }
     }
@@ -196,6 +293,7 @@ impl Draft {
         if self.can_move(forward) {
             let to = if forward { self.at + 1 } else { self.at - 1 };
             self.pack.stones.swap(self.at, to);
+            self.forget_octave();
             self.at = to;
         }
     }

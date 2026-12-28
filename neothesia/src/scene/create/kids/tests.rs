@@ -67,7 +67,7 @@ fn a_real_note_is_written_once_and_not_sounded_again() {
     let mut scene = game(dir.path());
     // Any octave: the white keys count, C above C is the small one.
     midi(&mut scene, 40);
-    midi(&mut scene, 84);
+    midi(&mut scene, 48);
     assert_eq!(notes(&scene), [0, 1, 2, 7]);
     scene.tick(0.0);
     assert!(
@@ -536,4 +536,199 @@ fn a_child_given_it_from_the_editor_is_not_offered_it_again() {
     );
     let child = kids_packs::children(root.path()).remove(0);
     assert_eq!(kids_packs::added(&child.data_dir).len(), 1);
+}
+
+fn play(dir: &Path, played: &[u8]) -> Vec<u8> {
+    let mut scene = scene(dir, None);
+    scene.apply(Act::New(PackKind::Game), 0.0);
+    for &note in played {
+        midi(&mut scene, note);
+    }
+    notes(&scene)
+}
+
+#[test]
+fn the_octave_of_a_c_is_learnt_from_what_is_played() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases: [(&[u8], &[u8]); 8] = [
+        (&[72, 72, 72, 74, 76], &[0, 0, 0, 1, 2]),
+        (&[60, 64, 67, 72], &[0, 2, 4, 7]),
+        (&[72, 71, 69], &[7, 6, 5]),
+        (&[48, 60], &[0, 7]),
+        (&[60, 48], &[7, 0]),
+        // Outside the known octave: the new note's octave is used.
+        (&[60, 62, 84, 86], &[0, 1, 0, 1]),
+        (&[60, 62, 59, 60], &[0, 1, 6, 7]),
+        (&[62, 74, 72], &[1, 1, 0]),
+    ];
+    for (played, written) in cases {
+        assert_eq!(play(dir.path(), played), written, "{played:?}");
+    }
+}
+
+#[test]
+fn undo_and_a_new_stone_take_the_octave_knowledge_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = scene(dir.path(), None);
+    scene.apply(Act::New(PackKind::Course), 0.0);
+    midi(&mut scene, 72);
+    midi(&mut scene, 71);
+    assert_eq!(notes(&scene), [7, 6]);
+    scene.apply(Act::Undo, 0.0);
+    assert_eq!(notes(&scene), [0]);
+    midi(&mut scene, 74);
+    assert_eq!(notes(&scene), [0, 1]);
+    // Emptied.
+    scene.apply(Act::Undo, 0.0);
+    scene.apply(Act::Undo, 0.0);
+    midi(&mut scene, 48);
+    midi(&mut scene, 50);
+    assert_eq!(notes(&scene), [0, 1]);
+    // Another stone.
+    scene.apply(Act::AddStone, 0.0);
+    midi(&mut scene, 72);
+    assert_eq!(notes(&scene), [0]);
+    scene.apply(Act::Select(0), 0.0);
+    midi(&mut scene, 60);
+    assert_eq!(notes(&scene), [0, 1, 0]);
+}
+
+#[test]
+fn a_click_gives_the_key_clicked_and_leaves_the_octave_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = scene(dir.path(), None);
+    scene.apply(Act::New(PackKind::Game), 0.0);
+    midi(&mut scene, 72);
+    scene.apply(Act::Press(Key::White(7)), 0.0);
+    scene.apply(Act::Press(Key::White(0)), 0.0);
+    midi(&mut scene, 71);
+    assert_eq!(notes(&scene), [7, 7, 0, 6]);
+    // The clicked C stays as clicked.
+    scene.apply(Act::Undo, 0.0);
+    assert_eq!(notes(&scene), [0, 7, 0]);
+}
+
+/// A file where the drafts folder should be.
+fn block_saving(dir: &Path) {
+    std::fs::remove_dir_all(dir.join("kids-packs")).ok();
+    std::fs::write(dir.join("kids-packs"), "").unwrap();
+}
+
+#[test]
+fn back_stays_in_the_editor_when_the_draft_cannot_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = game(dir.path());
+    block_saving(dir.path());
+    let warnings = |scene: &mut KidsEditorScene| {
+        std::mem::take(&mut scene.effects)
+            .iter()
+            .filter(|e| **e == Effect::Failed(NOT_SAVED.into()))
+            .count()
+    };
+    scene.apply(Act::Back, 0.0);
+    assert!(scene.draft.is_some());
+    assert!(!scene.overlays.is_open());
+    assert_eq!(warnings(&mut scene), 1);
+    scene.apply(Act::Back, 0.0);
+    assert!(scene.draft.is_some() && scene.overlays.is_open());
+    // Staying.
+    scene.answer(OverlayResult::DialogDismissed);
+    assert!(scene.draft.is_some());
+
+    // A save that works ends the failure: the next one is warned about first again.
+    std::fs::remove_file(dir.path().join("kids-packs")).unwrap();
+    scene.save();
+    block_saving(dir.path());
+    scene.overlays = Overlays::default();
+    midi(&mut scene, 64);
+    scene.apply(Act::Back, 0.0);
+    assert_eq!(warnings(&mut scene), 1);
+    assert!(!scene.overlays.is_open());
+    scene.apply(Act::Back, 0.0);
+    scene.answer(OverlayResult::DialogPrimary);
+    assert!(scene.draft.is_none());
+}
+
+#[test]
+fn a_delete_is_not_done_while_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(game(dir.path()));
+    let mut scene = scene(dir.path(), None);
+    let id = scene.drafts[0].id.clone();
+    scene.apply(Act::AskDelete(id), 0.0);
+    // Until the confirm has answered to Enter.
+    for _ in 0..4 {
+        let input = FrameInput {
+            keys: vec![KeyCode::Tab],
+            ..FrameInput::default()
+        };
+        frame(input, || scene.draw(CONTENT, 0.0));
+    }
+    let mut frames = 0;
+    while scene.overlays.is_open() {
+        frames += 1;
+        assert!(frames < 20, "the confirm never answered");
+        let input = FrameInput {
+            keys: vec![KeyCode::Enter],
+            ..FrameInput::default()
+        };
+        frame(input, || scene.draw(CONTENT, 0.0));
+    }
+    assert_eq!(kids_packs::list_drafts(dir.path()).len(), 1);
+    for act in std::mem::take(&mut scene.acts) {
+        scene.apply(act, 0.0);
+    }
+}
+
+#[test]
+fn a_child_with_the_makers_community_copy_has_it_and_is_given_it_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let nova = crate::scene::community::kids_add::tests::child(dir.path(), "Nova");
+    let pim = crate::scene::community::kids_add::tests::child(dir.path(), "Pim");
+    let mut scene = game(dir.path());
+    let mut pack = scene.draft.as_ref().unwrap().finished().unwrap();
+    let origin = |nick: &str| kids_packs::Origin {
+        nick: nick.into(),
+        id: pack.id.clone(),
+        version: 3,
+    };
+    // Nova has the maker's community copy and a plain one; Pim another author's.
+    kids_packs::give(&nova.data_dir, &pack, Some(origin("lina"))).unwrap();
+    kids_packs::give(&nova.data_dir, &pack, None).unwrap();
+    kids_packs::give(&pim.data_dir, &pack, Some(origin("someone_else"))).unwrap();
+    let key = format!("lina@{}", pack.id);
+    let mark = crate::scene::kids::learn::Mark::Alone;
+    kids_packs::save_mark(&nova.data_dir, &key, pack.stones[0].id, mark, 7).unwrap();
+
+    let has = |scene: &mut KidsEditorScene| {
+        scene.apply(Act::Give, 0.0);
+        let giving = scene.giving.as_ref().unwrap();
+        let has: Vec<bool> = giving.chooser.children().iter().map(|c| c.has_it).collect();
+        has
+    };
+    // Without an account no community copy is the maker's: only the plain one counts.
+    assert_eq!(has(&mut scene), [true, false]);
+    scene.maker = Some("Lina".into());
+    assert_eq!(has(&mut scene), [true, false]);
+    scene.apply(Act::CloseGive, 0.0);
+    midi(&mut scene, 64);
+    pack = scene.draft.as_ref().unwrap().finished().unwrap();
+    scene.apply(Act::Give, 0.0);
+    scene.giving.as_mut().unwrap().chooser.toggle(&nova.id);
+    scene.apply(Act::GiveNow, 0.0);
+
+    let added = kids_packs::added(&nova.data_dir);
+    let community = added.iter().find(|a| a.key == key).unwrap();
+    assert_eq!(community.pack.stones, pack.stones);
+    assert_eq!(community.state.origin.as_ref().unwrap().version, 3);
+    assert_eq!(community.state.marks[&pack.stones[0].id].mark(), mark);
+    let plain = added.iter().find(|a| a.key == pack.id).unwrap();
+    assert_eq!(plain.pack.stones[0].notes, [0, 1], "the other copy is left");
+
+    // A child with the community copy only is told so too, and gets no second one.
+    kids_packs::remove(&nova.data_dir, &pack.id).unwrap();
+    assert_eq!(has(&mut scene), [true, false]);
+    scene.giving.as_mut().unwrap().chooser.toggle(&nova.id);
+    scene.apply(Act::GiveNow, 0.0);
+    assert_eq!(kids_packs::added(&nova.data_dir).len(), 1);
 }

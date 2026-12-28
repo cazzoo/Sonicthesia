@@ -14,7 +14,8 @@ Your child needs their own player. Choose **New player** and tick **For a child,
 3. Pick what the child does: **Learn a tune**, **Follow the light**, **Who sang?** or
    **Wake the notes**.
 4. Play the notes on your piano, or click the keys. Only the white keys count, up to 16 notes
-   for each stone.
+   for each stone. Play in any octave. A C can be the low one or the high one: the other notes
+   you play tell which.
 5. Give it a picture and a title. Only grown-ups see the title.
 6. Press **Try it** to see it as your child will. **Edit** brings you back.
 7. Press **Give to a child** and choose who gets it.
