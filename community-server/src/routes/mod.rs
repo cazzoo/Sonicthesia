@@ -4,6 +4,7 @@ use axum::routing::{delete, get, post, put};
 
 pub mod accounts;
 pub mod credits;
+pub mod devices;
 pub mod follows;
 pub mod items;
 pub mod paddle;
@@ -64,5 +65,10 @@ pub fn router() -> Router<AppState> {
             "/v1/transcriptions/{id}",
             get(transcriptions::get).delete(transcriptions::cancel),
         )
+        .route("/v1/link/start", post(devices::link_start))
+        .route("/v1/link/claim", post(devices::link_claim))
+        .route("/v1/space/devices", get(devices::list))
+        .route("/v1/space/devices/me", put(devices::rename_me))
+        .route("/v1/space/devices/{device_key}", delete(devices::remove))
         .route("/v1/paddle/webhook", post(paddle::webhook))
 }

@@ -18,7 +18,7 @@ pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
     })
 }
 
-fn to_account(a: &AccountRow) -> Account {
+pub(crate) fn to_account(a: &AccountRow) -> Account {
     Account {
         nickname: a.nickname.clone(),
         public_key: a.public_key.clone(),
@@ -92,7 +92,14 @@ pub async fn by_key(
     Path(key): Path<String>,
 ) -> ApiResult<Json<Account>> {
     let key = key.to_ascii_lowercase();
-    let a = state.with_db(|c| Ok(db::account_by_key(c, &key)?))?;
+    // A linked computer's key stands for its account; a removed one for nothing.
+    let a = state.with_db(|c| {
+        Ok(match db::device_by_key(c, &key)? {
+            Some(d) if d.removed => None,
+            Some(d) => db::account_by_key(c, &d.account_key)?,
+            None => db::account_by_key(c, &key)?,
+        })
+    })?;
     match a {
         Some(a) if a.deleted_at.is_none() => Ok(Json(to_account(&a))),
         _ => Err(ApiFail::not_found()),

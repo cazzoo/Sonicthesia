@@ -5,6 +5,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 
 pub const DAY: i64 = 86_400;
+/// Failed link claims allowed per hour, for one address and overall.
+pub const CLAIM_FAILURES_PER_IP: u32 = 10;
+pub const CLAIM_FAILURES_TOTAL: u32 = 100;
 
 #[derive(Default)]
 pub struct Limiter {
@@ -20,6 +23,8 @@ pub struct Limiter {
     uploads: HashMap<(i64, String), u32>,
     /// Score submissions per (hour, key).
     scores: HashMap<(i64, String), u32>,
+    /// Failed link claims per (hour, ip hash); the empty hash holds the total.
+    claim_failures: HashMap<(i64, String), u32>,
 }
 
 impl Limiter {
@@ -96,6 +101,29 @@ impl Limiter {
         }
         *n += 1;
         true
+    }
+
+    /// True while neither this ip hash nor everybody together has failed too many claims in
+    /// the current hour (does not count).
+    pub fn claim_allowed(&self, ip_hash: &str, now: i64) -> bool {
+        let hour = now.div_euclid(3600);
+        let failed = |who: &str| {
+            let key = (hour, who.to_string());
+            self.claim_failures.get(&key).copied().unwrap_or(0)
+        };
+        failed(ip_hash) < CLAIM_FAILURES_PER_IP && failed("") < CLAIM_FAILURES_TOTAL
+    }
+
+    /// Count one failed link claim.
+    pub fn count_claim_failure(&mut self, ip_hash: &str, now: i64) {
+        let hour = now.div_euclid(3600);
+        self.claim_failures.retain(|(h, _), _| *h == hour);
+        for who in [ip_hash, ""] {
+            *self
+                .claim_failures
+                .entry((hour, who.to_string()))
+                .or_default() += 1;
+        }
     }
 
     pub fn uploads_today(&self, key: &str, now: i64) -> u32 {

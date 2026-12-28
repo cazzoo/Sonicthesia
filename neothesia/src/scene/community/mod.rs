@@ -75,6 +75,8 @@ pub fn user_message(e: &ClientError) -> String {
             ApiErrorCode::TranscriptionUnavailable => {
                 "Transcription is not available right now".to_string()
             }
+            ApiErrorCode::DeviceRemoved => "This computer was removed from your space".to_string(),
+            ApiErrorCode::LinkCodeInvalid => "That code is wrong or has expired".to_string(),
             ApiErrorCode::Unknown => "The server had a problem, try again later".to_string(),
         },
     }

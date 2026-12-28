@@ -119,6 +119,24 @@ CREATE TABLE IF NOT EXISTS checkouts(
     credited_secs INTEGER NOT NULL DEFAULT 0,
     taken_secs INTEGER NOT NULL DEFAULT 0
 );
+-- Computers of an account. The first one (device_key = account_key) appears when it first uses
+-- the space; a removed row keeps the key refused.
+CREATE TABLE IF NOT EXISTS devices(
+    device_key TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    removed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS devices_account ON devices(account_key);
+CREATE TABLE IF NOT EXISTS link_codes(
+    code_hash TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS link_codes_account ON link_codes(account_key);
 -- Upload ids: a repeated (player, upload id) returns the first job instead of charging again.
 CREATE TABLE IF NOT EXISTS uploads(
     player_key TEXT NOT NULL,
@@ -186,6 +204,25 @@ pub fn account_by_nickname(c: &Connection, nick: &str) -> rusqlite::Result<Optio
         &format!("SELECT {ACCOUNT_COLS} FROM accounts WHERE nickname = ?1"),
         params![nick],
         account_row,
+    )
+    .optional()
+}
+
+pub struct DeviceRow {
+    pub account_key: String,
+    pub removed: bool,
+}
+
+pub fn device_by_key(c: &Connection, device_key: &str) -> rusqlite::Result<Option<DeviceRow>> {
+    c.query_row(
+        "SELECT account_key, removed_at IS NOT NULL FROM devices WHERE device_key = ?1",
+        params![device_key],
+        |r| {
+            Ok(DeviceRow {
+                account_key: r.get(0)?,
+                removed: r.get(1)?,
+            })
+        },
     )
     .optional()
 }
