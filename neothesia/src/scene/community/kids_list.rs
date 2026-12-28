@@ -110,6 +110,8 @@ pub struct KidsList {
     /// By server id. Read from the children's folders on events, never while drawing.
     pub installed: HashMap<String, Installed>,
     pub scroll_top: bool,
+    /// What was last asked for: the only answer that is taken.
+    sent: Option<(ListQuery, KidsFilter)>,
 }
 
 impl KidsList {
@@ -124,6 +126,7 @@ impl KidsList {
             loaded: false,
             installed: HashMap::new(),
             scroll_top: false,
+            sent: None,
         }
     }
 
@@ -136,11 +139,11 @@ impl KidsList {
         }
     }
 
-    pub fn request(&self) -> Request {
-        Request::ListKidsPacks {
-            query: self.query(),
-            filter: self.chip.filter(),
-        }
+    /// The request for the list as it now is, to be sent.
+    pub fn request(&mut self) -> Request {
+        let (query, filter) = (self.query(), self.chip.filter());
+        self.sent = Some((query.clone(), filter));
+        Request::ListKidsPacks { query, filter }
     }
 
     /// Another filter: the first page of it. The old rows are not of it, so they go.
@@ -152,12 +155,18 @@ impl KidsList {
         self.page = 0;
         self.items.clear();
         self.loaded = false;
+        self.sent = None;
         true
     }
 
-    /// Take a page. One asked for with another search, sort, page or filter is dropped.
+    /// Take a page. One that answers anything but the last request is dropped; what has been
+    /// typed in the search field since does not count.
     pub fn apply_page(&mut self, query: &ListQuery, filter: KidsFilter, page: ListPage) -> bool {
-        if *query != self.query() || filter != self.chip.filter() {
+        if !self
+            .sent
+            .as_ref()
+            .is_some_and(|(q, f)| q == query && *f == filter)
+        {
             return false;
         }
         self.items = page.items;
@@ -218,7 +227,10 @@ mod tests {
     #[test]
     fn a_page_for_another_filter_or_search_is_dropped() {
         let mut l = KidsList::new();
-        let old = (l.query(), l.chip.filter());
+        let Request::ListKidsPacks { query, filter } = l.request() else {
+            unreachable!()
+        };
+        let old = (query, filter);
         assert!(l.set_chip(KidsChip::Games));
         assert!(!l.set_chip(KidsChip::Games));
         let page = ListPage {
@@ -228,11 +240,30 @@ mod tests {
         };
         assert!(!l.apply_page(&old.0, old.1, page.clone()));
         assert!(!l.loaded && l.items.is_empty());
-        let query = l.query();
+        l.request();
+        let (query, filter) = (l.query(), l.chip.filter());
         l.search.text = "row".into();
-        assert!(!l.apply_page(&query, l.chip.filter(), page.clone()));
-        assert!(l.apply_page(&l.query(), l.chip.filter(), page));
+        l.request();
+        assert!(!l.apply_page(&query, filter, page.clone()));
+        let query = l.query();
+        assert!(l.apply_page(&query, filter, page));
         assert_eq!(l.items.len(), 1);
+    }
+
+    #[test]
+    fn typing_in_the_search_field_does_not_drop_the_answer_on_its_way() {
+        let mut l = KidsList::new();
+        let Request::ListKidsPacks { query, filter } = l.request() else {
+            unreachable!()
+        };
+        l.search.text = "ro".into();
+        let page = ListPage {
+            items: vec![item("a/b", 1)],
+            page: 0,
+            has_more: false,
+        };
+        assert!(l.apply_page(&query, filter, page));
+        assert!(l.loaded);
     }
 
     #[test]
