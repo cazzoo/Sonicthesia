@@ -79,7 +79,7 @@ const RUNS_SCHEMA: &str = "
     );
 ";
 
-const CURRENT_SCHEMA_VERSION: i32 = 11;
+const CURRENT_SCHEMA_VERSION: i32 = 12;
 
 struct DatabaseConnection {
     conn: Connection,
@@ -182,6 +182,9 @@ impl DatabaseConnection {
         }
         if from_version < 11 {
             self.migrate_to_v11()?;
+        }
+        if from_version < 12 {
+            self.migrate_to_v12()?;
         }
 
         Ok(())
@@ -402,6 +405,15 @@ impl DatabaseConnection {
         Ok(())
     }
 
+    /// What the synced space needs: the shadow of the server's records, ids for the rows that
+    /// are united across computers, and when each song's hands were chosen.
+    fn migrate_to_v12(&mut self) -> Result<()> {
+        crate::community::sync::migrate(&self.conn)?;
+        self.conn
+            .execute("UPDATE schema_version SET version = 12", [])?;
+        Ok(())
+    }
+
     fn create_schema(&mut self) -> Result<()> {
         self.conn
             .execute_batch(crate::song_library::hand_roles::SCHEMA)?;
@@ -514,6 +526,8 @@ impl DatabaseConnection {
             "CREATE INDEX IF NOT EXISTS idx_high_scores_score ON high_scores(score DESC)",
             [],
         )?;
+
+        crate::community::sync::migrate(&self.conn)?;
 
         Ok(())
     }
@@ -1156,7 +1170,7 @@ mod tests {
             .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
             .unwrap();
         assert!(has("song_fingerprints") && has("pending_scores"));
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
     }
 
     fn add_song(repo: &SqliteSongRepository, name: &str, secs: u32, path: &str) -> i64 {
@@ -1476,13 +1490,13 @@ mod tests {
     }
 
     #[test]
-    fn fresh_database_is_v11_with_new_columns() {
+    fn fresh_database_is_v12_with_new_columns() {
         let (_dir, repo) = create_test_repo();
         let c = repo.connection().unwrap();
         let v: i32 = c
             .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
         c.prepare("SELECT composer, cover_path FROM songs").unwrap();
     }
 
@@ -1523,7 +1537,7 @@ mod tests {
         let v: i32 = c
             .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
         let all = repo
             .list_songs(&SortPreference::NameAsc, &FilterState::default())
             .unwrap();
@@ -1804,7 +1818,7 @@ mod tests {
         let v: i32 = c
             .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
         let (m, h, s): (Option<String>, Option<String>, Option<i64>) = c
             .query_row("SELECT mode, hands, speed_pct FROM runs", [], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -1829,7 +1843,7 @@ mod tests {
         let v: i32 = c
             .query_row("SELECT version FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 11);
+        assert_eq!(v, 12);
         assert_eq!(repo.song_count().unwrap(), 1);
         let song = Path::new("/music/Canon.mid");
         repo.save_track_roles(song, &[midi_file::TrackRole::Both])

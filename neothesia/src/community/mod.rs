@@ -11,6 +11,9 @@ pub mod ranked;
 pub mod scores;
 pub mod server_url;
 pub mod share;
+// Nothing calls the engine yet: the worker (the next step of the synced space) does.
+#[allow(dead_code)]
+pub mod sync;
 
 use client::{Client, ClientError};
 use community_proto::api::{

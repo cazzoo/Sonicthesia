@@ -27,11 +27,16 @@ fn mtime_of(meta: &std::fs::Metadata) -> i64 {
 }
 
 pub fn song_fingerprint(db_path: &Path, path: &Path) -> io::Result<String> {
+    let c = Connection::open(db_path).map_err(other)?;
+    c.execute_batch(SCHEMA).map_err(other)?;
+    fingerprint_on(&c, path)
+}
+
+/// [`song_fingerprint`] over an open connection to the song library.
+pub fn fingerprint_on(c: &Connection, path: &Path) -> io::Result<String> {
     let meta = std::fs::metadata(path)?;
     let (size, mtime) = (meta.len() as i64, mtime_of(&meta));
     let key = path.to_string_lossy().into_owned();
-    let c = Connection::open(db_path).map_err(other)?;
-    c.execute_batch(SCHEMA).map_err(other)?;
     let cached: Option<(i64, i64, String)> = c
         .query_row(
             "SELECT size, mtime, sha FROM song_fingerprints WHERE path = ?1",
