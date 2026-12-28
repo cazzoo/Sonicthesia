@@ -12,6 +12,9 @@ use crate::gfx::{
     ACCIDENTAL_W, draw_accidental, draw_note_name, draw_styled_centred, note_name_width, text_width,
 };
 use crate::note_style::{Accidental, NoteStyle, hand_or_split, ink_on, takes_dark_ink};
+use crate::render::note_view::KeySpan;
+use crate::scene::play_hud::feedback::LABEL_GAP;
+use crate::ui::layout::Rect;
 use crate::virtual_resolution::{vh, vw};
 use midi_file::Hand;
 use neothesia_core::config::{Config, KeyNames, NoteColours};
@@ -52,6 +55,8 @@ pub enum InputSource {
     Keyboard,
     Midi,
     Gamepad,
+    /// The game playing a note: the key moves, but the player is not holding it.
+    Song,
 }
 
 /// Color configuration for a single note
@@ -805,6 +810,50 @@ impl KeyAnimation {
     }
 }
 
+/// Where the keys are drawn when a note view places them; without one they follow the
+/// window along its bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyboardFrame {
+    /// Keys side by side, the piano's range across `rect`.
+    Horizontal { rect: Rect },
+    /// Keys standing on their side, `low` at the bottom: a row of equal height for every
+    /// semitone, the black keys over the white ones.
+    Upright { rect: Rect, low: u8, high: u8 },
+}
+
+/// A key filling from its bottom: what is due on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyFill {
+    /// The share of the key that is filled, 0 to 1.
+    pub amount: f32,
+    pub alpha: f32,
+    pub colour: [u8; 3],
+    /// An outline round the fill, for the hollow looks.
+    pub outline: bool,
+}
+
+/// One [`KeyFill`] or none for each pitch.
+pub type KeyFills = [Option<KeyFill>; 128];
+
+/// How long a black key is, as a share of the white ones.
+const UPRIGHT_BLACK: f32 = 0.62;
+/// Between an upright key's end and its name.
+const NAME_SIDE: f32 = 8.0;
+/// How far right of an upright keyboard the middle of a hit label is.
+const HIT_ASIDE: f32 = 80.0;
+/// Width of the outline round a hollow note's fill.
+const FILL_OUTLINE: f32 = 3.0;
+
+fn is_black(note: u8) -> bool {
+    [1, 3, 6, 8, 10].contains(&(note % 12))
+}
+
+/// The top and height of the row of `note` in an upright keyboard of `low..=high`.
+pub fn upright_row(rect: Rect, low: u8, high: u8, note: u8) -> (f32, f32) {
+    let row = rect.h / f32::from(high.saturating_sub(low) + 1);
+    (rect.y + (f32::from(high) - f32::from(note)) * row, row)
+}
+
 /// Visual state of a piano key
 #[derive(Clone, Debug)]
 struct VisualKey {
@@ -829,6 +878,8 @@ pub struct PianoKeyboardRenderer {
 
     mouse_pressed_keys: HashMap<u8, bool>,
     mouse_is_down: bool,
+    /// Where a note view put the keys, if it did.
+    frame: Option<KeyboardFrame>,
 
     keyboard_pressed_notes: HashMap<u8, bool>,
 
@@ -900,6 +951,7 @@ impl PianoKeyboardRenderer {
             size: (width, height),
             window_width: vw(),
             window_height: vh(),
+            frame: None,
             mouse_pressed_keys: HashMap::new(),
             mouse_is_down: false,
             keyboard_pressed_notes: HashMap::new(),
@@ -940,12 +992,80 @@ impl PianoKeyboardRenderer {
 
     /// Update keyboard layout and recalculate key positions
     pub fn set_layout(&mut self, layout: KeyboardLayout) {
-        let (width, height) = self.size;
-        let (x, y) = self.position;
-
-        self.keys = Self::build_visual_keys(&layout, x, y, width, height);
-        self.restore_pressed_state();
         self.layout = layout;
+        self.rebuild();
+    }
+
+    /// Put the keys where a note view wants them, or back where they follow the window.
+    pub fn set_frame(&mut self, frame: Option<KeyboardFrame>) {
+        // A new window is `update_window_size`'s to follow.
+        if frame == self.frame {
+            return;
+        }
+        self.frame = frame;
+        self.window_width = vw();
+        self.window_height = vh();
+        if frame.is_none() {
+            let (width, height) = Self::calculate_keyboard_size(vw(), vh());
+            self.size = (width, height);
+            self.position = Self::calculate_keyboard_position(width, height, vh());
+        }
+        self.rebuild();
+    }
+
+    pub fn frame(&self) -> Option<KeyboardFrame> {
+        self.frame
+    }
+
+    /// Build the keys for the frame, the position and the size now set.
+    fn rebuild(&mut self) {
+        if let Some(KeyboardFrame::Horizontal { rect } | KeyboardFrame::Upright { rect, .. }) =
+            self.frame
+        {
+            self.position = (rect.x, rect.y);
+            self.size = (rect.w, rect.h);
+        }
+        let ((x, y), (w, h)) = (self.position, self.size);
+        self.keys = match self.frame {
+            Some(KeyboardFrame::Upright { rect, low, high }) => {
+                Self::build_upright_keys(rect, low, high)
+            }
+            _ => Self::build_visual_keys(&self.layout, x, y, w, h),
+        };
+        self.restore_pressed_state();
+    }
+
+    /// The keys of an upright keyboard, lowest first. A white key reaches half way into the
+    /// row of a black neighbour, under it.
+    fn build_upright_keys(rect: Rect, low: u8, high: u8) -> Vec<VisualKey> {
+        (low..=high)
+            .map(|note| {
+                let (top, row) = upright_row(rect, low, high, note);
+                let sharp = is_black(note);
+                let (mut y, mut bottom) = (top, top + row);
+                if !sharp {
+                    if note < high && is_black(note + 1) {
+                        y -= row / 2.0;
+                    }
+                    if note > low && is_black(note - 1) {
+                        bottom += row / 2.0;
+                    }
+                }
+                VisualKey {
+                    note,
+                    x: rect.x,
+                    y,
+                    width: if sharp {
+                        rect.w * UPRIGHT_BLACK
+                    } else {
+                        rect.w
+                    },
+                    height: bottom - y,
+                    is_sharp: sharp,
+                    animation: KeyAnimation::new(),
+                }
+            })
+            .collect()
     }
 
     /// Rebuild keyboard layout from config range
@@ -983,6 +1103,10 @@ impl PianoKeyboardRenderer {
             self.window_width = new_width;
             self.window_height = new_height;
 
+            if self.frame.is_some() {
+                self.rebuild();
+                return;
+            }
             let (width, height) = Self::calculate_keyboard_size(new_width, new_height);
             let (x, y) = Self::calculate_keyboard_position(width, height, new_height);
 
@@ -1295,6 +1419,15 @@ impl PianoKeyboardRenderer {
 
     /// Handle keyboard MIDI note events
     pub fn handle_note_event(&mut self, note: u8, velocity: u8) {
+        self.note_event(note, velocity, InputSource::Midi);
+    }
+
+    /// A note the game plays (velocity 0 ends it).
+    pub fn handle_song_note(&mut self, note: u8, velocity: u8) {
+        self.note_event(note, velocity, InputSource::Song);
+    }
+
+    fn note_event(&mut self, note: u8, velocity: u8, source: InputSource) {
         let pressed = velocity > 0;
         let key_range_start = self.keys.first().map(|k| k.note).unwrap_or(255);
         let key_range_end = self.keys.last().map(|k| k.note).unwrap_or(0);
@@ -1311,16 +1444,18 @@ impl PianoKeyboardRenderer {
 
         if pressed {
             self.keyboard_pressed_notes.insert(note, true);
-            self.add_input_source(note, InputSource::Midi);
+            self.add_input_source(note, source);
         } else {
             self.keyboard_pressed_notes.remove(&note);
-            self.remove_input_source(note, InputSource::Midi);
+            self.remove_input_source(note, source);
         }
 
+        // The other one of the player and the game may still hold it.
+        let held = self.is_key_pressed(note);
         if let Some(key) = self.get_render_key_mut(note) {
             if pressed {
                 key.animation.press();
-            } else {
+            } else if !held {
                 key.animation.release();
             }
         }
@@ -1362,6 +1497,21 @@ impl PianoKeyboardRenderer {
         self.pressed_keys_sources.contains_key(&note)
     }
 
+    /// What a key shows: how far down it looks and the fill on it. A fill shows until the
+    /// player holds the key, also while the game plays its note.
+    pub(crate) fn key_look(&self, note: u8, fill: Option<KeyFill>) -> (f32, Option<KeyFill>) {
+        let player = self
+            .pressed_keys_sources
+            .get(&note)
+            .is_some_and(|s| s.iter().any(|s| *s != InputSource::Song));
+        let fill = fill.filter(|f| f.amount > 0.0 && !player);
+        let anim = match self.get_render_key(note) {
+            Some(key) if fill.is_none() => key.animation.value,
+            _ => 0.0,
+        };
+        (anim, fill)
+    }
+
     /// Update animations
     pub fn update(&mut self, dt: f32) {
         self.update_window_size();
@@ -1382,13 +1532,95 @@ impl PianoKeyboardRenderer {
     }
 
     pub fn render(&self) {
-        let plan = self.name_plan();
+        self.render_filled(None);
+    }
+
+    /// Draw the keys, each filled as `fills` says while nothing holds it down.
+    pub fn render_filled(&self, fills: Option<&KeyFills>) {
+        let plan = match self.frame {
+            Some(KeyboardFrame::Upright { .. }) => self.upright_name_plan(),
+            _ => self.name_plan(),
+        };
+        let fill = |note: u8| fills.and_then(|f| f.get(usize::from(note)).copied().flatten());
         for key in self.keys.iter().filter(|k| !k.is_sharp) {
-            self.render_key(key, plan);
+            self.render_key(key, plan, fill(key.note));
         }
 
         for key in self.keys.iter().filter(|k| k.is_sharp) {
-            self.render_key(key, plan);
+            self.render_key(key, plan, fill(key.note));
+        }
+    }
+
+    /// Names on an upright keyboard go by the height of the keys: the white ones, which
+    /// are higher than a row, can be named where the black ones cannot.
+    fn upright_name_plan(&self) -> NamePlan {
+        let line = TextStyle::Caption.spec().line_height * 0.8;
+        let lowest = |sharp: bool| {
+            self.keys
+                .iter()
+                .filter(|k| k.is_sharp == sharp)
+                // A white key cut short at an end of the range does not decide.
+                .skip(usize::from(!sharp))
+                .map(|k| k.height)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let (white_h, black_h) = (lowest(false), lowest(true));
+        let white = match self.key_names {
+            KeyNames::Off => WhiteNames::None,
+            KeyNames::All if white_h >= line => WhiteNames::All,
+            KeyNames::OnlyC if white_h >= line => WhiteNames::CWithOctave,
+            _ if white_h >= line * 0.75 => WhiteNames::C,
+            _ => WhiteNames::None,
+        };
+        NamePlan {
+            white,
+            black: white == WhiteNames::All && black_h >= line,
+        }
+    }
+
+    /// The name on an upright key, at its free end.
+    fn render_upright_name(&self, key: &VisualKey, plan: NamePlan, ink: [u8; 3]) {
+        let Some(KeyboardFrame::Upright { rect, low, high }) = self.frame else {
+            return;
+        };
+        let style = TextStyle::Caption;
+        let color = Color::from_rgba(ink[0], ink[1], ink[2], 255);
+        // A white key shows right of the black ones, over its whole height.
+        let middle = if key.is_sharp {
+            let (top, row) = upright_row(rect, low, high, key.note);
+            top + row / 2.0
+        } else {
+            key.y + key.height / 2.0
+        };
+        let baseline = middle + style.spec().size * 0.36;
+        let is_c = key.note.is_multiple_of(12);
+        let name = self.style.name(key.note);
+        let right = key.x + key.width - NAME_SIDE;
+        let centred = |width: f32| right - width / 2.0;
+        match (key.is_sharp, plan.white) {
+            (true, _) if plan.black => {
+                let cx = centred(note_name_width(&name, style));
+                draw_note_name(&name, cx, baseline, style, color);
+            }
+            (false, WhiteNames::All) => {
+                let cx = centred(note_name_width(&name, style));
+                draw_note_name(&name, cx, baseline, style, color);
+            }
+            (false, WhiteNames::CWithOctave) if is_c => {
+                let text = self.style.text_with_octave(key.note);
+                draw_styled_centred(
+                    &text,
+                    centred(text_width(&text, style)),
+                    baseline,
+                    style,
+                    color,
+                );
+            }
+            (false, WhiteNames::C) if is_c => {
+                let cx = centred(note_name_width(&name, style));
+                draw_note_name(&name, cx, baseline, style, color);
+            }
+            _ => {}
         }
     }
 
@@ -1478,7 +1710,7 @@ impl PianoKeyboardRenderer {
     }
 
     /// Render a single key
-    fn render_key(&self, key: &VisualKey, names: NamePlan) {
+    fn render_key(&self, key: &VisualKey, names: NamePlan, fill: Option<KeyFill>) {
         let note_color = self.get_note_color(key.note);
         let settings = &self.theme.octave_theme.settings;
 
@@ -1505,7 +1737,7 @@ impl PianoKeyboardRenderer {
         let base_color = Color::from_rgba(base_rgb.0, base_rgb.1, base_rgb.2, 255);
         let pressed_color = Color::from_rgba(pressed_rgb.0, pressed_rgb.1, pressed_rgb.2, 255);
 
-        let anim = key.animation.value;
+        let (anim, fill) = self.key_look(key.note, fill);
 
         // Enhanced color interpolation for more prominent pressed state
         // When pressed (anim > 0.5), use more aggressive interpolation
@@ -1547,6 +1779,27 @@ impl PianoKeyboardRenderer {
 
         // Draw main key
         draw_rectangle(key.x, key.y, key.width, key.height, color);
+
+        // What is due, filling the key from its bottom. A key the player holds looks pressed.
+        if let Some(f) = fill {
+            let h = key.height * f.amount.min(1.0);
+            let y = key.y + key.height - h;
+            let [r, g, b] = f.colour;
+            let solid = Color::from_rgba(r, g, b, 255);
+            draw_rectangle(
+                key.x,
+                y,
+                key.width,
+                h,
+                Color {
+                    a: f.alpha,
+                    ..solid
+                },
+            );
+            if f.outline {
+                draw_rectangle_lines(key.x, y, key.width, h, FILL_OUTLINE, solid);
+            }
+        }
 
         // Draw border - enhanced for pressed keys
         let border_rgb = settings.border_color;
@@ -1597,7 +1850,14 @@ impl PianoKeyboardRenderer {
         }
 
         if self.key_names != KeyNames::Off {
-            let resting = [base_rgb.0, base_rgb.1, base_rgb.2];
+            let mut resting = [base_rgb.0, base_rgb.1, base_rgb.2];
+            // A name standing on a fill is inked for the colour it stands on.
+            if let Some(f) = fill.filter(|f| key.height * f.amount > NAME_BOTTOM) {
+                resting = std::array::from_fn(|i| {
+                    let (under, over) = (f32::from(resting[i]), f32::from(f.colour[i]));
+                    (under + (over - under) * f.alpha).round() as u8
+                });
+            }
             let ink = if anim > 0.5 {
                 look.map_or_else(
                     || ink_on([pressed_rgb.0, pressed_rgb.1, pressed_rgb.2]),
@@ -1611,7 +1871,10 @@ impl PianoKeyboardRenderer {
                 };
                 [dark.r, dark.g, dark.b]
             };
-            self.render_key_name(key, names, ink);
+            match self.frame {
+                Some(KeyboardFrame::Upright { .. }) => self.render_upright_name(key, names, ink),
+                _ => self.render_key_name(key, names, ink),
+            }
         }
     }
 
@@ -1625,10 +1888,27 @@ impl PianoKeyboardRenderer {
             .iter()
             .filter(|k| (lo..=hi).contains(&k.note))
             .collect();
+        let accent = crate::ui::theme::c(crate::ui::theme::theme().info);
+        if let Some(KeyboardFrame::Upright { rect, low, high }) = self.frame {
+            let span = (rect, low, high);
+            match (inside.first(), inside.last()) {
+                (Some(first), Some(last)) => {
+                    let keys = (first.note, last.note);
+                    Self::render_upright_range(span, keys, true, shift, hint, accent);
+                }
+                // The LUMI is wholly off the song's keys: its banner and an arrow towards it
+                // stand at the nearest end.
+                _ => {
+                    let (end, towards) = if lo > high { (high, 1) } else { (low, -1) };
+                    let hint = Some(hint.unwrap_or(towards));
+                    Self::render_upright_range(span, (end, end), false, shift, hint, accent);
+                }
+            }
+            return;
+        }
         let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
             return;
         };
-        let accent = crate::ui::theme::c(crate::ui::theme::theme().info);
         let x0 = first.x - 2.0;
         let x1 = last.x + last.width + 2.0;
         let y0 = first.y - 6.0;
@@ -1665,18 +1945,89 @@ impl PianoKeyboardRenderer {
         }
     }
 
+    /// The same overlay along an upright keyboard: the bracket stands left of the rows of
+    /// `lo..=hi`, the banner is right of the keys and the arrow points up or down.
+    fn render_upright_range(
+        (rect, low, high): (Rect, u8, u8),
+        (lo, hi): (u8, u8),
+        bracket: bool,
+        shift: Option<i8>,
+        hint: Option<i8>,
+        accent: Color,
+    ) {
+        let y0 = upright_row(rect, low, high, hi).0 - 2.0;
+        let (top, row) = upright_row(rect, low, high, lo);
+        let y1 = top + row + 2.0;
+        let (x0, x1) = (rect.x - 6.0, rect.right() + 2.0);
+        let t = 2.0;
+        if bracket {
+            draw_rectangle(x0, y0, t, y1 - y0, accent);
+            draw_rectangle(x0, y0, x1 - x0, t, accent);
+            draw_rectangle(x0, y1 - t, x1 - x0, t, accent);
+        }
+
+        if let Some(dir) = shift {
+            use crate::ui::kit::display::{CHIP_H, ChipTone, chip};
+            let text = if dir > 0 {
+                "LUMI octave up"
+            } else {
+                "LUMI octave down"
+            };
+            let y = (y0 + y1) / 2.0 - CHIP_H / 2.0;
+            chip((x1 + 8.0, y), text, ChipTone::Info, false);
+        }
+        if let Some(dir) = hint {
+            let mx = (x0 + x1) / 2.0;
+            let (by, d) = if dir > 0 {
+                (y0 - 4.0, -1.0)
+            } else {
+                (y1 + 4.0, 1.0)
+            };
+            draw_triangle(
+                Vec2::new(mx - 10.0, by),
+                Vec2::new(mx + 10.0, by),
+                Vec2::new(mx, by + 16.0 * d),
+                accent,
+            );
+        }
+    }
+
     /// Get keyboard layout (for compatibility)
     pub fn layout(&self) -> &KeyboardLayout {
         &self.layout
     }
 
-    /// Where a hit label for `note` goes: the key's centre x and the keyboard's top y, in
-    /// virtual coordinates. `None` for a note outside the keyboard's range.
+    /// Where a hit label for `note` goes, in virtual coordinates: the key's centre x and the
+    /// keyboard's top y; on an upright keyboard, so that the label stands right of the key.
+    /// `None` for a note outside the keyboard's range.
     pub fn key_anchor(&self, note: u8) -> Option<(f32, f32)> {
+        let key = self.keys.iter().find(|k| k.note == note)?;
+        if let Some(KeyboardFrame::Upright { rect, low, high }) = self.frame {
+            let (top, row) = upright_row(rect, low, high, note);
+            // The label is centred on x, and drawn above y by its gap and half its line.
+            let below = LABEL_GAP + TextStyle::H2.spec().line_height / 2.0;
+            return Some((rect.right() + HIT_ASIDE, top + row / 2.0 + below));
+        }
+        Some((key.x + key.width / 2.0, self.position.1))
+    }
+
+    /// Where the keys are drawn, lowest first.
+    pub fn key_spans(&self) -> Vec<KeySpan> {
         self.keys
             .iter()
-            .find(|k| k.note == note)
-            .map(|k| (k.x + k.width / 2.0, self.position.1))
+            .map(|k| KeySpan {
+                note: k.note,
+                x: k.x,
+                w: k.width,
+                sharp: k.is_sharp,
+            })
+            .collect()
+    }
+
+    /// The area the keyboard is drawn in.
+    pub fn rect(&self) -> Rect {
+        let ((x, y), (w, h)) = (self.position, self.size);
+        Rect::new(x, y, w, h)
     }
 
     /// Get current position
@@ -1699,6 +2050,124 @@ mod tests {
         let mut keyboard = PianoKeyboardRenderer::new(layout, &config);
         keyboard.set_position_and_size(0.0, 0.0, width, 216.0);
         keyboard
+    }
+
+    const UPRIGHT: Rect = Rect::new(112.0, 290.0, 200.0, 770.0);
+
+    fn upright(low: u8, high: u8) -> PianoKeyboardRenderer {
+        let mut k = keyboard(NoteNaming::English, KeyNames::Off, 1824.0);
+        k.set_frame(Some(KeyboardFrame::Upright {
+            rect: UPRIGHT,
+            low,
+            high,
+        }));
+        k
+    }
+
+    #[test]
+    fn every_semitone_of_an_upright_keyboard_has_an_equal_row() {
+        let k = upright(48, 72);
+        assert_eq!(k.keys.len(), 25);
+        let row = 770.0 / 25.0;
+        for (i, key) in k.keys.iter().enumerate() {
+            assert_eq!(key.note, 48 + i as u8);
+            let (top, h) = upright_row(UPRIGHT, 48, 72, key.note);
+            assert_eq!(h, row);
+            assert!((top - (290.0 + (72 - key.note) as f32 * row)).abs() < 1e-3);
+            assert_eq!(key.x, 112.0);
+            if key.is_sharp {
+                assert!((key.y - top).abs() < 1e-3 && (key.height - row).abs() < 1e-3);
+                assert!((key.width - 124.0).abs() < 1e-3);
+            } else {
+                assert!(key.y <= top && key.y + key.height >= top + row);
+                assert_eq!(key.width, 200.0);
+            }
+        }
+        // The white keys cover the whole height without a gap.
+        let mut whites: Vec<&VisualKey> = k.keys.iter().filter(|k| !k.is_sharp).collect();
+        whites.reverse();
+        assert!((whites[0].y - 290.0).abs() < 1e-3);
+        for pair in whites.windows(2) {
+            assert!((pair[0].y + pair[0].height - pair[1].y).abs() < 1e-3);
+        }
+        let last = whites[whites.len() - 1];
+        assert!((last.y + last.height - 1060.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_press_on_an_upright_key_finds_what_is_drawn_there() {
+        let k = upright(48, 72);
+        for note in 48..=72u8 {
+            let (top, row) = upright_row(UPRIGHT, 48, 72, note);
+            let y = top + row / 2.0;
+            // On the key's own row: at its near end the key itself, past the black keys
+            // the white key under it.
+            assert_eq!(k.get_key_at_position(Vec2::new(150.0, y)), Some(note));
+            let far = k.get_key_at_position(Vec2::new(300.0, y)).unwrap();
+            assert!(!is_black(far));
+            assert!(far.abs_diff(note) <= 1);
+            if !is_black(note) {
+                assert_eq!(far, note);
+            }
+        }
+        assert_eq!(k.get_key_at_position(Vec2::new(400.0, 600.0)), None);
+    }
+
+    #[test]
+    fn anchors_stand_right_of_their_upright_key() {
+        let k = upright(48, 72);
+        let line = TextStyle::H2.spec().line_height;
+        for note in [48, 61, 72] {
+            let (x, y) = k.key_anchor(note).unwrap();
+            let (top, row) = upright_row(UPRIGHT, 48, 72, note);
+            assert!(x > UPRIGHT.right());
+            assert!((y - LABEL_GAP - line / 2.0 - (top + row / 2.0)).abs() < 1e-3);
+        }
+        assert_eq!(k.key_anchor(47), None);
+        assert_eq!(k.key_anchor(73), None);
+    }
+
+    #[test]
+    fn a_lumi_range_off_the_upright_keys_is_still_announced_at_that_end() {
+        use crate::ui::kit::testing::drawn_at_scale;
+        let k = upright(48, 72);
+        let chip = |range| {
+            let drawn = drawn_at_scale(100, || {
+                k.render_lumi_range(Some(range), Some(1), None);
+            });
+            drawn
+                .iter()
+                .find(|d| d.text == "LUMI octave up")
+                .map(|d| d.y + d.h / 2.0)
+                .expect("the banner")
+        };
+        let row = UPRIGHT.h / 25.0;
+        assert!((chip((84, 107)) - (UPRIGHT.y + row / 2.0)).abs() < 2.0);
+        assert!((chip((21, 44)) - (UPRIGHT.bottom() - row / 2.0)).abs() < 2.0);
+    }
+
+    #[test]
+    fn leaving_a_frame_gives_the_same_keys_as_before() {
+        let fresh = keyboard(NoteNaming::English, KeyNames::Off, 1824.0);
+        let mut k = PianoKeyboardRenderer::new(fresh.layout.clone(), &Config::for_tests());
+        let spans = k.key_spans();
+        let rect = k.rect();
+        k.handle_note_event(60, 90);
+        k.set_frame(Some(KeyboardFrame::Upright {
+            rect: UPRIGHT,
+            low: 70,
+            high: 94,
+        }));
+        // A held key outside the frame's range is left out, and is still held.
+        assert!(k.key_anchor(60).is_none());
+        k.handle_note_event(20, 90);
+        k.handle_note_event(127, 90);
+        k.set_frame(Some(KeyboardFrame::Horizontal { rect: UPRIGHT }));
+        assert_eq!(k.rect(), UPRIGHT);
+        k.set_frame(None);
+        assert_eq!(k.key_spans(), spans);
+        assert_eq!(k.rect(), rect);
+        assert!(k.get_render_key(60).unwrap().animation.is_pressed());
     }
 
     #[test]

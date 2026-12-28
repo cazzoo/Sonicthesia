@@ -162,6 +162,16 @@ const CHIP_PAD: f32 = 20.0;
 const CHIP_DOT: f32 = 6.0;
 const CHIP_GAP: f32 = 12.0;
 
+/// Where the Wait cue stands over keys of `rect` that reach the note map's end,
+/// `keyboard_top` being where the HUD's lower parts end: keys that tall have no room above
+/// them, so it goes on their top.
+pub fn tall_keys_chip_top(rect: crate::ui::layout::Rect, keyboard_top: f32) -> Option<f32> {
+    (keyboard_top > rect.y).then_some(rect.y + TALL_CHIP_GAP)
+}
+
+/// Between the top of tall keys and the Wait cue.
+const TALL_CHIP_GAP: f32 = 8.0;
+
 /// A pulsing chip above the keyboard naming the notes the song is waiting for.
 pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
     if !view.wait_mode
@@ -178,7 +188,8 @@ pub fn render_wait_chip(view: &HudView, canvas: (f32, f32), clock: f32) {
     );
     let style = TextStyle::BodyStrong;
     let w = text_width(&text, style) + 2.0 * CHIP_PAD + 2.0 * CHIP_DOT + CHIP_GAP;
-    let r = Rect::new((canvas.0 - w) / 2.0, view.keyboard_top - 64.0, w, CHIP_H);
+    let top = view.wait_chip_top.unwrap_or(view.keyboard_top - 64.0);
+    let r = Rect::new((canvas.0 - w) / 2.0, top, w, CHIP_H);
     paint_floating_panel(r.kit(), CHIP_H / 2.0);
     let pulse = if reduce_motion() {
         1.0
@@ -424,6 +435,49 @@ mod tests {
                 .iter()
                 .any(|d| d.text == "Lesson 3 \u{b7} Right hand, slow")
         );
+    }
+
+    #[test]
+    fn the_wait_chip_covers_no_name_of_tall_keys() {
+        use crate::render::note_view::keyboard_frame;
+        use crate::render::ply::piano_keyboard::{KeyboardFrame, PianoKeyboardRenderer};
+        use crate::ui::kit::testing::{assert_no_problems, drawn_at_scale, texts_overlapping};
+        use neothesia_core::config::{Config, KeyNames, NoteView};
+
+        let mut config = Config::for_tests();
+        config.set_key_names(KeyNames::All);
+        let layout = piano_layout::KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(config.piano_range()),
+        );
+        for pct in [100u16, 130] {
+            let mut keys = PianoKeyboardRenderer::new(layout.clone(), &config);
+            let scale = f32::from(pct) / 100.0;
+            let canvas = (1920.0, 1080.0);
+            let frame = keyboard_frame(NoteView::KeysOnly, canvas, 720.0, scale, (48, 72));
+            let Some(KeyboardFrame::Horizontal { rect }) = frame else {
+                panic!("tall keys");
+            };
+            let view = HudView {
+                wait_mode: true,
+                waiting_notes: vec![67],
+                keyboard_top: rect.bottom(),
+                wait_chip_top: tall_keys_chip_top(rect, rect.bottom()),
+                ..Default::default()
+            };
+            let drawn = drawn_at_scale(pct, || {
+                keys.set_frame(frame);
+                keys.render();
+                render_wait_chip(&view, canvas, 0.0);
+            });
+            let chip = drawn.iter().find(|d| d.text == "Waiting for G4").unwrap();
+            assert!(chip.y >= rect.y && chip.y < rect.y + 60.0);
+            assert!(drawn.len() > 20, "the keys are named");
+            assert_no_problems(&format!("wait chip at {pct}%"), texts_overlapping(&drawn));
+        }
+        // Keys under the note map keep the chip above them.
+        let low = crate::ui::layout::Rect::new(48.0, 671.0, 1824.0, 389.0);
+        assert_eq!(tall_keys_chip_top(low, 671.0), None);
     }
 
     #[test]

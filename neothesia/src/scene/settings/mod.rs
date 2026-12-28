@@ -372,7 +372,8 @@ impl SettingsScene {
             | SettingsInteraction::AccidentalsSelected(_)
             | SettingsInteraction::KeyNamesSelected(_)
             | SettingsInteraction::FallingNoteNames(_)
-            | SettingsInteraction::NoteColoursSelected(_) => {
+            | SettingsInteraction::NoteColoursSelected(_)
+            | SettingsInteraction::NoteViewSelected(_) => {
                 if data::apply(&mut ctx.config, &mut self.replaced_theme, &interaction) {
                     ctx.config.save();
                 }

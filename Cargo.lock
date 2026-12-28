@@ -2733,6 +2733,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sheet-model",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -4245,6 +4246,14 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "sheet-model"
+version = "0.1.0"
+dependencies = [
+ "course-model",
+ "midi-file",
 ]
 
 [[package]]

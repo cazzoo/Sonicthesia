@@ -21,6 +21,7 @@ env_logger.workspace = true
 neothesia-core.workspace = true
 midi-file.workspace = true
 course-model.workspace = true
+sheet-model.workspace = true
 community-proto.workspace = true
 # Audio decoding only: no model runtime in the game.
 neothesia-ai = { path = "../neothesia-ai", default-features = false }

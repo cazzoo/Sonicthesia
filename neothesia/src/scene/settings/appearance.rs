@@ -2,7 +2,7 @@
 //! motion). Both show the same theme and motion state; a change in one is visible in the other.
 
 use midi_file::Hand;
-use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming};
+use neothesia_core::config::{Accidentals, KeyNames, NoteColours, NoteNaming, NoteView};
 use neothesia_core::design::studio::{TextStyle, ThemeKind, radius, size, space, with_text_scale};
 use piano_layout::KeyboardLayout;
 
@@ -20,6 +20,7 @@ use crate::render::ply::piano_keyboard::KeyboardTheme;
 use crate::render::ply::waterfall::{draw_note_bar, draw_note_label};
 use crate::settings::SettingsInteraction;
 use crate::ui::kit::button::with_alpha;
+use crate::ui::kit::choice_grid::{choice_grid, choice_grid_height, choice_grid_rects};
 use crate::ui::kit::display::{KBD_H, kbd, kbd_width};
 use crate::ui::kit::icon::Icon;
 use crate::ui::kit::segmented::{segmented, segmented_fit, segmented_fit_width};
@@ -449,6 +450,18 @@ fn note_row(values: &Values, row: usize) -> SettingRow<'static> {
     }
 }
 
+const VIEW_COLUMNS: usize = 3;
+
+/// The note view row: its title, and the grid under it.
+fn view_row() -> SettingRow<'static> {
+    SettingRow {
+        title: "Note view",
+        help: Some("How the notes come to you while you play."),
+        extra_h: choice_grid_height(NoteView::BUILT.len(), VIEW_COLUMNS),
+        ..Default::default()
+    }
+}
+
 // ---------------------------------------------------------------- appearance
 
 fn app_tile_h() -> f32 {
@@ -482,6 +495,9 @@ pub(super) struct Layout {
     /// The segmented controls, in the order of the rows without the toggle.
     pub note_choices: [Rect; 4],
     pub labels_toggle: Rect,
+    pub view_row: Rect,
+    /// One button per view that can be chosen.
+    pub view_buttons: Vec<Rect>,
     pub motion_row: Rect,
     pub motion_toggle: Rect,
 }
@@ -502,8 +518,9 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
     ));
     let note_heights: [f32; 5] =
         [0, 1, 2, 3, 4].map(|i| setting_row_height(&note_row(values, i), inner));
+    let view_h = setting_row_height(&view_row(), inner);
     let notes_card = stack.next(settings_card_height(
-        PREVIEW_STAGE_H + TILES_PAD_BOTTOM + note_heights.iter().sum::<f32>(),
+        PREVIEW_STAGE_H + TILES_PAD_BOTTOM + note_heights.iter().sum::<f32>() + view_h,
     ));
     let motion_card = stack.next(settings_card_height(motion_h));
 
@@ -546,6 +563,10 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         row
     });
     let control = |i: usize| setting_row_control(note_rows[i], &note_row(values, i));
+    let view_rect = Rect::new(body.x, y, body.w, view_h);
+    let grid = setting_row_extra(view_rect, &view_row());
+    let view_buttons =
+        choice_grid_rects(grid.x, grid.y, grid.w, NoteView::BUILT.len(), VIEW_COLUMNS);
 
     let body = settings_card_content(motion_card);
     let motion_row = Rect::new(body.x, body.y, body.w, motion_h);
@@ -553,6 +574,8 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
         cards: [theme_card, piano_card, notes_card, motion_card],
         notes_preview,
         note_rows,
+        view_row: view_rect,
+        view_buttons,
         note_choices: CHOICE_ROWS.map(control),
         labels_toggle: toggle_rect(control(TOGGLE_ROW)),
         app_tiles,
@@ -646,6 +669,17 @@ pub fn draw(values: &Values, rect: Rect, out: &mut Outcome) {
     if let Some(on) = flip("falling_names", l.labels_toggle, values.note_labels) {
         out.interactions
             .push(SettingsInteraction::FallingNoteNames(on));
+    }
+
+    setting_row(id("note_view_row"), l.view_row, &view_row());
+    let labels: Vec<&str> = NoteView::BUILT.iter().map(|v| v.label()).collect();
+    let chosen = NoteView::BUILT
+        .iter()
+        .position(|v| *v == values.note_view.shown())
+        .unwrap_or(0);
+    if let Some(k) = choice_grid(id("note_view"), &l.view_buttons, &labels, chosen) {
+        out.interactions
+            .push(SettingsInteraction::NoteViewSelected(NoteView::BUILT[k]));
     }
 
     settings_card(l.cards[3], "Motion");

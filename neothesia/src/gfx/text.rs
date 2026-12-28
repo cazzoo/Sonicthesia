@@ -36,6 +36,8 @@ const SORA_700: &[u8] = font_bytes!("Sora-Bold.ttf");
 const SORA_800: &[u8] = font_bytes!("Sora-ExtraBold.ttf");
 const INTER_500: &[u8] = font_bytes!("Inter-Medium.ttf");
 const INTER_600: &[u8] = font_bytes!("Inter-SemiBold.ttf");
+/// Bravura (SIL OFL, `assets/fonts/OFL-Bravura.txt`): the music symbols, at SMuFL points.
+const BRAVURA: &[u8] = font_bytes!("Bravura.otf");
 const MONO: &[u8] = font_bytes!("JetBrainsMono-Regular.ttf");
 
 /// Which typeface to draw with.
@@ -48,6 +50,8 @@ pub enum Font {
     Sora800,
     Inter500,
     Inter600,
+    /// Music symbols only.
+    Music,
     /// JetBrains Mono, for code.
     Mono,
 }
@@ -61,6 +65,7 @@ impl Font {
             Font::Sora800 => FontFamily::Name("sora-800".into()),
             Font::Inter500 => FontFamily::Name("inter-500".into()),
             Font::Inter600 => FontFamily::Name("inter-600".into()),
+            Font::Music => FontFamily::Name("music".into()),
             Font::Mono => FontFamily::Name("mono".into()),
         }
     }
@@ -100,6 +105,7 @@ pub fn font_definitions() -> FontDefinitions {
         ("Sora-ExtraBold", SORA_800),
         ("Inter-Medium", INTER_500),
         ("Inter-SemiBold", INTER_600),
+        ("Bravura", BRAVURA),
         ("JetBrainsMono-Regular", MONO),
     ] {
         defs.font_data
@@ -132,6 +138,7 @@ pub fn font_definitions() -> FontDefinitions {
     for (family, first) in [
         ("inter-500", "Inter-Medium"),
         ("inter-600", "Inter-SemiBold"),
+        ("music", "Bravura"),
         ("mono", "JetBrainsMono-Regular"),
     ] {
         defs.families
@@ -264,6 +271,21 @@ pub(super) fn draw_spaced(
         shapes.push(Shape::galley(pos, galley, c));
     });
     dims
+}
+
+/// Draw a SMuFL symbol with its origin exactly at `(x, y)`, on a staff whose lines are
+/// `space` apart. One em of a SMuFL font is four staff spaces and its origins sit on the
+/// baseline.
+pub fn draw_glyph(glyph: char, x: f32, y: f32, space: f32, color: Color) {
+    let mut buffer = [0; 4];
+    draw(
+        glyph.encode_utf8(&mut buffer),
+        x,
+        y,
+        4.0 * space,
+        Font::Music,
+        color,
+    );
 }
 
 /// Draw `text` in the body font with its baseline at `y`.

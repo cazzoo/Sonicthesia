@@ -709,6 +709,25 @@ pub fn draw_convex(points: &[Vec2], color: Color) {
     });
 }
 
+/// A rectangle shading from `top` at its top edge to `bottom` at its bottom edge.
+pub fn draw_gradient_rect(area: crate::ui::layout::Rect, top: Color, bottom: Color) {
+    if area.w <= 0.0 || area.h <= 0.0 || (top.a <= 0.0 && bottom.a <= 0.0) {
+        return;
+    }
+    paint(|t, s| {
+        let r = rect(t, area.x, area.y, area.w, area.h);
+        let mut mesh = egui::Mesh::default();
+        let (top, bottom) = (top.to_egui(), bottom.to_egui());
+        mesh.colored_vertex(r.left_top(), top);
+        mesh.colored_vertex(r.right_top(), top);
+        mesh.colored_vertex(r.right_bottom(), bottom);
+        mesh.colored_vertex(r.left_bottom(), bottom);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        s.push(Shape::mesh(mesh));
+    });
+}
+
 /// Triangles sharing edges, with no anti-aliasing so no seam shows between them. For a
 /// concave shape; smooth its outline with lines of the same colour.
 pub fn draw_triangles(points: &[Vec2], triangles: &[[u32; 3]], color: Color) {
@@ -725,6 +744,137 @@ pub fn draw_triangles(points: &[Vec2], triangles: &[[u32; 3]], color: Color) {
             mesh.add_triangle(a, b, c);
         }
         s.push(Shape::mesh(mesh));
+    });
+}
+
+/// [`draw_gradient_rect`] from the left edge to the right one.
+pub fn draw_gradient_rect_across(area: crate::ui::layout::Rect, left: Color, right: Color) {
+    if area.w <= 0.0 || area.h <= 0.0 || (left.a <= 0.0 && right.a <= 0.0) {
+        return;
+    }
+    paint(|t, s| {
+        let r = rect(t, area.x, area.y, area.w, area.h);
+        let mut mesh = egui::Mesh::default();
+        let (left, right) = (left.to_egui(), right.to_egui());
+        mesh.colored_vertex(r.left_top(), left);
+        mesh.colored_vertex(r.right_top(), right);
+        mesh.colored_vertex(r.right_bottom(), right);
+        mesh.colored_vertex(r.left_bottom(), left);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        s.push(Shape::mesh(mesh));
+    });
+}
+
+/// A line through `points`, `thickness` wide.
+pub fn draw_polyline(points: &[Vec2], thickness: f32, color: Color) {
+    if points.len() < 2 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        let points = points.iter().map(|p| t.apply(p.x, p.y)).collect();
+        let stroke = Stroke::new(thickness * t.scale, color.to_egui());
+        s.push(egui::epaint::PathShape::line(points, stroke).into());
+    });
+}
+
+/// Every corner of a convex polygon moved `by` px inwards (outwards when negative), along
+/// both its edges.
+fn inset_convex(points: &[Vec2], by: f32) -> Vec<Vec2> {
+    let n = points.len();
+    // Which way the corners go round.
+    let turn: f32 = (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f32>()
+        .signum();
+    let normal = |a: Vec2, b: Vec2| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len = dx.hypot(dy).max(1e-6);
+        Vec2::new(-dy / len * turn, dx / len * turn)
+    };
+    (0..n)
+        .map(|i| {
+            let p = points[i];
+            let before = normal(points[(i + n - 1) % n], p);
+            let after = normal(p, points[(i + 1) % n]);
+            // Very sharp corners are cut short instead of running away.
+            let k = by / (1.0 + before.x * after.x + before.y * after.y).max(0.25);
+            Vec2::new(
+                p.x + (before.x + after.x) * k,
+                p.y + (before.y + after.y) * k,
+            )
+        })
+        .collect()
+}
+
+/// A mesh of the polygon grown or shrunk by each distance (inwards when positive) in its
+/// colour, joined ring to ring; the innermost ring is filled when `fill` is set.
+fn draw_rings(points: &[Vec2], rings: &[(f32, egui::Color32)], fill: bool, t: &Transform) -> Shape {
+    let mut mesh = egui::Mesh::default();
+    for &(by, colour) in rings {
+        for p in inset_convex(points, by) {
+            mesh.colored_vertex(t.apply(p.x, p.y), colour);
+        }
+    }
+    let n = points.len() as u32;
+    for ring in 0..rings.len() as u32 - 1 {
+        for i in 0..n {
+            let (a, b) = (ring * n + i, ring * n + (i + 1) % n);
+            mesh.add_triangle(a, b, b + n);
+            mesh.add_triangle(a, b + n, a + n);
+        }
+    }
+    if fill {
+        let last = (rings.len() as u32 - 1) * n;
+        for i in 1..n - 1 {
+            mesh.add_triangle(last, last + i, last + i + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
+/// [`draw_convex`] for thin and sharp-cornered shapes: its soft edge never runs out into a
+/// spike past a corner.
+pub fn draw_convex_soft(points: &[Vec2], color: Color) {
+    if points.len() < 3 || color.a <= 0.0 {
+        return;
+    }
+    paint(|t, s| {
+        // Half a physical px of feathering on each side of the edge.
+        let soft = 0.5 / t.scale;
+        let rings = [(-soft, egui::Color32::TRANSPARENT), (soft, color.to_egui())];
+        s.push(draw_rings(points, &rings, true, t));
+    });
+}
+
+/// The border of a convex polygon, `width` wide and wholly inside it, with soft edges and
+/// no spikes at the corners. The width is cut where the polygon is too small for it.
+pub fn draw_convex_ring(points: &[Vec2], width: f32, color: Color) {
+    let n = points.len();
+    if n < 3 || color.a <= 0.0 {
+        return;
+    }
+    let shortest = (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            (b.x - a.x).hypot(b.y - a.y)
+        })
+        .fold(f32::INFINITY, f32::min);
+    let width = width.min(shortest * 0.4);
+    paint(|t, s| {
+        let soft = 0.5 / t.scale;
+        let solid = color.to_egui();
+        let clear = egui::Color32::TRANSPARENT;
+        let rings = [
+            (-soft, clear),
+            (soft, solid),
+            (width - soft, solid),
+            (width + soft, clear),
+        ];
+        s.push(draw_rings(points, &rings, false, t));
     });
 }
 
@@ -752,6 +902,31 @@ pub fn get_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_polygon_is_inset_by_the_same_width_on_every_side_in_either_direction() {
+        let square = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let mut back = square;
+        back.reverse();
+        for points in [square, back] {
+            for (p, inner) in points.iter().zip(inset_convex(&points, 2.0)) {
+                assert!((inner.x - p.x.clamp(2.0, 8.0)).abs() < 1e-4);
+                assert!((inner.y - p.y.clamp(2.0, 8.0)).abs() < 1e-4);
+            }
+        }
+        // A needle-like corner does not shoot off.
+        let needle = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(100.0, 1.0),
+            Vec2::new(100.0, -1.0),
+        ];
+        assert!(inset_convex(&needle, 2.0)[0].x.abs() < 20.0);
+    }
 
     #[test]
     fn letterbox_fits_and_centres() {
@@ -900,6 +1075,47 @@ mod tests {
         // Virtual 1920×1080 at half size: the clip is y 100..300 in points.
         let clipped = Rect::from_min_max(pos2(0.0, 100.0), pos2(960.0, 300.0));
         assert_eq!(clips, vec![screen, clipped, screen]);
+    }
+
+    #[test]
+    fn polygons_and_gradients_follow_the_transform_and_the_clip() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, evec2(960.0, 540.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            begin_frame(ui.ctx());
+            set_virtual_camera(VIRTUAL_W);
+            push_clip(0.0, 0.0, 200.0, 200.0);
+            set_paint_offset(20.0);
+            draw_convex(
+                &[
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(100.0, 0.0),
+                    Vec2::new(100.0, 100.0),
+                ],
+                WHITE,
+            );
+            draw_gradient_rect(
+                crate::ui::layout::Rect::new(0.0, 0.0, 100.0, 40.0),
+                WHITE,
+                Color::new(1.0, 1.0, 1.0, 0.0),
+            );
+            clear_paint_offset();
+            pop_clip();
+            end_frame();
+        });
+        out.textures_delta.clear();
+        assert_eq!(out.shapes.len(), 2);
+        // Half-size window: 20 virtual px of paint offset is 10 points.
+        for shape in &out.shapes {
+            let bounds = shape.shape.visual_bounding_rect();
+            assert!((bounds.min.x - 10.0).abs() < 1.0, "{bounds:?}");
+            assert!((bounds.max.x - 60.0).abs() < 1.0, "{bounds:?}");
+            // The clip was set before the offset, so it stays put.
+            assert_eq!(shape.clip_rect.max, pos2(100.0, 100.0));
+        }
     }
 
     #[test]
