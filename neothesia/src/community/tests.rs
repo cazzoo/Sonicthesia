@@ -855,3 +855,29 @@ fn a_shared_light_plugin_is_listed_fetched_installed_and_then_updated() {
     load(&mut st, &mut list);
     assert_eq!(list.row_status(&list.items[0]), RowStatus::Download);
 }
+
+#[test]
+fn a_request_stays_pending_until_its_answer_is_taken_in() {
+    use super::{CommunityState, Op, Request, Response};
+    // Nothing listens on this port: `Info` is answered with a failure at once.
+    let base = tempfile::tempdir().unwrap();
+    let mut st = CommunityState::new(
+        Some(closed_url().as_str()),
+        base.path().join("l.db"),
+        Some(base.path().to_path_buf()),
+    );
+    st.submit(Request::Info);
+    // Without pumping, the answer may already be in the channel, yet it is not taken in.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        st.busy(),
+        "the request is pending until its answer is taken in"
+    );
+    // Taking the answer in clears the request, and the answer is there for the page.
+    st.pump();
+    assert!(!st.busy());
+    assert!(matches!(
+        st.poll().as_slice(),
+        [Response::Failed { op: Op::Info, .. }]
+    ));
+}
