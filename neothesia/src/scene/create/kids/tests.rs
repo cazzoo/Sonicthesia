@@ -1,10 +1,16 @@
 use std::path::Path;
 
+use community_proto::api::{ItemKind, ItemSummary};
 use kids_pack::{Activity, PackKind, Picture};
 use midi_file::midly::{MidiMessage, num::u7};
 
 use super::*;
+use crate::community::testutil::start_server;
+use crate::community::{CommunityState, Request, Response};
 use crate::profiles::ProfileStore;
+use crate::scene::community::kids_add::AddDialog;
+use crate::scene::community::kids_list::{KidsChip, KidsList, KidsStatus};
+use crate::scene::community::kids_share::tests::share_through;
 use crate::ui::kit::input::FrameInput;
 use crate::ui::kit::testing::{drawn_at_scale, frame};
 use crate::ui::layout::Rect;
@@ -368,4 +374,143 @@ fn the_start_page_says_which_were_shared_and_deleting_forgets_it() {
         0
     );
     crate::ui::kit::reset();
+}
+
+/// One state of the client, pumped until an answer satisfies `pick`.
+fn answer<T>(st: &mut CommunityState, request: Request, pick: impl Fn(Response) -> Option<T>) -> T {
+    st.submit(request);
+    let start = std::time::Instant::now();
+    loop {
+        assert!(start.elapsed().as_secs() < 15, "timed out");
+        st.pump();
+        if let Some(found) = st.poll().into_iter().find_map(&pick) {
+            return found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// The community's "For kids" tab, asked for these, as this computer shows it.
+fn listed(st: &mut CommunityState, root: &Path, chip: KidsChip, search: &str) -> KidsList {
+    let mut list = KidsList::new();
+    list.set_chip(chip);
+    list.search.text = search.into();
+    let request = list.request();
+    let (query, filter, page) = answer(st, request, |r| match r {
+        Response::KidsListed {
+            query,
+            filter,
+            page,
+        } => Some((query, filter, page)),
+        _ => None,
+    });
+    assert!(list.apply_page(&query, filter, page));
+    list.read_installed(root);
+    list
+}
+
+fn add_dialog(st: &mut CommunityState, root: &Path, item: &ItemSummary) -> AddDialog {
+    let mut dialog = AddDialog::new(item.clone(), root, false);
+    let (id, pack) = answer(st, Request::FetchKidsPack(item.id.clone()), |r| match r {
+        Response::KidsPack { id, pack } => Some((id, pack)),
+        _ => None,
+    });
+    dialog.answer(&id, Ok(pack));
+    dialog
+}
+
+#[test]
+fn made_shared_added_played_updated_and_deleted() {
+    let server = start_server(|_| {});
+    let grown_up = tempfile::tempdir().unwrap();
+    let dir = grown_up.path();
+    let mut st = CommunityState::new(
+        Some(server.url.as_str()),
+        dir.join("library.db"),
+        Some(dir.to_path_buf()),
+    );
+
+    // A course of two stones, played on a real keyboard.
+    let mut scene = scene(dir, None);
+    scene.apply(Act::New(PackKind::Course), 0.0);
+    scene.title.text = "Au clair de la lune".into();
+    scene.take_title(0.0);
+    for note in [60, 60, 62] {
+        midi(&mut scene, note);
+    }
+    scene.apply(Act::AddStone, 0.0);
+    scene.apply(Act::Activity(Activity::Light), 0.0);
+    midi(&mut scene, 64);
+    scene.save();
+    let id = scene.draft.as_ref().unwrap().id().to_string();
+
+    share_through(&mut st, dir, &id, "moonlit_keys", 4);
+    scene.share_ended(KidsShareEnd::Closed);
+    assert_eq!(scene.draft.as_ref().unwrap().pack().age, 4);
+
+    // Listed, with the filters.
+    let other = tempfile::tempdir().unwrap();
+    let root = other.path();
+    let nova = {
+        let mut store = ProfileStore::open(root).unwrap();
+        let id = store.create("Nova").unwrap().id.clone();
+        store.set_kids(&id, true).unwrap();
+        kids_packs::children(root).remove(0)
+    };
+    for (chip, search, found) in [
+        (KidsChip::All, "", 1),
+        (KidsChip::Courses, "clair", 1),
+        (KidsChip::Age4, "", 1),
+        (KidsChip::Games, "", 0),
+        (KidsChip::Age5, "", 0),
+        (KidsChip::All, "nothing like it", 0),
+    ] {
+        let list = listed(&mut st, root, chip, search);
+        assert_eq!(list.items.len(), found, "{chip:?} {search}");
+    }
+    let item = listed(&mut st, root, KidsChip::All, "").items.remove(0);
+    assert_eq!(
+        (item.version, item.subtitle.as_str()),
+        (1, "Course, 2 stones")
+    );
+
+    // Fetched and added for a child, who plays the first stone.
+    let mut dialog = add_dialog(&mut st, root, &item);
+    // The only child is already chosen.
+    assert_eq!(dialog.confirm(), Some(Ok("Added for Nova".into())));
+    let added = kids_packs::added(&nova.data_dir).remove(0);
+    let stone = added.pack.stones[0].id;
+    let alone = crate::scene::kids::learn::Mark::Alone;
+    kids_packs::save_mark(&nova.data_dir, &added.key, stone, alone, 7).unwrap();
+
+    // Changed and shared again.
+    midi(&mut scene, 65);
+    scene.save();
+    share_through(&mut st, dir, &id, "moonlit_keys", 4);
+    scene.share_ended(KidsShareEnd::Closed);
+
+    let list = listed(&mut st, root, KidsChip::All, "");
+    let newer = list.items[0].clone();
+    assert_eq!(newer.version, 2);
+    assert_eq!(list.status(&newer), KidsStatus::Update);
+    let mut dialog = add_dialog(&mut st, root, &newer);
+    assert_eq!(dialog.confirm(), Some(Ok("Updated for Nova".into())));
+    let updated = kids_packs::added(&nova.data_dir).remove(0);
+    assert_eq!(updated.pack.stones[1].notes, [2, 3]);
+    assert_eq!(updated.state.marks[&stone].mark(), alone);
+    assert_eq!(updated.state.origin.unwrap().version, 2);
+    let list = listed(&mut st, root, KidsChip::All, "");
+    assert_eq!(list.status(&newer), KidsStatus::Added);
+
+    // The owner takes it down; the child keeps their copy.
+    let request = Request::DeleteItem {
+        kind: ItemKind::KidsPack,
+        id: newer.id.clone(),
+    };
+    answer(&mut st, request, |r| match r {
+        Response::ItemDeleted { id, .. } => Some(id),
+        _ => None,
+    });
+    assert!(listed(&mut st, root, KidsChip::All, "").items.is_empty());
+    assert_eq!(kids_packs::added(&nova.data_dir).len(), 1);
 }

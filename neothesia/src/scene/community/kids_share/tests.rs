@@ -1,6 +1,7 @@
 use community_proto::api::{Account, ApiError, ApiErrorCode, ItemSummary};
 
 use super::*;
+use crate::community::CommunityState;
 use crate::scene::community::kids_add::tests::{item, pack};
 
 pub(crate) const ID: &str = "frere-jacques-1";
@@ -153,4 +154,47 @@ impl KidsShareForm {
         self.sending = true;
         self.apply(shared(id));
     }
+}
+
+/// Send a request and give its answers to the form until `done`.
+fn settle(
+    st: &mut CommunityState,
+    form: &mut KidsShareForm,
+    done: impl Fn(&KidsShareForm) -> bool,
+) {
+    let start = std::time::Instant::now();
+    while !done(form) {
+        assert!(
+            start.elapsed().as_secs() < 15,
+            "timed out: {:?}",
+            form.error
+        );
+        st.pump();
+        for response in st.poll_where(|r| form.wants(r)) {
+            form.apply(response);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Share the draft as the editor's dialog does, clicking what a grown-up would: a nickname
+/// first when this computer has none, then the age, the rights tick and Share.
+pub(crate) fn share_through(st: &mut CommunityState, dir: &Path, id: &str, nick: &str, age: u8) {
+    let known = st.account.as_ref().map(|a| a.nickname.clone());
+    let (mut form, request) = KidsShareForm::open(dir, id, true, known, st.has_key);
+    assert!(request.is_none());
+    if let Step::Nickname(nickname) = &mut form.step {
+        nickname.nick.type_in(nick, 0);
+        let request = form.perform(Act::CreateAccount).0.unwrap();
+        st.submit(request);
+        settle(st, &mut form, |f| matches!(f.step, Step::Recovery(_)));
+        form.perform(Act::RecoverySaved);
+    }
+    assert!(matches!(form.step, Step::Form));
+    form.age = age;
+    assert!(form.perform(Act::Share).0.is_none(), "not without the tick");
+    form.rights = true;
+    st.submit(form.perform(Act::Share).0.unwrap());
+    settle(st, &mut form, |f| matches!(f.step, Step::Shared));
+    assert_eq!(form.perform(Act::Close).1, Some(KidsShareEnd::Closed));
 }

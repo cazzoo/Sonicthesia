@@ -931,4 +931,4 @@ pub fn scan_directories(configured: Vec<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod testutil;
+pub(crate) mod testutil;
