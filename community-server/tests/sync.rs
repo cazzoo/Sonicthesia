@@ -369,3 +369,32 @@ async fn deleting_the_space_or_the_account() {
     assert!(t.state.file_path(&song_id(&both)).exists());
     assert_eq!(sync(&t, &a, &mut Seen::default(), vec![]).await.0, 404);
 }
+
+#[tokio::test]
+async fn conflicts_stop_at_the_page_size_and_the_rest_is_left_for_later() {
+    let t = test_app();
+    let a = t.account("alice").await;
+    let big = "x".repeat(256 * 1024);
+    let mut writer = Seen::default();
+    for n in 0..10 {
+        ok(
+            &t,
+            &a,
+            &mut writer,
+            vec![push("xp", &format!("r{n}"), 0, &big)],
+        )
+        .await;
+    }
+    let mut stale: Vec<Value> = (0..10)
+        .map(|n| push("xp", &format!("r{n}"), 0, "1"))
+        .collect();
+    stale.push(push("xp", "new", 0, "1"));
+    let mut reader = Seen::default();
+    let v = ok(&t, &a, &mut reader, stale).await;
+    // 8 bodies of 256 KiB are 2 MiB: what follows is neither judged nor written.
+    assert_eq!(v["conflicts"].as_array().unwrap().len(), 8);
+    assert_eq!(v["accepted"], json!([]));
+    assert_eq!(count(&t, "sync_records", &a), 10);
+    // The records left out are not hidden from the changes, or `since` would pass them.
+    assert_eq!(ids(&v, "changes"), ["r8", "r9"]);
+}
