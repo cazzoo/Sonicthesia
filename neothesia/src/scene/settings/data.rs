@@ -129,6 +129,8 @@ pub fn leave_event(interaction: &SettingsInteraction) -> Option<NeothesiaEvent> 
             ShareTarget::LightPlugin(key.clone()),
         )),
         SettingsInteraction::GetLightPlugins => Some(NeothesiaEvent::ShowCommunityPlugins),
+        SettingsInteraction::AddPlaces => Some(NeothesiaEvent::ShowCommunity),
+        SettingsInteraction::GetSpaceBack => Some(NeothesiaEvent::ShowGetSpaceBack),
         _ => None,
     }
 }
@@ -322,6 +324,8 @@ pub struct AccountView {
     pub has_key: bool,
     /// The recovery code while it is shown.
     pub code: Option<String>,
+    /// The space, devices and data cards; only with an account.
+    pub space: Option<Box<super::my_space::SpaceView>>,
 }
 
 /// One row of General's "At a glance" card: a setting's current value, opening its section.

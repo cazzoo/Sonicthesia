@@ -52,6 +52,28 @@ impl Limits {
     }
 }
 
+/// The personal space.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SpaceConfig {
+    /// Songs outside the catalogue that every account may keep.
+    pub free_places: u32,
+    /// Places added by one purchase.
+    pub pack_places: u32,
+    /// Credits (minutes) one place costs.
+    pub place_cost_minutes: u32,
+}
+
+impl Default for SpaceConfig {
+    fn default() -> Self {
+        SpaceConfig {
+            free_places: 20,
+            pack_places: 10,
+            place_cost_minutes: 1,
+        }
+    }
+}
+
 /// A secret that never prints: its `Debug` is redacted.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(pub String);
@@ -99,6 +121,7 @@ pub struct Config {
     /// (for example `x-forwarded-for`). Only its salted hash is ever used.
     pub real_ip_header: Option<String>,
     pub limits: Limits,
+    pub space: SpaceConfig,
     /// Free minutes granted once per account at its first `GET /v1/credits`.
     pub free_minutes: u32,
     pub paddle_env: PaddleEnv,
@@ -127,6 +150,7 @@ impl Default for Config {
             takedown_contact: None,
             real_ip_header: None,
             limits: Limits::default(),
+            space: SpaceConfig::default(),
             free_minutes: 3,
             paddle_env: PaddleEnv::default(),
             packs: Vec::new(),

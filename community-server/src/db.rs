@@ -119,6 +119,64 @@ CREATE TABLE IF NOT EXISTS checkouts(
     credited_secs INTEGER NOT NULL DEFAULT 0,
     taken_secs INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS items_file ON items(file_sha);
+-- Computers of an account. The first one (device_key = account_key) appears when it first uses
+-- the space; a removed row keeps the key refused.
+CREATE TABLE IF NOT EXISTS devices(
+    device_key TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    removed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS devices_account ON devices(account_key);
+CREATE TABLE IF NOT EXISTS link_codes(
+    code_hash TEXT PRIMARY KEY,
+    account_key TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS link_codes_account ON link_codes(account_key);
+-- Private songs of an account. The file is shared with the catalogue by sha.
+CREATE TABLE IF NOT EXISTS space_songs(
+    account_key TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY(account_key, sha)
+);
+CREATE INDEX IF NOT EXISTS space_songs_sha ON space_songs(sha);
+-- Places bought, one row per purchase.
+CREATE TABLE IF NOT EXISTS space_places(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_key TEXT NOT NULL,
+    places INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(account_key, request_id)
+);
+-- Synced records of an account. The server never reads a body.
+CREATE TABLE IF NOT EXISTS sync_records(
+    account_key TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    id TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    deleted INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(account_key, collection, id)
+);
+CREATE INDEX IF NOT EXISTS sync_records_rev ON sync_records(account_key, rev);
+-- Last revision and body bytes of an account. `epoch` changes when the space is deleted.
+CREATE TABLE IF NOT EXISTS sync_state(
+    account_key TEXT PRIMARY KEY,
+    rev INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    epoch TEXT NOT NULL
+);
 -- Upload ids: a repeated (player, upload id) returns the first job instead of charging again.
 CREATE TABLE IF NOT EXISTS uploads(
     player_key TEXT NOT NULL,
@@ -188,4 +246,43 @@ pub fn account_by_nickname(c: &Connection, nick: &str) -> rusqlite::Result<Optio
         account_row,
     )
     .optional()
+}
+
+pub struct DeviceRow {
+    pub account_key: String,
+    pub removed: bool,
+}
+
+pub fn device_by_key(c: &Connection, device_key: &str) -> rusqlite::Result<Option<DeviceRow>> {
+    c.query_row(
+        "SELECT account_key, removed_at IS NOT NULL FROM devices WHERE device_key = ?1",
+        params![device_key],
+        |r| {
+            Ok(DeviceRow {
+                account_key: r.get(0)?,
+                removed: r.get(1)?,
+            })
+        },
+    )
+    .optional()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Listing a space looks every song up by its file: it must not scan the catalogue.
+    #[test]
+    fn items_are_found_by_file_without_a_scan() {
+        let c = Connection::open_in_memory().unwrap();
+        init(&c).unwrap();
+        let plan: String = c
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM items WHERE kind = 'song' AND file_sha = 'x'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("items_file"), "{plan}");
+    }
 }

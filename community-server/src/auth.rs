@@ -1,4 +1,4 @@
-//! The `Signed` extractor: signature, clock skew, replay, rate and ban checks.
+//! The `Signed` extractor: signature, clock skew, replay, device, rate and ban checks.
 
 use crate::AppState;
 use crate::error::ApiFail;
@@ -13,8 +13,10 @@ use std::net::SocketAddr;
 pub const SKEW_SECS: i64 = 300;
 
 pub struct Signed {
-    /// Lower-case hex public key.
+    /// Lower-case hex public key of the account: the signing key, or the account it is linked to.
     pub key: String,
+    /// Lower-case hex public key that signed the request.
+    pub device_key: String,
     pub body: Bytes,
     pub content_type: Option<String>,
     /// Salted daily hash of the client address.
@@ -62,11 +64,24 @@ impl FromRequest<AppState> for SignedUpload {
     }
 }
 
+/// Like `Signed`, with the body limit of `POST /v1/sync`. Used by that route only.
+pub struct SignedSync(pub Signed);
+
+impl FromRequest<AppState> for SignedSync {
+    type Rejection = ApiFail;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<SignedSync, ApiFail> {
+        let limit = crate::routes::sync::MAX_PUSH_BYTES;
+        Signed::extract(req, state, limit).await.map(SignedSync)
+    }
+}
+
+#[allow(clippy::result_large_err)] // `ApiFail`, as in the handlers
 impl Signed {
     async fn extract(req: Request, state: &AppState, limit: usize) -> Result<Signed, ApiFail> {
         let (parts, body) = req.into_parts();
         let bad = || ApiFail::new(ApiErrorCode::BadSignature, "missing or invalid signature");
-        let key = header(&parts, "x-key")
+        let device_key = header(&parts, "x-key")
             .ok_or_else(bad)?
             .to_ascii_lowercase();
         let sig = header(&parts, "x-sig")
@@ -87,7 +102,7 @@ impl Signed {
             .await
             .map_err(|_| ApiFail::new(ApiErrorCode::TooLarge, "request body too large"))?;
         verify_request(
-            &key,
+            &device_key,
             time,
             &sig,
             parts.method.as_str(),
@@ -103,6 +118,18 @@ impl Signed {
                 "this request was already sent",
             ));
         }
+        // Only after the signature: who the key stands for.
+        let device = state.with_db(|c| Ok(crate::db::device_by_key(c, &device_key)?))?;
+        let key = match device {
+            Some(d) if d.removed => {
+                return Err(ApiFail::new(
+                    ApiErrorCode::DeviceRemoved,
+                    "this computer was removed from the account",
+                ));
+            }
+            Some(d) => d.account_key,
+            None => device_key.clone(),
+        };
         if !state
             .limiter()
             .allow_request(&key, now, state.config.limits.requests_per_key_per_min)
@@ -124,6 +151,7 @@ impl Signed {
             .map(str::to_string);
         Ok(Signed {
             key,
+            device_key,
             body,
             content_type,
             ip,

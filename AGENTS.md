@@ -92,6 +92,8 @@ The UI redesign ("Studio Stage") is split into batches:
 
 Local player profiles (on branch `feat/local-player-profiles`): each player has their own settings, library, progress and recordings; instrument and sound banks are shared. With two players or more the app starts on "Who's playing?" (`scene/profile_picker/`), and the sidebar shows who plays, with a switch popover and a "New player" form (`ui/shell/switcher.rs`, `ui/new_player.rs`). Switching happens in the running window: the whole app is dropped and rebuilt (plan `docs/superpowers/plans/2026-12-26-live-profile-switch.md`, mockups in `design/studio-stage/profiles/`). With one player, launch and sidebar are unchanged.
 
+The synced personal space (on branch `claude/project-thread-3sddws`, awaiting review and merge) keeps a player's profile, progress, preferences and songs with their Community account: linked computers and records on the server, the sync engine in `neothesia/src/community/sync/`, the "My space" tab, Settings > Community and "Get your space back" (plan `docs/superpowers/plans/2026-12-28-synced-space.md`, player page `docs/pages/your-space.md`). It was tried end to end with the real app against a local server. The server is not deployed yet.
+
 Play has six ways to show the notes (falling, 3D highway, sheet music, sheet with falling notes, side scroll, keys only), built on the working branch and awaiting review and merge (plan `docs/superpowers/plans/2026-12-27-note-views.md`, "Note views" in `design/STUDIO_STAGE.md`).
 
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.

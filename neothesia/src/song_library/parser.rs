@@ -43,8 +43,11 @@ impl MidiParser for MidiFileParser {
             .recordings
             .as_deref()
             .and_then(|dir| crate::create::store::library_title(path, dir));
+        let recording = recording
+            .map(|title| (title, None))
+            .or_else(|| crate::community::download::song_title(path));
         let (name, composer) = match recording {
-            Some(title) => (title, None),
+            Some(named) => named,
             None => match path.file_stem().and_then(|s| s.to_str()) {
                 Some(stem) => crate::song_library::models::split_title_composer(stem),
                 None => ("Unknown".to_string(), None),

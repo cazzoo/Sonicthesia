@@ -278,6 +278,72 @@ pub fn text_field(
     res
 }
 
+/// The height of a [`code_field`].
+pub const CODE_FIELD_H: f32 = 72.0;
+const CODE_STYLE: TextStyle = TextStyle::H1;
+
+/// A tall field with its text centred and large, for a short code read off another screen.
+/// Behaves like [`text_field`].
+pub fn code_field(
+    id: WidgetId,
+    rect: Rect,
+    input_state: &mut TextInput,
+    error: bool,
+    enabled: bool,
+) -> Response {
+    let res = field_response(id, hit_rect(rect), input_state, enabled);
+    let p = theme();
+    let a = if res.visual.disabled {
+        DISABLED_ALPHA
+    } else {
+        1.0
+    };
+    draw_rounded_rectangle(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        with_alpha(c(p.surface_raised), a),
+    );
+    let border = if error { c(p.danger) } else { c(p.accent) };
+    draw_rounded_rectangle_lines(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        radius::CONTROL,
+        2.0,
+        with_alpha(border, a),
+    );
+    if res.visual.focused && !res.visual.disabled {
+        paint_focus_ring(rect, radius::CONTROL, c(p.surface));
+    }
+    let inner = rect.inset_xy(PAD_X, 0.0);
+    let empty = input_state.text.is_empty();
+    let shown = if empty {
+        input_state.placeholder
+    } else {
+        input_state.text.as_str()
+    };
+    let shown = ellipsize(shown, CODE_STYLE, inner.w - CARET_W - 1.0);
+    let w = text_width(&shown, CODE_STYLE);
+    let line = CODE_STYLE.spec().line_height;
+    let x = inner.x + (inner.w - w) / 2.0;
+    let top = rect.y + (rect.h - line) / 2.0;
+    let ink = if empty { p.text_muted } else { p.text };
+    draw_styled(&shown, x, top, CODE_STYLE, with_alpha(c(ink), a));
+    if res.focused && caret_on() {
+        let cx = if empty {
+            x - CARET_W - 1.0
+        } else {
+            x + w + 1.0
+        };
+        draw_rectangle(cx, top + 4.0, CARET_W, line - 8.0, with_alpha(c(p.text), a));
+    }
+    res
+}
+
 /// A search field in a given visual state: pill shape, search icon, clear button when
 /// there is text.
 pub fn paint_search_field(rect: Rect, visual: Visual, props: &TextFieldProps) {
@@ -400,6 +466,25 @@ mod tests {
         field_frame(id, FrameInput::default(), t);
         field_frame(id, press(10.0, 10.0), t);
         field_frame(id, release(10.0, 10.0), t);
+    }
+
+    #[test]
+    fn a_code_field_types_when_focused_and_submits_on_enter() {
+        reset();
+        let id = WidgetId::new("code");
+        let mut t = TextInput::new(9, "XXXX-XXXX");
+        let rect = Rect::new(0.0, 0.0, 400.0, CODE_FIELD_H);
+        let mut run = |input: FrameInput, t: &mut TextInput| {
+            let mut out = Response::default();
+            frame(input, || out = code_field(id, rect, t, false, true));
+            out
+        };
+        run(FrameInput::default(), &mut t);
+        run(press(10.0, 10.0), &mut t);
+        run(release(10.0, 10.0), &mut t);
+        run(typed("K7MQ-3XPDZZ"), &mut t);
+        assert_eq!(t.text, "K7MQ-3XPD", "no longer than a code");
+        assert!(run(keys(&[KeyCode::Enter]), &mut t).clicked);
     }
 
     #[test]

@@ -3,11 +3,13 @@ use crate::auth::Signed;
 use crate::db::{self, AccountRow};
 use crate::error::{ApiFail, ApiResult};
 use crate::limits::DAY;
+use crate::routes::items::remove_file_if_unused;
+use crate::routes::space;
 use axum::Json;
 use axum::extract::{Path, State};
 use community_proto::api::{Account, ApiErrorCode, CreateAccount, ServerInfo};
 use community_proto::ids::validate_nickname;
-use rusqlite::params;
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 /// A deleted account's nickname stays reserved this long.
 pub const RESERVE_SECS: i64 = 30 * DAY;
@@ -18,7 +20,7 @@ pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
     })
 }
 
-fn to_account(a: &AccountRow) -> Account {
+pub(crate) fn to_account(a: &AccountRow) -> Account {
     Account {
         nickname: a.nickname.clone(),
         public_key: a.public_key.clone(),
@@ -92,7 +94,14 @@ pub async fn by_key(
     Path(key): Path<String>,
 ) -> ApiResult<Json<Account>> {
     let key = key.to_ascii_lowercase();
-    let a = state.with_db(|c| Ok(db::account_by_key(c, &key)?))?;
+    // A linked computer's key stands for its account; a removed one for nothing.
+    let a = state.with_db(|c| {
+        Ok(match db::device_by_key(c, &key)? {
+            Some(d) if d.removed => None,
+            Some(d) => db::account_by_key(c, &d.account_key)?,
+            None => db::account_by_key(c, &key)?,
+        })
+    })?;
     match a {
         Some(a) if a.deleted_at.is_none() => Ok(Json(to_account(&a))),
         _ => Err(ApiFail::not_found()),
@@ -102,7 +111,7 @@ pub async fn by_key(
 pub async fn delete_me(State(state): State<AppState>, s: Signed) -> ApiResult<Json<()>> {
     let now = state.now();
     state.with_db(|c| {
-        let tx = c.unchecked_transaction()?;
+        let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
         let n = tx.execute(
             "UPDATE accounts SET deleted_at = ?1 WHERE public_key = ?2 AND deleted_at IS NULL",
             params![now, s.key],
@@ -116,7 +125,18 @@ pub async fn delete_me(State(state): State<AppState>, s: Signed) -> ApiResult<Js
             params![s.key],
         )?;
         // Items vanish with the account (the VISIBLE filter checks `deleted_at`); no flag needed.
+        // The personal space goes with it: computers, codes, songs and records.
+        for table in ["devices", "link_codes", "sync_state"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE account_key = ?1"),
+                params![s.key],
+            )?;
+        }
+        let shas = space::drop_content(&tx, &s.key)?;
         tx.commit()?;
+        for sha in shas {
+            remove_file_if_unused(&state, c, &sha);
+        }
         Ok(())
     })?;
     Ok(Json(()))

@@ -155,6 +155,10 @@ impl LearnScene {
 }
 
 impl PlyScene for LearnScene {
+    fn on_data_changed(&mut self, ctx: &mut Context) {
+        self.view = load(ctx);
+    }
+
     fn route(&self) -> Option<crate::nav::Route> {
         Some(if self.tab == TAB_COURSES {
             crate::nav::Route::Courses { course: None }

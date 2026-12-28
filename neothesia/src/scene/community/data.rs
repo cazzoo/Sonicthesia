@@ -11,6 +11,8 @@ pub enum Tab {
     Courses,
     Plugins,
     Players,
+    /// Last tab.
+    Space,
 }
 
 impl Tab {
@@ -20,6 +22,7 @@ impl Tab {
             Tab::Courses => "Courses",
             Tab::Plugins => "Light plug-ins",
             Tab::Players => "Players",
+            Tab::Space => "My space",
         }
     }
 }
@@ -259,6 +262,7 @@ mod tests {
         assert_eq!(Tab::Courses.label(), "Courses");
         assert_eq!(Tab::Plugins.label(), "Light plug-ins");
         assert_eq!(Tab::Players.label(), "Players");
+        assert_eq!(Tab::Space.label(), "My space");
     }
 
     #[test]

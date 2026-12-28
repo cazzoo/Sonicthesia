@@ -168,6 +168,8 @@ pub(crate) mod testing {
         "Calibrate\u{2026}",
         "Reset settings\u{2026}",
         "Forget\u{2026}",
+        "Delete\u{2026}",
+        "Coming\u{2026}",
         "Delete account\u{2026}",
         "Importing\u{2026}",
         "Import\u{2026}",

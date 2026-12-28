@@ -173,6 +173,13 @@ impl AppState {
     pub fn file_path(&self, sha: &str) -> std::path::PathBuf {
         self.config.files_dir().join(sha)
     }
+
+    /// Store a file under its hash, whole or not at all. Call with the database locked.
+    pub(crate) fn write_file(&self, sha: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let tmp = self.config.files_dir().join(format!("{sha}.tmp"));
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, self.file_path(sha))
+    }
 }
 
 pub fn app(state: AppState) -> Router {
