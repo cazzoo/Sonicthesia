@@ -502,6 +502,12 @@ impl SpaceState {
                     out.push(Effect::Toast(line));
                 }
             }
+            // The server's code for "no payments here" speaks of transcription.
+            Op::TranscribeCheckout if code == Some(ApiErrorCode::TranscriptionUnavailable) => {
+                out.push(Effect::Toast(
+                    "Buying credits is not available right now".to_string(),
+                ));
+            }
             Op::TranscribeCheckout => out.push(Effect::Toast(line)),
             _ => {}
         }
@@ -799,5 +805,22 @@ mod tests {
             Request::SpaceAdd { title, .. } if title == "Untitled"
         ));
         assert_eq!(clip(&"x".repeat(200)).len(), 80);
+    }
+
+    #[test]
+    fn a_checkout_the_server_cannot_make_speaks_of_credits() {
+        let mut page = SpaceState::default();
+        let effects = page.apply(Response::Failed {
+            op: Op::TranscribeCheckout,
+            error: ClientError::Api(ApiError {
+                code: ApiErrorCode::TranscriptionUnavailable,
+                message: String::new(),
+                existing: None,
+            }),
+        });
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Toast(line)] if line == "Buying credits is not available right now"
+        ));
     }
 }
