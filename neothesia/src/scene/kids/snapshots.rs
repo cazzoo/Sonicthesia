@@ -135,11 +135,12 @@ fn render_shot(width: f32, pct: u16, shot: &Shot) -> image::RgbaImage {
                 tilt,
                 hold: if shot.name == "asleep" { 0.4 } else { 0.0 },
                 still: true,
+                corners: true,
             },
             &Layout::new(vw()),
         );
         if shot.panel {
-            view::panel(0.7, 10, shot.game.marks());
+            view::panel(0.7, 10, shot.game.marks(), view::PanelPacks::default());
         }
     })
 }

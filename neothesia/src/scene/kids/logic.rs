@@ -1,6 +1,9 @@
 //! The rules of kids mode: no drawing, and time is passed in as seconds.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+
+use kids_pack::{Activity, Pack, PackKind, Picture};
 
 use super::learn::{Lesson, Mark, Marks, Pressed, STONES};
 
@@ -53,8 +56,80 @@ pub enum Screen {
     /// The stones of the learning path.
     Path,
     Lesson(usize),
+    /// The shelf of the added games and courses.
+    Packs,
+    /// The stones of the course at this place on that shelf.
+    PackPath(usize),
+    PackStone {
+        pack: usize,
+        stone: usize,
+    },
     Asleep,
 }
+
+/// A stone of a pack, ready to be played.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayStone {
+    pub id: u32,
+    pub activity: Activity,
+    /// Characters, in order; at least one.
+    pub notes: Rc<[usize]>,
+}
+
+/// A game or a course the child has, as the game plays it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayPack {
+    pub key: String,
+    pub kind: PackKind,
+    pub picture: Picture,
+    pub stones: Vec<PlayStone>,
+    /// One for each stone.
+    pub marks: Vec<Mark>,
+}
+
+impl PlayPack {
+    /// `pack` is a valid one; `marks` are those kept for its stones, by stone id.
+    pub fn new(key: String, pack: &Pack, marks: &BTreeMap<u32, Mark>) -> Self {
+        let stones: Vec<PlayStone> = pack
+            .stones
+            .iter()
+            .map(|s| PlayStone {
+                id: s.id,
+                activity: s.activity,
+                notes: s.notes.iter().map(|&n| usize::from(n)).collect(),
+            })
+            .collect();
+        let marks = stones
+            .iter()
+            .map(|s| marks.get(&s.id).copied().unwrap_or_default())
+            .collect();
+        Self {
+            key,
+            kind: pack.kind,
+            picture: pack.picture,
+            stones,
+            marks,
+        }
+    }
+
+    /// Every stone played alone: the pack wears a star.
+    pub fn all_alone(&self) -> bool {
+        self.marks.iter().all(|&m| m == Mark::Alone)
+    }
+
+    pub fn is_open(&self, stone: usize) -> bool {
+        stone < self.stones.len() && (stone == 0 || self.marks[stone - 1] > Mark::NotYet)
+    }
+
+    /// The stone the character stands beside: the first without a mark, else the last.
+    pub fn walker(&self) -> usize {
+        let first_new = self.marks.iter().position(|&m| m == Mark::NotYet);
+        first_new.unwrap_or(self.stones.len().saturating_sub(1))
+    }
+}
+
+/// Packs on one page of the shelf.
+pub const PACKS_PER_PAGE: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -88,6 +163,16 @@ pub struct Game {
     walker: usize,
     /// The low C of the octave the child plays in, once a note counted.
     low_c: Option<u8>,
+    /// The packs shown on the child's shelf.
+    packs: Vec<PlayPack>,
+    /// The page of the shelf.
+    page: usize,
+    /// Marks of pack stones not yet saved: (key, stone id, mark).
+    pack_marks: VecDeque<(String, u32, Mark)>,
+    /// A try-out in the editor: the end of the dance goes nowhere.
+    stays: bool,
+    /// That dance has ended.
+    finished: bool,
 }
 
 impl Game {
@@ -110,6 +195,89 @@ impl Game {
             paused: false,
             walker: 0,
             low_c: None,
+            packs: Vec::new(),
+            page: 0,
+            pack_marks: VecDeque::new(),
+            stays: false,
+            finished: false,
+        }
+    }
+
+    /// Stay on the stage when a stone ends, and report it through [`Game::finished`].
+    pub fn keep_stage(&mut self) {
+        self.stays = true;
+    }
+
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    pub fn packs(&self) -> &[PlayPack] {
+        &self.packs
+    }
+
+    pub fn page(&self) -> usize {
+        self.page
+    }
+
+    pub fn pages(&self) -> usize {
+        self.packs.len().div_ceil(PACKS_PER_PAGE).max(1)
+    }
+
+    pub fn turn_page(&mut self, forward: bool) {
+        self.page = if forward {
+            (self.page + 1).min(self.pages() - 1)
+        } else {
+            self.page.saturating_sub(1)
+        };
+    }
+
+    /// Replace the packs, after a grown-up hid or removed one. The pack on screen is followed
+    /// to its new place; when it is gone, the shelf or else the home takes over.
+    pub fn set_packs(&mut self, packs: Vec<PlayPack>, now: f64) {
+        let on_screen = match self.screen {
+            Screen::PackPath(pack) | Screen::PackStone { pack, .. } => self.packs.get(pack),
+            _ => None,
+        };
+        let kept = on_screen.and_then(|old| {
+            let at = packs.iter().position(|p| p.key == old.key)?;
+            (packs[at].stones == old.stones).then_some(at)
+        });
+        self.packs = packs;
+        self.page = self.page.min(self.pages() - 1);
+        match (self.screen, kept) {
+            (Screen::PackPath(_), Some(at)) => self.screen = Screen::PackPath(at),
+            (Screen::PackStone { stone, .. }, Some(at)) => {
+                self.screen = Screen::PackStone { pack: at, stone };
+            }
+            (Screen::PackPath(_) | Screen::PackStone { .. }, None) if !self.packs.is_empty() => {
+                self.go(Screen::Packs, now);
+            }
+            (Screen::PackPath(_) | Screen::PackStone { .. }, None) => self.go(Screen::Home, now),
+            (Screen::Packs, _) if self.packs.is_empty() => self.go(Screen::Home, now),
+            _ => {}
+        }
+    }
+
+    /// A mark earned on a pack stone, to be saved: (key, stone id, mark).
+    pub fn take_pack_mark(&mut self) -> Option<(String, u32, Mark)> {
+        self.pack_marks.pop_front()
+    }
+
+    /// Where the home button, or the end of a dance, leads from `screen`.
+    pub fn back_of(&self, screen: Screen) -> Screen {
+        match screen {
+            Screen::Lesson(_) => Screen::Path,
+            Screen::PackStone { pack, .. }
+                if self
+                    .packs
+                    .get(pack)
+                    .is_some_and(|p| p.kind == PackKind::Course) =>
+            {
+                Screen::PackPath(pack)
+            }
+            Screen::PackStone { .. } | Screen::PackPath(_) => Screen::Packs,
+            _ => Screen::Home,
         }
     }
 
@@ -163,11 +331,21 @@ impl Game {
         stone < STONES && (stone == 0 || self.marks[stone - 1] > Mark::NotYet)
     }
 
-    /// Change screen, forgetting all progress. A closed stone cannot be gone to.
+    /// Change screen, forgetting all progress. A closed stone cannot be gone to, nor a
+    /// pack that is not there.
     pub fn go(&mut self, screen: Screen, now: f64) {
         let lesson = match screen {
             Screen::Lesson(stone) if !self.is_open(stone) => return,
             Screen::Lesson(stone) => Some(Lesson::new(stone, now)),
+            Screen::Packs if self.packs.is_empty() => return,
+            Screen::PackPath(pack) if pack >= self.packs.len() => return,
+            Screen::PackStone { pack, stone } => {
+                let Some(found) = self.packs.get(pack).filter(|p| p.is_open(stone)) else {
+                    return;
+                };
+                let found = &found.stones[stone];
+                Some(Lesson::with(found.activity, found.notes.clone(), now))
+            }
             _ => None,
         };
         self.lesson = lesson;
@@ -190,7 +368,9 @@ impl Game {
         match self.screen {
             Screen::Wake => WAKE_ORDER.into_iter().find(|&i| !self.awake[i]),
             Screen::Song(tune) => tune.notes().get(self.pos).copied(),
-            Screen::Lesson(_) => self.lesson.as_ref().and_then(Lesson::lit_target),
+            Screen::Lesson(_) | Screen::PackStone { .. } => {
+                self.lesson.as_ref().and_then(Lesson::lit_target)
+            }
             _ => None,
         }
     }
@@ -280,13 +460,18 @@ impl Game {
         if self.dancing()
             || matches!(
                 self.screen,
-                Screen::Home | Screen::Shelf | Screen::Path | Screen::Asleep
+                Screen::Home
+                    | Screen::Shelf
+                    | Screen::Path
+                    | Screen::Packs
+                    | Screen::PackPath(_)
+                    | Screen::Asleep
             )
         {
             return false;
         }
-        if let Screen::Lesson(stone) = self.screen {
-            return self.press_lesson(stone, key, now);
+        if matches!(self.screen, Screen::Lesson(_) | Screen::PackStone { .. }) {
+            return self.press_lesson(key, now);
         }
         let white = match key {
             Key::White(i) if self.screen != Screen::Free => i,
@@ -321,7 +506,7 @@ impl Game {
         true
     }
 
-    fn press_lesson(&mut self, stone: usize, key: Key, now: f64) -> bool {
+    fn press_lesson(&mut self, key: Key, now: f64) -> bool {
         let Some(lesson) = &mut self.lesson else {
             return false;
         };
@@ -342,15 +527,36 @@ impl Game {
                 true
             }
             Pressed::Done => {
-                let mark = self.marks[stone].max(lesson.mark());
-                self.marks_changed |= mark != self.marks[stone];
-                self.marks[stone] = mark;
-                self.walker = (stone + 1).min(STONES - 1);
+                let earned = lesson.mark();
+                self.keep_mark(earned);
                 self.hit = Some((key, now));
                 self.dance = Some(now);
                 self.danced = 0;
                 true
             }
+        }
+    }
+
+    /// Keep the mark of the stone on screen.
+    fn keep_mark(&mut self, earned: Mark) {
+        match self.screen {
+            Screen::Lesson(stone) => {
+                let mark = self.marks[stone].max(earned);
+                self.marks_changed |= mark != self.marks[stone];
+                self.marks[stone] = mark;
+                self.walker = (stone + 1).min(STONES - 1);
+            }
+            Screen::PackStone { pack, stone } => {
+                let Some(pack) = self.packs.get_mut(pack) else {
+                    return;
+                };
+                if earned > pack.marks[stone] {
+                    pack.marks[stone] = earned;
+                    let id = pack.stones[stone].id;
+                    self.pack_marks.push_back((pack.key.clone(), id, earned));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -366,10 +572,15 @@ impl Game {
                 notes.push(note);
                 self.danced += 1;
             }
-            if t >= DANCE_LEN {
+            if t >= DANCE_LEN && self.stays {
+                self.dance = None;
+                self.finished = true;
+            } else if t >= DANCE_LEN {
                 match self.screen {
                     Screen::Song(_) => self.go(Screen::Shelf, now),
-                    Screen::Lesson(_) => self.go(Screen::Path, now),
+                    screen @ (Screen::Lesson(_) | Screen::PackStone { .. }) => {
+                        self.go(self.back_of(screen), now);
+                    }
                     screen => self.go(screen, now),
                 }
             }
@@ -1122,5 +1333,207 @@ mod tests {
         assert!(g.tick(600.0 + GRACE_SECS).is_empty());
         assert_eq!(g.screen(), Screen::Asleep);
         assert!(g.lesson().is_none());
+    }
+
+    fn pack(kind: PackKind, stones: &[(Activity, &[u8])]) -> Pack {
+        Pack {
+            format: kids_pack::FORMAT,
+            id: "abcd-1234".into(),
+            kind,
+            title: "Au clair de la lune".into(),
+            age: 4,
+            picture: Picture::Moon,
+            stones: stones
+                .iter()
+                .enumerate()
+                .map(|(i, &(activity, notes))| kids_pack::Stone {
+                    id: 10 + i as u32,
+                    activity,
+                    notes: notes.to_vec(),
+                })
+                .collect(),
+        }
+    }
+
+    fn play_pack(key: &str, kind: PackKind, stones: &[(Activity, &[u8])]) -> PlayPack {
+        PlayPack::new(key.into(), &pack(kind, stones), &BTreeMap::new())
+    }
+
+    /// A game on the first stone of a single pack.
+    fn on_stone(activity: Activity, notes: &[u8]) -> Game {
+        let mut g = Game::new(0.0, 0);
+        g.set_packs(
+            vec![play_pack("aaaaaaaa", PackKind::Game, &[(activity, notes)])],
+            0.0,
+        );
+        g.go(Screen::PackStone { pack: 0, stone: 0 }, 0.0);
+        g
+    }
+
+    #[test]
+    fn a_light_stone_is_one_lit_pass_and_earns_a_star() {
+        let mut g = on_stone(Activity::Light, &[2, 4, 2]);
+        assert!(g.tick(5.0).is_empty(), "nothing is sung first");
+        assert_eq!(g.target(), Some(2));
+        g.press(Key::White(5), 0.0);
+        assert!(g.swaying(5, 0.1));
+        g.tick(60.0);
+        assert_eq!(g.target(), Some(2), "the light stays");
+        for note in [2, 4, 2] {
+            assert_eq!(g.target(), Some(note));
+            g.press(Key::White(note), 1.0);
+        }
+        assert!(g.dancing());
+        assert_eq!(
+            g.take_pack_mark(),
+            Some(("aaaaaaaa".into(), 10, Mark::Alone))
+        );
+        assert_eq!(g.take_pack_mark(), None);
+        g.tick(1.0 + DANCE_LEN);
+        assert_eq!(g.screen(), Screen::Packs);
+        assert!(g.packs()[0].all_alone());
+    }
+
+    #[test]
+    fn a_wake_stone_wakes_each_character_it_plays() {
+        let mut g = on_stone(Activity::Wake, &[4, 0, 7]);
+        assert_eq!(g.lesson().map(Lesson::played), Some(&[][..]));
+        g.press(Key::White(4), 0.0);
+        assert_eq!(g.lesson().map(Lesson::played), Some(&[4][..]));
+        assert_eq!(g.target(), Some(0), "the low C is lit");
+        // The light asks for the low C first, so a C in any octave is the tall one.
+        assert_eq!(g.key_for(84), Key::White(0));
+        g.press_note(48, 0.0);
+        g.press_note(60, 0.0);
+        assert!(g.dancing());
+    }
+
+    #[test]
+    fn a_pack_learn_stone_listens_lights_then_hides() {
+        let mut g = on_stone(Activity::Learn, &[0, 1]);
+        let mut now = 0.0;
+        assert_eq!(wait_turn(&mut g, &mut now), [0, 1]);
+        to_solo(&mut g, &mut now);
+        assert_eq!(g.target(), None);
+        finish(&mut g, &mut now);
+        assert_eq!(
+            g.take_pack_mark(),
+            Some(("aaaaaaaa".into(), 10, Mark::Alone))
+        );
+    }
+
+    #[test]
+    fn a_pack_ear_stone_hides_the_note_and_remembers_help() {
+        let mut g = on_stone(Activity::Ear, &[2, 4]);
+        let mut now = 0.0;
+        assert_eq!(wait_turn(&mut g, &mut now), [2]);
+        assert_eq!(g.target(), None);
+        g.press(Key::White(5), now);
+        finish(&mut g, &mut now);
+        assert_eq!(
+            g.take_pack_mark(),
+            Some(("aaaaaaaa".into(), 10, Mark::Helped))
+        );
+    }
+
+    #[test]
+    fn a_course_opens_stone_by_stone_and_keeps_the_better_mark() {
+        let stones: &[(Activity, &[u8])] = &[(Activity::Light, &[1]), (Activity::Light, &[2])];
+        let mut marks = BTreeMap::new();
+        let course = PlayPack::new("aaaaaaaa".into(), &pack(PackKind::Course, stones), &marks);
+        let mut g = Game::new(0.0, 0);
+        g.set_packs(vec![course], 0.0);
+        g.go(Screen::PackPath(0), 0.0);
+        g.go(Screen::PackStone { pack: 0, stone: 1 }, 0.0);
+        assert_eq!(g.screen(), Screen::PackPath(0), "closed");
+        assert_eq!(g.packs()[0].walker(), 0);
+        g.go(Screen::PackStone { pack: 0, stone: 0 }, 0.0);
+        press_target(&mut g, 0.0);
+        g.tick(DANCE_LEN);
+        assert_eq!(g.screen(), Screen::PackPath(0), "back to the path");
+        assert_eq!(g.packs()[0].walker(), 1);
+        assert!(g.packs()[0].is_open(1) && !g.packs()[0].all_alone());
+        // Played again, the mark it has is not saved twice.
+        assert!(g.take_pack_mark().is_some());
+        g.go(Screen::PackStone { pack: 0, stone: 0 }, 9.0);
+        press_target(&mut g, 9.0);
+        assert_eq!(g.take_pack_mark(), None);
+
+        marks.insert(10, Mark::Alone);
+        marks.insert(99, Mark::Alone);
+        let again = PlayPack::new("aaaaaaaa".into(), &pack(PackKind::Course, stones), &marks);
+        assert_eq!(again.marks, [Mark::Alone, Mark::NotYet]);
+    }
+
+    #[test]
+    fn packs_that_are_not_there_cannot_be_gone_to() {
+        let mut g = Game::new(0.0, 0);
+        for screen in [
+            Screen::Packs,
+            Screen::PackPath(0),
+            Screen::PackStone { pack: 0, stone: 0 },
+        ] {
+            g.go(screen, 0.0);
+            assert_eq!(g.screen(), Screen::Home, "{screen:?}");
+        }
+    }
+
+    #[test]
+    fn a_pack_taken_away_leaves_its_screen_and_the_others_are_followed() {
+        let stones: &[(Activity, &[u8])] = &[(Activity::Light, &[1, 2])];
+        let a = play_pack("aaaaaaaa", PackKind::Course, stones);
+        let b = play_pack("bbbbbbbb", PackKind::Course, stones);
+        let mut g = Game::new(0.0, 0);
+        g.set_packs(vec![a.clone(), b.clone()], 0.0);
+        g.go(Screen::PackStone { pack: 1, stone: 0 }, 0.0);
+        press_target(&mut g, 0.0);
+        g.set_packs(vec![b.clone()], 1.0);
+        assert_eq!(g.screen(), Screen::PackStone { pack: 0, stone: 0 });
+        assert_eq!(g.lesson().map(Lesson::pos), Some(1), "still playing");
+        g.set_packs(vec![a], 2.0);
+        assert_eq!(g.screen(), Screen::Packs);
+        assert!(g.lesson().is_none());
+        g.set_packs(Vec::new(), 3.0);
+        assert_eq!(g.screen(), Screen::Home);
+        g.set_packs(vec![b], 4.0);
+        g.go(Screen::PackPath(0), 4.0);
+        g.set_packs(Vec::new(), 5.0);
+        assert_eq!(g.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn the_shelf_has_pages_of_six() {
+        let stones: &[(Activity, &[u8])] = &[(Activity::Light, &[1])];
+        let packs: Vec<PlayPack> = (0..7)
+            .map(|i| play_pack(&format!("pack-{i:04}"), PackKind::Game, stones))
+            .collect();
+        let mut g = Game::new(0.0, 0);
+        g.set_packs(packs.clone(), 0.0);
+        assert_eq!((g.pages(), g.page()), (2, 0));
+        g.turn_page(false);
+        g.turn_page(true);
+        g.turn_page(true);
+        assert_eq!(g.page(), 1);
+        g.set_packs(packs[..6].to_vec(), 0.0);
+        assert_eq!((g.pages(), g.page()), (1, 0));
+    }
+
+    #[test]
+    fn sleep_waits_for_a_pack_stone_with_progress() {
+        let mut g = Game::new(0.0, 10);
+        g.set_packs(
+            vec![play_pack(
+                "aaaaaaaa",
+                PackKind::Game,
+                &[(Activity::Wake, &[1, 2])],
+            )],
+            0.0,
+        );
+        g.go(Screen::PackStone { pack: 0, stone: 0 }, 599.0);
+        press_target(&mut g, 599.0);
+        g.tick(600.0 + GRACE_SECS - 1.0);
+        assert_eq!(g.screen(), Screen::PackStone { pack: 0, stone: 0 });
+        g.tick(600.0 + GRACE_SECS);
+        assert_eq!(g.screen(), Screen::Asleep);
     }
 }
