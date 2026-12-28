@@ -489,6 +489,20 @@ Nickname avatars
 - Every player uses `kit::nickname_avatar` (initials and colour from the nickname), including the Song details board, so a player keeps the same colour on every screen.
 - Song and course rows show the 1–5 difficulty with `star_rating(.., filled, 5)`.
 
+## Synced space
+
+Mockups are in the project's `espace-perso` mockup folder; the screenshots are in `design/studio-stage/4/`
+(`my-space-*`, `space-back-*`) and `design/studio-stage/5/` (`settings-community-*`). The player page is
+`docs/pages/your-space.md`.
+
+- **My space** is the last Community tab (`scene/community/space.rs`, `space_view.rs`): songs and places,
+  the profile and progress aside, and the devices. States: not signed in, sync off (a card to turn it on),
+  offline (actions disabled), full (a dialog) and error.
+- **Settings > Community** has `MY SPACE`, `MY DEVICES` and `MY DATA`. A link code shows in place of
+  "Link a device" with the time left.
+- **Get your space back** (`scene/space_back/`) is full screen, with no sidebar. It is the one way to join
+  an account on a new computer: a link code (`code_field`, see the kit index) or a recovery code.
+
 ## Light plug-ins
 
 A plug-in says how a light-up keyboard is lit. Screens: the editor
