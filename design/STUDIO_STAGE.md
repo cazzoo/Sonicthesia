@@ -491,7 +491,7 @@ Nav lock
 
 Community
 
-- Tabs: Songs, Courses, For kids and Players. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
+- Tabs: Songs, Courses, For kids, Light plug-ins, Players and My space. The Players tab holds the search, Following, Feed and the player profile. Back closes the profile first.
 - States: four `skeleton_row`s with "Loading...", "Nothing here yet." for an empty list, and an inline danger banner for other errors.
 - "Can't reach the server" is an `empty_state` with Retry. With no server URL in the build, the page shows "Community isn't available in this build" with no tabs.
 - The Players tab reloads Following and Feed after every Follow or Unfollow. Escape closes the open dialog or menu first, then the profile, then Back.

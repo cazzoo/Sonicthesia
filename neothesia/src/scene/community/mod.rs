@@ -370,6 +370,11 @@ fn tab_requests(
     if to == Tab::Players {
         requests.extend(players_refresh());
     }
+    // A list that never arrived is asked for again: its error was cleared with the tab change.
+    let listed = matches!(to, Tab::Songs | Tab::Courses | Tab::Plugins);
+    if listed && requests.is_empty() && !list.loaded {
+        requests.push(list.request());
+    }
     // Asked every time, so that what the children have is read again.
     if to == Tab::ForKids {
         requests.push(list.kids.request());
@@ -1524,6 +1529,16 @@ mod tests {
         ));
         assert!(switch_tab(&mut tab, &mut list, true, Tab::Courses).is_empty());
         assert_eq!((tab, list.kind), (Tab::Courses, ItemKind::Course));
+    }
+
+    #[test]
+    fn a_list_that_never_arrived_is_asked_for_again() {
+        let mut tab = Tab::Space;
+        let mut list = ListState::new();
+        let songs = tab_requests(&mut tab, &mut list, false, Tab::Songs);
+        assert!(matches!(&songs[..], [Request::List { .. }]));
+        list.loaded = true;
+        assert!(tab_requests(&mut tab, &mut list, false, Tab::Songs).is_empty());
     }
 
     /// Draw `f` inside one kit frame of a headless 1920-wide canvas; returns the shape count.
