@@ -416,13 +416,25 @@ impl Game {
     /// The key a MIDI note stands for. Black and other white keys are the same in any
     /// octave. A C is the tall one (0) or the small one (7): the first C counts as
     /// character 0 when a game asks for it, otherwise the C in the octave the child plays
-    /// in decides, and a C from the octave above is the small one.
+    /// in decides, and a C from the octave above is the small one. On a pack's ear stone
+    /// with only one of the two Cs among its notes (or neither), any C is that one (or the
+    /// tall one).
     pub fn key_for(&self, note: u8) -> Key {
         let pc = note % 12;
         if let Some(black) = BLACKS.iter().position(|&(_, semitone)| semitone == pc) {
             return Key::Black(black);
         }
         if pc == 0 {
+            if matches!(self.screen, Screen::PackStone { .. })
+                && let Some(lesson) = self.lesson.as_ref().filter(|l| l.is_ear())
+            {
+                if !lesson.notes().contains(&7) {
+                    return Key::White(0);
+                }
+                if !lesson.notes().contains(&0) {
+                    return Key::White(7);
+                }
+            }
             let high = match self.low_c {
                 Some(low) => note > low,
                 // The first C asked for may be played in any octave, so it is the tall one.
@@ -443,9 +455,10 @@ impl Game {
         if !self.press(key, now) {
             return;
         }
-        // Key::White(7) only comes from a C at least an octave up: see `key_for`.
+        // Key::White(7) comes from a C an octave up, or from any C where a stone has no
+        // other: see `key_for`.
         let low = match key {
-            Key::White(7) => note - 12,
+            Key::White(7) => note.saturating_sub(12),
             _ => note - note % 12,
         };
         // Kept while the note is inside it, both Cs included.
@@ -1406,6 +1419,25 @@ mod tests {
         g.press_note(48, 0.0);
         g.press_note(60, 0.0);
         assert!(g.dancing());
+    }
+
+    #[test]
+    fn a_pack_ear_stone_with_one_c_takes_any_c_for_it() {
+        for (notes, want) in [(&[0, 2][..], 0), (&[7, 2], 7), (&[2, 4], 0)] {
+            let g = on_stone(Activity::Ear, notes);
+            for note in [0, 36, 60, 72, 96] {
+                assert_eq!(g.key_for(note), Key::White(want), "{notes:?} {note}");
+            }
+        }
+        // Both Cs on the stone: the octave tells them apart, as on the built-in one.
+        let g = on_stone(Activity::Ear, &[0, 7]);
+        assert_eq!(g.key_for(72), Key::White(7));
+        assert_eq!(lesson(0).key_for(72), Key::White(7));
+        let mut g = on_stone(Activity::Ear, &[7, 2]);
+        let mut now = 0.0;
+        wait_turn(&mut g, &mut now);
+        g.press_note(0, now);
+        assert_eq!(played(&g), 1);
     }
 
     #[test]
