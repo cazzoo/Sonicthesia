@@ -616,7 +616,7 @@ impl KidsScene {
                     self.core.close_panel(get_time());
                     self.save_gain(ctx);
                 }
-                PanelAction::Leave | PanelAction::FindMore => {
+                PanelAction::Leave => {
                     self.core.leave();
                     self.save_gain(ctx);
                     return true;

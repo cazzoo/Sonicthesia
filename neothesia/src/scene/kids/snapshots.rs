@@ -365,28 +365,22 @@ fn write_kids_sharing_pngs() {
         .expect("set KIDS_SHARING_PNG_DIR to the directory to write into");
     std::fs::create_dir_all(&out).unwrap();
     for shot in sharing_shots() {
-        let panel = shot.panel;
-        // The wide screen only changes the margins: a few states show it.
-        let wide = ["home", "shelf-7", "path-8"].contains(&shot.name);
-        let widths: &[f32] = if wide {
-            &[1440.0, 1920.0, 2560.0]
-        } else {
-            &[1440.0, 1920.0]
-        };
-        for &width in widths {
-            let mut scales = vec![100];
-            if panel {
-                scales.push(130);
-            }
-            for pct in scales {
-                let suffix = if pct == 100 { "" } else { "-130" };
-                render_shot(width, pct, &shot)
-                    .save(out.join(format!(
-                        "kids-packs-{}-{}{suffix}.png",
-                        shot.name, width as u32
-                    )))
-                    .unwrap();
-            }
+        // 1920 for every state; the other sizes only where they change the layout: the panel
+        // at 130 % text and the eight stones on a narrow canvas.
+        let mut views = vec![(1920.0, 100)];
+        match shot.name {
+            "panel-added" => views.push((1920.0, 130)),
+            "path-8" => views.push((1440.0, 100)),
+            _ => {}
+        }
+        for (width, pct) in views {
+            let suffix = if pct == 100 { "" } else { "-130" };
+            render_shot(width, pct, &shot)
+                .save(out.join(format!(
+                    "kids-packs-{}-{}{suffix}.png",
+                    shot.name, width as u32
+                )))
+                .unwrap();
         }
     }
 }

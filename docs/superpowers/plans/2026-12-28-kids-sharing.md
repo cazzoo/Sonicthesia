@@ -15,7 +15,7 @@ child will see it, gives it to a child on this computer, and shares it through t
 - **A child never sees text written by someone else.** Titles show only to grown-ups. Pictures are a fixed set of eight.
 - **A pack is data only**: parsed, size-capped and validated on the server AND again on the client before it is written.
 - **No review before publication** (the user's choice): reports and take-down as for the other kinds.
-- Kids mode never reaches the network. "Find more" in the grown-ups panel leaves kids mode; it does not open Community from
+- Kids mode never reaches the network. The grown-ups panel has no "Find more" button (it did the same as "Leave kids mode"); it does not open Community from
   inside the child's session.
 - Built-in doors, stones, tunes and the `kids-learning` file keep working exactly as today.
 - Ids are stable and never a path. Every progress mark has a date, so that two devices can merge later.

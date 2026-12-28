@@ -828,8 +828,6 @@ pub enum PanelAction {
     Remove(String),
     KeepIt,
     Back,
-    /// Leave kids mode to look for more, in Community.
-    FindMore,
     Leave,
     Dismiss,
 }
@@ -983,12 +981,6 @@ pub fn panel(gain: f32, minutes: u32, marks: Marks, packs: PanelPacks) -> Vec<Pa
                 "Back to the game",
                 ButtonKind::Primary,
                 PanelAction::Back,
-            ),
-            (
-                "more",
-                "Find more",
-                ButtonKind::Secondary,
-                PanelAction::FindMore,
             ),
             (
                 "leave",
