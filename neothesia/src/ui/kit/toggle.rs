@@ -243,6 +243,40 @@ pub fn radio_group(
     group
 }
 
+/// The width of a [`filter_chip`] around its label.
+pub fn filter_chip_width(label: &str) -> f32 {
+    crate::gfx::text_width(label, TextStyle::BodyStrong) + 2.0 * space::S20
+}
+
+/// One choice of a row of filters: a pill, light when it is the one in use.
+/// `Response.clicked` means it was picked.
+pub fn filter_chip(id: WidgetId, rect: Rect, label: &str, selected: bool) -> Response {
+    let res = interact(id, hit_rect(rect), true, true);
+    let p = theme();
+    let (fill, text) = if selected {
+        (c(p.text), c(p.bg))
+    } else {
+        (
+            lerp(c(p.surface), c(p.surface_hover), res.visual.hover),
+            c(p.text_muted),
+        )
+    };
+    draw_rounded_rectangle(rect.x, rect.y, rect.w, rect.h, radius::FULL, fill);
+    let style = TextStyle::BodyStrong;
+    let shown = ellipsize(label, style, (rect.w - 2.0 * space::S12).max(0.0));
+    draw_styled(
+        &shown,
+        rect.x + (rect.w - crate::gfx::text_width(&shown, style)) / 2.0,
+        rect.y + (rect.h - style.spec().line_height) / 2.0,
+        style,
+        text,
+    );
+    if res.visual.focused {
+        paint_focus_ring(rect, radius::FULL, c(p.bg));
+    }
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
@@ -345,5 +379,26 @@ mod tests {
             id, rect, &opts, &mut sel, true
         )));
         assert_eq!(sel, 1);
+    }
+
+    #[test]
+    fn a_filter_chip_reports_a_click() {
+        use crate::ui::kit::testing::{frame, press, release};
+        crate::ui::kit::reset();
+        let id = WidgetId::new("chip");
+        let rect = Rect::new(100.0, 100.0, filter_chip_width("Games"), 48.0);
+        let mut picked = false;
+        for input in [
+            crate::ui::kit::FrameInput::default(),
+            press(120.0, 120.0),
+            release(120.0, 120.0),
+        ] {
+            frame(input, || {
+                picked |= filter_chip(id, rect, "Games", false).clicked
+            });
+        }
+        assert!(picked);
+        assert!(rect.w >= size::HIT_MIN);
+        crate::ui::kit::reset();
     }
 }
