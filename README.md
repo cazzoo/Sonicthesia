@@ -51,6 +51,7 @@ Launch the build of any open pull request or branch with one command. You need a
 cargo try            # list open pull requests, then pick one
 cargo try 70         # launch pull request 70
 cargo try master     # launch a branch
+cargo try 70 -- --lumi-probe   # pass the arguments after `--` to the app
 ```
 
 - `--build` compiles on your machine instead of downloading the CI build. macOS always does this.
