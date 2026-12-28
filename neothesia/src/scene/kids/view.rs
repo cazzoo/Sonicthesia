@@ -68,12 +68,12 @@ const TILE_RADIUS: f32 = 44.0;
 /// Between a shelf arrow and the tiles.
 const ARROW_GAP: f32 = 16.0;
 /// The rows of a course's zigzag: every other stone is in the upper one.
-const PACK_LOW_Y: f32 = 790.0;
+const PACK_LOW_Y: f32 = 855.0;
 const PACK_HIGH_Y: f32 = 385.0;
 /// The widest step between two stones of a course.
 const PACK_STEP: f32 = 300.0;
 /// How tall the character beside a stone of a course is.
-const PACK_WALKER_H: f32 = 200.0;
+const PACK_WALKER_H: f32 = 170.0;
 /// The learning panel's lines, stone by stone.
 const LEARNING: [&str; STONES] = [
     "Low and high sounds",
@@ -261,10 +261,11 @@ impl Layout {
     pub fn pack_walker(&self, stone: Rect) -> (f32, f32, f32) {
         let (x, y) = (stone.x + stone.w / 2.0, stone.y + stone.h / 2.0);
         let gap = space::S4;
-        let feet = if y < H / 2.0 {
-            stone.bottom() + gap + PACK_WALKER_H
+        let (x, feet) = if y < H / 2.0 {
+            (x, stone.bottom() + gap + PACK_WALKER_H)
         } else {
-            stone.y - gap
+            // Above the stone it moves over, to leave its star alone.
+            (x - space::S24, stone.y - gap)
         };
         (x, feet, WALKER_SCALE)
     }
@@ -314,12 +315,15 @@ pub fn lesson_dots(w: f32, n: usize, pos: usize) -> Vec<(f32, f32, f32)> {
     let (small, big, gap) = (2.2 * CQW, 3.0 * CQW, 1.2 * CQW);
     let size = |i: usize| if i == pos { big } else { small };
     let row: f32 = (0..n).map(size).sum::<f32>() + gap * n.saturating_sub(1) as f32;
-    let mut x = (w - row) / 2.0;
+    // A long stone shrinks to stay between the corner buttons.
+    let room = w - 2.0 * (2.5 * CQW + CORNER_D + space::S16);
+    let k = (room / row).min(1.0);
+    let mut x = (w - row * k) / 2.0;
     (0..n)
         .map(|i| {
-            let d = size(i);
+            let d = size(i) * k;
             let dot = (x + d / 2.0, DOTS_Y, d);
-            x += d + gap;
+            x += d + gap * k;
             dot
         })
         .collect()
@@ -874,7 +878,7 @@ pub fn panel(gain: f32, minutes: u32, marks: Marks, packs: PanelPacks) -> Vec<Pa
     let id = |name: &str| WidgetId::new("kids-panel").with(name);
     let spec = FormModal {
         title: "Grown-ups".into(),
-        width: if packs.rows.is_empty() { 720.0 } else { 820.0 },
+        width: 820.0,
         dismissable: true,
     };
     const SLIDER_H: f32 = 72.0;
@@ -1055,7 +1059,11 @@ fn pack_row(rect: Rect, row: &PanelRow, confirm: bool, actions: &mut Vec<PanelAc
             }
             right -= space::S8;
         }
-        ("Remove it?", "Its stars go with it", theme().text_muted)
+        (
+            format!("Remove {}?", row.title),
+            "Its stars go with it",
+            theme().text_muted,
+        )
     } else {
         right -= BUTTON_H;
         let trash = Rect::new(right, button_y, BUTTON_H, BUTTON_H);
@@ -1079,13 +1087,13 @@ fn pack_row(rect: Rect, row: &PanelRow, confirm: bool, actions: &mut Vec<PanelAc
             actions.push(PanelAction::Hide(row.key.clone(), !shown));
         }
         right -= space::S12;
-        (row.title.as_str(), row.status.as_str(), theme().text_muted)
+        (row.title.clone(), row.status.as_str(), theme().text_muted)
     };
 
     let room = (right - text_x).max(0.0);
     let label_h = TextStyle::BodyStrong.spec().line_height;
     let top = middle - (label_h + TextStyle::Body.spec().line_height) / 2.0;
-    let title = ellipsize(title, TextStyle::BodyStrong, room);
+    let title = ellipsize(&title, TextStyle::BodyStrong, room);
     draw_styled(&title, text_x, top, TextStyle::BodyStrong, c(theme().text));
     let status = ellipsize(status, TextStyle::Body, room);
     draw_styled(&status, text_x, top + label_h, TextStyle::Body, c(colour));
@@ -1279,12 +1287,26 @@ mod tests {
                     let walker =
                         Rect::new(x - half, feet - PACK_WALKER_H, 2.0 * half, PACK_WALKER_H);
                     assert!(inside(walker, w), "{w}: {n} walker {i}");
+                    for &other in &stones {
+                        assert!(!touches(walker, stone_star(other)), "{w}: {n} walker {i}");
+                    }
                     for button in [l.home, l.lock] {
                         assert!(!touches(walker, button), "{w}: {n} walker {i}");
                         assert!(apart(s, button), "{w}: {n} stone {i}");
                         assert!(apart(stone_star(s), button), "{w}: {n} star {i}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_dots_of_the_longest_stone_stay_between_the_corner_buttons() {
+        for w in WIDTHS {
+            let l = Layout::new(w);
+            for (x, _, d) in lesson_dots(w, kids_pack::MAX_NOTES, 3) {
+                assert!(x - d / 2.0 >= l.home.right(), "{w}");
+                assert!(x + d / 2.0 <= l.lock.x, "{w}");
             }
         }
     }
