@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::db;
+use crate::routes::reports::kind_str;
 use community_proto::api::ItemKind;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -31,13 +32,6 @@ pub struct OpenReport {
     pub reason: String,
     pub note: String,
     pub created_at: i64,
-}
-
-fn kind_str(k: ItemKind) -> &'static str {
-    match k {
-        ItemKind::Song => "song",
-        ItemKind::Course => "course",
-    }
 }
 
 pub fn open_reports(c: &Connection) -> rusqlite::Result<Vec<OpenReport>> {

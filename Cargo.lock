@@ -625,6 +625,7 @@ dependencies = [
  "futures-util",
  "hmac",
  "http-body-util",
+ "kids-pack",
  "log",
  "midi-file",
  "midly",
