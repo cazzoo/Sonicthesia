@@ -633,3 +633,16 @@ fn a_recovery_whose_key_cannot_be_saved_signs_nobody_in() {
     ));
     assert!(!b.st.has_key && b.st.account.is_none());
 }
+
+#[test]
+fn a_change_made_just_before_linking_reaches_the_new_computer() {
+    let srv = server();
+    let (mut a, mut b) = (Pc::new(&srv), Pc::new(&srv));
+    a.create_account("alice");
+    a.sync();
+    // Changed in Settings: no sync of its own is due for another five minutes.
+    a.config.set_text_scale(130);
+    link(&mut a, &mut b);
+    assert_eq!(b.config.text_scale(), a.config.text_scale());
+    assert_eq!(b.config.text_scale(), 130);
+}

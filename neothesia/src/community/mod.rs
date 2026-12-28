@@ -526,6 +526,10 @@ impl CommunityState {
         if matches!(req, Request::Sync { .. }) {
             self.space.sync_started();
         }
+        // Another computer is about to join: send what changed here since the last sync.
+        if matches!(req, Request::LinkStart) {
+            self.sync_now();
+        }
         self.pending.fetch_add(1, Ordering::SeqCst);
         self.silent.push_back(silent);
         if self.tx.send(req).is_err() {
