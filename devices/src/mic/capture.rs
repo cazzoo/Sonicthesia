@@ -5,7 +5,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
     sync::{
         Arc, Mutex, TryLockError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel},
     },
     thread::JoinHandle,
@@ -121,6 +121,10 @@ pub trait AudioCapture: Send {
     fn poll_start(&mut self) -> Option<Result<(), String>> {
         Some(Ok(()))
     }
+    /// The running capture broke (the device was unplugged) and will deliver nothing more.
+    fn failed(&self) -> bool {
+        false
+    }
     fn stop(&mut self);
     fn list_inputs(&self) -> Result<Vec<String>, String>;
 }
@@ -133,6 +137,16 @@ struct Pending {
     since: Instant,
 }
 
+/// Whether a stream error leaves the stream dead. An under- or overrun is only a glitch, and
+/// ALSA's "spuriously returned" poll goes on as before.
+pub fn ends_stream(err: &cpal::StreamError) -> bool {
+    match err {
+        cpal::StreamError::BufferUnderrun => false,
+        cpal::StreamError::BackendSpecific { err } => !err.description.contains("spuriously"),
+        _ => true,
+    }
+}
+
 /// Capture through the platform's audio host. The stream lives on its own thread because
 /// `cpal::Stream` is not `Send` everywhere; opening happens there too, so `start` never
 /// blocks the caller.
@@ -141,6 +155,8 @@ pub struct CpalCapture {
     pending: Option<Pending>,
     running: Option<(Sender<()>, JoinHandle<()>)>,
     tap: Option<Arc<AudioTap>>,
+    /// Set by the latest stream's error callback.
+    failed: Arc<AtomicBool>,
 }
 
 impl CpalCapture {
@@ -154,6 +170,7 @@ impl CpalCapture {
             pending: None,
             running: None,
             tap: Some(tap),
+            failed: Arc::default(),
         }
     }
 }
@@ -176,11 +193,14 @@ impl AudioCapture for CpalCapture {
             });
         }
         let device = device.map(str::to_owned);
+        // A new flag per stream: an old one dying late says nothing about this one.
+        self.failed = Arc::default();
+        let failed = self.failed.clone();
         let (stop_tx, stop_rx) = channel::<()>();
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
         let thread = std::thread::Builder::new()
             .name("mic-capture".into())
-            .spawn(move || match open_stream(device.as_deref(), sink) {
+            .spawn(move || match open_stream(device.as_deref(), sink, failed) {
                 Ok(stream) => {
                     let _ = ready_tx.send(Ok(()));
                     // Hold the stream until asked to stop (or the owner is dropped).
@@ -227,6 +247,10 @@ impl AudioCapture for CpalCapture {
         }
     }
 
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
+
     fn stop(&mut self) {
         // A still-opening thread is detached: it sees the stop request and closes by itself.
         if let Some(p) = self.pending.take() {
@@ -247,7 +271,11 @@ impl AudioCapture for CpalCapture {
     }
 }
 
-fn open_stream(name: Option<&str>, mut sink: AudioSink) -> Result<cpal::Stream, String> {
+fn open_stream(
+    name: Option<&str>,
+    mut sink: AudioSink,
+    failed: Arc<AtomicBool>,
+) -> Result<cpal::Stream, String> {
     use cpal::Sample;
     let host = cpal::default_host();
     let device = match name {
@@ -269,6 +297,7 @@ fn open_stream(name: Option<&str>, mut sink: AudioSink) -> Result<cpal::Stream, 
     macro_rules! build {
         ($t:ty) => {{
             let mut mono: Vec<f32> = Vec::new();
+            let failed = failed.clone();
             device.build_input_stream(
                 &config,
                 move |data: &[$t], _: &cpal::InputCallbackInfo| {
@@ -279,7 +308,12 @@ fn open_stream(name: Option<&str>, mut sink: AudioSink) -> Result<cpal::Stream, 
                     }));
                     sink(&mono, rate);
                 },
-                |err| log::error!("microphone stream error: {err}"),
+                move |err| {
+                    // A dead device can report the same error without end: log it once.
+                    if ends_stream(&err) && !failed.swap(true, Ordering::Relaxed) {
+                        log::error!("microphone stream error: {err}");
+                    }
+                },
                 None,
             )
         }};
@@ -311,6 +345,21 @@ mod tests {
         assert_eq!(s.threshold_db(), -36.0);
         s.sensitivity_db = -12.0;
         assert_eq!(s.threshold_db(), -60.0);
+    }
+
+    #[test]
+    fn only_errors_that_kill_the_stream_end_it() {
+        use cpal::{BackendSpecificError, StreamError};
+        let backend = |d: &str| StreamError::BackendSpecific {
+            err: BackendSpecificError {
+                description: d.into(),
+            },
+        };
+        assert!(!ends_stream(&StreamError::BufferUnderrun));
+        assert!(!ends_stream(&backend("`alsa::poll()` spuriously returned")));
+        assert!(ends_stream(&StreamError::DeviceNotAvailable));
+        assert!(ends_stream(&StreamError::StreamInvalidated));
+        assert!(ends_stream(&backend("`alsa::poll()` returned POLLERR")));
     }
 
     #[test]
