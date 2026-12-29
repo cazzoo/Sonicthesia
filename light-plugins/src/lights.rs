@@ -1,11 +1,15 @@
 //! Which keys to change, and how fast.
 
-use std::{cmp::Reverse, time::Instant};
+use std::{
+    cmp::Reverse,
+    time::{Duration, Instant},
+};
 
 use crate::{PluginError, Runner, model::Rgb};
 
 const BYTES_PER_SECOND: f64 = 3000.0;
 const BURST_BYTES: f64 = 384.0;
+const STEP_TIME: Duration = Duration::from_millis(50);
 
 /// What the keyboard shows now, plus a byte budget.
 pub struct KeyLights {
@@ -13,6 +17,8 @@ pub struct KeyLights {
     /// Bytes we may still send; a long message can take it below zero, to be paid back.
     budget: f64,
     last: Instant,
+    /// How long all the calls of one `step` may run.
+    time_budget: Duration,
 }
 
 impl KeyLights {
@@ -21,6 +27,7 @@ impl KeyLights {
             shown: [None; 128],
             budget: BURST_BYTES,
             last: now,
+            time_budget: STEP_TIME,
         }
     }
 
@@ -46,14 +53,20 @@ impl KeyLights {
 
         let mut sent = Vec::new();
         let mut before = Vec::new();
+        // Each call has its own limit; many slow ones would still hold the game up.
+        let started = Instant::now();
         for key in changed {
             if self.budget <= 0.0 {
                 break;
             }
             let k = usize::from(key);
-            let result = match wanted[k] {
-                Some(colour) => runner.light(key, colour),
-                None => runner.dark(key),
+            let result = if !before.is_empty() && started.elapsed() >= self.time_budget {
+                Err(PluginError::new("The lights take too long to work out"))
+            } else {
+                match wanted[k] {
+                    Some(colour) => runner.light(key, colour),
+                    None => runner.dark(key),
+                }
             };
             let messages = match result {
                 Ok(messages) => messages,
@@ -96,8 +109,6 @@ impl KeyLights {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::{Body, LightPlugin, Template};
 
@@ -237,6 +248,18 @@ mod tests {
         let sent = lights.step(&mut r, &wanted(&[]), later).unwrap();
         assert_eq!(sent.len(), 55);
         assert!(sent.iter().all(|m| m[2] < 55));
+    }
+
+    #[test]
+    fn a_step_has_one_time_budget_for_all_its_calls() {
+        let mut r = code("fn light(key, colour) { send([144, key, 1]); }\nfn dark(key) {}");
+        let t = Instant::now();
+        let mut lights = KeyLights::new(t);
+        lights.time_budget = Duration::ZERO;
+        let e = lights
+            .step(&mut r, &wanted(&[(1, RED), (2, RED)]), t)
+            .unwrap_err();
+        assert_eq!(e.message, "The lights take too long to work out");
     }
 
     #[test]
