@@ -70,6 +70,15 @@ pub fn checkout_of(c: &Connection, txn_id: &str) -> rusqlite::Result<Option<(Str
     .optional()
 }
 
+/// Whether this is a checkout of ours that has not been credited.
+pub fn awaits_credit(c: &Connection, txn_id: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM checkouts WHERE txn_id = ?1 AND credited_secs = 0)",
+        params![txn_id],
+        |r| r.get(0),
+    )
+}
+
 /// Credit a paid checkout once. Stores the amount paid for later partial refunds.
 pub fn credit_purchase(
     c: &Connection,

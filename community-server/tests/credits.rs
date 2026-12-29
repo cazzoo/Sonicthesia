@@ -379,3 +379,21 @@ async fn admin_grant() {
         .unwrap();
     assert_eq!(bal(&t, &a), 1200);
 }
+
+#[tokio::test]
+async fn a_refund_that_arrives_before_its_payment_is_asked_for_again() {
+    let (t, mock) = setup();
+    let a = t.account("alice").await;
+    let txn = start_checkout(&t, &mock, &a).await;
+    let refund = adjustment("adj_1", &txn, "refund");
+    assert_eq!(
+        signed_hook(&t, &refund).await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(signed_hook(&t, &purchase(&txn, &a)).await, StatusCode::OK);
+    assert_eq!(signed_hook(&t, &refund).await, StatusCode::OK);
+    assert_eq!(bal(&t, &a), 0);
+    // Not our checkout: nothing to wait for.
+    let other = adjustment("adj_2", "txn_elsewhere", "refund");
+    assert_eq!(signed_hook(&t, &other).await, StatusCode::OK);
+}
