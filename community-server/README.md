@@ -19,22 +19,39 @@ or with Docker (build from the repository root):
 
 ```sh
 docker build -f community-server/Dockerfile -t community-server .
-docker run -p 8080:8080 -v community-data:/data community-server
+docker run -p 127.0.0.1:8080:8080 -v community-data:/data community-server
 ```
+
+The server itself speaks plain HTTP and listens on `127.0.0.1:8080` unless told otherwise (the
+Docker image listens on every interface of its container, so publish the port on `127.0.0.1` as
+above). The game only talks `https` to a server that is not on its own computer.
 
 Put it behind a reverse proxy that terminates TLS, and set `real_ip_header` so account and
 download limits see the player and not the proxy. Set it only when a proxy you control is in front:
 with `x-forwarded-for` the server uses the rightmost entry, the one your proxy appended (proxies
 add the peer address to whatever the client sent, so earlier entries are client-chosen). With two
 chained proxies, use a header the last proxy overwrites, such as `x-real-ip`. Without a proxy,
-leave it unset: otherwise any client can choose its own address.
+leave it unset: otherwise any client can choose its own address. Behind a proxy it must be set:
+without it every player shares the proxy's address and its `requests_per_ip_per_min`.
+
+A minimal [Caddy](https://caddyserver.com) setup, which gets the certificate by itself:
+
+```
+community.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+with `real_ip_header = "x-forwarded-for"` in `community.toml`.
+
+SIGTERM and Ctrl-C stop the server; open requests get 10 seconds to finish.
 
 ## Configuration
 
 A TOML file (`--config`, default `community.toml`; a missing file means defaults). See
 `community.example.toml`. These environment variables override it:
 
-- `COMMUNITY_BIND` address to listen on, for example `0.0.0.0:8080`
+- `COMMUNITY_BIND` address to listen on (default `127.0.0.1:8080`), for example `0.0.0.0:8080`
 - `COMMUNITY_DATA_DIR` where `community.db` and `files/` live
 - `COMMUNITY_TAKEDOWN_CONTACT` text shown to rights holders (`GET /v1/info`)
 - `PADDLE_API_KEY` Paddle API key (secret; env only, never written to files or logged)
@@ -57,7 +74,8 @@ per adjustment and never more than the purchase gave in total (a balance may sti
 the minutes were already used, which only blocks new jobs). Reversed chargebacks are not
 handled; grant the minutes back by hand.
 
-`[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
+`[limits]` holds the size, time and rate limits (600 requests per address per minute on every
+route but the payment webhook, 30 s for a request body and 120 s for audio, MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
 block uploads, 20 reports per account per day). Only a created account counts against the
 per-address account limit, so mistyped or taken nicknames do not use it up. Reports (and uploads)

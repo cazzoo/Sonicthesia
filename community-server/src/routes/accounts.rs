@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::auth::Signed;
 use crate::db::{self, AccountRow};
 use crate::error::{ApiFail, ApiResult};
-use crate::limits::DAY;
+use crate::limits::{DAY, Daily};
 use crate::routes::items::remove_file_if_unused;
 use crate::routes::space;
 use axum::Json;
@@ -49,12 +49,12 @@ pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
         }
         return Ok(Json(to_account(&a)));
     }
-    if !state.limiter().account_allowed(&s.ip, now, max_accounts) {
-        return Err(ApiFail::new(
-            ApiErrorCode::RateLimited,
-            "too many accounts created today",
-        ));
-    }
+    // Given back on any failure below.
+    let slot = state
+        .reserve(Daily::Account, &s.ip, max_accounts)
+        .ok_or_else(|| {
+            ApiFail::new(ApiErrorCode::RateLimited, "too many accounts created today")
+        })?;
     state.with_db(|c| {
         let tx = c.unchecked_transaction()?;
         if let Some(holder) = db::account_by_nickname(&tx, &nick)? {
@@ -82,7 +82,7 @@ pub async fn create(State(state): State<AppState>, s: Signed) -> ApiResult<Json<
         Ok(())
     })?;
     // Only a created account counts against the per-IP quota.
-    state.limiter().count_account(&s.ip, now);
+    slot.keep();
     Ok(Json(Account {
         nickname: nick,
         public_key: s.key,
@@ -132,7 +132,12 @@ pub async fn delete_me(State(state): State<AppState>, s: Signed) -> ApiResult<Js
                 params![s.key],
             )?;
         }
-        let shas = space::drop_content(&tx, &s.key)?;
+        let mut shas = space::drop_content(&tx, &s.key)?;
+        let shared: Vec<String> = tx
+            .prepare("SELECT file_sha FROM items WHERE uploader_key = ?1")?
+            .query_map(params![s.key], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        shas.extend(shared);
         tx.commit()?;
         for sha in shas {
             remove_file_if_unused(&state, c, &sha);
