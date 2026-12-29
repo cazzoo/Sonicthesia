@@ -1,5 +1,6 @@
 //! Blocking HTTP client for the community server. Always called from the worker thread.
 
+use super::server_url::is_safe_url;
 use community_proto::api::{
     Account, ApiError, ApiErrorCode, Board, CreateAccount, FeedItem, ItemKind, ItemSummary,
     ListPage, ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, Scope, ScoreAck,
@@ -133,6 +134,8 @@ impl Client {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
+            // A signed request goes to the configured server and nowhere else.
+            .max_redirects(0)
             .build()
             .into();
         Client {
@@ -173,6 +176,11 @@ impl Client {
         body: &[u8],
         extra: &[(&'static str, &str)],
     ) -> ClientResult<Vec<u8>> {
+        if !is_safe_url(&self.base) {
+            return Err(ClientError::BadResponse(
+                "the server address is not https".into(),
+            ));
+        }
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
         let url = format!("{}{}", self.base, path);
         let mut headers: Vec<(&str, String)> = Vec::new();
@@ -557,5 +565,68 @@ impl Client {
             request_id: request_id.to_string(),
         };
         self.post_json("POST", "/v1/space/places", &buy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Answer one request with `response`; says whether a request came.
+    fn one_answer(listener: TcpListener, response: String) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let _ = s.read(&mut [0; 4096]);
+                let _ = s.write_all(response.as_bytes());
+            }
+        })
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = format!("http://{}/v1/info", elsewhere.local_addr().unwrap());
+        let body = r#"{"takedown_contact":null}"#;
+        one_answer(
+            elsewhere,
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        one_answer(
+            server,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(
+            Client::new(url, None).info(),
+            Err(ClientError::BadResponse("server answered HTTP 302".into()))
+        );
+    }
+
+    #[test]
+    fn nothing_is_sent_in_the_clear_to_another_computer() {
+        let c = Client::new("http://community.invalid".into(), None);
+        assert_eq!(
+            c.info(),
+            Err(ClientError::BadResponse(
+                "the server address is not https".into()
+            ))
+        );
+    }
+
+    /// `--community-local` says `localhost`; the server listens on 127.0.0.1 by default.
+    #[test]
+    fn localhost_reaches_a_server_on_127_0_0_1() {
+        let srv = crate::community::testutil::start_server(|_| {});
+        let url = srv.url.replace("127.0.0.1", "localhost");
+        assert!(Client::new(url, None).info().is_ok());
     }
 }
