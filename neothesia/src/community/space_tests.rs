@@ -9,7 +9,7 @@ use super::{AppEvent, CommunityState, Op, Request, Response, download, keystore,
 use crate::progress::engine::Engine;
 use crate::progress::events::ProgressEvent;
 use crate::song_library::database::SqliteSongRepository;
-use community_proto::api::{ApiErrorCode, ItemKind, ListQuery};
+use community_proto::api::{ApiErrorCode, ItemKind, ListQuery, PlayerStats};
 use community_proto::auth::Identity;
 use community_proto::ids::song_id;
 use neothesia_core::config::Config;
@@ -699,13 +699,8 @@ fn forgetting_the_account_leaves_a_key_file_that_holds_something_else() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not this account");
 }
 
-/// A run on a temporary library (the player's own could not be opened) sends nothing of it.
-#[test]
-fn a_temporary_library_is_never_synced() {
-    let srv = server();
-    let mut pc = Pc::new(&srv);
-    pc.create_account("alice");
-    pc.settle();
+/// Same computer and account, but the library is now a temporary one.
+fn make_temporary(pc: &mut Pc) {
     let folder = pc.base.path().join("sonicthesia-temporary-1-2-0");
     std::fs::create_dir(&folder).unwrap();
     pc.db = folder.join("song_library.db");
@@ -716,6 +711,49 @@ fn a_temporary_library_is_never_synced() {
         Some(pc.base.path().to_path_buf()),
     );
     pc.events.clear();
+}
+
+/// The player's totals on the server, as the profile shows them: (level, current, best streak).
+/// Reuse one client for several reads: its signed requests move on in time, so none is a replay.
+fn server_stats(client: &Client, nickname: &str) -> (u32, u32, u32) {
+    let p = client.player(nickname).unwrap();
+    (p.level, p.current_streak, p.best_streak)
+}
+
+/// Push the totals and wait for the worker (a push answers no page, so nothing is polled).
+fn push_stats(pc: &mut Pc, level: u32, current_streak: u32, best_streak: u32) {
+    pc.st.submit(Request::PushStats(PlayerStats {
+        level,
+        current_streak,
+        best_streak,
+    }));
+    pc.settle();
+}
+
+/// A temporary library holds none of the player's totals, so it must not replace them.
+#[test]
+fn a_temporary_library_sends_no_totals() {
+    let srv = server();
+    let mut pc = Pc::new(&srv);
+    pc.create_account("alice");
+    pc.settle();
+    let client = pc.client();
+    push_stats(&mut pc, 7, 3, 9);
+    assert_eq!(server_stats(&client, "alice"), (7, 3, 9));
+
+    make_temporary(&mut pc);
+    push_stats(&mut pc, 1, 0, 0);
+    assert_eq!(server_stats(&client, "alice"), (7, 3, 9));
+}
+
+/// A run on a temporary library (the player's own could not be opened) sends nothing of it.
+#[test]
+fn a_temporary_library_is_never_synced() {
+    let srv = server();
+    let mut pc = Pc::new(&srv);
+    pc.create_account("alice");
+    pc.settle();
+    make_temporary(&mut pc);
 
     // The sync of the start of the app, then one asked for.
     for manual in [false, true] {

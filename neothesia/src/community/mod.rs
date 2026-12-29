@@ -930,6 +930,10 @@ impl Worker {
                     error,
                 },
             },
+            // A temporary library holds none of the player's totals.
+            Request::PushStats(_) if crate::context::is_temporary_library(&self.db_path) => {
+                Response::StatsPushed
+            }
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,
                 Err(error) => Response::Failed {
