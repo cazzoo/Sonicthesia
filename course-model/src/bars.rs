@@ -66,7 +66,9 @@ impl BarMap {
             let pulses_per_bar = ((n as f64 * ppq * 4.0 / d as f64).round() as u64).max(1);
             let bar = match sig_segs.last() {
                 Some(prev) => {
-                    prev.bar + ((pulse - prev.pulse).div_ceil(prev.pulses_per_bar)) as u32
+                    let bars = (pulse - prev.pulse).div_ceil(prev.pulses_per_bar);
+                    prev.bar
+                        .saturating_add(u32::try_from(bars).unwrap_or(u32::MAX))
                 }
                 None => 1,
             };
@@ -149,7 +151,7 @@ impl BarMap {
         let bars = ((pulse - seg.pulse as f64) / seg.pulses_per_bar as f64)
             .floor()
             .max(0.0);
-        seg.bar + bars as u32
+        seg.bar.saturating_add(bars as u32)
     }
 
     /// Length of `bar` in quarter notes, from the time signature in force there.
@@ -168,7 +170,7 @@ impl BarMap {
     pub fn bar_range_secs(&self, first: u32, last: u32) -> (f32, f32) {
         let last = last.max(first);
         let start = self.pulses_to_secs(self.bar_start_pulse(first));
-        let end = self.pulses_to_secs(self.bar_start_pulse(last + 1));
+        let end = self.pulses_to_secs(self.bar_start_pulse(last.saturating_add(1)));
         (start as f32, end as f32)
     }
 
@@ -278,6 +280,15 @@ mod tests {
         let b = BarMap::new(480, &[(0, 500_000), (3840, 1_000_000)], &[]);
         assert!((b.bpm_at(0.0) - 120.0).abs() < 1e-3);
         assert!((b.bpm_at(4.5) - 60.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn bar_numbers_saturate() {
+        let b = BarMap::new(480, &[], &[]);
+        assert!(b.bar_range_secs(1, u32::MAX).1 > 0.0);
+        // More bars between two signatures than a bar number holds.
+        let b = BarMap::new(1, &[], &[(0, 1, 128), (u64::from(u32::MAX) + 9, 4, 4)]);
+        assert_eq!(b.bar_at(f32::MAX), u32::MAX);
     }
 
     #[test]

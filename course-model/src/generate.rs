@@ -132,7 +132,14 @@ pub fn chords(
     repeats: u8,
 ) -> Result<Vec<LessonNote>, String> {
     let (pc, octave) = split_note(key)?;
-    let base = (octave.unwrap_or(4) + 1) * 12 + pc as i32;
+    // Wider than MIDI: a left hand sits an octave below its key.
+    let base = octave
+        .unwrap_or(4)
+        .checked_add(1)
+        .and_then(|o| o.checked_mul(12))
+        .and_then(|o| o.checked_add(pc as i32))
+        .filter(|base| (-127..=255).contains(base))
+        .ok_or_else(|| format!("key '{key}' is out of range"))?;
     let len = value_beats(&value.to_string())?;
     check_count(
         progression
@@ -164,6 +171,10 @@ pub fn chords(
     Ok(out)
 }
 
+/// Longest rhythm pattern, and longest text it may expand to.
+const MAX_PATTERN_LEN: usize = 32 * 1024;
+const MAX_RHYTHM_TEXT: usize = 64 * 1024;
+
 /// Repeat a rhythm pattern (`"4 4 2 r4 4"`) on one pitch.
 pub fn rhythm(
     pitch: &str,
@@ -172,6 +183,9 @@ pub fn rhythm(
     hand: Hand,
 ) -> Result<Vec<LessonNote>, String> {
     parse_pitch(pitch)?;
+    if pattern.len() > MAX_PATTERN_LEN {
+        return Err("rhythm pattern is too long".into());
+    }
     let mut tokens = Vec::new();
     for t in pattern.split_whitespace() {
         let (rest, is_rest) = match t.strip_prefix('r') {
@@ -186,6 +200,9 @@ pub fn rhythm(
     }
     check_count(tokens.len().saturating_mul(repeats.max(1) as usize))?;
     let one = tokens.join(" ");
+    if (one.len() + 1).saturating_mul(repeats.max(1) as usize) > MAX_RHYTHM_TEXT {
+        return Err("rhythm pattern is too long".into());
+    }
     let all = vec![one; repeats.max(1) as usize].join(" ");
     parse_notation(&all, hand, VELOCITY)
 }
@@ -326,6 +343,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn long_rhythm_strings_are_refused() {
+        let long_pitch = format!("C{}4", "0".repeat(100));
+        assert!(rhythm(&long_pitch, "4", 1, Hand::Right).is_err());
+        let spaced = format!("4{}4", " ".repeat(40_000));
+        assert!(rhythm("C4", &spaced, 1, Hand::Right).is_err());
+        // Few notes and a short pattern that still grow into a long text.
+        let long_value = format!("{}4", "0".repeat(8_000));
+        assert!(rhythm("C4", &long_value, 255, Hand::Right).is_err());
+        assert!(rhythm("C4", "4 4 2", 255, Hand::Right).is_ok());
+    }
+
+    #[test]
+    fn a_huge_key_octave_is_an_error() {
+        let prog = vec!["I".to_string()];
+        assert!(chords("C2147483647", &prog, Hands::Right, 4, 1).is_err());
+        assert!(chords("C-2147483648", &prog, Hands::Right, 4, 1).is_err());
+    }
 
     /// A MIDI file with one track per entry, each a list of (channel, pitch) quarter notes.
     fn write_tracks(dir: &std::path::Path, tracks: &[&[(u8, u8)]]) -> std::path::PathBuf {
