@@ -1,8 +1,18 @@
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod model;
+
+/// The settings could not be read when they were loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsProblem {
+    /// Defaults are in use; the old file was copied to this file name.
+    KeptAs(String),
+    /// Defaults are in use and nothing could be copied, so `save` does nothing.
+    NotSaved,
+}
 
 pub use model::{
     Accidentals, BankSelectionV1, ColorSchemaV1, ColourModeV1, ComputerKeyboardChoice,
@@ -25,50 +35,62 @@ fn ron_options() -> ron::Options {
 }
 
 impl Model {
-    /// Read the active settings; `backup` as in [`Self::load_from`].
-    fn load(backup: bool) -> Self {
+    /// Read the active settings. With `backup`, a file that cannot be read or parsed is
+    /// copied aside before anything can save over it.
+    fn load(backup: bool) -> (Self, Option<SettingsProblem>) {
         let Some(path) = crate::utils::resources::settings_ron() else {
             log::error!("settings: no settings path available, using defaults");
-            return Self::default();
+            return (Self::default(), None);
         };
+        let beside = backup.then_some(path.as_path());
         if !path.exists()
             && let Some(legacy) = crate::utils::resources::legacy_bundled_settings_ron()
             && legacy.exists()
         {
-            // Read-only legacy file: never back it up (its directory is the app bundle).
-            return Self::load_from(&legacy, false);
+            // The legacy folder is the app bundle: a backup goes beside the new file.
+            return Self::load_reporting(&legacy, beside);
         }
-        Self::load_from(&path, backup)
+        Self::load_reporting(&path, beside)
+    }
+
+    #[cfg(test)]
+    fn load_from(path: &Path, backup: bool) -> Self {
+        Self::load_reporting(path, backup.then_some(path)).0
     }
 
     /// Reads settings from `path`. A missing file gives defaults. An unreadable or
-    /// unparsable file is logged and, when `backup` is set, copied to `<name>.bak` so it
-    /// is not lost when the next save overwrites it. Defaults are returned in both cases.
-    fn load_from(path: &Path, backup: bool) -> Self {
-        let file = match std::fs::read_to_string(path) {
-            Ok(f) => f,
+    /// unparsable file also gives defaults; with `backup_of`, it is first copied to a free
+    /// `<backup_of>.bak` name so it is not lost when the next save overwrites it.
+    fn load_reporting(path: &Path, backup_of: Option<&Path>) -> (Self, Option<SettingsProblem>) {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
             Err(err) => {
-                if path.exists() {
-                    log::error!("settings: cannot read {}: {err}", path.display());
-                }
-                return Self::default();
+                log::error!("settings: cannot read {}: {err}", path.display());
+                return (Self::default(), Some(SettingsProblem::NotSaved));
             }
         };
-        match ron_options().from_str(&file) {
-            Ok(config) => config,
-            Err(err) => {
-                log::error!("settings: cannot parse {}: {err:#?}", path.display());
-                if backup {
-                    let bak = path.with_extension("ron.bak");
-                    if let Err(e) = std::fs::write(&bak, &file) {
-                        log::error!("settings: cannot write backup {}: {e}", bak.display());
-                    } else {
-                        log::warn!("settings: unreadable file kept as {}", bak.display());
-                    }
-                }
-                Self::default()
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|text| ron_options().from_str(text).map_err(|e| format!("{e:#?}")));
+        let err = match parsed {
+            Ok(config) => return (config, None),
+            Err(err) => err,
+        };
+        log::error!("settings: cannot parse {}: {err}", path.display());
+        let problem = backup_of.map(|target| match keep_copy(target, &bytes) {
+            Ok(name) => {
+                log::warn!("settings: unreadable file kept as {name}");
+                SettingsProblem::KeptAs(name)
             }
-        }
+            Err(e) => {
+                log::error!("settings: cannot write a backup: {e}");
+                SettingsProblem::NotSaved
+            }
+        });
+        (Self::default(), problem)
     }
 
     fn from_config(config: Config) -> Self {
@@ -97,6 +119,7 @@ impl Model {
             computer_keyboard_layout,
             detected_keyboard_layout,
             save_path: _,
+            load_problem: _,
         } = config;
 
         Self {
@@ -167,8 +190,44 @@ impl Model {
             song_library: self.song_library,
             piano_theme: self.piano_theme,
             save_path: None,
+            load_problem: None,
         }
     }
+}
+
+/// Write `bytes` to the first free backup name of `path` (`.bak`, `.bak-2`, ...) and return
+/// that file name. A backup that already holds the same bytes is used as it is.
+fn keep_copy(path: &Path, bytes: &[u8]) -> std::io::Result<String> {
+    let base = path.file_name().unwrap_or_default().to_string_lossy();
+    for n in 1..1000 {
+        let name = match n {
+            1 => format!("{base}.bak"),
+            n => format!("{base}.bak-{n}"),
+        };
+        let backup = path.with_file_name(&name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(mut file) => {
+                let written = file.write_all(bytes).and_then(|()| file.sync_all());
+                if let Err(e) = written {
+                    // Only ever the file made just above.
+                    let _ = std::fs::remove_file(&backup);
+                    return Err(e);
+                }
+                return Ok(name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&backup).is_ok_and(|old| old == bytes) {
+                    return Ok(name);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free backup name"))
 }
 
 #[derive(Clone)]
@@ -198,6 +257,7 @@ pub struct Config {
     detected_keyboard_layout: Option<String>,
     /// Where `save` writes. `None` never writes (tests).
     save_path: Option<PathBuf>,
+    load_problem: Option<SettingsProblem>,
 }
 
 /// Decision behind `Config::settings_file_exists`: the writable settings file counts,
@@ -214,15 +274,27 @@ impl Default for Config {
 
 impl Config {
     pub fn new() -> Self {
-        let mut config = Model::load(true).build();
-        config.save_path = crate::utils::resources::settings_ron();
+        Self::loaded(Model::load(true), crate::utils::resources::settings_ron())
+    }
+
+    /// The settings as loaded, saving to `path` unless that would lose the file there.
+    fn loaded(load: (Model, Option<SettingsProblem>), path: Option<PathBuf>) -> Self {
+        let (model, problem) = load;
+        let mut config = model.build();
+        config.save_path = path.filter(|_| problem != Some(SettingsProblem::NotSaved));
+        config.load_problem = problem;
         config
+    }
+
+    /// What went wrong while loading, once.
+    pub fn take_load_problem(&mut self) -> Option<SettingsProblem> {
+        self.load_problem.take()
     }
 
     /// The saved settings, for reading only: `save` does nothing and an unreadable file is
     /// not backed up, so nothing is written.
     pub fn read_only() -> Self {
-        Model::load(false).build()
+        Model::load(false).0.build()
     }
 
     /// The default settings. Never reads or writes `settings.ron` (`save` does nothing),
@@ -234,9 +306,10 @@ impl Config {
     /// Settings read from, and saved to, `path`.
     #[cfg(test)]
     fn at_path(path: &Path) -> Self {
-        let mut config = Model::load_from(path, true).build();
-        config.save_path = Some(path.to_path_buf());
-        config
+        Self::loaded(
+            Model::load_reporting(path, Some(path)),
+            Some(path.to_path_buf()),
+        )
     }
 
     #[cfg(test)]
@@ -938,7 +1011,11 @@ impl Config {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let result = std::fs::write(&tmp, s)
+        let result = std::fs::File::create(&tmp)
+            .and_then(|mut file| {
+                file.write_all(s.as_bytes())?;
+                file.sync_all()
+            })
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| e.to_string());
         if result.is_err() {
@@ -1806,6 +1883,60 @@ mod tests {
             Config::at_path(&path).song_directories(),
             vec![PathBuf::from("/after-reset")]
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_bad_settings_file_never_replaces_an_older_backup() {
+        let dir = temp_dir("backups");
+        let path = dir.join("settings.ron");
+        for (content, kept) in [
+            (&b"(first"[..], "settings.ron.bak"),
+            (b"(second", "settings.ron.bak-2"),
+            (b"(second", "settings.ron.bak-2"),
+            (b"(third \xff", "settings.ron.bak-3"),
+        ] {
+            std::fs::write(&path, content).unwrap();
+            let mut cfg = Config::at_path(&path);
+            assert_eq!(
+                cfg.take_load_problem(),
+                Some(SettingsProblem::KeptAs(kept.into()))
+            );
+            assert_eq!(std::fs::read(dir.join(kept)).unwrap(), content);
+        }
+        assert_eq!(
+            std::fs::read(dir.join("settings.ron.bak")).unwrap(),
+            b"(first"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_never_saved_over() {
+        let dir = temp_dir("unread");
+        let path = dir.join("settings.ron");
+        // A link to itself: reading fails, but a rename over it would succeed.
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+
+        let mut cfg = Config::at_path(&path);
+        cfg.save();
+
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(cfg.take_load_problem(), Some(SettingsProblem::NotSaved));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_bad_settings_file_with_no_room_for_a_backup_is_never_saved_over() {
+        let dir = temp_dir("no-backup");
+        // So long that no backup name fits beside it, while the file itself does.
+        let path = dir.join(format!("s.{}", "x".repeat(252)));
+        std::fs::write(&path, "(broken").unwrap();
+
+        Config::at_path(&path).save();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "(broken");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

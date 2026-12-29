@@ -15,27 +15,59 @@ pub fn key_path() -> Option<PathBuf> {
 }
 
 pub fn load_at(path: &Path) -> Option<Identity> {
-    let text = std::fs::read_to_string(path).ok()?;
-    Identity::from_recovery_code(text.trim()).ok()
+    read_at(path)
+        .map_err(|e| log::warn!("could not read the community key: {e}"))
+        .ok()
+        .flatten()
 }
 
+/// The stored key, `None` when there is no file. A file that is there but holds no key is an
+/// `InvalidData` error; one that cannot be read is any other error.
+pub fn read_at(path: &Path) -> io::Result<Option<Identity>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| Identity::from_recovery_code(text.trim()).ok())
+        .map(Some)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a recovery code"))
+}
+
+/// Save the key, owner-only. A file that holds anything else is copied aside first, and one
+/// that cannot be read is not replaced.
 pub fn save_at(path: &Path, id: &Identity) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Created owner-only from the start, so the key is never briefly world-readable.
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        opts.mode(0o600);
-        // An older file may already exist with looser permissions.
-        if path.exists() {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let code = id.recovery_code();
+    match std::fs::read(path) {
+        Ok(old) if old.trim_ascii() == code.as_bytes() => {}
+        Ok(old) => copy_aside(path, &old)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    crate::create::store::write_atomic_private(path, code.as_bytes())
+}
+
+/// Keep `bytes` under the first free `<name>.bak`, `.bak-2`, ... beside `path`.
+fn copy_aside(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let base = path.file_name().unwrap_or_default().to_string_lossy();
+    for n in 1..1000 {
+        let backup = path.with_file_name(match n {
+            1 => format!("{base}.bak"),
+            n => format!("{base}.bak-{n}"),
+        });
+        if std::fs::read(&backup).is_ok_and(|old| old == bytes) {
+            return Ok(());
+        }
+        if backup.symlink_metadata().is_err() {
+            return crate::create::store::write_atomic_private(&backup, bytes);
         }
     }
-    io::Write::write_all(&mut opts.open(path)?, id.recovery_code().as_bytes())
+    Err(io::Error::other("no free backup name"))
 }
 
 pub fn forget_at(path: &Path) -> io::Result<()> {
@@ -75,5 +107,45 @@ mod tests {
         forget_at(&path).unwrap();
         assert!(load_at(&path).is_none());
         forget_at(&path).unwrap();
+    }
+
+    #[test]
+    fn saving_keeps_whatever_the_key_file_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = key_path_in(dir.path());
+        std::fs::write(&path, "damaged").unwrap();
+        assert!(load_at(&path).is_none());
+        assert_eq!(
+            read_at(&path).err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let first = Identity::generate();
+        save_at(&path, &first).unwrap();
+        save_at(&path, &first).unwrap();
+        // The file is replaced, never rewritten in place.
+        let link = dir.path().join("before");
+        std::fs::hard_link(&path, &link).unwrap();
+        let second = Identity::generate();
+        save_at(&path, &second).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(link).unwrap(),
+            first.recovery_code()
+        );
+
+        let backup = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(backup("community_key.bak"), "damaged");
+        assert_eq!(backup("community_key.bak-2"), first.recovery_code());
+        assert!(!dir.path().join("community_key.bak-3").exists());
+        assert_eq!(load_at(&path).unwrap().public_hex(), second.public_hex());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_that_cannot_be_read_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = key_path_in(dir.path());
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(save_at(&path, &Identity::generate()).is_err());
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
     }
 }

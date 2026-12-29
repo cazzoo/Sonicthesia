@@ -646,3 +646,55 @@ fn a_change_made_just_before_linking_reaches_the_new_computer() {
     assert_eq!(b.config.text_scale(), a.config.text_scale());
     assert_eq!(b.config.text_scale(), 130);
 }
+
+#[test]
+fn an_account_whose_key_cannot_be_read_is_not_created_over_it() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    block_key(&a);
+    let r = a.ask(Request::CreateAccount("alice".into()));
+    assert!(matches!(
+        r,
+        Response::Failed {
+            op: Op::Account,
+            ..
+        }
+    ),);
+    assert!(a.st.account.is_none());
+    // Nothing reached the server: the nickname is still free.
+    let mut b = Pc::new(&srv);
+    b.create_account("alice");
+}
+
+/// `/proc` has no key file and takes no new one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_account_whose_key_cannot_be_saved_says_so_and_shows_the_code() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    a.st = CommunityState::new(
+        Some(&srv.url),
+        a.base.path().join("library.db"),
+        Some("/proc".into()),
+    );
+    let r = a.ask(Request::CreateAccount("alice".into()));
+    assert!(matches!(
+        r,
+        Response::Account {
+            recovery_code: Some(_),
+            ..
+        }
+    ));
+    assert!(crate::context::has_notice(super::ACCOUNT_KEY_UNSAVED));
+}
+
+#[test]
+fn forgetting_the_account_leaves_a_key_file_that_holds_something_else() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    a.create_account("alice");
+    let path = keystore::key_path_in(a.base.path());
+    std::fs::write(&path, "not this account").unwrap();
+    assert!(matches!(a.ask(Request::Forget), Response::Forgotten));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not this account");
+}

@@ -3,6 +3,7 @@
 //! The original single-player data stays at the legacy config root and becomes the
 //! built-in "Default" profile. Additional profiles use isolated subdirectories.
 
+use crate::create::store::write_atomic;
 use crate::scene::kids::learn::{Mark, Marks};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,7 +117,7 @@ pub fn kids_minutes(data_dir: &Path) -> Option<u32> {
 
 /// Mark the player of this folder as a child with this play time.
 pub fn save_kids_minutes(data_dir: &Path, minutes: u32) -> Result<(), String> {
-    std::fs::write(data_dir.join(KIDS_FILE), minutes.to_string())
+    write_small(&data_dir.join(KIDS_FILE), minutes.to_string().as_bytes())
         .map_err(|e| format!("cannot save the kids mode setting: {e}"))
 }
 
@@ -155,8 +156,17 @@ pub fn save_kids_marks(data_dir: &Path, marks: &Marks) -> Result<(), String> {
             Mark::Alone => '2',
         })
         .collect();
-    std::fs::write(data_dir.join(KIDS_MARKS_FILE), text)
+    write_small(&data_dir.join(KIDS_MARKS_FILE), text.as_bytes())
         .map_err(|e| format!("cannot save the learning marks: {e}"))
+}
+
+/// Write one of this module's files atomically. A file that is there but cannot be read is
+/// not replaced: what it holds was never seen.
+fn write_small(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    match std::fs::read(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => write_atomic(path, bytes),
+    }
 }
 
 /// Where the app has to move to.
@@ -214,8 +224,11 @@ pub fn prepare(
 fn open_data(data_dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("cannot open the profile data directory: {e}"))?;
-    SongLibraryDatabase::new(data_dir.join(DATABASE_FILE))
+    let (_, damaged) = SongLibraryDatabase::open_or_recover(data_dir.join(DATABASE_FILE))
         .map_err(|e| format!("cannot open the profile database: {e}"))?;
+    if let Some(kept) = damaged {
+        crate::context::notify(&crate::context::damaged_library_notice(&kept));
+    }
     Ok(())
 }
 
@@ -240,7 +253,7 @@ impl ProfileStore {
             Ok(contents) => contents,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let contents = b"default\tDefault\n".to_vec();
-                std::fs::write(&registry, &contents)
+                write_atomic(&registry, &contents)
                     .map_err(|e| format!("cannot initialise profile registry: {e}"))?;
                 contents
             }
@@ -284,7 +297,7 @@ impl ProfileStore {
         if !self.profiles.iter().any(|p| p.id == id) {
             return Err(format!("unknown profile: {id}"));
         }
-        std::fs::write(self.root.join(ACTIVE_FILE), id)
+        write_small(&self.root.join(ACTIVE_FILE), id.as_bytes())
             .map_err(|e| format!("cannot save active profile: {e}"))?;
         self.active_id = id.to_string();
         Ok(())
@@ -401,9 +414,8 @@ fn write_registry(root: &Path, profiles: &[Profile]) -> Result<(), String> {
     for p in profiles {
         text.push_str(&format!("{}\t{}\n", p.id, p.name));
     }
-    // Write in place for Windows compatibility: std::fs::rename does not replace an
-    // existing destination there.
-    std::fs::write(root.join(REGISTRY_FILE), text)
+    // `std::fs::rename` replaces an existing file on every platform, Windows too.
+    write_atomic(&root.join(REGISTRY_FILE), text.as_bytes())
         .map_err(|e| format!("cannot save profile registry: {e}"))
 }
 
@@ -804,6 +816,25 @@ mod tests {
     }
 
     #[test]
+    fn a_target_with_a_damaged_library_is_selected_and_the_library_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let alice = store.create("Alice").unwrap().clone();
+        let garbage = b"not a database ".repeat(200);
+        std::fs::write(alice.data_dir.join(DATABASE_FILE), &garbage).unwrap();
+
+        prepare(dir.path(), Some("default"), &switch(&alice.id)).unwrap();
+
+        assert_eq!(selected(dir.path()), alice.id);
+        let kept = std::fs::read_dir(&alice.data_dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().contains(".damaged-"))
+            .unwrap();
+        assert_eq!(std::fs::read(kept).unwrap(), garbage);
+    }
+
+    #[test]
     fn preparing_a_new_player_creates_and_selects_them() {
         let dir = tempfile::tempdir().unwrap();
         let request = new_player("Nova");
@@ -931,5 +962,52 @@ mod tests {
 
         assert_eq!(ProfileStore::open(dir.path()).unwrap().profiles().len(), 1);
         assert!(!dir.path().join("profiles/nova").exists());
+    }
+
+    /// A second name for the file as it is now: a write in place changes what it shows.
+    fn linked(path: &Path) -> PathBuf {
+        let link = path.with_extension("before");
+        std::fs::hard_link(path, &link).unwrap();
+        link
+    }
+
+    #[test]
+    fn the_small_files_are_replaced_not_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ProfileStore::open(dir.path()).unwrap();
+        let nova = store.create("Nova").unwrap().clone();
+        store.select("default").unwrap();
+        save_kids_minutes(&nova.data_dir, 10).unwrap();
+        save_kids_marks(&nova.data_dir, &[Mark::NotYet; 6]).unwrap();
+        let files = [
+            dir.path().join(REGISTRY_FILE),
+            dir.path().join(ACTIVE_FILE),
+            nova.data_dir.join(KIDS_FILE),
+            nova.data_dir.join(KIDS_MARKS_FILE),
+        ];
+        let before: Vec<_> = files
+            .iter()
+            .map(|f| (linked(f), std::fs::read(f).unwrap()))
+            .collect();
+
+        store.rename(&nova.id, "Noa").unwrap();
+        store.select(&nova.id).unwrap();
+        save_kids_minutes(&nova.data_dir, 20).unwrap();
+        save_kids_marks(&nova.data_dir, &[Mark::Alone; 6]).unwrap();
+
+        for (file, (link, old)) in files.iter().zip(before) {
+            assert_eq!(std::fs::read(&link).unwrap(), old, "{}", file.display());
+            assert_ne!(std::fs::read(file).unwrap(), old, "{}", file.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_small_file_that_cannot_be_read_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KIDS_MARKS_FILE);
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        assert!(save_kids_marks(dir.path(), &[Mark::Alone; 6]).is_err());
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
     }
 }

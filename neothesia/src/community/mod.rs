@@ -470,6 +470,11 @@ pub struct CommunityState {
     has_server: bool,
 }
 
+/// A new account whose key could not be written: the wording of a link and a restore.
+pub const ACCOUNT_KEY_UNSAVED: &str = "This computer could not save its key. Keep your \
+                                       recovery code: you need it after you close the app.";
+const KEY_UNREADABLE: &str = "the key file cannot be read, so no account was made";
+
 /// Answers kept for a scene that has not polled yet.
 const INBOX_LIMIT: usize = 100;
 
@@ -1051,10 +1056,23 @@ impl Worker {
         true
     }
 
+    /// Remove the key file, only when it holds the key that is signed in.
     fn forget_key(&self) {
         if let Some(b) = &self.base {
-            let _ = keystore::forget_at(&keystore::key_path_in(b));
+            let path = keystore::key_path_in(b);
+            let stored = keystore::load_at(&path).map(|id| id.public_hex());
+            if stored.is_some() && stored == self.client.identity().map(Identity::public_hex) {
+                let _ = keystore::forget_at(&path);
+            }
         }
+    }
+
+    /// A key file that is there but cannot be read: it may hold the player's only key.
+    fn key_unreadable(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| {
+            keystore::read_at(&keystore::key_path_in(b))
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::InvalidData)
+        })
     }
 
     fn db(&self) -> Option<rusqlite::Connection> {
@@ -1095,12 +1113,20 @@ impl Worker {
         let fresh = self.client.identity().is_none();
         let previous = self.client.identity().map(keystore::duplicate);
         if fresh {
+            if self.key_unreadable() {
+                return Response::Failed {
+                    op: Op::Account,
+                    error: ClientError::BadResponse(KEY_UNREADABLE.into()),
+                };
+            }
             self.set_identity(Some(Identity::generate()));
         }
         match self.client.create_account(nick) {
             Ok(account) => {
                 let id = self.client.identity().expect("identity set above");
-                self.save_key(id);
+                if !self.save_key(id) {
+                    crate::context::notify(ACCOUNT_KEY_UNSAVED);
+                }
                 let code = id.recovery_code();
                 self.account = Some(account.public_key.clone());
                 // Names this computer in the list of devices; it can be renamed there.
