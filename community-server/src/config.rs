@@ -46,7 +46,7 @@ impl Default for Limits {
             copyright_strikes_to_block: 3,
             max_upload_body: 21 * 1024 * 1024,
             body_timeout_secs: 30,
-            upload_body_timeout_secs: 120,
+            upload_body_timeout_secs: 400,
         }
     }
 }
@@ -223,6 +223,14 @@ mod tests {
     #[test]
     fn listens_on_this_computer_by_default() {
         assert_eq!(Config::default().bind.to_string(), "127.0.0.1:8080");
+    }
+
+    /// Longer than the game allows itself to send the largest upload (about 366 s).
+    #[test]
+    fn an_upload_has_longer_than_the_game_waits() {
+        assert_eq!(Limits::default().upload_body_timeout_secs, 400);
+        let example: Config = toml::from_str(include_str!("../community.example.toml")).unwrap();
+        assert_eq!(example.limits.upload_body_timeout_secs, 400);
     }
 
     #[test]

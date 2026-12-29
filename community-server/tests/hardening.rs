@@ -64,7 +64,12 @@ async fn a_body_that_does_not_arrive_is_given_up() {
 async fn only_a_few_large_bodies_are_held_at_once() {
     let t = test_app();
     let a = t.account("alice").await;
-    let all = t.state.large_bodies().acquire_many_owned(8).await.unwrap();
+    let audio = t.state.audio_bodies().acquire_many_owned(8).await.unwrap();
+    // Audio uploads do not use up the places of syncs.
+    let body = json!({"since": 0, "epoch": null, "push": []});
+    let (s, v) = t.json("POST", "/v1/sync", Some(&a), &body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let sync = t.state.sync_bodies().acquire_many_owned(32).await.unwrap();
     let (s, v) = t.json("POST", "/v1/sync", Some(&a), &json!({})).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
     assert_eq!(v["code"], "rate_limited");
@@ -73,12 +78,79 @@ async fn only_a_few_large_bodies_are_held_at_once() {
         .await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(json_of(&v)["code"], "busy");
-    drop(all);
+    drop((audio, sync));
     t.advance(1);
-    let body = json!({"since": 0, "epoch": null, "push": []});
     let (s, v) = t.json("POST", "/v1/sync", Some(&a), &body).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(t.state.large_bodies().available_permits(), 8);
+    assert_eq!(t.state.audio_bodies().available_permits(), 8);
+    assert_eq!(t.state.sync_bodies().available_permits(), 32);
+}
+
+/// Knowing a public key is enough to start a large body, so one address gets only a few.
+#[tokio::test]
+async fn one_address_holds_only_a_few_large_bodies() {
+    let t = test_app();
+    let a = t.account("alice").await;
+    let start = |path: &'static str| {
+        let h = a.sign_request("POST", path, t.now(), b"");
+        let body =
+            Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("x-key", h.key)
+            .header("x-time", h.time.to_string())
+            .header("x-sig", h.sig)
+            .body(body)
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 1234))));
+        tokio::spawn(t.router.clone().oneshot(req))
+    };
+    for (path, most, busy) in [
+        ("/v1/transcriptions", 2, "busy"),
+        ("/v1/sync", 4, "rate_limited"),
+    ] {
+        let held: Vec<_> = (0..most).map(|_| start(path)).collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(held.iter().all(|r| !r.is_finished()), "{path}");
+
+        t.advance(1);
+        let body = json!({"since": 0, "epoch": null, "push": []});
+        let body = serde_json::to_vec(&body).unwrap();
+        let (_, v) = t.call("POST", path, Some(&a), body.clone()).await;
+        assert_eq!(json_of(&v)["code"], busy, "{path}");
+        // Another address is not held up.
+        let h = a.sign_request("POST", path, t.now(), &body);
+        let extra = [
+            ("x-key", h.key),
+            ("x-time", h.time.to_string()),
+            ("x-sig", h.sig),
+        ];
+        let extra: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (_, v) = t
+            .raw_h(
+                "POST",
+                path,
+                None,
+                None,
+                None,
+                body.clone(),
+                [10, 0, 0, 2],
+                &extra,
+            )
+            .await;
+        assert_ne!(json_of(&v)["code"], busy, "{path}");
+
+        // Requests given up by the caller free their places.
+        for r in held {
+            r.abort();
+            let _ = r.await;
+        }
+        t.advance(1);
+        let (_, v) = t.call("POST", path, Some(&a), body).await;
+        assert_ne!(json_of(&v)["code"], busy, "{path}");
+    }
 }
 
 /// A key without an account is turned away before its large body is kept: it takes no slot.
@@ -87,7 +159,8 @@ async fn only_a_few_large_bodies_are_held_at_once() {
 async fn a_large_body_needs_a_live_account() {
     let t = test_app();
     let nobody = Identity::generate();
-    let _all = t.state.large_bodies().acquire_many_owned(8).await.unwrap();
+    let _audio = t.state.audio_bodies().acquire_many_owned(8).await.unwrap();
+    let _sync = t.state.sync_bodies().acquire_many_owned(32).await.unwrap();
     for path in ["/v1/sync", "/v1/transcriptions"] {
         t.advance(1);
         let (s, v) = t.call("POST", path, Some(&nobody), vec![7; 100]).await;

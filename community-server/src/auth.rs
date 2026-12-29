@@ -2,8 +2,8 @@
 
 #![allow(clippy::result_large_err)] // `ApiFail`, as in the handlers
 
-use crate::AppState;
 use crate::error::ApiFail;
+use crate::{AppState, Large};
 use axum::body::Body;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, FromRequest, Request, State};
@@ -181,7 +181,7 @@ impl FromRequest<AppState> for SignedUpload {
     async fn from_request(req: Request, state: &AppState) -> Result<SignedUpload, ApiFail> {
         let limit = state.config.limits.max_upload_body;
         let secs = state.config.limits.upload_body_timeout_secs;
-        Signed::large(req, state, limit, secs, ApiErrorCode::Busy)
+        Signed::large(req, state, Large::Audio, limit, secs, ApiErrorCode::Busy)
             .await
             .map(|(s, permit)| SignedUpload(s, permit))
     }
@@ -197,9 +197,16 @@ impl FromRequest<AppState> for SignedSync {
         let limit = crate::routes::sync::MAX_PUSH_BYTES;
         let secs = state.config.limits.body_timeout_secs;
         // `RateLimited` when busy: the game tries a sync again later for that code.
-        Signed::large(req, state, limit, secs, ApiErrorCode::RateLimited)
-            .await
-            .map(|(s, permit)| SignedSync(s, permit))
+        Signed::large(
+            req,
+            state,
+            Large::Sync,
+            limit,
+            secs,
+            ApiErrorCode::RateLimited,
+        )
+        .await
+        .map(|(s, permit)| SignedSync(s, permit))
     }
 }
 
@@ -242,10 +249,12 @@ fn mismatch(code: ApiErrorCode) -> ApiFail {
 
 impl Signed {
     /// For the routes with large bodies: the body is kept only for a key that has a live
-    /// account, and only while few others are.
+    /// account, only while few others are, and only a few at once from one address (knowing a
+    /// public key is enough to get this far).
     async fn large(
         req: Request,
         state: &AppState,
+        kind: Large,
         limit: usize,
         secs: u64,
         busy: ApiErrorCode,
@@ -266,7 +275,13 @@ impl Signed {
             .map_err(mismatch)?;
             return Err(refusal);
         }
-        let Ok(permit) = state.large_bodies().try_acquire_owned() else {
+        // The place is held while the body arrives; dropping this future frees it too.
+        let place = state.place(kind, client_ip_hash(state, &parts));
+        let permit = place
+            .as_ref()
+            .and_then(|_| state.large_bodies(kind).try_acquire_owned().ok());
+        let Some(permit) = permit else {
+            drop(place);
             drain_body(body, limit, secs, busy).await?;
             return Err(ApiFail::new(
                 busy,
@@ -274,6 +289,7 @@ impl Signed {
             ));
         };
         let body = read_body(body, limit, secs, busy).await?;
+        drop(place);
         Signed::check(state, parts, head, body).map(|s| (s, permit))
     }
 

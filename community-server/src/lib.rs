@@ -20,6 +20,7 @@ use config::Config;
 use error::ApiResult;
 use limits::{Daily, Limiter, ReplayCache};
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::runtime::{Handle, RuntimeFlavor};
@@ -37,13 +38,55 @@ pub struct AppState {
     queue: Option<Arc<Mutex<std::sync::mpsc::Sender<String>>>>,
     progress: transcribe::Progress,
     plugin_checks: Arc<tokio::sync::Semaphore>,
-    large_bodies: Arc<tokio::sync::Semaphore>,
+    audio_bodies: Arc<tokio::sync::Semaphore>,
+    sync_bodies: Arc<tokio::sync::Semaphore>,
+    /// Large bodies being received, per kind and address hash.
+    receiving: Receiving,
+}
+
+type Receiving = Arc<Mutex<HashMap<(Large, String), u32>>>;
+
+/// The two kinds of large request body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Large {
+    Audio,
+    Sync,
+}
+
+impl Large {
+    /// How many bodies of one address may be on their way at once.
+    fn per_address(self) -> u32 {
+        match self {
+            Large::Audio => 2,
+            Large::Sync => 4,
+        }
+    }
+}
+
+/// One address's place among the bodies being received, freed when dropped.
+pub(crate) struct Place {
+    receiving: Receiving,
+    key: (Large, String),
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut all = lock(&self.receiving);
+        if let Some(n) = all.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// Light plug-ins run in the sandbox while being checked: only this many at once.
 const PLUGIN_CHECKS: usize = 2;
-/// Audio uploads and sync pushes held in memory at once.
-const LARGE_BODIES: usize = 8;
+/// Audio uploads held in memory at once.
+const AUDIO_BODIES: usize = 8;
+/// Sync pushes held in memory at once.
+const SYNC_BODIES: usize = 32;
 /// Time open requests get to finish when the server stops.
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -131,9 +174,36 @@ impl AppState {
         self.plugin_checks.clone()
     }
 
-    /// The permits for holding a large request body.
-    pub fn large_bodies(&self) -> Arc<tokio::sync::Semaphore> {
-        self.large_bodies.clone()
+    /// The permits for holding an audio upload.
+    pub fn audio_bodies(&self) -> Arc<tokio::sync::Semaphore> {
+        self.audio_bodies.clone()
+    }
+
+    /// The permits for holding a sync push.
+    pub fn sync_bodies(&self) -> Arc<tokio::sync::Semaphore> {
+        self.sync_bodies.clone()
+    }
+
+    pub(crate) fn large_bodies(&self, kind: Large) -> Arc<tokio::sync::Semaphore> {
+        match kind {
+            Large::Audio => self.audio_bodies(),
+            Large::Sync => self.sync_bodies(),
+        }
+    }
+
+    /// Take one of the places of `ip` for a body of this kind, if any is left.
+    pub(crate) fn place(&self, kind: Large, ip: String) -> Option<Place> {
+        let key = (kind, ip);
+        let mut all = lock(&self.receiving);
+        let n = all.get(&key).copied().unwrap_or(0);
+        if n >= kind.per_address() {
+            return None;
+        }
+        all.insert(key.clone(), n + 1);
+        Some(Place {
+            receiving: self.receiving.clone(),
+            key,
+        })
     }
 
     /// Hand a queued job to the workers.
@@ -185,7 +255,9 @@ impl AppState {
             queue: None,
             progress: Default::default(),
             plugin_checks: Arc::new(tokio::sync::Semaphore::new(PLUGIN_CHECKS)),
-            large_bodies: Arc::new(tokio::sync::Semaphore::new(LARGE_BODIES)),
+            audio_bodies: Arc::new(tokio::sync::Semaphore::new(AUDIO_BODIES)),
+            sync_bodies: Arc::new(tokio::sync::Semaphore::new(SYNC_BODIES)),
+            receiving: Default::default(),
         })
     }
 

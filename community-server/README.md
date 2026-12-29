@@ -75,7 +75,7 @@ the minutes were already used, which only blocks new jobs). Reversed chargebacks
 handled; grant the minutes back by hand.
 
 `[limits]` holds the size, time and rate limits (600 requests per address per minute on every
-route but the payment webhook, 30 s for a request body and 120 s for audio, MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
+route but the payment webhook, 30 s for a request body and 400 s for audio, at most 8 audio uploads and 32 sync pushes held at once of which one address may be sending 2 and 4, MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
 block uploads, 20 reports per account per day). Only a created account counts against the
 per-address account limit, so mistyped or taken nicknames do not use it up. Reports (and uploads)

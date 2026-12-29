@@ -46,4 +46,4 @@ reports_per_key_per_day = 20
 copyright_strikes_to_block = 3
 max_upload_body = 22020096   # POST /v1/transcriptions only
 body_timeout_secs = 30         # time a request body may take to arrive
-upload_body_timeout_secs = 120 # the same for POST /v1/transcriptions
+upload_body_timeout_secs = 400 # the same for POST /v1/transcriptions
