@@ -228,6 +228,14 @@ mod tests {
     }
 
     #[test]
+    fn a_release_build_unwinds_on_panic() {
+        // `catch_unwind` does nothing when a panic aborts.
+        let config = include_str!("../../.cargo/config.toml");
+        assert!(config.lines().any(|l| l.trim() == "panic = \"unwind\""));
+        assert!(!config.lines().any(|l| l.trim() == "panic = \"abort\""));
+    }
+
+    #[test]
     fn load() {
         let _midi = MidiFile::new("../test.mid").unwrap();
     }
