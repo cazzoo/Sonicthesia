@@ -468,6 +468,8 @@ pub struct CommunityState {
     /// The personal space: status, last known songs and places, and the sync schedule.
     pub space: space::Space,
     has_server: bool,
+    /// The library of this run is a temporary one: nothing of it is synced.
+    temporary_library: bool,
 }
 
 /// A new account whose key could not be written: the wording of a link and a restore.
@@ -489,6 +491,7 @@ impl CommunityState {
         let has_key = identity.is_some();
         let space = space::Space::load(base.as_deref());
         let has_server = server.is_some();
+        let temporary_library = crate::context::is_temporary_library(&db_path);
         let client = Client::new(server.unwrap_or_default().to_string(), identity);
         let spawned = std::thread::Builder::new()
             .name("community".into())
@@ -541,6 +544,7 @@ impl CommunityState {
             app_events: Vec::new(),
             space,
             has_server,
+            temporary_library,
         }
     }
 

@@ -35,11 +35,16 @@ pub(crate) fn has_notice(message: &str) -> bool {
 
 const TEMPORARY_LIBRARY: &str =
     "The song library cannot be opened. Progress will not be kept this time.";
+/// How the name of the folder of a temporary library starts.
+const TEMPORARY_PREFIX: &str = "sonicthesia-temporary-";
+/// Why a session on a temporary library does not sync.
+pub(crate) const TEMPORARY_NOT_SYNCED: &str =
+    "Nothing is synced while the song library cannot be opened.";
 const SETTINGS_NOT_SAVED: &str =
     "Your settings could not be read. Changes will not be saved this time.";
 
 pub(crate) fn damaged_library_notice(kept: &str) -> String {
-    format!("Damaged library kept as {kept}")
+    format!("Damaged library, new one started. Old kept as {kept}")
 }
 
 fn settings_notice(problem: &SettingsProblem) -> String {
@@ -77,6 +82,25 @@ fn session_library(
     }
 }
 
+/// Whether `db` is the throw-away library of a run whose own could not be opened. It is not
+/// the player's data: it is never synced.
+pub(crate) fn is_temporary_library(db: &Path) -> bool {
+    db.parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(TEMPORARY_PREFIX))
+}
+
+/// Delete the folder of a temporary library; any other library is left alone.
+fn remove_temporary_library(db: &Path) {
+    if is_temporary_library(db)
+        && let Some(folder) = db.parent()
+        && let Err(e) = std::fs::remove_dir_all(folder)
+    {
+        log::warn!("cannot remove the temporary library: {e}");
+    }
+}
+
 /// A new folder under `base` that only this user can open. Never one that already exists.
 fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
     let mut builder = std::fs::DirBuilder::new();
@@ -89,7 +113,7 @@ fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
     let mut n = 0;
     loop {
         let dir = base.join(format!(
-            "sonicthesia-temporary-{}-{stamp}-{n}",
+            "{TEMPORARY_PREFIX}{}-{stamp}-{n}",
             std::process::id()
         ));
         match builder.create(&dir) {
@@ -238,6 +262,7 @@ pub struct Context {
 impl Drop for Context {
     fn drop(&mut self) {
         self.config.save();
+        remove_temporary_library(self.song_library_db.path());
     }
 }
 
@@ -349,6 +374,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_temporary_library_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("song_library.db");
+        std::fs::create_dir(&real).unwrap();
+        let (db, _) = session_library(Some(real), root.path());
+        let db = db.unwrap().path().to_path_buf();
+        let own = root.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join("song_library.db"), b"x").unwrap();
+
+        remove_temporary_library(&own.join("song_library.db"));
+        remove_temporary_library(&db);
+
+        assert!(own.join("song_library.db").exists());
+        assert!(!db.parent().unwrap().exists());
+    }
+
+    #[test]
     fn a_damaged_library_is_replaced_and_said() {
         let root = tempfile::tempdir().unwrap();
         let real = root.path().join("song_library.db");
@@ -356,8 +399,12 @@ mod tests {
 
         let (db, notice) = session_library(Some(real.clone()), root.path());
 
-        assert_eq!(db.unwrap().path(), real);
-        assert!(notice.unwrap().contains("song_library.damaged-"));
+        let db = db.unwrap();
+        assert_eq!(db.path(), real);
+        assert!(!is_temporary_library(db.path()), "a new library syncs");
+        let notice = notice.unwrap();
+        assert!(notice.contains("song_library.damaged-"), "{notice}");
+        assert!(notice.contains("damaged") && notice.contains("new one started"));
     }
 
     #[test]
@@ -368,6 +415,7 @@ mod tests {
             damaged_library_notice("song_library.damaged-1900000000.db"),
             settings_notice(&SettingsProblem::KeptAs("settings.ron.bak-12".into())),
             settings_notice(&SettingsProblem::NotSaved),
+            TEMPORARY_NOT_SYNCED.to_string(),
             crate::community::ACCOUNT_KEY_UNSAVED.to_string(),
         ];
         for message in messages {

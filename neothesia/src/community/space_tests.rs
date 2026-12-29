@@ -698,3 +698,42 @@ fn forgetting_the_account_leaves_a_key_file_that_holds_something_else() {
     assert!(matches!(a.ask(Request::Forget), Response::Forgotten));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not this account");
 }
+
+/// A run on a temporary library (the player's own could not be opened) sends nothing of it.
+#[test]
+fn a_temporary_library_is_never_synced() {
+    let srv = server();
+    let mut pc = Pc::new(&srv);
+    pc.create_account("alice");
+    pc.settle();
+    let folder = pc.base.path().join("sonicthesia-temporary-1-2-0");
+    std::fs::create_dir(&folder).unwrap();
+    pc.db = folder.join("song_library.db");
+    SqliteSongRepository::new(pc.db.clone()).unwrap();
+    pc.st = CommunityState::new(
+        Some(&pc.url),
+        pc.db.clone(),
+        Some(pc.base.path().to_path_buf()),
+    );
+    pc.events.clear();
+
+    // The sync of the start of the app, then one asked for.
+    for manual in [false, true] {
+        if manual {
+            pc.st.sync_now();
+        }
+        pc.settle();
+        assert!(pc.events.contains(&AppEvent::SyncFailed), "manual {manual}");
+        assert!(
+            !pc.events
+                .iter()
+                .any(|e| matches!(e, AppEvent::Synced { .. })),
+            "manual {manual}"
+        );
+        assert!(pc.st.space.last_synced.is_none());
+        pc.events.clear();
+    }
+    assert!(crate::context::has_notice(
+        crate::context::TEMPORARY_NOT_SYNCED
+    ));
+}

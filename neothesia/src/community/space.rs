@@ -230,6 +230,9 @@ impl CommunityState {
 
     /// "Sync now".
     pub fn sync_now(&mut self) {
+        if self.temporary_library {
+            crate::context::notify(crate::context::TEMPORARY_NOT_SYNCED);
+        }
         self.space.schedule.trigger(Trigger::Manual);
     }
 
@@ -429,7 +432,12 @@ impl Worker {
         }
     }
 
+    /// Every sync, asked for or automatic, goes through here.
     pub(super) fn sync(&mut self, prefs: Prefs) -> Response {
+        // A temporary library is empty of what the player did: it is not their data.
+        if crate::context::is_temporary_library(&self.db_path) {
+            return Response::Synced(Err(local_error(crate::context::TEMPORARY_NOT_SYNCED)));
+        }
         let report = self.account_id().and_then(|account| {
             let conn = sync::open(&self.db_path).map_err(local_error)?;
             sync::sync(&conn, &account, &mut Transport(&self.client), Some(&prefs)).map_err(|e| {
