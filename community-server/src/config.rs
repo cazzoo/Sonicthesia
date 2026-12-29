@@ -15,12 +15,18 @@ pub struct Limits {
     pub max_tag_chars: usize,
     pub uploads_per_key_per_day: u32,
     pub requests_per_key_per_min: u32,
+    /// Requests of one address, signed or not; the payment webhook is not counted.
+    pub requests_per_ip_per_min: u32,
     pub accounts_per_ip_per_day: u32,
     pub reports_per_key_per_day: u32,
     /// Copyright takedowns of one uploader that block further uploads.
     pub copyright_strikes_to_block: u32,
     /// Body limit of `POST /v1/transcriptions` only.
     pub max_upload_body: usize,
+    /// Time a request body may take to arrive.
+    pub body_timeout_secs: u64,
+    /// The same for `POST /v1/transcriptions`.
+    pub upload_body_timeout_secs: u64,
 }
 
 impl Default for Limits {
@@ -34,10 +40,13 @@ impl Default for Limits {
             max_tag_chars: 24,
             uploads_per_key_per_day: 20,
             requests_per_key_per_min: 60,
+            requests_per_ip_per_min: 600,
             accounts_per_ip_per_day: 5,
             reports_per_key_per_day: 20,
             copyright_strikes_to_block: 3,
             max_upload_body: 21 * 1024 * 1024,
+            body_timeout_secs: 30,
+            upload_body_timeout_secs: 120,
         }
     }
 }
@@ -144,7 +153,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            bind: "0.0.0.0:8080".parse().expect("valid default address"),
+            bind: "127.0.0.1:8080".parse().expect("valid default address"),
             data_dir: PathBuf::from("data"),
             admin_keys: Vec::new(),
             takedown_contact: None,
@@ -209,6 +218,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reachable from outside only when the operator says so.
+    #[test]
+    fn listens_on_this_computer_by_default() {
+        assert_eq!(Config::default().bind.to_string(), "127.0.0.1:8080");
+    }
 
     #[test]
     fn parses_partial_toml() {

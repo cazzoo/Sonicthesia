@@ -369,6 +369,14 @@ fn local_error(e: impl std::fmt::Display) -> ClientError {
     ClientError::BadResponse(e.to_string())
 }
 
+/// 64 lower-case hex characters.
+fn is_fingerprint(sha: &str) -> bool {
+    sha.len() == 64
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn failed(op: Op, error: ClientError) -> Response {
     Response::Failed { op, error }
 }
@@ -804,6 +812,12 @@ impl Worker {
         let mut missing = 0;
         let mut seen = HashSet::new();
         for sha in shas {
+            // It names a file in the zip: only a fingerprint may.
+            if !is_fingerprint(&sha) {
+                log::warn!("the space lists a song with a malformed id, not exported");
+                missing += 1;
+                continue;
+            }
             let bytes = match self.song_file(&known, &sha) {
                 Some(path) => std::fs::read(path).ok(),
                 None => self.client.space_file(&sha).ok(),
@@ -833,6 +847,66 @@ impl Worker {
 mod tests {
     use super::*;
     use community_proto::space::SpaceSong;
+
+    /// A server that answers the space list with `sha`, and any song with some bytes.
+    fn odd_server(sha: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let list = serde_json::to_string(&SpaceInfo {
+            songs: vec![SpaceSong {
+                id: sha.into(),
+                title: "t".into(),
+                subtitle: String::new(),
+                size: 1,
+                added_at: 0,
+                from_catalogue: false,
+                shared_by: None,
+            }],
+            places_used: 1,
+            places_total: 20,
+            pack_places: 10,
+            pack_cost_secs: 600,
+            balance_secs: 0,
+        })
+        .unwrap();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let n = s.read(&mut request).unwrap_or(0);
+                let file = String::from_utf8_lossy(&request[..n]).contains("/file ");
+                let body = if file { "song" } else { &list };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn an_export_takes_no_path_from_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("export.zip");
+        let db = dir.path().join("library.db");
+        // The export reads the library and progress tables.
+        crate::song_library::database::SqliteSongRepository::new(db.clone()).unwrap();
+        let c = Connection::open(&db).unwrap();
+        crate::progress::engine::Engine::open(c, 1_700_000_000, 0).unwrap();
+        let mut worker = Worker {
+            client: Client::new(odd_server("../../outside"), Some(Identity::generate())),
+            db_path: db,
+            base: Some(dir.path().to_path_buf()),
+            account: None,
+            titles: HashMap::new(),
+            named: Default::default(),
+        };
+        assert_eq!(worker.export(&out).unwrap(), 1, "counted as missing");
+        let zip = std::fs::read(out).unwrap();
+        assert!(!zip.windows(7).any(|w| w == b"outside"));
+    }
 
     #[test]
     fn only_a_song_of_the_players_own_is_private() {

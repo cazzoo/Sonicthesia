@@ -74,10 +74,11 @@ impl Identity {
 
 /// `METHOD\nPATH\nTIME\nhex(sha256(body))`.
 pub fn canonical(method: &str, path: &str, time: i64, body: &[u8]) -> String {
-    format!(
-        "{method}\n{path}\n{time}\n{}",
-        HEXLOWER.encode(&Sha256::digest(body))
-    )
+    canonical_digest(method, path, time, &Sha256::digest(body))
+}
+
+fn canonical_digest(method: &str, path: &str, time: i64, digest: &[u8]) -> String {
+    format!("{method}\n{path}\n{time}\n{}", HEXLOWER.encode(digest))
 }
 
 /// Check the signature only; clock skew and replay are the server's concern.
@@ -88,6 +89,19 @@ pub fn verify_request(
     method: &str,
     path: &str,
     body: &[u8],
+) -> Result<(), ApiErrorCode> {
+    let digest = Sha256::digest(body).into();
+    verify_request_digest(key_hex, time, sig_hex, method, path, &digest)
+}
+
+/// `verify_request` for a body that was not kept: `digest` is its SHA-256.
+pub fn verify_request_digest(
+    key_hex: &str,
+    time: i64,
+    sig_hex: &str,
+    method: &str,
+    path: &str,
+    digest: &[u8; 32],
 ) -> Result<(), ApiErrorCode> {
     fn bad<E>(_: E) -> ApiErrorCode {
         ApiErrorCode::BadSignature
@@ -112,7 +126,7 @@ pub fn verify_request(
         .map_err(|_| ApiErrorCode::BadSignature)?;
     let key = VerifyingKey::from_bytes(&key).map_err(bad)?;
     key.verify(
-        canonical(method, path, time, body).as_bytes(),
+        canonical_digest(method, path, time, digest).as_bytes(),
         &Signature::from_bytes(&sig),
     )
     .map_err(bad)

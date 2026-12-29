@@ -20,10 +20,33 @@ pub fn resolve<S: AsRef<str>>(args: &[S], built_in: Option<&str>) -> Option<Stri
     if args.iter().any(|a| a.as_ref() == LOCAL_FLAG) {
         return Some(LOCAL_URL.to_string());
     }
-    built_in
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .map(str::to_string)
+    let url = built_in.map(str::trim).filter(|u| !u.is_empty())?;
+    if !is_safe_url(url) {
+        log::warn!("the built-in community address is not https: community features are off");
+        return None;
+    }
+    Some(url.to_string())
+}
+
+/// `https` anywhere; plain `http` only to this computer.
+pub fn is_safe_url(url: &str) -> bool {
+    let url = url.trim().to_ascii_lowercase();
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Anything but a plain port after the name (user info, another domain) is refused.
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|local| {
+        host.strip_prefix(local).is_some_and(|port| {
+            port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
 }
 
 /// The server of this run (resolved once).
@@ -59,6 +82,32 @@ mod tests {
             resolve(&["game"], Some(" https://c.example ")).as_deref(),
             Some("https://c.example")
         );
+    }
+
+    #[test]
+    fn a_built_in_address_without_https_is_no_server() {
+        assert_eq!(resolve(&["game"], Some("http://c.example")), None);
+        for url in [
+            "http://c.example",
+            "http://localhost.c.example",
+            "http://127.0.0.1@c.example",
+            "http://localhost:80@c.example",
+            "http://192.168.1.2:8080",
+            "ftp://localhost",
+            "c.example",
+        ] {
+            assert!(!is_safe_url(url), "{url}");
+        }
+        for url in [
+            "https://c.example",
+            "HTTPS://c.example/api",
+            LOCAL_URL,
+            "http://127.0.0.1:1234/",
+            "http://[::1]:8080",
+            "http://localhost",
+        ] {
+            assert!(is_safe_url(url), "{url}");
+        }
     }
 
     #[test]
