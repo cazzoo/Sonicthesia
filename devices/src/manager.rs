@@ -21,6 +21,8 @@ use std::{
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 /// Partial SysEx buffers larger than this are dropped.
 const MAX_SYSEX: usize = 64 * 1024;
+/// The sustain pedal's controller number.
+const SUSTAIN: u8 = 64;
 /// Id (and name) of the microphone pseudo-device.
 /// Id (and name) of the microphone device.
 pub const MIC_ID: &str = "Microphone";
@@ -46,6 +48,8 @@ struct Mic {
 struct OpenPort {
     _handle: Box<dyn PortHandle>,
     held: Vec<(u8, u7)>,
+    /// Channels whose sustain pedal is down.
+    pedals: Vec<u8>,
     /// Name group the device belongs to (ports sharing a name).
     group: String,
     /// SysEx being reassembled (starts with F0).
@@ -189,7 +193,9 @@ impl<B: PortBackend> DeviceManager<B> {
     }
 
     fn reconcile(&mut self, events: &mut Vec<DeviceEvent>) {
-        // Close what is gone or disabled.
+        let mic_broke = self.mic_broke();
+
+        // Close what is gone, disabled or broken.
         let to_close: Vec<DeviceId> = self
             .open
             .iter()
@@ -197,7 +203,10 @@ impl<B: PortBackend> DeviceManager<B> {
                 let here = self.present.iter().any(|(p, _, _)| p == *id)
                     || (id.0 == MIC_ID && self.mic.is_some());
                 let enabled = self.settings.get(*id).is_none_or(|s| s.enabled);
-                !here || !enabled || self.restart_groups.contains(&port.group)
+                !here
+                    || !enabled
+                    || self.restart_groups.contains(&port.group)
+                    || (id.0 == MIC_ID && mic_broke)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -208,6 +217,17 @@ impl<B: PortBackend> DeviceManager<B> {
                 self.stop_mic();
             }
             if let Some(port) = self.open.remove(&id) {
+                for channel in port.pedals {
+                    events.push(DeviceEvent::Midi {
+                        device: id.clone(),
+                        channel,
+                        message: MidiMessage::Controller {
+                            controller: u7::new(SUSTAIN),
+                            value: u7::new(0),
+                        },
+                        at: Instant::now(),
+                    });
+                }
                 for (channel, key) in port.held {
                     events.push(DeviceEvent::Midi {
                         device: id.clone(),
@@ -240,6 +260,7 @@ impl<B: PortBackend> DeviceManager<B> {
                         OpenPort {
                             _handle: handle,
                             held: Vec::new(),
+                            pedals: Vec::new(),
                             group: normalize_port_name(&name).to_string(),
                             sysex: None,
                         },
@@ -254,6 +275,21 @@ impl<B: PortBackend> DeviceManager<B> {
         }
 
         self.reconcile_mic(events);
+    }
+
+    /// Whether the running capture broke. If so the microphone is marked unavailable until
+    /// it is set up again, so it is not reopened on every poll.
+    fn mic_broke(&mut self) -> bool {
+        let id = DeviceId(MIC_ID.into());
+        let running = self.open.contains_key(&id);
+        match &mut self.mic {
+            Some(mic) if running && mic.capture.failed() => {
+                mic.status = MicStatus::Unavailable("the microphone stopped working".into());
+                self.failed.insert(id);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Starts the microphone capture when it is enabled and not running.
@@ -335,6 +371,7 @@ impl<B: PortBackend> DeviceManager<B> {
                     OpenPort {
                         _handle: Box::new(MicHandle),
                         held: Vec::new(),
+                        pedals: Vec::new(),
                         group: MIC_ID.to_string(),
                         sysex: None,
                     },
@@ -485,6 +522,12 @@ impl<B: PortBackend> DeviceManager<B> {
                     }
                     MidiMessage::NoteOff { key, .. } => {
                         port.held.retain(|h| *h != (channel, key));
+                    }
+                    MidiMessage::Controller { controller, value } if controller == SUSTAIN => {
+                        port.pedals.retain(|c| *c != channel);
+                        if value >= 64 {
+                            port.pedals.push(channel);
+                        }
                     }
                     _ => {}
                 }
@@ -880,6 +923,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pedal_held_on_disconnect_is_lifted() {
+        let (mut m, fake) = mgr(&["A"]);
+        let t0 = Instant::now();
+        m.poll(t0);
+        fake.send("A", &[0xB0, 64, 127]);
+        fake.send("A", &[0xB1, 64, 127]);
+        fake.send("A", &[0xB1, 64, 0]);
+        assert_eq!(m.poll(t0).len(), 3);
+        fake.set_ports(&[]);
+        let lifted = MidiMessage::Controller {
+            controller: u7::new(64),
+            value: u7::new(0),
+        };
+        assert_eq!(
+            m.poll(t0 + Duration::from_secs(1)),
+            vec![midi("A", 0, lifted), DeviceEvent::Disconnected(id("A")),]
+        );
+    }
+
+    #[test]
     fn disable_closes_device() {
         let (mut m, fake) = mgr(&["A"]);
         let t0 = Instant::now();
@@ -1042,6 +1105,8 @@ mod tests {
         started: Arc<Mutex<Vec<Option<String>>>>,
         /// `poll_start` answers "still opening" this many times first.
         opening_polls: Arc<Mutex<usize>>,
+        /// The running stream reported that it died.
+        broken: Arc<Mutex<bool>>,
     }
 
     impl AudioCapture for FakeCapture {
@@ -1060,6 +1125,9 @@ mod tests {
                 return None;
             }
             Some(self.fail_late.clone().map_or(Ok(()), Err))
+        }
+        fn failed(&self) -> bool {
+            *self.broken.lock().unwrap()
         }
         fn stop(&mut self) {
             *self.sink.lock().unwrap() = None;
@@ -1193,6 +1261,26 @@ mod tests {
         let mut m = m;
         m.set_microphone(Some(Box::new(cap.clone())), MicSettings::default(), true);
         assert!(!m.settings()[&id(MIC)].game_sound);
+    }
+
+    #[test]
+    fn a_broken_mic_stream_closes_like_an_unplug() {
+        let cap = FakeCapture::default();
+        let mut m = mic_mgr(&cap, true);
+        let t0 = Instant::now();
+        m.poll(t0);
+        let mut audio = vec![0.0; 4410];
+        audio.extend(sine(440.0, 0.3, 44100, 0.1));
+        cap.feed(&audio, 44100);
+        assert_eq!(keys(&m.poll(t0)), vec![(69, true)]);
+        *cap.broken.lock().unwrap() = true;
+        let ev = m.poll(t0 + Duration::from_millis(10));
+        assert_eq!(keys(&ev), vec![(69, false)]);
+        assert_eq!(ev.last(), Some(&DeviceEvent::Disconnected(id(MIC))));
+        assert!(matches!(m.microphone_status(), MicStatus::Unavailable(_)));
+        // Not reopened on every poll.
+        assert!(m.poll(t0 + Duration::from_millis(20)).is_empty());
+        assert_eq!(cap.started.lock().unwrap().len(), 1);
     }
 
     #[test]

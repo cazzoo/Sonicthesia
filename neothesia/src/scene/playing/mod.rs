@@ -43,6 +43,15 @@ const KEY_HINT_SECS: f32 = 0.5;
 /// A press stays lit at least this long (seconds).
 const HELD_MIN_SECS: f32 = 0.15;
 
+/// The most real time one frame moves the song: a stall (a dragged window, a sleeping
+/// computer) must not skip past notes.
+const MAX_STEP_SECS: f32 = 0.1;
+
+/// How much song time a frame of `dt` real seconds is at `speed`.
+fn song_step(dt: f32, speed: f32) -> f32 {
+    dt.min(MAX_STEP_SECS) * speed
+}
+
 /// A key the player pressed, judged as it went down.
 struct HeldKey {
     key: u8,
@@ -66,6 +75,8 @@ pub struct PlyPlayingScene {
     song: Song,
     paused: bool,
     piano_keyboard: PianoKeyboardRenderer,
+    /// The pitches the on-screen keyboard has.
+    keys: std::ops::RangeInclusive<u8>,
     mouse_was_pressed: bool,
     /// How notes are named and coloured.
     note_style: NoteStyle,
@@ -241,9 +252,7 @@ impl PlyPlayingScene {
         // Compute song duration from tracks and count total notes
         let lead_in = 3.0f32;
         let mut last_note_end = 0.0f32;
-        let mut total_notes_in_song = 0u32;
         for track in song.file.tracks.iter() {
-            total_notes_in_song += track.notes.len() as u32;
             if let Some(note) = track.notes.last() {
                 let end = note.start.as_secs_f32() + note.duration.as_secs_f32();
                 last_note_end = last_note_end.max(end);
@@ -270,6 +279,7 @@ impl PlyPlayingScene {
             song,
             paused: false,
             piano_keyboard,
+            keys: range,
             mouse_was_pressed: false,
             note_style: NoteStyle::from_config(config),
             names_on: names_on(config),
@@ -291,7 +301,7 @@ impl PlyPlayingScene {
             song_length,
             lead_in,
             active_waterfall_notes: std::collections::HashSet::new(),
-            live_score: LiveScoreTracker::new().with_total_notes(total_notes_in_song),
+            live_score: LiveScoreTracker::new(),
             effects: EffectsManager::new(),
             feedback: Feedback::default(),
             lumi_flashes: Vec::new(),
@@ -321,6 +331,7 @@ impl PlyPlayingScene {
             subtitle: String::new(),
             waited: 0.0,
         };
+        scene.live_score = LiveScoreTracker::new().with_total_notes(scene.counted_total());
         scene.refresh_subtitle();
         scene
     }
@@ -352,20 +363,12 @@ impl PlyPlayingScene {
         scene.wait_mode = play.learn_mode;
         scene.song.config.wait_mode = play.learn_mode;
         let focus = play.focus(&scene.song.file);
-        let scored: u32 = scene
-            .song
-            .file
-            .tracks
-            .iter()
-            .flat_map(|t| t.notes.iter())
-            .filter(|n| focus.is_scored(n))
-            .count() as u32;
-        scene.live_score = LiveScoreTracker::new().with_total_notes(scored);
         scene.lesson = Some(LessonRun {
             play,
             focus,
             hits: Vec::new(),
         });
+        scene.live_score = LiveScoreTracker::new().with_total_notes(scene.counted_total());
         scene
     }
 
@@ -381,7 +384,31 @@ impl PlyPlayingScene {
 
     /// Is this note part of the run's figures: the player's, and due after the last hand switch?
     fn is_counted(&self, note: &midi_file::MidiNote) -> bool {
-        note.start.as_secs_f32() >= self.counted_from && self.is_scored(note)
+        note.start.as_secs_f32() >= self.counted_from
+            && self.is_scored(note)
+            && self.is_playable(note)
+    }
+
+    /// Can the player be asked for this note: on the on-screen keyboard, and not a drum or a
+    /// channel that only plays. The rule `coach::recorder::expected_notes` uses.
+    fn is_playable(&self, note: &midi_file::MidiNote) -> bool {
+        note.channel != 9
+            && self.keys.contains(&note.note)
+            && self
+                .song
+                .config
+                .tracks
+                .iter()
+                .find(|t| t.track_id == note.track_id)
+                .and_then(|t| t.channels.iter().find(|c| c.channel == note.channel))
+                .is_none_or(|c| c.interactive)
+    }
+
+    /// The notes wait mode holds the song for now.
+    fn due_player_notes(&self) -> Vec<logic::DueNote> {
+        self.waterfall.as_ref().map_or_else(Vec::new, |w| {
+            w.get_due_notes_where(|n| self.is_scored(n) && self.is_playable(n))
+        })
     }
 
     fn counted_total(&self) -> u32 {
@@ -433,7 +460,7 @@ impl PlyPlayingScene {
             .tracks
             .iter()
             .flat_map(|t| t.notes.iter())
-            .filter(|n| self.is_scored(n))
+            .filter(|n| self.is_scored(n) && self.is_playable(n))
             .filter(|n| n.start.as_secs_f32() <= now && now < n.end.as_secs_f32())
             .map(|n| n.start.as_secs_f32())
             .fold(self.counted_from, f32::min);
@@ -1301,7 +1328,7 @@ impl PlyPlayingScene {
             let counted = self
                 .waterfall
                 .as_ref()
-                .is_some_and(|w| w.notes().inner()[idx].start.as_secs_f32() >= self.counted_from);
+                .is_some_and(|w| self.is_counted(&w.notes().inner()[idx]));
             let milestone = counted
                 .then(|| self.live_score.on_note_hit(quality).1)
                 .flatten();
@@ -1392,24 +1419,18 @@ impl PlyPlayingScene {
 
             // Wait mode: don't advance if we're waiting for notes
             let blocked_by_wait = if self.wait_mode {
-                if let Some(waterfall) = &self.waterfall {
-                    // Only the player's notes hold the song back.
-                    let focus = self.focus();
-                    let due =
-                        waterfall.get_due_notes_where(|n| focus.is_none_or(|f| f.is_scored(n)));
-                    let due: Vec<logic::DueNote> = due
-                        .into_iter()
-                        .filter(|(note, _)| !excused_range(*note))
-                        .collect();
-                    logic::wait_blocked(&mut self.waiting_for_notes, &mut self.wait_satisfied, &due)
-                } else {
-                    false
-                }
+                // Only the player's notes hold the song back.
+                let due: Vec<logic::DueNote> = self
+                    .due_player_notes()
+                    .into_iter()
+                    .filter(|(note, _)| !excused_range(*note))
+                    .collect();
+                logic::wait_blocked(&mut self.waiting_for_notes, &mut self.wait_satisfied, &due)
             } else {
                 false
             };
 
-            let effective_dt = dt * speed;
+            let effective_dt = song_step(dt, speed);
             if !blocked_by_wait {
                 self.playback_time += effective_dt;
             } else {
@@ -1890,6 +1911,53 @@ mod hands_tests {
             0.0,
         );
         assert_eq!(expected.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod keyboard_range_tests {
+    use super::test_support::one_track_song;
+    use super::*;
+    use crate::common::SessionConfig;
+
+    /// A scene on a keyboard from C2 to C6, its waterfall built, at `time` seconds.
+    fn small_keyboard(song: Song, time: f32) -> PlyPlayingScene {
+        let mut config = Config::for_tests();
+        config.set_piano_range_start(36);
+        config.set_piano_range_end(84);
+        let mut scene = PlyPlayingScene::with_config(song, &SessionConfig::default(), &config);
+        scene.build_waterfall(&config);
+        scene.playback_time = time;
+        scene.waterfall.as_mut().unwrap().update(time);
+        scene
+    }
+
+    #[test]
+    fn a_note_off_the_keyboard_is_neither_waited_for_nor_counted() {
+        let mut scene = small_keyboard(one_track_song(&[100, 72]), 0.05);
+        assert!(scene.due_player_notes().is_empty());
+        assert_eq!(scene.live_score.total_song_notes(), 1);
+        assert_eq!(
+            scene.run_expected(&scene.keys.clone(), 0.0).len() as u32,
+            scene.counted_total()
+        );
+        // A wider keyboard of the player's own can still press it, but it scores nothing.
+        scene.process_note_hit(100, 0.0);
+        assert_eq!(scene.hud_view().score, 0);
+    }
+
+    #[test]
+    fn a_note_on_the_keyboard_is_waited_for() {
+        let scene = small_keyboard(one_track_song(&[72, 100]), 0.05);
+        let due: Vec<u8> = scene.due_player_notes().iter().map(|d| d.0).collect();
+        assert_eq!(due, [72]);
+    }
+
+    #[test]
+    fn a_stalled_frame_moves_the_song_a_tenth_of_a_second() {
+        assert_eq!(song_step(0.016, 1.0), 0.016);
+        assert_eq!(song_step(5.0, 1.0), 0.1);
+        assert_eq!(song_step(5.0, 0.5), 0.05);
     }
 }
 

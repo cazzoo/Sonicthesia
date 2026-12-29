@@ -149,9 +149,31 @@ impl PlyFreeplayScene {
         }
     }
 
+    /// Leaving with the mouse still on a key lets it go: no release would be seen.
+    fn let_go(&mut self, ctx: &mut Context) {
+        for note in release_grabbed(&mut self.piano_keyboard, &mut self.keyboard_grabbed) {
+            let message = midi_file::midly::MidiMessage::NoteOff {
+                key: note.into(),
+                vel: 0.into(),
+            };
+            ctx.output_manager
+                .play_player_note(ctx.config.touch(), 0, message);
+        }
+    }
+
     fn keyboard_top(&self) -> f32 {
         view::keyboard_rect(vw(), vh()).y
     }
+}
+
+/// The keys the mouse holds, if its press began on the keyboard, now let go.
+fn release_grabbed(keyboard: &mut PianoKeyboardRenderer, grabbed: &mut bool) -> Vec<u8> {
+    if !std::mem::take(grabbed) {
+        return Vec::new();
+    }
+    keyboard
+        .handle_mouse_input(Vec2::new(0.0, 0.0), MouseButton::Left, false)
+        .unwrap_or_default()
 }
 
 impl PlyFreeplayScene {
@@ -182,6 +204,7 @@ impl PlyFreeplayScene {
             self.save_gain(ctx);
         }
         if event.is_some() {
+            self.let_go(ctx);
             return event;
         }
 
@@ -275,6 +298,7 @@ impl PlyScene for PlyFreeplayScene {
     }
 
     fn on_window_close(&mut self, ctx: &mut Context) {
+        self.let_go(ctx);
         self.save_gain(ctx);
     }
 
@@ -317,5 +341,28 @@ impl PlyScene for PlyFreeplayScene {
             popover_open: self.ui.popover_open,
         };
         self.pending.extend(view::draw(&state, &layout));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_mouse_key_is_let_go_once() {
+        let config = Config::for_tests();
+        let layout = KeyboardLayout::from_range(
+            piano_layout::Sizing::new(40.0, 120.0),
+            piano_layout::KeyboardRange::new(config.piano_range()),
+        );
+        let mut keyboard = PianoKeyboardRenderer::new(layout, &config);
+        keyboard.set_position_and_size(0.0, 800.0, 1920.0, 216.0);
+        let pressed =
+            keyboard.handle_mouse_input(Vec2::new(960.0, 1000.0), MouseButton::Left, true);
+        let pressed = pressed.expect("the point is on a key");
+        let mut grabbed = true;
+        assert_eq!(release_grabbed(&mut keyboard, &mut grabbed), pressed);
+        assert!(!grabbed);
+        assert!(release_grabbed(&mut keyboard, &mut grabbed).is_empty());
     }
 }
