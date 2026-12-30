@@ -1,4 +1,5 @@
-//! The player's signing key, stored as its recovery code in the config directory.
+//! This computer's signing key, stored in the config directory in the same base32 form as a
+//! recovery code. The account's recovery code is another key, and is never stored.
 
 use community_proto::auth::Identity;
 use std::io;
@@ -10,6 +11,7 @@ pub fn key_path_in(dir: &Path) -> PathBuf {
 }
 
 /// `<config dir>/neothesia/community_key`.
+#[cfg(test)]
 pub fn key_path() -> Option<PathBuf> {
     crate::utils::config_root().map(|d| key_path_in(&d))
 }
@@ -52,6 +54,19 @@ pub fn save_at(path: &Path, id: &Identity) -> io::Result<()> {
     crate::create::store::write_atomic_private(path, code.as_bytes())
 }
 
+/// Whether [`save_at`] can be expected to work, without touching the key file.
+pub fn check_writable(path: &Path) -> io::Result<()> {
+    match std::fs::read(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let parent = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
+    std::fs::create_dir_all(parent)?;
+    let probe = path.with_extension("probe");
+    crate::create::store::write_atomic_private(&probe, b"")?;
+    std::fs::remove_file(probe)
+}
+
 /// Keep `bytes` under the first free `<name>.bak`, `.bak-2`, ... beside `path`.
 fn copy_aside(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let base = path.file_name().unwrap_or_default().to_string_lossy();
@@ -75,10 +90,6 @@ pub fn forget_at(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
-}
-
-pub fn load() -> Option<Identity> {
-    load_at(&key_path()?)
 }
 
 /// `Identity` is not `Clone`; round-trip through the recovery code.

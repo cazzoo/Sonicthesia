@@ -196,17 +196,23 @@ pub enum Request {
     /// "Get your space back" with a recovery code: look its account up, then download every
     /// song of the space and switch syncing on.
     RestoreSpace(String),
+    /// Replace the recovery code of the account; answered with the new one.
+    NewRecoveryCode,
     DeleteSpace,
     ExportSpace(PathBuf),
 }
 
 pub enum Response {
     Info(ServerInfo),
-    /// The account of this computer; the recovery code is set only right after creating it.
+    /// The account of this computer. `created` right after creating it, with the recovery
+    /// code to show (none when the server kept another one).
     Account {
         account: Account,
+        created: bool,
         recovery_code: Option<String>,
     },
+    /// A new recovery code, to show once. Never stored.
+    RecoveryCode(String),
     /// No key, or the key has no account.
     NoAccount,
     AccountRemoved,
@@ -397,6 +403,7 @@ impl Response {
             Response::Credits(_)
                 | Response::Account { .. }
                 | Response::NoAccount
+                | Response::RecoveryCode(_)
                 | Response::AccountRemoved
                 | Response::Forgotten
                 | Response::Failed {
@@ -412,7 +419,10 @@ impl Response {
             && !self.is_transcribe()
             && !matches!(
                 self,
-                Response::FollowingList(_) | Response::FeedItems(_) | Response::Scores(_)
+                Response::FollowingList(_)
+                    | Response::FeedItems(_)
+                    | Response::Scores(_)
+                    | Response::RecoveryCode(_)
             )
             && !matches!(
                 self,
@@ -701,7 +711,7 @@ impl Worker {
                     error,
                 },
             },
-            Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
+            Request::LoadAccount | Request::RefreshAccount => self.load_account(),
             Request::CreateAccount(nick) => self.create_account(&nick),
             Request::DeleteAccount => match self.client.delete_account() {
                 Ok(()) => {
@@ -971,6 +981,7 @@ impl Worker {
             },
             Request::LinkClaim { code, name } => self.link_claim(&code, &name),
             Request::RestoreSpace(code) => self.restore_space(&code),
+            Request::NewRecoveryCode => self.new_recovery_code(),
             Request::DeleteSpace => self.delete_space(),
             Request::ExportSpace(path) => self.export_space(path),
         }
@@ -1064,6 +1075,15 @@ impl Worker {
         true
     }
 
+    /// Whether [`save_key`](Self::save_key) can be expected to work.
+    fn can_save_key(&self) -> bool {
+        self.base.as_ref().is_none_or(|b| {
+            keystore::check_writable(&keystore::key_path_in(b))
+                .inspect_err(|e| log::warn!("the key cannot be saved: {e}"))
+                .is_ok()
+        })
+    }
+
     /// Remove the key file, only when it holds the key that is signed in.
     fn forget_key(&self) {
         if let Some(b) = &self.base {
@@ -1087,7 +1107,7 @@ impl Worker {
         rusqlite::Connection::open(&self.db_path).ok()
     }
 
-    fn load_account(&mut self, recovery_code: Option<String>) -> Response {
+    fn load_account(&mut self) -> Response {
         if self.client.identity().is_none() {
             return Response::NoAccount;
         }
@@ -1096,7 +1116,8 @@ impl Worker {
                 self.account = Some(account.public_key.clone());
                 Response::Account {
                     account,
-                    recovery_code,
+                    created: false,
+                    recovery_code: None,
                 }
             }
             Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::NotFound => {
@@ -1129,13 +1150,23 @@ impl Worker {
             }
             self.set_identity(Some(Identity::generate()));
         }
-        match self.client.create_account(nick) {
-            Ok(account) => {
+        // The recovery code is a key of its own: only its public half leaves, and nothing
+        // here keeps it.
+        let recovery = Identity::generate();
+        let public = recovery.public_hex();
+        match self.client.create_account(nick, Some(&public)) {
+            Ok(created) => {
                 let id = self.client.identity().expect("identity set above");
                 if !self.save_key(id) {
                     crate::context::notify(ACCOUNT_KEY_UNSAVED);
                 }
-                let code = id.recovery_code();
+                // An account that was there already kept its first code: ours is not one.
+                let code = (created.recovery_key.as_deref() == Some(public.as_str()))
+                    .then(|| recovery.recovery_code());
+                let account = Account {
+                    nickname: created.nickname,
+                    public_key: created.public_key,
+                };
                 self.account = Some(account.public_key.clone());
                 // Names this computer in the list of devices; it can be renamed there.
                 if let Err(e) = self.client.rename_device(space::default_device_name()) {
@@ -1143,7 +1174,8 @@ impl Worker {
                 }
                 Response::Account {
                     account,
-                    recovery_code: Some(code),
+                    created: true,
+                    recovery_code: code,
                 }
             }
             Err(error) => {

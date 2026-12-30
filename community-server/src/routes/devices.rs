@@ -6,12 +6,16 @@ use crate::AppState;
 use crate::auth::Signed;
 use crate::db;
 use crate::error::{ApiFail, ApiResult};
-use crate::routes::accounts::to_account;
+use crate::limits::DAY;
+use crate::routes::accounts::{bad_key, check_new_key, to_account};
 use crate::routes::scores::live_account;
 use axum::Json;
 use axum::extract::{Path, State};
 use community_proto::api::{Account, ApiErrorCode};
-use community_proto::space::{Device, DeviceName, LinkClaim, LinkCode};
+use community_proto::auth::is_public_key;
+use community_proto::space::{
+    Device, DeviceName, LinkClaim, LinkCode, LinkRecover, NewRecoveryKey,
+};
 use data_encoding::HEXLOWER;
 use rand::Rng;
 use rand::rngs::OsRng;
@@ -20,6 +24,8 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_DEVICES: i64 = 10;
 pub const CODE_SECS: i64 = 600;
+/// How long a replaced recovery code still works.
+pub const OLD_RECOVERY_SECS: i64 = 30 * DAY;
 const MAX_NAME_CHARS: usize = 40;
 /// Name of the computer that created the account, until its owner renames it.
 const FIRST_NAME: &str = "First computer";
@@ -147,9 +153,7 @@ pub async fn link_claim(State(state): State<AppState>, s: Signed) -> ApiResult<J
             ));
         }
         let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-        if db::device_by_key(&tx, &s.device_key)?.is_some()
-            || db::account_by_key(&tx, &s.device_key)?.is_some()
-        {
+        if db::key_in_use(&tx, &s.device_key)? {
             return Err(ApiFail::new(
                 ApiErrorCode::NotOwner,
                 "this computer already has an account",
@@ -185,6 +189,89 @@ pub async fn link_claim(State(state): State<AppState>, s: Signed) -> ApiResult<J
         )?;
         tx.commit()?;
         Ok(Json(to_account(&account)))
+    })
+}
+
+/// Join a new computer with the recovery code, which signs the request. No limit on the number
+/// of computers: a thief could otherwise fill the list and keep the owner out.
+pub async fn recover(State(state): State<AppState>, s: Signed) -> ApiResult<Json<Account>> {
+    let req: LinkRecover = serde_json::from_slice(&s.body).map_err(|_| bad_key())?;
+    let name = check_name(&req.name)?;
+    let now = state.now();
+    state.with_db(|c| {
+        let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+        // The account, and whether the replaced code was used.
+        let found: Option<(String, bool)> = tx
+            .query_row(
+                "SELECT public_key, recovery_key IS NOT ?1 FROM accounts
+                 WHERE recovery_key = ?1
+                    OR (old_recovery_key = ?1 AND old_recovery_until > ?2)",
+                params![s.device_key, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((key, old)) = found else {
+            return Err(ApiFail::not_found());
+        };
+        let Some(account) = db::account_by_key(&tx, &key)?.filter(|a| a.deleted_at.is_none())
+        else {
+            return Err(ApiFail::not_found());
+        };
+        if account.banned {
+            return Err(ApiFail::new(ApiErrorCode::Banned, "this account is banned"));
+        }
+        check_new_key(&tx, &req.device_key, &s.device_key)?;
+        tx.execute(
+            "INSERT INTO devices(device_key, account_key, name, added_at, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![req.device_key, account.public_key, name, now],
+        )?;
+        if old {
+            // Whoever holds the replaced code is the owner: the newer one stops working.
+            tx.execute(
+                "UPDATE accounts SET recovery_key = old_recovery_key, old_recovery_key = NULL,
+                 old_recovery_until = NULL WHERE public_key = ?1",
+                params![account.public_key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Json(to_account(&account)))
+    })
+}
+
+/// Make another recovery code the account's. The replaced one still works for 30 days; while an
+/// older one is still within its own, that one is kept instead, so that replacing twice cannot
+/// flush the owner's code.
+pub async fn set_recovery(State(state): State<AppState>, s: Signed) -> ApiResult<Json<()>> {
+    let req: NewRecoveryKey = serde_json::from_slice(&s.body).map_err(|_| bad_key())?;
+    if !is_public_key(&req.recovery_key) {
+        return Err(bad_key());
+    }
+    let now = state.now();
+    state.with_db(|c| {
+        let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+        space_account(&tx, &s, now)?;
+        check_new_key(&tx, &req.recovery_key, &s.device_key)?;
+        let keep_old: bool = tx.query_row(
+            "SELECT old_recovery_key IS NOT NULL AND old_recovery_until > ?2
+             FROM accounts WHERE public_key = ?1",
+            params![s.key, now],
+            |r| r.get(0),
+        )?;
+        if !keep_old {
+            tx.execute(
+                "UPDATE accounts SET old_recovery_key = recovery_key,
+                 old_recovery_until = CASE WHEN recovery_key IS NULL THEN NULL ELSE ?2 END
+                 WHERE public_key = ?1",
+                params![s.key, now + OLD_RECOVERY_SECS],
+            )?;
+        }
+        tx.execute(
+            "UPDATE accounts SET recovery_key = ?2 WHERE public_key = ?1",
+            params![s.key, req.recovery_key],
+        )?;
+        tx.commit()?;
+        Ok(Json(()))
     })
 }
 

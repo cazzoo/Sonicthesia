@@ -315,6 +315,7 @@ impl SettingsScene {
         self.section = section;
         self.lumi_open = None;
         self.plugins_open = false;
+        self.community.hide_code();
         ctx.settings_section = section;
         if data::reads_hardware(section) {
             self.enumerated = Enumerations::read(ctx);
@@ -451,10 +452,13 @@ impl SettingsScene {
             SettingsInteraction::DeleteSpace => {
                 ctx.community.submit(crate::community::Request::DeleteSpace)
             }
-            SettingsInteraction::ToggleRecoveryCode => {
-                self.community
-                    .toggle_code(|| crate::community::keystore::load().map(|i| i.recovery_code()));
+            SettingsInteraction::NewRecoveryCode => {
+                if self.community.begin_new_code() {
+                    ctx.community
+                        .submit(crate::community::Request::NewRecoveryCode);
+                }
             }
+            SettingsInteraction::HideRecoveryCode => self.community.hide_code(),
             SettingsInteraction::ForgetAccount => {
                 ctx.community.submit(crate::community::Request::Forget)
             }

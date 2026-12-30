@@ -105,8 +105,10 @@ pub enum SettingsInteraction {
     DeleteSpace,
     /// Open "Get your space back".
     GetSpaceBack,
-    /// Show the recovery code, or hide it.
-    ToggleRecoveryCode,
+    /// Replace the recovery code and show the new one.
+    NewRecoveryCode,
+    /// Hide the code that was shown.
+    HideRecoveryCode,
     /// Forget the account on this computer, after the confirm.
     ForgetAccount,
     /// Delete the account from the server, after the confirm.

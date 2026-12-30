@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// The detail of the error when a recovery code is right but the key cannot be written.
+/// The detail of the error when this computer's new key cannot be written.
 pub const KEY_NOT_SAVED: &str = "could not save the key";
 /// Last known songs and places, for showing them offline.
 const INFO_FILE: &str = "community_space.json";
@@ -311,10 +311,7 @@ impl CommunityState {
                 self.space.clear();
                 self.app_events.push(AppEvent::SignedOut);
             }
-            Response::Account {
-                recovery_code: Some(_),
-                ..
-            } => {
+            Response::Account { created: true, .. } => {
                 self.space.schedule.trigger(Trigger::Launch);
                 self.app_events.push(AppEvent::SignedIn);
             }
@@ -423,7 +420,7 @@ impl Worker {
         if let Some(a) = &self.account {
             return Ok(a.clone());
         }
-        match self.load_account(None) {
+        match self.load_account() {
             Response::Account { account, .. } => Ok(account.public_key),
             Response::Failed { error, .. } => Err(error),
             _ => Err(ClientError::BadResponse(
@@ -752,19 +749,31 @@ impl Worker {
         }
     }
 
+    /// Join the account of a recovery code as a new computer. The code's key only signs that
+    /// request: this computer gets a key of its own, and nothing is asked when it could not be
+    /// saved.
     pub(super) fn restore_space(&mut self, code: &str) -> Response {
         if let Err(error) = self.free_to_join() {
             return failed(Op::Link, error);
         }
-        let id = match Identity::from_recovery_code(code) {
+        let recovery = match Identity::from_recovery_code(code) {
             Ok(id) => id,
             Err(message) => return failed(Op::Link, local_error(message)),
         };
+        if !self.can_save_key() {
+            return failed(Op::Link, local_error(KEY_NOT_SAVED));
+        }
         let previous = self.client.identity().map(keystore::duplicate);
-        self.set_identity(Some(id));
-        match self.client.account_for_key() {
+        let device = Identity::generate();
+        self.set_identity(Some(recovery));
+        match self
+            .client
+            .link_recover(&device.public_hex(), default_device_name())
+        {
             Ok(account) => {
-                if !self.client.identity().is_some_and(|id| self.save_key(id)) {
+                let saved = self.save_key(&device);
+                self.set_identity(Some(device));
+                if !saved {
                     self.set_identity(previous);
                     return failed(Op::Link, local_error(KEY_NOT_SAVED));
                 }
@@ -777,6 +786,15 @@ impl Worker {
                 self.set_identity(previous);
                 failed(Op::Link, error)
             }
+        }
+    }
+
+    /// Make another recovery code: the server gets its public half, the page shows it once.
+    pub(super) fn new_recovery_code(&mut self) -> Response {
+        let recovery = Identity::generate();
+        match self.client.set_recovery_key(&recovery.public_hex()) {
+            Ok(()) => Response::RecoveryCode(recovery.recovery_code()),
+            Err(error) => failed(Op::Account, error),
         }
     }
 

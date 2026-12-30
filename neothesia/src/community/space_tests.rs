@@ -361,7 +361,7 @@ fn nothing_is_sent_without_a_yes() {
 fn a_downloaded_catalogue_song_joins_the_space() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob").unwrap();
+    sharer.create_account("bob", None).unwrap();
     let item = sharer
         .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
         .unwrap();
@@ -392,7 +392,7 @@ fn a_downloaded_catalogue_song_joins_the_space() {
 fn a_listing_names_a_song_downloaded_without_a_title_once() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob").unwrap();
+    sharer.create_account("bob", None).unwrap();
     let item = sharer
         .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
         .unwrap();
@@ -420,7 +420,7 @@ fn a_listing_names_a_song_downloaded_without_a_title_once() {
 fn a_failed_pick_is_tried_again_at_the_next_sync() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob").unwrap();
+    sharer.create_account("bob", None).unwrap();
     let item = sharer
         .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
         .unwrap();
@@ -632,6 +632,9 @@ fn a_recovery_whose_key_cannot_be_saved_signs_nobody_in() {
         } if m == super::space::KEY_NOT_SAVED
     ));
     assert!(!b.st.has_key && b.st.account.is_none());
+    // Nothing was linked for it on the server either.
+    a.settle();
+    assert_eq!(a.client().devices().unwrap().len(), 1);
 }
 
 #[test]
@@ -773,5 +776,134 @@ fn a_temporary_library_is_never_synced() {
     }
     assert!(crate::context::has_notice(
         crate::context::TEMPORARY_NOT_SYNCED
+    ));
+}
+
+/// The computer's account and the code it showed.
+fn create_with_code(pc: &mut Pc, nick: &str) -> String {
+    let Response::Account {
+        created: true,
+        recovery_code: Some(code),
+        ..
+    } = pc.ask(Request::CreateAccount(nick.into()))
+    else {
+        panic!("no account");
+    };
+    pc.settle();
+    code
+}
+
+fn stored_key(pc: &Pc) -> String {
+    std::fs::read_to_string(keystore::key_path_in(pc.base.path())).unwrap()
+}
+
+/// No file of the computer holds the code, with or without its hyphens.
+fn assert_not_on_disk(pc: &Pc, code: &str) {
+    let mut folders = vec![pc.base.path().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            for spelling in [code.to_string(), code.replace('-', "")] {
+                assert!(!text.contains(&spelling), "{}", path.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_recovery_code_is_never_written_down_here() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    let code = create_with_code(&mut a, "alice");
+    assert_ne!(stored_key(&a), code);
+    assert_not_on_disk(&a, &code);
+
+    let mut b = Pc::new(&srv);
+    let r = b.ask(Request::RestoreSpace(code.clone()));
+    assert!(matches!(r, Response::Recovered(_)));
+    b.settle();
+    assert_ne!(stored_key(&b), code);
+    assert_ne!(stored_key(&b), stored_key(&a));
+    assert_not_on_disk(&b, &code);
+
+    let Response::RecoveryCode(newer) = b.ask(Request::NewRecoveryCode) else {
+        panic!("no new code");
+    };
+    assert_ne!(newer, code);
+    b.sync();
+    assert_not_on_disk(&b, &newer);
+}
+
+#[test]
+fn the_code_still_works_after_the_first_computer_is_removed() {
+    let srv = server();
+    let (mut a, mut thief) = (Pc::new(&srv), Pc::new(&srv));
+    let code = create_with_code(&mut a, "alice");
+    let first = stored_key(&a);
+    link(&mut a, &mut thief);
+    let key = Identity::from_recovery_code(&first).unwrap().public_hex();
+    let r = thief.ask(Request::RemoveDevice(key));
+    assert!(matches!(r, Response::Devices(_)));
+
+    // The removed computer's key is no code.
+    let mut b = Pc::new(&srv);
+    let r = b.ask(Request::RestoreSpace(first));
+    assert!(matches!(r, Response::Failed { op: Op::Link, .. }));
+    assert!(!b.has_key() && b.st.account.is_none());
+
+    let r = b.ask(Request::RestoreSpace(code));
+    assert!(matches!(r, Response::Recovered(_)));
+    b.settle();
+    assert_eq!(b.client().devices().unwrap().len(), 2);
+}
+
+#[test]
+fn a_new_code_replaces_the_shown_one() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    create_with_code(&mut a, "alice");
+    let Response::RecoveryCode(code) = a.ask(Request::NewRecoveryCode) else {
+        panic!("no new code");
+    };
+    let mut b = Pc::new(&srv);
+    assert!(matches!(
+        b.ask(Request::RestoreSpace(code)),
+        Response::Recovered(_)
+    ));
+}
+
+#[test]
+fn an_unknown_code_signs_nobody_in() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    let r = a.ask(Request::RestoreSpace(Identity::generate().recovery_code()));
+    assert!(matches!(
+        r,
+        Response::Failed {
+            op: Op::Link,
+            error: ClientError::Api(e)
+        } if e.code == ApiErrorCode::NotFound
+    ));
+    assert!(!a.has_key() && !a.st.has_key);
+}
+
+/// The key is there but the server says the account had another code all along.
+#[test]
+fn an_account_that_was_there_already_shows_no_code() {
+    let srv = server();
+    let mut a = Pc::new(&srv);
+    create_with_code(&mut a, "alice");
+    let r = a.ask(Request::CreateAccount("alice".into()));
+    assert!(matches!(
+        r,
+        Response::Account {
+            recovery_code: None,
+            ..
+        }
     ));
 }

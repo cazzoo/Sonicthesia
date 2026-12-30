@@ -2,14 +2,15 @@
 
 use super::server_url::is_safe_url;
 use community_proto::api::{
-    Account, ApiError, ApiErrorCode, Board, CreateAccount, FeedItem, ItemKind, ItemSummary,
-    ListPage, ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, Scope, ScoreAck,
-    ScoreSubmit, ServerInfo, ShareMeta, Sort,
+    Account, ApiError, ApiErrorCode, Board, CreateAccount, CreatedAccount, FeedItem, ItemKind,
+    ItemSummary, ListPage, ListQuery, PlayerProfile, PlayerStats, PlayerSummary, Report, Scope,
+    ScoreAck, ScoreSubmit, ServerInfo, ShareMeta, Sort,
 };
 use community_proto::auth::Identity;
 use community_proto::credits::{Checkout, CheckoutReq, Credits, JobCreated, JobState};
 use community_proto::space::{
-    BuyPlaces, Device, DeviceName, LinkClaim, LinkCode, SpaceInfo, SpaceSongMeta,
+    BuyPlaces, Device, DeviceName, LinkClaim, LinkCode, LinkRecover, NewRecoveryKey, SpaceInfo,
+    SpaceSongMeta,
 };
 use community_proto::sync::{SyncRequest, SyncResponse};
 use kids_pack::PackKind;
@@ -268,9 +269,15 @@ impl Client {
         Self::json(&self.send("GET", "/v1/info", false, None, b"")?)
     }
 
-    pub fn create_account(&self, nick: &str) -> ClientResult<Account> {
+    /// `recovery_key` is the public half of the recovery code made for the new account.
+    pub fn create_account(
+        &self,
+        nick: &str,
+        recovery_key: Option<&str>,
+    ) -> ClientResult<CreatedAccount> {
         let body = serde_json::to_vec(&CreateAccount {
             nickname: nick.to_string(),
+            recovery_key: recovery_key.map(str::to_string),
         })
         .expect("serialises");
         Self::json(&self.send(
@@ -517,6 +524,23 @@ impl Client {
             name: name.to_string(),
         };
         self.post_json("POST", "/v1/link/claim", &claim)
+    }
+
+    /// Sent with the recovery identity: links the computer whose public key is `device_key`.
+    pub fn link_recover(&self, device_key: &str, name: &str) -> ClientResult<Account> {
+        let recover = LinkRecover {
+            device_key: device_key.to_string(),
+            name: name.to_string(),
+        };
+        self.post_json("POST", "/v1/link/recover", &recover)
+    }
+
+    /// Make `recovery_key` the public half of the account's recovery code.
+    pub fn set_recovery_key(&self, recovery_key: &str) -> ClientResult<()> {
+        let key = NewRecoveryKey {
+            recovery_key: recovery_key.to_string(),
+        };
+        self.post_json("PUT", "/v1/space/recovery", &key)
     }
 
     pub fn devices(&self) -> ClientResult<Vec<Device>> {

@@ -72,6 +72,19 @@ impl Identity {
     }
 }
 
+/// Whether `hex` is a usable public key, in its one spelling: 64 lower-case hex chars.
+pub fn is_public_key(hex: &str) -> bool {
+    let lower = hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let bytes: Option<[u8; 32]> = HEXLOWER
+        .decode(hex.as_bytes())
+        .ok()
+        .and_then(|b| b.try_into().ok());
+    lower
+        && bytes
+            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+            .is_some_and(|k| !k.is_weak())
+}
+
 /// `METHOD\nPATH\nTIME\nhex(sha256(body))`.
 pub fn canonical(method: &str, path: &str, time: i64, body: &[u8]) -> String {
     canonical_digest(method, path, time, &Sha256::digest(body))
