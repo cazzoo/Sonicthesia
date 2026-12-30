@@ -11,9 +11,9 @@ runs:
     - name: Check formatting
       shell: bash
       run: cargo fmt --all -- --check
-    - name: Run Clippy
+    - name: Run Clippy (warnings are errors)
       shell: bash
-      run: cargo clippy --workspace --all-targets
+      run: cargo clippy --workspace --all-targets -- -D warnings
     - name: Test workspace
       shell: bash
       run: cargo test --workspace
