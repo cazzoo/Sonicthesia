@@ -62,9 +62,19 @@ Owns `community-server/`, `community-proto/`, `neothesia/src/community/client.rs
 10. Client: no redirects; https only, except `localhost`, `127.0.0.1` and `[::1]`; a non-https built-in URL counts as no server, with a log line. `space.rs` export refuses a `sha` that is not 64 lower-case hex characters.
 11. README: publish the port on 127.0.0.1 in the `docker run` example, explain `real_ip_header`, and give a minimal Caddy example. Default `bind` becomes `127.0.0.1:8080` (the Docker image sets its own).
 
+## Done after the owner's ruling: the recovery code is its own key
+
+A linked computer may still remove the first computer, but the recovery code keeps giving the owner access.
+
+- The code is a key pair made by the game, apart from the first computer's key. It is shown once and never written to disk. The server keeps its public half, which is never an account or a computer.
+- `POST /v1/link/recover`, signed with the code, links a new computer. The 10-computer limit does not apply.
+- A linked computer can replace the code (**Make a new code**). The replaced code works for 30 more days; while an older one is still within its 30 days, that one is kept instead, so two replacements cannot flush the owner's code. Using the old code makes it current and cancels the newer one.
+- Deleting the account clears the keys.
+
+Still open: a stolen linked computer can delete the account or its space.
+
 ## Left out, needs the owner
 
-- A linked computer can remove the first computer, whose key is also the recovery code. That was decided in the synced-space plan so that a lost first computer can be shut out, but it also lets a stolen linked computer lock the owner out.
 - Leaderboard scores can be forged by a modified client (`notes_total` is trusted).
 - The signature does not cover the host name.
 - Heavy work in the audio callbacks (possible glitches, not crashes).

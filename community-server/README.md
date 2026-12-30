@@ -211,8 +211,16 @@ Linked computers and the personal space (all signed):
 - `POST /v1/link/start`: a code (`XXXX-XXXX`, 10 minutes, one use) to link another computer.
   `POST /v1/link/claim` `{code, name}`, signed with the new computer's key, returns the account.
   At most 10 wrong codes an hour per address and 100 overall.
+- Recovery code: a key pair of its own, made by the game. `POST /v1/accounts` takes its public
+  half as `recovery_key` and answers with the one the account has; no other route names it. It is
+  never an account or a computer.
+  `POST /v1/link/recover` `{device_key, name}`, signed with the recovery key, links a computer,
+  with no limit on the number of computers.
+  `PUT /v1/space/recovery` `{recovery_key}`, signed by a linked computer, replaces the code. The
+  replaced one still works for 30 days; an older one still within its 30 days is kept instead of
+  the one being replaced. Using the old code makes it the current one and cancels the newer one.
 - `GET /v1/space/devices`, `PUT /v1/space/devices/me` `{name}`,
-  `DELETE /v1/space/devices/{key}` (not the calling computer). At most 10 computers. A removed
+  `DELETE /v1/space/devices/{key}` (not the calling computer). At most 10 linked by code. A removed
   computer's key is refused everywhere (`device_removed`).
 - `GET /v1/space`: songs, places and credit balance.
 - `POST /v1/space/songs` (multipart `meta` `{title, subtitle}` and `file`): keep a song.
@@ -235,7 +243,8 @@ first. Scores carry no title; song titles shown come from live shared songs only
 
 ## Privacy
 
-Besides the account (nickname and public key) and what the player shares, the server keeps the
+Besides the account (nickname, public key and the public half of the recovery code) and what the
+player shares, the server keeps the
 personal space of players who use it:
 
 - the linked computers: their public key, the name the player sees, and when each was added and
@@ -254,8 +263,8 @@ How it is deleted:
 
 - `DELETE /v1/space` ("delete my online space") removes the songs and records. The account,
   credits, bought places and linked computers stay.
-- Deleting the account (`DELETE /v1/accounts/me`) also removes the linked computers, link codes
-  and sync state.
+- Deleting the account (`DELETE /v1/accounts/me`) also removes the linked computers, link codes,
+  sync state and recovery keys.
 - A file is removed from disk once no catalogue item and no other space uses it. A takedown
   removes it from every space.
 

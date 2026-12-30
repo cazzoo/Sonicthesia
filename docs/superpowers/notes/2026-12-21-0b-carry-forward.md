@@ -370,9 +370,11 @@ Code-only cleanup:
 
 ## Hardening pass: open (plan `docs/superpowers/plans/2026-12-29-hardening.md`)
 
+Done since: the recovery code is its own key, no longer the first computer's. A linked computer may still remove the first one; the code still links a new computer (past the 10-computer limit). Replacing the code keeps the old one for 30 days, and the earlier of two replaced codes is the one kept.
+
 Needs the owner:
 
-- A linked computer can remove the first computer, whose key is also the recovery code. That was decided in the synced-space plan so that a lost first computer can be shut out, but it also lets a stolen linked computer lock the owner out.
+- A stolen linked computer can delete the account or its space.
 - Leaderboard scores can be forged by a modified client (`notes_total` is trusted).
 - The signature does not cover the host name.
 - Heavy work in the audio callbacks (possible glitches, not crashes).
