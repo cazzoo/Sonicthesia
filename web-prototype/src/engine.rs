@@ -315,6 +315,8 @@ mod tests {
     use crate::song::ode_to_joy;
 
     const RATE: f32 = 48_000.0;
+    /// The silent bar before the first note.
+    const LEAD_IN: f32 = 2.4;
     /// The effects never output exact zeros.
     const SILENCE: f32 = 1e-5;
 
@@ -357,12 +359,14 @@ mod tests {
         let hands: Vec<f32> = engine.song_notes().chunks(4).map(|n| n[3]).collect();
         assert_eq!(hands.iter().filter(|&&h| h == 0.0).count(), 62);
         assert_eq!(hands.iter().filter(|&&h| h == 1.0).count(), 36);
-        // 16 bars of 4/4 at 100 BPM.
-        assert!((engine.duration() - 38.4).abs() < 1e-6);
+        // A silent bar, then 16 bars of 4/4 at 100 BPM.
+        assert!((engine.duration() - 40.8).abs() < 1e-6);
+        let first = engine.song_notes()[0];
+        assert!((first - LEAD_IN).abs() < 1e-6, "first note at {first}");
         // Every bar is full in both hands.
         for hand in [0.0, 1.0] {
             for bar in 0..16 {
-                let start = bar as f32 * 2.4;
+                let start = LEAD_IN + bar as f32 * 2.4;
                 assert!(
                     engine
                         .song_notes()
@@ -406,11 +410,25 @@ mod tests {
     }
 
     #[test]
+    fn the_song_starts_with_a_silent_bar() {
+        let mut engine = playing_engine();
+        assert!(peak(&run(&mut engine, seconds(LEAD_IN), 128)) < SILENCE);
+        assert!(engine.sounding.is_empty());
+        assert!(peak(&run(&mut engine, 1024, 128)) > 0.01);
+
+        // Back to the start: the silent bar again.
+        engine.seek(0.0);
+        run(&mut engine, seconds(1.0), 128);
+        assert!(engine.playing() && engine.sounding.is_empty());
+    }
+
+    #[test]
     fn the_sequencer_does_not_depend_on_the_block_size() {
-        let reference = run(&mut playing_engine(), seconds(2.0), 128);
+        let frames = seconds(LEAD_IN + 2.0);
+        let reference = run(&mut playing_engine(), frames, 128);
         for block in [1, 97, 1000, 4096] {
             assert!(
-                run(&mut playing_engine(), seconds(2.0), block) == reference,
+                run(&mut playing_engine(), frames, block) == reference,
                 "block size {block}"
             );
         }
@@ -425,8 +443,8 @@ mod tests {
     #[test]
     fn the_sequencer_fires_in_the_right_frame() {
         let mut engine = playing_engine();
-        // The second right-hand note starts after one quarter: 0.6 s.
-        let frame = seconds(0.6);
+        // The second right-hand note starts one quarter after the silent bar.
+        let frame = seconds(LEAD_IN + 0.6);
         run(&mut engine, frame, 500);
         let next = engine.next_event;
         assert_eq!(engine.song.events[next].frame, frame as u64);
@@ -442,7 +460,7 @@ mod tests {
         assert!(peak(&run(&mut engine, seconds(5.0), 128)) < SILENCE);
         assert!(engine.position() > 4.9, "the song still advances");
 
-        engine.seek(0.0);
+        engine.seek(f64::from(LEAD_IN));
         engine.set_hand_heard(1, true);
         assert!(peak(&run(&mut engine, seconds(0.5), 128)) > 0.01);
         assert!(!engine.sounding.is_empty());
@@ -454,7 +472,8 @@ mod tests {
     #[test]
     fn pause_leaves_no_stuck_note() {
         let mut engine = playing_engine();
-        run(&mut engine, seconds(1.0), 128);
+        run(&mut engine, seconds(LEAD_IN + 1.0), 128);
+        assert!(!engine.sounding.is_empty());
         engine.pause();
         let position = engine.position();
         assert!(engine.sounding.is_empty());
@@ -465,8 +484,8 @@ mod tests {
     #[test]
     fn seek_releases_and_plays_the_target_note_once() {
         let mut engine = playing_engine();
-        run(&mut engine, seconds(1.0), 128);
-        engine.seek(2.4);
+        run(&mut engine, seconds(LEAD_IN + 1.0), 128);
+        engine.seek(4.8);
         assert!(engine.sounding.is_empty());
         engine.render(1);
         // Bar 2: G4 in the right hand, two notes in the left.
@@ -482,7 +501,7 @@ mod tests {
     #[test]
     fn the_song_ends_and_restarts() {
         let mut engine = playing_engine();
-        run(&mut engine, seconds(39.0), 128);
+        run(&mut engine, seconds(41.4), 128);
         assert!(!engine.playing());
         assert!(engine.sounding.is_empty());
         assert!((engine.position() - engine.duration()).abs() < 1e-3);

@@ -7,6 +7,8 @@ use midly::{
 
 const TICKS_PER_QUARTER: u16 = 480;
 const BPM: u32 = 100;
+/// A silent 4/4 bar before the first note, so the player sees the notes coming.
+const LEAD_IN_TICKS: u32 = 4 * TICKS_PER_QUARTER as u32;
 
 // Note lengths in eighths.
 const E8: u32 = 1;
@@ -76,10 +78,11 @@ fn track(name: &'static str, channel: u8, velocity: u8, parts: &[&[Step]]) -> Tr
         0,
         TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())),
     )];
+    let mut rest = LEAD_IN_TICKS;
     for &(keys, eighths) in parts.iter().copied().flatten() {
         for &key in keys {
             events.push(midi(
-                0,
+                std::mem::take(&mut rest),
                 MidiMessage::NoteOn {
                     key: u7::new(key),
                     vel: u7::new(velocity),
