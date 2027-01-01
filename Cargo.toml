@@ -15,6 +15,7 @@ members = [
   "community-server",
   "light-plugins",
   "tools/try-pr",
+  "web-prototype",
 ]
 
 default-members = ["neothesia"]

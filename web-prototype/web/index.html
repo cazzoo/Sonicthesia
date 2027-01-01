@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline'; worker-src blob: data:; connect-src blob: data:">
+<title>Sonicthesia · essai de réactivité</title>
+<style>
+<!--STYLE-->
+</style>
+</head>
+<body>
+<main id="start">
+  <div class="card">
+    <h1>Sonicthesia, essai de réactivité</h1>
+    <p>Démarre, puis joue une touche : tu verras combien de temps le son met à arriver.</p>
+    <fieldset>
+      <legend>Réglage du son</legend>
+      <label class="choice"><input type="radio" name="latency" value="0" checked>
+        <span><strong>Son le plus réactif</strong><br><span class="muted">À essayer en premier.</span></span></label>
+      <label class="choice"><input type="radio" name="latency" value="balanced">
+        <span><strong>Son plus stable</strong><br><span class="muted">Choisis-le si le son grésille.</span></span></label>
+    </fieldset>
+    <button id="go" class="primary big">Démarrer</button>
+    <p id="start-status" role="status"></p>
+  </div>
+</main>
+
+<div id="play" hidden>
+  <header>
+    <div class="controls">
+      <button id="playpause" class="primary">Jouer</button>
+      <button id="restart">Recommencer</button>
+      <span class="hands" role="group" aria-label="Mains jouées par l'appli">
+        <span class="muted hands-label">L'appli joue :</span>
+        <button id="hand0" class="toggle right" aria-pressed="true">Main droite</button>
+        <button id="hand1" class="toggle left" aria-pressed="true">Main gauche</button>
+      </span>
+    </div>
+    <section class="latency" aria-label="Délai mesuré">
+      <div class="numbers">
+        <span class="median"><span id="median">–</span> ms</span>
+        <span class="summary">
+          <strong id="verdict">Joue une touche pour mesurer</strong>
+          <span id="stats" class="muted">médiane des 20 dernières notes</span>
+        </span>
+        <details id="details">
+          <summary>Détails</summary>
+          <div class="panel">
+            <dl id="info"></dl>
+            <button id="copy">Copier les mesures</button>
+            <p id="copy-status" role="status"></p>
+            <textarea id="copy-text" rows="8" readonly hidden aria-label="Mesures à copier"></textarea>
+          </div>
+        </details>
+      </div>
+      <p class="caveat muted">Mesuré par le navigateur : le délai du clavier lui-même et d'un casque Bluetooth peut s'y ajouter.</p>
+      <p id="midi-status" class="muted" role="status"></p>
+      <p id="error" role="alert"></p>
+    </section>
+  </header>
+  <canvas id="stage" aria-label="Notes qui tombent sur un clavier de piano"></canvas>
+</div>
+
+<script type="text/plain" id="wasm-b64"><!--WASM--></script>
+<script type="text/plain" id="bank-b64"><!--BANK--></script>
+<script type="text/plain" id="song-b64"><!--SONG--></script>
+<script type="text/plain" id="worklet-b64"><!--WORKLET--></script>
+<script>
+<!--SCRIPT-->
+</script>
+</body>
+</html>
