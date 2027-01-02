@@ -13,6 +13,7 @@ members = [
   "sheet-model",
   "community-proto",
   "community-server",
+  "platform",
   "light-plugins",
   "tools/try-pr",
   "web-prototype",
@@ -37,6 +38,7 @@ course-model = { path = "./course-model" }
 kids-pack = { path = "./kids-pack" }
 sheet-model = { path = "./sheet-model" }
 community-proto = { path = "./community-proto" }
+platform = { path = "./platform" }
 
 anyhow = "1"
 thiserror = "2.0"
