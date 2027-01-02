@@ -6,6 +6,7 @@ Launch the build of a pull request or branch.
   cargo try              list open pull requests and pick one
   cargo try 70           launch pull request 70
   cargo try master       launch a branch
+  cargo try 70 -- ARGS   give ARGS to the launched app (e.g. --lumi-probe)
 
   --build                compile here instead of downloading the CI build
   --reset                wipe that version's test data first
@@ -23,6 +24,8 @@ pub struct Args {
     pub build: bool,
     pub reset: bool,
     pub help: bool,
+    /// Everything after `--`, for the launched app.
+    pub app_args: Vec<String>,
 }
 
 pub fn parse_target(text: &str) -> Target {
@@ -34,8 +37,10 @@ pub fn parse_target(text: &str) -> Target {
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args::default();
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--" => out.app_args.extend(args.by_ref()),
             "--build" => out.build = true,
             "--reset" => out.reset = true,
             "-h" | "--help" => out.help = true,
@@ -75,6 +80,18 @@ mod tests {
         assert!(args.build && args.reset && !args.help);
         assert_eq!(parse_strs(&[]).unwrap(), Args::default());
         assert!(parse_strs(&["-h"]).unwrap().help);
+    }
+
+    #[test]
+    fn everything_after_two_dashes_goes_to_the_app() {
+        let args = parse_strs(&["70", "--reset", "--", "--lumi-probe", "-h", "--", "x"]).unwrap();
+        assert_eq!(args.target, Some(Target::Pr(70)));
+        assert!(args.reset && !args.help);
+        assert_eq!(args.app_args, ["--lumi-probe", "-h", "--", "x"]);
+        let args = parse_strs(&["--", "master"]).unwrap();
+        assert_eq!(args.target, None);
+        assert_eq!(args.app_args, ["master"]);
+        assert!(parse_strs(&["70", "--"]).unwrap().app_args.is_empty());
     }
 
     #[test]

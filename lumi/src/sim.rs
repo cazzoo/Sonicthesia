@@ -20,6 +20,15 @@ pub enum Rx {
     Other,
 }
 
+/// How the simulated device treats the light settings (colour mode, brightness).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightSettings {
+    Applied,
+    Ignored,
+    /// Applied until our light program has been uploaded once.
+    UntilProgramRan,
+}
+
 pub struct SimDevice {
     pub heap: Vec<u8>,
     pub api: bool,
@@ -37,6 +46,17 @@ pub struct SimDevice {
     /// When false a factory octave *command* is applied silently (no config
     /// update), but a config request / factory sync still reports the real value.
     pub echo_octave_set: bool,
+    pub light_settings: LightSettings,
+    /// When set, only this address (low 6 bits of the device byte) is heard by
+    /// colour mode and brightness messages and requests.
+    pub light_address: Option<u8>,
+    /// When false requests for colour mode and brightness get no reply.
+    pub report_light_config: bool,
+    pub colour_mode: i32,
+    pub brightness: i32,
+    /// Times the colour mode went from rainbow to night (the keys going dark).
+    pub darkened: u32,
+    program_ran: bool,
     /// Delay of the topology/version reply.
     pub topology_delay: Duration,
     /// Everything the host sent (even while silent), with arrival time.
@@ -58,6 +78,13 @@ impl SimDevice {
             octave: 0,
             report_octave: true,
             echo_octave_set: true,
+            light_settings: LightSettings::Applied,
+            light_address: None,
+            report_light_config: true,
+            colour_mode: 2,
+            brightness: 100,
+            darkened: 0,
+            program_ran: false,
             topology_delay: Duration::ZERO,
             log: Vec::new(),
             outbox: Vec::new(),
@@ -111,14 +138,22 @@ impl SimDevice {
     }
 
     pub(crate) fn config_update(&self) -> Vec<u8> {
+        Self::config_frame(4, self.octave, -4, 4)
+    }
+
+    fn config_frame(item: u8, value: i32, min: i32, max: i32) -> Vec<u8> {
         Self::dev_frame(|w| {
             w.write_bits(0x18, 7);
             w.write_bits(4, 4);
-            w.write_bits(4, 8);
-            w.write_bits(self.octave as u32, 32);
-            w.write_bits((-4i32) as u32, 32);
-            w.write_bits(4, 32);
+            w.write_bits(item as u32, 8);
+            w.write_bits(value as u32, 32);
+            w.write_bits(min as u32, 32);
+            w.write_bits(max as u32, 32);
         })
+    }
+
+    fn hears_light_settings(&self, raw: &[u8]) -> bool {
+        self.light_address.is_none_or(|a| raw[5] & 0x3F == a)
     }
 
     fn tick(&mut self, now: Instant) {
@@ -195,6 +230,7 @@ impl SimDevice {
             }
             Rx::Data { index, .. } => {
                 if self.api {
+                    self.program_ran = true;
                     apply_data_change(raw, &mut self.heap);
                     self.ctr = index;
                     if self.drop_data_acks > 0 {
@@ -229,6 +265,29 @@ impl SimDevice {
                 if self.report_octave && self.echo_octave_set {
                     let fr = self.config_update();
                     self.outbox.push((now, fr));
+                }
+            }
+            Rx::ConfigRequest(item @ (20 | 36))
+                if self.report_light_config && self.hears_light_settings(raw) =>
+            {
+                let (value, max) = match item {
+                    20 => (self.colour_mode, 3),
+                    _ => (self.brightness, 100),
+                };
+                let fr = Self::config_frame(item, value, 0, max);
+                self.outbox.push((now, fr));
+            }
+            Rx::ConfigSet(item @ (20 | 36), value) if self.hears_light_settings(raw) => {
+                let applied = match self.light_settings {
+                    LightSettings::Applied => true,
+                    LightSettings::Ignored => false,
+                    LightSettings::UntilProgramRan => !self.program_ran,
+                };
+                if applied && item == 20 {
+                    self.darkened += (self.colour_mode == 0 && value == 3) as u32;
+                    self.colour_mode = value;
+                } else if applied {
+                    self.brightness = value;
                 }
             }
             _ => {}

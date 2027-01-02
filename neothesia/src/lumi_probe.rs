@@ -1,5 +1,7 @@
 //! `--lumi-probe`: a plain-text hardware diagnostic for ROLI LUMI Keys.
 //!
+//! Besides the light program, it asks whether the keyboard's own light settings
+//! take effect, once before the program is uploaded and once after it ended.
 //! Prints one `[PASS]`/`[FAIL]`/`[SKIP]` line per stage and a copy-pasteable summary. Never
 //! opens a window and never writes config. Once API mode has begun, endAPIMode is always sent
 //! before returning.
@@ -8,10 +10,11 @@ use devices::{
     DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceManager, DeviceSettings, MidirBackend,
     PortBackend,
 };
-use lumi::{DeviceMessage, LumiSession, SessionState, decode, serial_request};
+use lumi::factory::{ColourMode, DEVICE_ID as FACTORY_ADDRESS};
+use lumi::{DeviceMessage, HostMessage, LumiSession, SessionState, decode, encode, serial_request};
 use midi_file::midly::MidiMessage;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
     time::{Duration, Instant},
 };
@@ -22,6 +25,46 @@ const PING_WINDOW: Duration = Duration::from_secs(5);
 const SWEEP: Duration = Duration::from_millis(3000);
 const SETTLE: Duration = Duration::from_millis(800);
 const LOWEST_KEY_PROMPT: &str = "Press the LOWEST key on the LUMI (waiting up to 10 s)...";
+
+const SETTINGS_BEFORE: &str = "Settings (before the light program)";
+const SETTINGS_AFTER: &str = "Settings (after the light program)";
+/// Addresses tried for the light settings: the factory one the app uses, then the
+/// first and the last topology index.
+const SETTINGS_ADDRESSES: [u8; 3] = [FACTORY_ADDRESS, 0, 63];
+const COLOUR_MODE_ITEM: u8 = 20;
+const BRIGHTNESS_ITEM: u8 = 36;
+const CONFIG_WAIT: Duration = Duration::from_millis(500);
+const BETWEEN_SETTINGS: Duration = Duration::from_millis(100);
+const RAINBOW_TIME: Duration = Duration::from_millis(1500);
+const AFTER_PROGRAM: Duration = Duration::from_millis(1500);
+const CHOOSE_AGAIN: &str = "Please choose your colours again in the app.";
+
+fn address_name(address: u8) -> String {
+    if address == FACTORY_ADDRESS {
+        format!("{address:#04X}")
+    } else {
+        address.to_string()
+    }
+}
+
+/// What a settings stage found; `passed` is `None` when it did not run.
+#[derive(Clone, Copy, Default)]
+struct Settings {
+    passed: Option<bool>,
+    address: Option<u8>,
+}
+
+fn settings_verdict(before: Settings, after: Settings) -> &'static str {
+    match (before.passed, after.passed) {
+        (Some(true), Some(true)) => "settings work before and after the light program",
+        (Some(true), Some(false)) => {
+            "the LUMI ignores its light settings after the light program ran"
+        }
+        (Some(false), Some(false)) => "the LUMI never reacted to the settings",
+        (Some(false), Some(true)) => "settings work only after the light program ran",
+        _ => "unknown (a settings stage did not run)",
+    }
+}
 
 /// Everything the probe needs from the outside world; a test drives it with a fake backend
 /// and a simulated device on a virtual clock.
@@ -157,6 +200,7 @@ struct Probe<'a, I: ProbeIo> {
     now: Instant,
     notes: VecDeque<u8>,
     aborted: Option<String>,
+    disconnected: bool,
     // observations
     serial: Option<String>,
     firmware: Option<String>,
@@ -169,6 +213,12 @@ struct Probe<'a, I: ProbeIo> {
     t_ready: Option<Instant>,
     /// ack_reseeds counted during the 5 s ping stage only.
     ping_reseeds: Option<u32>,
+    /// Set while waiting for the replies to the settings requests.
+    collecting: bool,
+    /// `(item, value, min, max)` of every config update received then.
+    configs: Vec<(u8, i32, i32, i32)>,
+    /// Topology index bits of those replies, as received.
+    reply_indices: BTreeSet<u8>,
     stages: Vec<Stage>,
 }
 
@@ -210,6 +260,9 @@ impl<'a, I: ProbeIo> Probe<'a, I> {
             match ev {
                 DeviceEvent::SysEx { device, bytes } if device == self.id => {
                     self.sysex_rx += 1;
+                    if self.collecting && bytes.len() > 5 {
+                        self.reply_indices.insert(bytes[5] & 0x3F);
+                    }
                     match decode(&bytes) {
                         Some((_, _, msgs)) => {
                             self.decoded_rx += 1;
@@ -222,6 +275,14 @@ impl<'a, I: ProbeIo> Probe<'a, I> {
                                     }
                                     DeviceMessage::Version { version, .. } => {
                                         self.firmware.get_or_insert(version.clone());
+                                    }
+                                    DeviceMessage::ConfigUpdate {
+                                        item,
+                                        value,
+                                        min,
+                                        max,
+                                    } if self.collecting => {
+                                        self.configs.push((*item, *value, *min, *max));
                                     }
                                     _ => {}
                                 }
@@ -238,6 +299,7 @@ impl<'a, I: ProbeIo> Probe<'a, I> {
                     ..
                 } if device == self.id => self.notes.push_back(key.as_int()),
                 DeviceEvent::Disconnected(d) if d == self.id => {
+                    self.disconnected = true;
                     self.aborted.get_or_insert("the LUMI disconnected".into());
                 }
                 _ => {}
@@ -286,6 +348,200 @@ impl<'a, I: ProbeIo> Probe<'a, I> {
 
     fn is_ready(&self) -> bool {
         *self.session.state() == SessionState::Ready && self.aborted.is_none()
+    }
+
+    // ---- light settings (plain SysEx, no session involved) ----
+
+    fn send_setting(&mut self, address: u8, msg: HostMessage, errors: &mut Vec<String>) {
+        if let Err(e) = self.io.send(&self.id, &encode(address, &msg)) {
+            let line = format!("send to address {} failed: {e}", address_name(address));
+            if !errors.contains(&line) {
+                errors.push(line);
+            }
+        }
+    }
+
+    fn set_item(&mut self, address: u8, item: u8, value: i32, errors: &mut Vec<String>) {
+        self.send_setting(address, HostMessage::ConfigSet { item, value }, errors);
+    }
+
+    /// Rainbow, then night (dark keys), at each address until the user sees it.
+    /// Returns the address that worked.
+    fn dark_test(&mut self, addresses: &[u8], errors: &mut Vec<String>) -> Option<u8> {
+        for &address in addresses {
+            if self.aborted.is_some() {
+                break;
+            }
+            self.say(&format!(
+                "Settings test at address {}: the keys show a rainbow, then go dark...",
+                address_name(address)
+            ));
+            self.set_item(address, BRIGHTNESS_ITEM, 100, errors);
+            self.pump_for(BETWEEN_SETTINGS);
+            let rainbow = ColourMode::Rainbow as i32;
+            self.set_item(address, COLOUR_MODE_ITEM, rainbow, errors);
+            self.pump_for(RAINBOW_TIME);
+            let night = ColourMode::Night as i32;
+            self.set_item(address, COLOUR_MODE_ITEM, night, errors);
+            self.say(
+                "Did the keys go from a rainbow to dark? Press the LOWEST key for yes, \
+                 wait 10 s for no.",
+            );
+            if self.wait_key(PROMPT_TIMEOUT).is_some() {
+                return Some(address);
+            }
+        }
+        None
+    }
+
+    fn record_settings(
+        &mut self,
+        name: &'static str,
+        since: Instant,
+        address: Option<u8>,
+        errors: Vec<String>,
+    ) -> Settings {
+        if self.disconnected {
+            self.record(name, Status::Skip, since, "the LUMI disconnected".into());
+            return Settings::default();
+        }
+        let (status, mut detail) = match address {
+            Some(a) => (
+                Status::Pass,
+                format!("worked with address {}", address_name(a)),
+            ),
+            None => (
+                Status::Fail,
+                "the keys were never seen going from a rainbow to dark".into(),
+            ),
+        };
+        for e in errors {
+            detail = format!("{detail}; {e}");
+        }
+        self.record(name, status, since, detail);
+        Settings {
+            passed: Some(address.is_some()),
+            address,
+        }
+    }
+
+    /// The first value reported for `item`.
+    fn reported(&self, item: u8) -> Option<(i32, i32, i32)> {
+        self.configs
+            .iter()
+            .find(|(i, ..)| *i == item)
+            .map(|&(_, value, min, max)| (value, min, max))
+    }
+
+    fn config_report(&self) -> String {
+        if self.configs.is_empty() {
+            return "not reported".into();
+        }
+        let one = |item, name| match self.reported(item) {
+            Some((value, min, max)) => format!("{name} {value} ({min}..{max})"),
+            None => format!("{name} not reported"),
+        };
+        let all: Vec<String> = self
+            .configs
+            .iter()
+            .map(|(i, v, lo, hi)| format!("item {i} = {v} ({lo}..{hi})"))
+            .collect();
+        format!(
+            "{}, {} [all replies: {}]",
+            one(COLOUR_MODE_ITEM, "colour mode"),
+            one(BRIGHTNESS_ITEM, "brightness"),
+            all.join("; ")
+        )
+    }
+
+    fn reply_index_report(&self) -> String {
+        if self.reply_indices.is_empty() {
+            return "none".into();
+        }
+        let all: Vec<String> = self.reply_indices.iter().map(u8::to_string).collect();
+        all.join(", ")
+    }
+
+    fn settings_before(&mut self) -> Settings {
+        if self.disconnected {
+            return self.record_settings(SETTINGS_BEFORE, self.now, None, Vec::new());
+        }
+        let t0 = self.now;
+        let mut errors = Vec::new();
+        self.say("Reading the current light settings...");
+        self.collecting = true;
+        for item in [COLOUR_MODE_ITEM, BRIGHTNESS_ITEM] {
+            for address in SETTINGS_ADDRESSES {
+                self.send_setting(address, HostMessage::ConfigRequest { item }, &mut errors);
+            }
+        }
+        self.pump_for(CONFIG_WAIT);
+        self.collecting = false;
+        let report = self.config_report();
+        self.say(&format!("Light settings: {report}"));
+        let address = self.dark_test(&SETTINGS_ADDRESSES, &mut errors);
+        self.record_settings(SETTINGS_BEFORE, t0, address, errors)
+    }
+
+    /// Runs `f` even though an earlier stage gave up (no API mode, say): plain
+    /// settings messages do not need it. A disconnect during `f` still stops it.
+    fn despite_abort<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let earlier = self.aborted.take();
+        let out = f(self);
+        self.aborted = earlier.or(self.aborted.take());
+        out
+    }
+
+    fn settings_after(&mut self, before: Settings) -> Settings {
+        if self.disconnected {
+            return self.record_settings(SETTINGS_AFTER, self.now, None, Vec::new());
+        }
+        self.despite_abort(|p| {
+            let t0 = p.now;
+            let mut errors = Vec::new();
+            p.pump_for(AFTER_PROGRAM);
+            let address = match before.address {
+                Some(a) => p.dark_test(&[a], &mut errors),
+                None => p.dark_test(&SETTINGS_ADDRESSES, &mut errors),
+            };
+            p.record_settings(SETTINGS_AFTER, t0, address, errors)
+        })
+    }
+
+    /// Puts back the colour mode and brightness read before the test.
+    fn restore_settings(&mut self) {
+        if self.disconnected {
+            self.say(&format!(
+                "The LUMI disconnected, so its light settings were not restored. {CHOOSE_AGAIN}"
+            ));
+            return;
+        }
+        let colour = self.reported(COLOUR_MODE_ITEM).map(|c| c.0);
+        let brightness = self.reported(BRIGHTNESS_ITEM).map(|b| b.0);
+        let mut errors = Vec::new();
+        self.despite_abort(|p| {
+            for (item, value) in [
+                (BRIGHTNESS_ITEM, brightness.unwrap_or(100)),
+                (
+                    COLOUR_MODE_ITEM,
+                    colour.unwrap_or(ColourMode::Rainbow as i32),
+                ),
+            ] {
+                for address in SETTINGS_ADDRESSES {
+                    p.set_item(address, item, value, &mut errors);
+                }
+                p.pump_for(BETWEEN_SETTINGS);
+            }
+        });
+        for e in errors {
+            self.say(&e);
+        }
+        if colour.is_none() || brightness.is_none() {
+            self.say(&format!(
+                "The LUMI did not report its light settings: what was missing is now rainbow \
+                 colours or full brightness. {CHOOSE_AGAIN}"
+            ));
+        }
     }
 
     // ---- stages ----
@@ -707,6 +963,7 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
         now: Instant::now(),
         notes: VecDeque::new(),
         aborted: None,
+        disconnected: false,
         serial: None,
         firmware: None,
         sysex_rx: 0,
@@ -717,6 +974,9 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
         t_challenging: None,
         t_ready: None,
         ping_reseeds: None,
+        collecting: false,
+        configs: Vec::new(),
+        reply_indices: BTreeSet::new(),
         stages: vec![Stage {
             name: "Environment",
             status: Status::Pass,
@@ -806,7 +1066,9 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
     }
 
     // A panic in a stage must still end API mode (the LUMI would stay in program mode).
+    let mut before = Settings::default();
     let staged = catch_unwind(AssertUnwindSafe(|| {
+        before = p.settings_before();
         p.connect();
         p.sweep();
         p.octave()
@@ -826,6 +1088,20 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
         }
     };
     p.finish();
+    let after = match catch_unwind(AssertUnwindSafe(|| p.settings_after(before))) {
+        Ok(s) => s,
+        Err(_) => {
+            let now = p.now;
+            p.record(
+                "Probe",
+                Status::Fail,
+                now,
+                "internal error (panic) in the last settings test".into(),
+            );
+            Settings::default()
+        }
+    };
+    p.restore_settings();
     p.io.flush();
     let extra = vec![
         format!("serial: {}", p.serial.as_deref().unwrap_or("not reported")),
@@ -834,6 +1110,9 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
             p.firmware.as_deref().unwrap_or("not reported")
         ),
         octave_line,
+        format!("settings verdict: {}", settings_verdict(before, after)),
+        format!("reported config: {}", p.config_report()),
+        format!("config reply topology indices: {}", p.reply_index_report()),
     ];
     summary(&mut p, &extra, &inputs, &outputs)
 }
@@ -842,7 +1121,7 @@ pub fn run_probe_with<I: ProbeIo>(io: &mut I) -> i32 {
 mod tests {
     use super::*;
     use devices::fake::FakeBackend;
-    use lumi::sim::{Rx, SimDevice};
+    use lumi::sim::{LightSettings, Rx, SimDevice};
 
     struct TestIo {
         mgr: DeviceManager<FakeBackend>,
@@ -854,6 +1133,9 @@ mod tests {
         presses: bool,
         panic_on: Option<&'static str>,
         flushed: bool,
+        seen_dark: u32,
+        unplug_on: Option<&'static str>,
+        unplugged: bool,
     }
 
     impl TestIo {
@@ -871,6 +1153,9 @@ mod tests {
                 presses,
                 panic_on: None,
                 flushed: false,
+                seen_dark: 0,
+                unplug_on: None,
+                unplugged: false,
             }
         }
         fn text(&self) -> String {
@@ -881,8 +1166,11 @@ mod tests {
     impl ProbeIo for TestIo {
         fn tick(&mut self) -> (Instant, Vec<DeviceEvent>) {
             self.now += Duration::from_millis(5);
-            self.mgr.poll(self.now); // makes sure ports are open before injecting
-            if let Some(sim) = &mut self.sim {
+            // Makes sure ports are open before injecting.
+            let mut events = self.mgr.poll(self.now);
+            if let Some(sim) = &mut self.sim
+                && !self.unplugged
+            {
                 for f in sim.drain(self.now) {
                     self.fake.send_physical(0, &f);
                 }
@@ -893,8 +1181,8 @@ mod tests {
                 let note = (48 + 12 * oct) as u8;
                 self.fake.send_physical(0, &[0x90, note, 100]);
             }
-            let ev = self.mgr.poll(self.now);
-            (self.now, ev)
+            events.extend(self.mgr.poll(self.now));
+            (self.now, events)
         }
         fn send(&mut self, id: &DeviceId, bytes: &[u8]) -> Result<(), String> {
             self.mgr.send(id, bytes)?;
@@ -920,7 +1208,20 @@ mod tests {
                 self.panic_on = None;
                 panic!("injected test panic");
             }
-            if line.contains("Press the LOWEST key") && self.presses {
+            if self.unplug_on.is_some_and(|p| line.contains(p)) {
+                self.unplug_on = None;
+                self.unplugged = true;
+                self.press_at = None;
+                self.fake.set_ports(&[]);
+            }
+            // The settings question is answered "yes" only if the keys went dark.
+            let asked = if line.contains("from a rainbow to dark") {
+                let dark = self.sim.as_ref().map_or(0, |s| s.darkened);
+                std::mem::replace(&mut self.seen_dark, dark) < dark
+            } else {
+                line.contains("Press the LOWEST key")
+            };
+            if asked && self.presses && !self.unplugged {
                 self.press_at = Some(self.now + Duration::from_millis(200));
             }
             self.out.push(line.to_string());
@@ -957,6 +1258,8 @@ mod tests {
         for stage in [
             "Environment",
             "Ports",
+            "Settings (before the light program)",
+            "Settings (after the light program)",
             "Serial / topology / firmware",
             "API mode (begin)",
             "API mode (5 s of pings)",
@@ -978,9 +1281,129 @@ mod tests {
             .log
             .iter()
             .map(|(_, r)| r)
-            .rfind(|r| !matches!(r, Rx::Ping | Rx::Other));
+            .rfind(|r| !matches!(r, Rx::Ping | Rx::Other | Rx::ConfigSet(20 | 36, _)));
         assert_eq!(last_cmd, Some(&Rx::End));
         assert_eq!(sim.octave, 0, "octave restored");
+    }
+
+    fn probe(setup: impl FnOnce(&mut SimDevice)) -> (i32, TestIo) {
+        let mut io = TestIo::new(&["LUMI Keys BLOCK"], true, true);
+        setup(io.sim.as_mut().unwrap());
+        let code = run_probe_with(&mut io);
+        (code, io)
+    }
+
+    fn dark_sets(io: &TestIo) -> usize {
+        io.sim
+            .as_ref()
+            .unwrap()
+            .count(|r| *r == Rx::ConfigSet(20, 3))
+    }
+
+    #[test]
+    fn settings_work_before_and_after_and_are_restored() {
+        let (code, io) = probe(|s| {
+            s.colour_mode = 1;
+            s.brightness = 70;
+        });
+        let t = io.text();
+        assert_eq!(code, 0, "{t}");
+        assert!(
+            t.contains("settings verdict: settings work before and after the light program"),
+            "{t}"
+        );
+        assert!(
+            t.contains("colour mode 1 (0..3), brightness 70 (0..100)"),
+            "{t}"
+        );
+        assert!(t.contains("config reply topology indices: 0"), "{t}");
+        assert!(t.contains("worked with address 0x37"), "{t}");
+        assert_eq!(dark_sets(&io), 2, "one address each time\n{t}");
+        let sim = io.sim.as_ref().unwrap();
+        assert_eq!((sim.colour_mode, sim.brightness), (1, 70), "restored");
+        assert!(!t.contains("choose your colours again"), "{t}");
+        // Before the light program nothing but plain settings messages is sent.
+        let first = sim.log.iter().find_map(|(_, r)| match r {
+            Rx::ConfigRequest(20 | 36) | Rx::ConfigSet(20 | 36, _) => None,
+            r => Some(r.clone()),
+        });
+        assert_eq!(first, Some(Rx::Topology), "the handshake comes first");
+    }
+
+    #[test]
+    fn settings_the_lumi_never_reacts_to() {
+        let (code, io) = probe(|s| s.light_settings = LightSettings::Ignored);
+        let t = io.text();
+        assert_eq!(code, 1, "{t}");
+        assert!(
+            t.contains("[FAIL] Settings (before the light program)"),
+            "{t}"
+        );
+        assert!(
+            t.contains("[FAIL] Settings (after the light program)"),
+            "{t}"
+        );
+        assert!(t.contains("the LUMI never reacted to the settings"), "{t}");
+        assert_eq!(dark_sets(&io), 6, "all three addresses, twice\n{t}");
+    }
+
+    #[test]
+    fn settings_ignored_after_the_light_program() {
+        let (code, io) = probe(|s| s.light_settings = LightSettings::UntilProgramRan);
+        let t = io.text();
+        assert_eq!(code, 1, "{t}");
+        assert!(
+            t.contains("[PASS] Settings (before the light program)"),
+            "{t}"
+        );
+        assert!(
+            t.contains("[FAIL] Settings (after the light program)"),
+            "{t}"
+        );
+        assert!(
+            t.contains("the LUMI ignores its light settings after the light program ran"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn settings_find_the_address_the_lumi_listens_to() {
+        let (code, io) = probe(|s| s.light_address = Some(63));
+        let t = io.text();
+        assert_eq!(code, 0, "{t}");
+        assert!(t.contains("worked with address 63"), "{t}");
+        // 0x37 and 0 before, then 63; after, 63 straight away.
+        assert_eq!(dark_sets(&io), 4, "{t}");
+    }
+
+    #[test]
+    fn unreported_settings_are_reset_and_said_so() {
+        let (code, io) = probe(|s| {
+            s.report_light_config = false;
+            s.brightness = 70;
+        });
+        let t = io.text();
+        assert_eq!(code, 0, "{t}");
+        assert!(t.contains("reported config: not reported"), "{t}");
+        assert!(t.contains("config reply topology indices: none"), "{t}");
+        assert!(t.contains("choose your colours again in the app"), "{t}");
+        let sim = io.sim.as_ref().unwrap();
+        assert_eq!((sim.colour_mode, sim.brightness), (0, 100));
+    }
+
+    #[test]
+    fn settings_after_stage_is_skipped_when_the_lumi_disconnects() {
+        let mut io = TestIo::new(&["LUMI Keys BLOCK"], true, true);
+        io.unplug_on = Some("Light sweep:");
+        // endAPIMode cannot reach an unplugged keyboard: that stage fails.
+        assert_eq!(run_probe_with(&mut io), 1);
+        let t = io.text();
+        assert!(
+            t.contains("[SKIP] Settings (after the light program)"),
+            "{t}"
+        );
+        assert!(t.contains("settings verdict: unknown"), "{t}");
+        assert!(t.contains("choose your colours again in the app"), "{t}");
     }
 
     #[test]
@@ -1029,6 +1452,11 @@ mod tests {
         assert!(t.contains("[FAIL] Serial / topology / firmware"), "{t}");
         assert!(t.contains("[SKIP] Light sweep"), "{t}");
         assert_eq!(ends(&io), 2, "{t}");
+        // Still informative without API mode.
+        assert!(
+            t.contains("[FAIL] Settings (after the light program)"),
+            "{t}"
+        );
     }
 
     #[test]

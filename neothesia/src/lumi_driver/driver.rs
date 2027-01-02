@@ -30,6 +30,14 @@ const SEEK_JUMP: f32 = 0.5;
 pub const SHIFT_ANNOUNCE: f32 = 1.0;
 const UNAVAILABLE: &str = "LUMI lights unavailable — notes still work";
 const FIRMWARE: &str = "LUMI lights need firmware 1.3 or newer";
+/// Settings are released one per device at most this often (a slider drag makes
+/// one change per frame).
+const SETTINGS_GAP: Duration = Duration::from_millis(50);
+/// Wait before a settings message that could not be sent is tried again; doubled
+/// for each further failure in a row, up to the maximum.
+const RETRY_AFTER: Duration = Duration::from_millis(500);
+const RETRY_MAX: Duration = Duration::from_secs(5);
+const SEND_FAILED: &str = "Could not send the settings to the LUMI. Trying again.";
 
 /// True when out-of-range misses are to be excused: at least one enabled
 /// device and every enabled device is a LUMI (so a note outside its 24 keys
@@ -80,10 +88,38 @@ impl DriverSettings {
     }
 }
 
+/// Which device setting a factory message changes: a newer message of the same
+/// kind replaces one that is still waiting to be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingKind {
+    ColourMode,
+    Brightness,
+    Strike,
+    Pressure,
+    FixedVelocityEnable,
+    FixedVelocityValue,
+}
+
+/// Sending state of one device's settings.
+#[derive(Debug, Default)]
+struct Pace {
+    /// Nothing is released before this time (gap or back-off).
+    hold_until: Option<Instant>,
+    /// The last message released, to take it back if it could not be sent.
+    last: Option<(SettingKind, Vec<u8>)>,
+    /// `last` was released by the latest `update` and no failure was reported yet.
+    unconfirmed: bool,
+    /// The current back-off; `Some` while sends are failing.
+    backoff: Option<Duration>,
+}
+
 /// Factory messages that bring a LUMI from `old` (what it was last given; `None` =
 /// nothing yet) to `new`. Only fields that are `Some` in `new` and differ from
 /// `old` are pushed: an untouched (`None`) field is never sent.
-pub fn settings_messages(old: Option<&LumiSettingsV1>, new: &LumiSettingsV1) -> Vec<Vec<u8>> {
+pub fn settings_messages(
+    old: Option<&LumiSettingsV1>,
+    new: &LumiSettingsV1,
+) -> Vec<(SettingKind, Vec<u8>)> {
     fn changed<T: PartialEq + Copy>(
         old: Option<&LumiSettingsV1>,
         new: Option<T>,
@@ -93,26 +129,28 @@ pub fn settings_messages(old: Option<&LumiSettingsV1>, new: &LumiSettingsV1) -> 
     }
     let mut out = Vec::new();
     if let Some(m) = changed(old, new.menu_colour_mode, |o| o.menu_colour_mode) {
-        out.push(factory_colour_mode(match m {
+        let mode = match m {
             ColourModeV1::Rainbow => ColourMode::Rainbow,
             ColourModeV1::Single => ColourMode::Single,
             ColourModeV1::Piano => ColourMode::Piano,
             ColourModeV1::Night => ColourMode::Night,
-        }));
+        };
+        out.push((SettingKind::ColourMode, factory_colour_mode(mode)));
     }
     if let Some(b) = changed(old, new.light_brightness, |o| o.light_brightness) {
-        out.push(factory_brightness(b));
+        out.push((SettingKind::Brightness, factory_brightness(b)));
     }
     if let Some(v) = changed(old, new.strike_sensitivity, |o| o.strike_sensitivity) {
-        out.push(factory_strike_sensitivity(v));
+        out.push((SettingKind::Strike, factory_strike_sensitivity(v)));
     }
     if let Some(v) = changed(old, new.pressure_sensitivity, |o| o.pressure_sensitivity) {
-        out.push(factory_pressure_sensitivity(v));
+        out.push((SettingKind::Pressure, factory_pressure_sensitivity(v)));
     }
     if let Some(v) = changed(old, new.fixed_velocity, |o| o.fixed_velocity) {
-        match v {
-            0 => out.push(factory_fixed_velocity(false, 0)[0].clone()),
-            v => out.extend(factory_fixed_velocity(true, v)),
+        let [enable, value] = factory_fixed_velocity(v > 0, v);
+        out.push((SettingKind::FixedVelocityEnable, enable));
+        if v > 0 {
+            out.push((SettingKind::FixedVelocityValue, value));
         }
     }
     out
@@ -154,8 +192,11 @@ pub struct LumiDriver {
     pending_dir: Option<i8>,
     manual_hint: Option<i8>,
     incoming: Vec<Vec<u8>>,
-    /// Factory messages (settings pushes) queued for specific LUMIs.
+    /// Factory messages (octave restore) to send at once.
     factory_out: Vec<(DeviceId, Vec<u8>)>,
+    /// Settings messages waiting their turn, one per device and kind.
+    settings_queue: Vec<(DeviceId, SettingKind, Vec<u8>)>,
+    pace: HashMap<DeviceId, Pace>,
     configs: HashMap<DeviceId, LumiSettingsV1>,
     pushed: HashMap<DeviceId, LumiSettingsV1>,
     notice: Option<String>,
@@ -193,6 +234,8 @@ impl LumiDriver {
             manual_hint: None,
             incoming: Vec::new(),
             factory_out: Vec::new(),
+            settings_queue: Vec::new(),
+            pace: HashMap::new(),
             configs: HashMap::new(),
             pushed: HashMap::new(),
             notice: None,
@@ -207,7 +250,8 @@ impl LumiDriver {
     }
 
     /// Set (or clear) the stored settings of a LUMI. Connected LUMIs get the changed
-    /// values pushed on the next `update`; nothing is pushed for a device without settings.
+    /// values pushed by the next calls to `update`, one at a time; nothing is pushed
+    /// for a device without settings.
     pub fn set_config(&mut self, id: &DeviceId, s: Option<LumiSettingsV1>) {
         match s {
             Some(s) => {
@@ -216,6 +260,7 @@ impl LumiDriver {
             None => {
                 self.configs.remove(id);
                 self.pushed.remove(id);
+                self.settings_queue.retain(|(d, ..)| d != id);
             }
         }
         self.refresh_settings();
@@ -230,15 +275,83 @@ impl LumiDriver {
             .unwrap_or_default();
         let connected: Vec<DeviceId> = self.lumis.iter().map(|(_, id)| id.clone()).collect();
         self.pushed.retain(|id, _| connected.contains(id));
+        self.settings_queue
+            .retain(|(id, ..)| connected.contains(id));
         for id in connected {
-            let Some(new) = self.configs.get(&id) else {
+            let Some(new) = self.configs.get(&id).cloned() else {
                 continue;
             };
-            for msg in settings_messages(self.pushed.get(&id), new) {
-                self.factory_out.push((id.clone(), msg));
+            for (kind, msg) in settings_messages(self.pushed.get(&id), &new) {
+                self.queue_setting(id.clone(), kind, msg);
             }
-            self.pushed.insert(id, new.clone());
+            self.pushed.insert(id, new);
         }
+    }
+
+    fn queue_setting(&mut self, id: DeviceId, kind: SettingKind, bytes: Vec<u8>) {
+        match self
+            .settings_queue
+            .iter_mut()
+            .find(|(d, k, _)| *d == id && *k == kind)
+        {
+            Some(entry) => entry.2 = bytes,
+            None => self.settings_queue.push((id, kind, bytes)),
+        }
+    }
+
+    /// Move to `out` at most one waiting setting per device whose gap or back-off
+    /// is over.
+    fn release_settings(&mut self, now: Instant, out: &mut Vec<(DeviceId, Vec<u8>)>) {
+        let mut i = 0;
+        while i < self.settings_queue.len() {
+            let (id, kind, _) = &self.settings_queue[i];
+            // Our light program dims through RGB and needs the device brightness
+            // at 100: the player's value waits until after endAPIMode.
+            let held = *kind == SettingKind::Brightness
+                && self.session.is_some()
+                && self.active.as_ref() == Some(id);
+            let pace = self.pace.entry(id.clone()).or_default();
+            if held || pace.hold_until.is_some_and(|t| now < t) {
+                i += 1;
+                continue;
+            }
+            pace.hold_until = Some(now + SETTINGS_GAP);
+            let (id, kind, bytes) = self.settings_queue.remove(i);
+            pace.last = Some((kind, bytes.clone()));
+            pace.unconfirmed = true;
+            out.push((id, bytes));
+        }
+    }
+
+    /// Report that a message returned by `update` could not be sent. A settings
+    /// message is put back (unless a newer value of its kind waits) and that
+    /// device's settings are held back for a while; other messages are dropped.
+    /// Returns true for the first failure of a streak.
+    pub fn send_failed(&mut self, now: Instant, id: &DeviceId, bytes: &[u8]) -> bool {
+        let Some(pace) = self.pace.get_mut(id) else {
+            return false;
+        };
+        let kind = match &pace.last {
+            Some((kind, last)) if pace.unconfirmed && last == bytes => *kind,
+            _ => return false,
+        };
+        pace.unconfirmed = false;
+        let first = pace.backoff.is_none();
+        let wait = pace.backoff.map_or(RETRY_AFTER, |b| (b * 2).min(RETRY_MAX));
+        pace.backoff = Some(wait);
+        pace.hold_until = Some(now + wait);
+        if !self
+            .settings_queue
+            .iter()
+            .any(|(d, k, _)| d == id && *k == kind)
+        {
+            self.settings_queue
+                .insert(0, (id.clone(), kind, bytes.to_vec()));
+        }
+        if first {
+            self.notice = Some(SEND_FAILED.to_string());
+        }
+        first
     }
 
     /// Replace the list of drivable LUMIs from the device list: connected and enabled only.
@@ -268,6 +381,7 @@ impl LumiDriver {
             DeviceEvent::Disconnected(id) => {
                 self.lumis.retain(|(_, l)| l != id);
                 self.pushed.remove(id);
+                self.pace.remove(id);
                 self.refresh_settings();
                 // The active session is kept: it goes Lost by itself and
                 // re-handshakes if the same device returns.
@@ -433,8 +547,23 @@ impl LumiDriver {
         self.notice.take()
     }
 
-    /// Run every frame. Returns the SysEx messages to send, each to its device.
+    /// Run every frame. Returns the SysEx messages to send, each to its device;
+    /// report each one that could not be sent with `send_failed`.
     pub fn update(&mut self, now: Instant, song: &SongView) -> Vec<(DeviceId, Vec<u8>)> {
+        // What the previous call released and nobody reported as failed got through.
+        for pace in self.pace.values_mut() {
+            if std::mem::take(&mut pace.unconfirmed) {
+                pace.backoff = None;
+            }
+        }
+        let mut out = self.run_session(now, song);
+        // Last, so settings follow an endAPIMode sent by this same call.
+        self.release_settings(now, &mut out);
+        out
+    }
+
+    /// The session's part of `update`: immediate factory messages and our own.
+    fn run_session(&mut self, now: Instant, song: &SongView) -> Vec<(DeviceId, Vec<u8>)> {
         let mut flushed = std::mem::take(&mut self.flushed);
         flushed.extend(std::mem::take(&mut self.factory_out));
         let Some(id) = self.active.clone() else {
@@ -572,8 +701,12 @@ impl LumiDriver {
                 // endAPIMode (if any) has been flushed; release the session.
                 // The program renderer forces the menu brightness to 100 on init: put the user's back.
                 let brightness = self.configs.get(&id).and_then(|c| c.light_brightness);
-                if let (SessionState::Ended, Some(b)) = (session.state(), brightness) {
-                    flushed.push((id.clone(), factory_brightness(b)));
+                let ended = *session.state() == SessionState::Ended;
+                if ended
+                    && self.lumis.iter().any(|(_, l)| *l == id)
+                    && let Some(b) = brightness
+                {
+                    self.queue_setting(id.clone(), SettingKind::Brightness, factory_brightness(b));
                 }
                 self.session = None;
                 self.active = None;
@@ -657,6 +790,7 @@ mod tests {
     }
     use super::*;
     use devices::Capabilities;
+    use lumi::factory::{factory_pressure_sensitivity, factory_strike_sensitivity};
     use lumi::sim::{Rx, SimDevice};
     use std::time::Duration;
 
@@ -844,6 +978,23 @@ mod tests {
         DeviceId("LUMI Keys".into())
     }
 
+    /// Runs `ms` of 10 ms frames without a simulator; returns the messages with
+    /// the time (ms from the start) they were released.
+    fn timed(h: &mut Harness, ms: u64) -> Vec<(u64, Vec<u8>)> {
+        let mut out = Vec::new();
+        for i in 0..ms / 10 {
+            for (_, m) in h.driver.update(h.now, &SongView::default()) {
+                out.push((i * 10, m));
+            }
+            h.now += Duration::from_millis(10);
+        }
+        out
+    }
+
+    fn sent(h: &mut Harness, ms: u64) -> Vec<Vec<u8>> {
+        timed(h, ms).into_iter().map(|(_, m)| m).collect()
+    }
+
     #[test]
     fn untouched_settings_push_nothing_and_only_the_changed_field_is_sent() {
         let mut h = Harness::new(&["LUMI Keys"]);
@@ -858,51 +1009,30 @@ mod tests {
         let mut changed = base.clone();
         changed.strike_sensitivity = Some(90);
         h.driver.set_config(&lumi_id(), Some(changed.clone()));
-        let out = h.driver.update(h.now, &SongView::default());
         assert_eq!(
-            out,
-            vec![(lumi_id(), lumi::factory::factory_strike_sensitivity(90))]
-        );
-        assert!(
-            h.driver.update(h.now, &SongView::default()).is_empty(),
-            "nothing more"
+            sent(&mut h, 200),
+            vec![lumi::factory::factory_strike_sensitivity(90)]
         );
 
         // Another field: again only that one.
         changed.menu_colour_mode = Some(ColourModeV1::Night);
         h.driver.set_config(&lumi_id(), Some(changed.clone()));
-        let out = h.driver.update(h.now, &SongView::default());
         assert_eq!(
-            out,
-            vec![(
-                lumi_id(),
-                lumi::factory::factory_colour_mode(ColourMode::Night)
-            )]
+            sent(&mut h, 200),
+            vec![lumi::factory::factory_colour_mode(ColourMode::Night)]
         );
 
         // Fixed velocity on: enable + value; explicit off (Some(0)): only the disable message.
         changed.fixed_velocity = Some(100);
         h.driver.set_config(&lumi_id(), Some(changed.clone()));
-        let out: Vec<_> = h
-            .driver
-            .update(h.now, &SongView::default())
-            .into_iter()
-            .map(|o| o.1)
-            .collect();
         assert_eq!(
-            out,
+            sent(&mut h, 200),
             lumi::factory::factory_fixed_velocity(true, 100).to_vec()
         );
         changed.fixed_velocity = Some(0);
         h.driver.set_config(&lumi_id(), Some(changed));
-        let out: Vec<_> = h
-            .driver
-            .update(h.now, &SongView::default())
-            .into_iter()
-            .map(|o| o.1)
-            .collect();
         assert_eq!(
-            out,
+            sent(&mut h, 200),
             vec![lumi::factory::factory_fixed_velocity(false, 0)[0].clone()]
         );
     }
@@ -916,12 +1046,12 @@ mod tests {
             ..Default::default()
         };
         h.driver.set_config(&lumi_id(), Some(s));
-        assert_eq!(h.driver.update(h.now, &SongView::default()).len(), 2);
+        assert_eq!(sent(&mut h, 200).len(), 2);
         h.driver
             .on_device_event(&DeviceEvent::Disconnected(lumi_id()));
         h.driver
             .on_device_event(&DeviceEvent::Connected(info("LUMI Keys", DeviceKind::Lumi)));
-        assert_eq!(h.driver.update(h.now, &SongView::default()).len(), 2);
+        assert_eq!(sent(&mut h, 200).len(), 2);
     }
 
     #[test]
@@ -955,6 +1085,146 @@ mod tests {
         // ... and after endAPIMode (the last message of the run).
         let end_pos = sent.iter().position(|m| *m != b).map(|_| sent.len() - 1);
         assert_eq!(sent.iter().position(|m| *m == b), end_pos);
+    }
+
+    fn strike(v: u8) -> LumiSettingsV1 {
+        LumiSettingsV1 {
+            strike_sensitivity: Some(v),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_slider_drag_is_paced_and_ends_with_the_last_value() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        let mut out = Vec::new();
+        for v in 0..100 {
+            h.driver.set_config(&lumi_id(), Some(strike(v)));
+            out.extend(sent(&mut h, 10));
+        }
+        out.extend(sent(&mut h, 200));
+        assert!((19..=22).contains(&out.len()), "{} messages", out.len());
+        assert_eq!(out[0], factory_strike_sensitivity(0), "first at once");
+        assert_eq!(out.last(), Some(&factory_strike_sensitivity(99)));
+    }
+
+    #[test]
+    fn two_kinds_are_spaced_by_the_gap() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        let s = LumiSettingsV1 {
+            strike_sensitivity: Some(3),
+            pressure_sensitivity: Some(4),
+            ..Default::default()
+        };
+        h.driver.set_config(&lumi_id(), Some(s));
+        assert_eq!(
+            timed(&mut h, 200),
+            vec![
+                (0, factory_strike_sensitivity(3)),
+                (50, factory_pressure_sensitivity(4))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_setting_is_retried_with_back_off_and_notified_once() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        let msg = factory_strike_sensitivity(3);
+        h.driver.set_config(&lumi_id(), Some(strike(3)));
+        assert_eq!(sent(&mut h, 10), vec![msg.clone()]);
+        assert!(
+            h.driver.send_failed(h.now, &lumi_id(), &msg),
+            "first failure"
+        );
+        assert_eq!(h.driver.take_notice().as_deref(), Some(SEND_FAILED));
+        for wait in [500, 1000, 2000, 4000, 5000, 5000] {
+            let out = timed(&mut h, wait + 10);
+            // The failure was reported one frame after the release.
+            assert_eq!(out.len(), 1, "after {wait} ms");
+            assert!(out[0].0 + 20 >= wait, "{} < {wait}", out[0].0);
+            assert!(!h.driver.send_failed(h.now, &lumi_id(), &msg));
+            assert_eq!(h.driver.take_notice(), None, "toast once");
+        }
+        assert_eq!(sent(&mut h, 6000), vec![msg], "then it goes through");
+        // A later failure starts a new streak.
+        h.driver.set_config(&lumi_id(), Some(strike(4)));
+        let next = factory_strike_sensitivity(4);
+        assert_eq!(sent(&mut h, 10), vec![next.clone()]);
+        assert!(h.driver.send_failed(h.now, &lumi_id(), &next));
+        assert_eq!(h.driver.take_notice().as_deref(), Some(SEND_FAILED));
+        assert_eq!(sent(&mut h, 510), vec![next]);
+    }
+
+    #[test]
+    fn a_newer_value_replaces_the_failed_one() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        h.driver.set_config(&lumi_id(), Some(strike(3)));
+        let old = sent(&mut h, 10).remove(0);
+        h.driver.set_config(&lumi_id(), Some(strike(9)));
+        h.driver.send_failed(h.now, &lumi_id(), &old);
+        assert_eq!(sent(&mut h, 2000), vec![factory_strike_sensitivity(9)]);
+    }
+
+    #[test]
+    fn a_failure_of_another_message_is_not_retried() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        assert!(!h.driver.send_failed(h.now, &lumi_id(), &[0xF0, 0xF7]));
+        assert_eq!(h.driver.take_notice(), None);
+        assert!(sent(&mut h, 1000).is_empty());
+    }
+
+    #[test]
+    fn disconnect_and_config_removal_drop_waiting_settings() {
+        let s = LumiSettingsV1 {
+            strike_sensitivity: Some(3),
+            pressure_sensitivity: Some(4),
+            ..Default::default()
+        };
+        for remove in [true, false] {
+            let mut h = Harness::new(&["LUMI Keys"]);
+            h.driver.set_config(&lumi_id(), Some(s.clone()));
+            assert_eq!(sent(&mut h, 10).len(), 1);
+            if remove {
+                h.driver.set_config(&lumi_id(), None);
+            } else {
+                h.driver
+                    .on_device_event(&DeviceEvent::Disconnected(lumi_id()));
+            }
+            assert!(sent(&mut h, 1000).is_empty());
+        }
+    }
+
+    #[test]
+    fn brightness_changed_mid_song_is_sent_only_after_end_api() {
+        let mut h = Harness::new(&["LUMI Keys"]);
+        h.driver.begin_song(h.now);
+        h.run(3.0, &SongView::default());
+        let ends = h.sims[0].1.count(|r| *r == Rx::End);
+        let s = LumiSettingsV1 {
+            light_brightness: Some(40),
+            strike_sensitivity: Some(30),
+            ..Default::default()
+        };
+        h.driver.set_config(&lumi_id(), Some(s));
+        h.run(2.0, &SongView::default());
+        let sets = |h: &Harness, item| {
+            h.sims[0]
+                .1
+                .count(|r| matches!(r, Rx::ConfigSet(i, _) if *i == item))
+        };
+        assert_eq!(sets(&h, 36), 0, "held while our program is loaded");
+        assert_eq!(sets(&h, 10), 1, "other kinds still go");
+        h.driver.end_song(h.now);
+        h.run(2.0, &SongView::default());
+        assert_eq!(sets(&h, 36), 1);
+        assert_eq!(h.sims[0].1.count(|r| *r == Rx::End), ends + 1);
+        let log: Vec<_> = h.sims[0].1.log.iter().map(|(_, r)| r).collect();
+        let end = log.iter().rposition(|r| **r == Rx::End).unwrap();
+        let bright = log
+            .iter()
+            .position(|r| matches!(r, Rx::ConfigSet(36, 40)))
+            .unwrap();
+        assert!(end < bright);
     }
 
     const NOTES_IN_OCTAVE_1: [(u8, f32); 3] = [(75, 1.0), (78, 2.0), (80, 3.0)];

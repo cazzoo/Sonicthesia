@@ -2,9 +2,10 @@
 
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
+    thread,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -234,12 +235,15 @@ impl Version {
         !fs::read_to_string(path).is_ok_and(|s| s.contains("installation_data_dir"))
     }
 
-    /// Run the game on this version's own data and wait for it to close.
-    /// Returns its exit code and how long it ran.
-    pub fn launch(&self) -> Result<(i32, Duration), String> {
+    /// Run the game on this version's own data, with `args`, and wait for it to
+    /// close. Returns its exit code and how long it ran.
+    pub fn launch(&self, args: &[String]) -> Result<(i32, Duration), String> {
         fs::create_dir_all(&self.data).map_err(|e| format!("cannot create folder: {e}"))?;
         let mut command = Command::new(self.exe());
-        command.current_dir(&self.src).stdin(Stdio::null());
+        command
+            .args(args)
+            .current_dir(&self.src)
+            .stdin(Stdio::null());
         if cfg!(windows) {
             command.env("APPDATA", &self.data);
         } else if cfg!(target_os = "macos") {
@@ -251,9 +255,14 @@ impl Version {
         // Set by `cargo run` for this tool, not for the game.
         command.env_remove("CARGO_MANIFEST_DIR");
         let start = Instant::now();
-        let status = command
-            .status()
-            .map_err(|e| format!("cannot start the game: {e}"))?;
+        // Arguments ask for something printed. A Windows release build has no
+        // console of its own, so its output only arrives through pipes.
+        let status = if args.is_empty() {
+            command.status()
+        } else {
+            forward_output(&mut command, io::stdout(), io::stderr())
+        }
+        .map_err(|e| format!("cannot start the game: {e}"))?;
         Ok((status.code().unwrap_or(1), start.elapsed()))
     }
 
@@ -271,6 +280,35 @@ impl Version {
             .map(drop)
             .map_err(|e| format!("cannot copy the sound bank: {e}"))
     }
+}
+
+/// Run `command`, copying what it prints to `out` and `err` as it comes.
+fn forward_output(
+    command: &mut Command,
+    out: impl Write,
+    err: impl Write + Send,
+) -> io::Result<ExitStatus> {
+    fn copy(from: Option<impl Read>, mut to: impl Write) {
+        if let Some(mut from) = from {
+            let mut chunk = [0; 4096];
+            while let Ok(n @ 1..) = from.read(&mut chunk) {
+                // Flushed at once: the player answers what is printed.
+                if to.write_all(&chunk[..n]).and_then(|()| to.flush()).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    thread::scope(|scope| {
+        scope.spawn(|| copy(stderr, err));
+        copy(stdout, out);
+    });
+    child.wait()
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
@@ -329,6 +367,17 @@ mod tests {
         assert!(!version.has_stamp("run:2"));
         assert!(!version.has_stamp("build:1"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_of_the_app_is_passed_on() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo out; echo err >&2; exit 3"]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = forward_output(&mut command, &mut out, &mut err).unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert_eq!((out, err), (b"out\n".to_vec(), b"err\n".to_vec()));
     }
 
     #[test]

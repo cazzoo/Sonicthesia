@@ -617,7 +617,12 @@ impl Sonicthesia {
         let out = self.context.lumi.update(now, &view);
         for (id, bytes) in out {
             if let Err(e) = self.context.midi_input.send(&id, &bytes) {
-                log::debug!("[LUMI] send to {id} failed: {e}");
+                // Warn once per run of failures: a lost setting is retried.
+                if self.context.lumi.send_failed(now, &id, &bytes) {
+                    log::warn!("[LUMI] send to {id} failed: {e}");
+                } else {
+                    log::debug!("[LUMI] send to {id} failed: {e}");
+                }
             }
         }
         if let Some(notice) = self.context.lumi.take_notice() {
