@@ -1,5 +1,5 @@
 //! Community library server: accounts, signed requests, songs, courses, kids packs and light
-//! plug-ins.
+//! plug-ins. It can also serve the browser version of the game (see [`page`]).
 
 pub mod admin;
 pub mod auth;
@@ -8,6 +8,7 @@ pub mod credits;
 pub mod db;
 pub mod error;
 pub mod limits;
+pub mod page;
 pub mod payments;
 pub mod routes;
 #[cfg(feature = "ai")]
@@ -42,6 +43,8 @@ pub struct AppState {
     sync_bodies: Arc<tokio::sync::Semaphore>,
     /// Large bodies being received, per kind and address hash.
     receiving: Receiving,
+    /// The browser version of the game, when `web_root` is set.
+    page: Option<Arc<page::Page>>,
 }
 
 type Receiving = Arc<Mutex<HashMap<(Large, String), u32>>>;
@@ -244,7 +247,12 @@ impl AppState {
                 let _ = std::fs::remove_file(f.path());
             }
         }
+        let page = match &config.web_root {
+            Some(root) => Some(Arc::new(page::Page::load(root)?)),
+            None => None,
+        };
         Ok(AppState {
+            page,
             db: Arc::new(Mutex::new(conn)),
             config: Arc::new(config),
             now,
@@ -313,7 +321,11 @@ impl AppState {
 
 pub fn app(state: AppState) -> Router {
     let per_address = axum::middleware::from_fn_with_state(state.clone(), auth::limit_address);
-    routes::router().layer(per_address).with_state(state)
+    let mut router = routes::router();
+    if state.page.is_some() {
+        router = router.fallback(page::serve);
+    }
+    router.layer(per_address).with_state(state)
 }
 
 pub async fn serve(config: Config) -> Result<(), String> {

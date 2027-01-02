@@ -8,6 +8,9 @@ data_dir = "data"
 # Behind a reverse proxy, name the header that carries the client address.
 # Only a salted daily hash of it is used, and the salt is never written to disk.
 # real_ip_header = "x-forwarded-for"
+# The browser version of the game: the folder `cargo web --build` writes. It is then served
+# on this address, beside the API. Players need https for sound and MIDI (see the README).
+# web_root = "target/web"
 admin_keys = []
 # Minute credits. PADDLE_API_KEY and PADDLE_WEBHOOK_SECRET come from the environment only.
 free_minutes = 3

@@ -45,18 +45,20 @@ The game renders with macroquad; build with `cargo build`. On Linux, install the
 
 ## In a browser
 
-The same game also builds for the browser (work in progress: no microphone or community there yet).
+The same game also builds for the browser (work in progress: no microphone there yet).
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo web            # build, then serve on http://localhost:8080
 ```
 
-`--build` only builds, into `target/web/`; `--debug` builds faster; `--port N` serves elsewhere. The first build installs the matching `wasm-bindgen` into `target/web-tools`. With `wasm-opt` on the `PATH` the download gets smaller. Any static host works for `target/web/`, over HTTPS. With the page served, `node web/tests/smoke.js http://localhost:8080` runs the browser smoke test (needs Playwright).
+`cargo web --community` serves it through a community server on this computer instead, to try accounts, sharing and sync. `--build` only builds, into `target/web/`; `--debug` builds faster; `--port N` serves elsewhere. The first build installs the matching `wasm-bindgen` into `target/web-tools`. With `wasm-opt` on the `PATH` the download gets smaller. Any static host works for `target/web/`, over HTTPS. With the page served, `node web/tests/smoke.js http://localhost:8080` runs the browser smoke test (needs Playwright). With `cargo web --community`, `node web/tests/community.js http://localhost:8080` checks the community features too (it writes test accounts: use a server of your own).
 
 In the browser there are no folders to scan: **Add songs** (or dropping files on the page) copies MIDI files into the browser's own storage, and a song's menu removes it again, keeping its progress. Sound banks (`.sf2`, `.sf3`) are added the same way, and saved files arrive as downloads. Clearing the site's data in the browser removes everything.
 
 In the browser, sound starts with the first click or key. MIDI keyboards work in Chrome, Edge and Firefox on a computer and in Chrome on Android, after you allow MIDI. Both need HTTPS or `localhost`.
+
+Community features work in the browser when the page comes from a community server, which can serve it: see [the server's docs](community-server/README.md#the-browser-version-of-the-game). The browser keeps your account key as the desktop app keeps its key file; clearing the site's data loses it, so keep your recovery code.
 
 ## Try a pull request
 

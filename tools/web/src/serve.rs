@@ -8,6 +8,9 @@ use std::{
     thread,
 };
 
+/// The security headers of the page; the community server sends the same.
+const HEADERS: &str = include_str!("../../../web/headers.txt");
+
 pub fn serve(dir: &Path, port: u16) -> Result<(), String> {
     let listen = |address: &str| TcpListener::bind((address, port));
     let v4 = listen("127.0.0.1").map_err(|e| format!("cannot listen on port {port}: {e}"))?;
@@ -49,6 +52,10 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
             "Content-Length: 0\r\n",
         );
     }
+    // There is no community server here, and the page asks: "nothing" rather than an error.
+    if url == "/v1/info" {
+        return head(&mut stream, "204 No Content", "");
+    }
     let found = file_for(url).and_then(|name| {
         let path = dir.join(&name);
         let packed = dir.join(format!("{name}.gz"));
@@ -67,7 +74,7 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
         "public, max-age=31536000, immutable"
     };
     let encoding = if packed {
-        "Content-Encoding: gzip\r\n"
+        "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
     } else {
         ""
     };
@@ -87,9 +94,10 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
 }
 
 fn head(stream: &mut TcpStream, status: &str, headers: &str) -> io::Result<()> {
+    let security: String = HEADERS.lines().map(|line| format!("{line}\r\n")).collect();
     write!(
         stream,
-        "HTTP/1.1 {status}\r\n{headers}X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 {status}\r\n{headers}{security}Connection: close\r\n\r\n"
     )
 }
 

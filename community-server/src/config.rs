@@ -126,6 +126,9 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub admin_keys: Vec<String>,
     pub takedown_contact: Option<String>,
+    /// The folder `cargo web --build` writes (`target/web`): the server then serves the
+    /// browser version of the game on its own address.
+    pub web_root: Option<PathBuf>,
     /// Header that carries the client address behind a reverse proxy
     /// (for example `x-forwarded-for`). Only its salted hash is ever used.
     pub real_ip_header: Option<String>,
@@ -157,6 +160,7 @@ impl Default for Config {
             data_dir: PathBuf::from("data"),
             admin_keys: Vec::new(),
             takedown_contact: None,
+            web_root: None,
             real_ip_header: None,
             limits: Limits::default(),
             space: SpaceConfig::default(),
@@ -196,6 +200,10 @@ impl Config {
         }
         if let Ok(v) = std::env::var("COMMUNITY_TAKEDOWN_CONTACT") {
             cfg.takedown_contact = Some(v);
+        }
+        if let Ok(v) = std::env::var("COMMUNITY_WEB_ROOT") {
+            // Empty switches it off.
+            cfg.web_root = (!v.is_empty()).then(|| PathBuf::from(v));
         }
         cfg.paddle_api_key = env_secret("PADDLE_API_KEY");
         cfg.paddle_webhook_secret = env_secret("PADDLE_WEBHOOK_SECRET");
