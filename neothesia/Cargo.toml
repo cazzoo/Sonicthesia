@@ -15,9 +15,9 @@ fluid-synth = ["synth", "cpal", "fluidlite", "oxisynth"]
 oxi-synth = ["synth", "cpal", "oxisynth"]
 
 [dependencies]
+platform = { workspace = true, features = ["desktop"] }
 pollster.workspace = true
 log.workspace = true
-env_logger.workspace = true
 neothesia-core.workspace = true
 midi-file.workspace = true
 course-model.workspace = true
@@ -26,8 +26,6 @@ community-proto.workspace = true
 kids-pack.workspace = true
 # Audio decoding only: no model runtime in the game.
 neothesia-ai = { path = "../neothesia-ai", default-features = false }
-webbrowser = "1"
-ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 data-encoding = "2"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2 = "0.10"
@@ -42,7 +40,6 @@ futures = "0.3"
 
 bytes.workspace = true
 lilt.workspace = true
-rfd.workspace = true
 
 cpal = { workspace = true, optional = true }
 fluidlite = { workspace = true, optional = true }
@@ -50,9 +47,8 @@ oxisynth = { workspace = true, optional = true }
 
 profiling.workspace = true
 puffin.workspace = true
-puffin_http.workspace = true
 piano-layout.workspace = true
-rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions", "fallible_uint"] }
 chrono = "0.4"
 dirs = "6.0"
 thiserror.workspace = true
@@ -62,6 +58,10 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wgpu", "x11", "wayland"] }
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+puffin_http.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 [[bin]]
 name = "neothesia"

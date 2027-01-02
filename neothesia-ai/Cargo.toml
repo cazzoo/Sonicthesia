@@ -19,6 +19,7 @@ path = "src/main.rs"
 required-features = ["inference"]
 
 [dependencies]
+platform.workspace = true
 community-proto.workspace = true
 anyhow.workspace = true
 midly.workspace = true

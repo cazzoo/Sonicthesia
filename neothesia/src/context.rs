@@ -95,7 +95,7 @@ pub(crate) fn is_temporary_library(db: &Path) -> bool {
 fn remove_temporary_library(db: &Path) {
     if is_temporary_library(db)
         && let Some(folder) = db.parent()
-        && let Err(e) = std::fs::remove_dir_all(folder)
+        && let Err(e) = platform::fs::remove_dir_all(folder)
     {
         log::warn!("cannot remove the temporary library: {e}");
     }
@@ -103,18 +103,18 @@ fn remove_temporary_library(db: &Path) {
 
 /// A new folder under `base` that only this user can open. Never one that already exists.
 fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
+    let mut builder = platform::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let stamp = platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let mut n = 0;
     loop {
         let dir = base.join(format!(
             "{TEMPORARY_PREFIX}{}-{stamp}-{n}",
-            std::process::id()
+            platform::process::id()
         ));
         match builder.create(&dir) {
             Ok(()) => return Ok(dir),
@@ -162,10 +162,10 @@ pub struct Context {
     /// Community library worker (network, key, downloads)
     pub community: crate::community::CommunityState,
     /// When the player stats were last pushed to the server, and what was pushed.
-    pub stats_pushed: Option<(std::time::Instant, community_proto::api::PlayerStats)>,
+    pub stats_pushed: Option<(platform::time::Instant, community_proto::api::PlayerStats)>,
 
     /// Last frame timestamp
-    pub frame_timestamp: std::time::Instant,
+    pub frame_timestamp: platform::time::Instant,
 
     pub midi_input: MidiInputManager,
 
@@ -276,7 +276,7 @@ fn read_players() -> Players {
 pub(crate) fn temporary_base() -> PathBuf {
     crate::utils::resources::test_root()
         .map(Path::to_path_buf)
-        .unwrap_or_else(std::env::temp_dir)
+        .unwrap_or_else(platform::fs::temp_dir)
 }
 
 /// Replace the engine by one read from the database again. Keeps the old one, and returns
@@ -447,7 +447,7 @@ impl Context {
         }
         let Some(song_library_db) = song_library_db else {
             log::error!("Completely unable to initialize any song library database");
-            std::process::exit(1);
+            platform::process::exit(1);
         };
 
         let window_state = WindowState::new();
@@ -486,7 +486,7 @@ impl Context {
             ),
             stats_pushed: None,
             song_library_db,
-            frame_timestamp: std::time::Instant::now(),
+            frame_timestamp: platform::time::Instant::now(),
             midi_input,
             lumi,
             lumi_view: None,
@@ -642,7 +642,7 @@ impl Context {
         let config = &self.config;
         let sync_on = !kids && config.sync_space() == Some(true);
         self.community.tick(
-            std::time::Instant::now(),
+            platform::time::Instant::now(),
             sync_on,
             in_play,
             shell_page,
@@ -721,7 +721,7 @@ impl Context {
             current_streak: snap.streak.current,
             best_streak: snap.streak.longest,
         };
-        let now = std::time::Instant::now();
+        let now = platform::time::Instant::now();
         if stats_due(
             self.stats_pushed.as_ref().map(|(t, s)| (*t, s)),
             now,

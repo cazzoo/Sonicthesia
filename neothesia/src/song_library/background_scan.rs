@@ -1,8 +1,8 @@
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use super::SongScanner;
 use super::database::{SongRepository, SqliteSongRepository};
@@ -81,27 +81,25 @@ impl BackgroundScan {
         let cancel = Arc::new(AtomicBool::new(false));
         // Read here: the worker must not look up the player, who may have changed by then.
         let scanner = SongScanner::new(crate::create::store::recordings_dir(), cancel.clone());
-        let spawned = std::thread::Builder::new()
-            .name("song-library-scan".into())
-            .spawn({
-                let tx = tx.clone();
-                let progress = progress.clone();
-                move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let repo = SqliteSongRepository::new(db_path).map_err(|e| e.to_string())?;
-                        let cb = Throttled {
-                            shared: progress,
-                            state: Mutex::new((Instant::now(), 0)),
-                        };
-                        scanner
-                            .index_directories(&dirs, &repo, Some(&cb))
-                            .log_errors();
-                        repo.song_count().map_err(|e| e.to_string())
-                    }))
-                    .unwrap_or_else(|_| Err("song scan panicked".to_string()));
-                    let _ = tx.send(result);
-                }
-            });
+        let spawned = platform::task::spawn("song-library-scan", {
+            let tx = tx.clone();
+            let progress = progress.clone();
+            move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let repo = SqliteSongRepository::new(db_path).map_err(|e| e.to_string())?;
+                    let cb = Throttled {
+                        shared: progress,
+                        state: Mutex::new((Instant::now(), 0)),
+                    };
+                    scanner
+                        .index_directories(&dirs, &repo, Some(&cb))
+                        .log_errors();
+                    repo.song_count().map_err(|e| e.to_string())
+                }))
+                .unwrap_or_else(|_| Err("song scan panicked".to_string()));
+                let _ = tx.send(result);
+            }
+        });
         if let Err(e) = spawned {
             let _ = tx.send(Err(format!("could not start scan thread: {e}")));
         }

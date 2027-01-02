@@ -39,12 +39,10 @@ impl PresetCache {
         self.map.insert(path.to_path_buf(), None);
         let tx = self.tx.clone();
         let path = path.to_path_buf();
-        let spawned = std::thread::Builder::new()
-            .name("preset-reader".into())
-            .spawn(move || {
-                let result = read_presets(&path);
-                tx.send((path, result)).ok();
-            });
+        let spawned = platform::task::spawn("preset-reader", move || {
+            let result = read_presets(&path);
+            tx.send((path, result)).ok();
+        });
         if let Err(e) = spawned {
             log::error!("Could not start the preset reader: {e}");
         }

@@ -365,7 +365,7 @@ impl SettingsScene {
 
     /// Ask where to write the copy of the space.
     fn save_space_copy(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = platform::dialog::FileDialog::new()
             .add_filter("Zip", &["zip"])
             .set_file_name("sonicthesia-space.zip")
             .save_file()
@@ -398,7 +398,7 @@ impl SettingsScene {
             SettingsInteraction::ResetSettings => self.reset_settings(ctx),
             SettingsInteraction::ShowSection(section) => self.select(ctx, section),
             SettingsInteraction::OpenUrl(url) => {
-                if webbrowser::open(url).is_err() {
+                if platform::open_url(url).is_err() {
                     ctx.toast.show("Could not open your browser".to_string());
                 }
             }
@@ -631,7 +631,7 @@ impl SettingsScene {
     }
 
     fn pick_song_directory(&mut self, ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+        if let Some(folder) = platform::dialog::FileDialog::new().pick_folder() {
             log::info!("Selected song directory: {:?}", folder);
             ctx.config.add_song_directory(folder);
             ctx.config.save();
@@ -641,7 +641,7 @@ impl SettingsScene {
     }
 
     fn pick_soundfont_folder(&mut self, ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+        if let Some(folder) = platform::dialog::FileDialog::new().pick_folder() {
             log::info!("Selected soundfont folder: {:?}", folder);
             ctx.config.synth_config.add_soundfont_folder(folder);
             ctx.config.save();
@@ -675,7 +675,7 @@ impl SettingsScene {
     }
 
     fn import_plugin(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = platform::dialog::FileDialog::new()
             .add_filter("Light plug-in", &["lightplugin"])
             .pick_file()
         else {
@@ -695,7 +695,7 @@ impl SettingsScene {
 
     /// Asks for a file, then copies it into the banks folder on a worker thread.
     fn start_import(&mut self) {
-        let Some(src) = rfd::FileDialog::new()
+        let Some(src) = platform::dialog::FileDialog::new()
             .add_filter("Sound bank", &["sf2", "sf3", "SF2", "SF3"])
             .pick_file()
         else {
@@ -703,12 +703,10 @@ impl SettingsScene {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.import_rx = Some(rx);
-        let spawned = std::thread::Builder::new()
-            .name("bank-import".into())
-            .spawn(move || {
-                let dir = crate::sound::bank::imported_dir();
-                tx.send(crate::sound::bank::import_bank(&src, &dir)).ok();
-            });
+        let spawned = platform::task::spawn("bank-import", move || {
+            let dir = crate::sound::bank::imported_dir();
+            tx.send(crate::sound::bank::import_bank(&src, &dir)).ok();
+        });
         if spawned.is_err() {
             self.import_rx = None;
         }

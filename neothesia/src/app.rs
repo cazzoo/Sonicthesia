@@ -182,7 +182,7 @@ fn with_retries<T>(
             Ok(value) => return Ok(value),
             Err(e) => log::warn!("{e}; trying again"),
         }
-        std::thread::sleep(pause);
+        platform::task::sleep(pause);
     }
     attempt()
 }
@@ -307,7 +307,7 @@ impl Sonicthesia {
         // Before the context exists: it may write the settings file.
         let settings_file_existed = neothesia_core::config::Config::settings_file_exists();
         let own_settings_existed =
-            neothesia_core::utils::resources::settings_ron().is_some_and(|p| p.exists());
+            neothesia_core::utils::resources::settings_ron().is_some_and(platform::fs::exists);
         let child = neothesia_core::utils::resources::user_config_dir()
             .zip(installation_data_dir())
             .and_then(|(dir, root)| child_minutes(&dir, &root));
@@ -474,7 +474,7 @@ impl Sonicthesia {
         // Poll all enabled devices and route their events
         let mut events = self.context.midi_input.poll();
         // The computer keyboard routes like any other MIDI keyboard, right after the devices.
-        let now = std::time::Instant::now();
+        let now = platform::time::Instant::now();
         events.extend(
             keyboard_messages
                 .into_iter()
@@ -529,7 +529,7 @@ impl Sonicthesia {
                 if let Some((channel, message)) = routed.to_scene {
                     let at = match event {
                         devices::DeviceEvent::Midi { at, .. } => *at,
-                        _ => std::time::Instant::now(),
+                        _ => platform::time::Instant::now(),
                     };
                     self.current_scene.handle_midi_event_stamped(
                         channel,
@@ -580,7 +580,7 @@ impl Sonicthesia {
             }
         }
         if self.context.celebration.poll(self.song_playing) {
-            self.context.lumi.celebrate(std::time::Instant::now());
+            self.context.lumi.celebrate(platform::time::Instant::now());
         }
         self.pump_lights();
         self.context
@@ -609,7 +609,7 @@ impl Sonicthesia {
 
     /// Run the LUMI and plug-in drivers once and send what they produced.
     fn pump_lights(&mut self) {
-        let now = std::time::Instant::now();
+        let now = platform::time::Instant::now();
         let view = match self.context.lumi_view.take() {
             Some(view) => view,
             None => self.context.lumi.celebration_view(now).unwrap_or_default(),
@@ -640,7 +640,7 @@ impl Sonicthesia {
         self.current_scene.on_window_close(&mut self.context);
         self.context.output_manager.connection().stop_all();
         self.context.output_manager.keyboard_connection().stop_all();
-        self.context.lumi.end_song(std::time::Instant::now());
+        self.context.lumi.end_song(platform::time::Instant::now());
         self.context.lumi_view = None;
         self.context.light_plugins.end_song();
         self.context.light_view = None;
@@ -659,7 +659,7 @@ impl Sonicthesia {
             return;
         }
         self.song_playing = starts_song;
-        let now = std::time::Instant::now();
+        let now = platform::time::Instant::now();
         if starts_song {
             let devices = self.context.midi_input.devices();
             self.context.lumi_excuse = crate::lumi_driver::excuse_out_of_range(&devices);
@@ -1153,7 +1153,7 @@ fn activate_selected_profile() {
     let Some(root) = installation_data_dir() else {
         log::error!("{NO_CONFIG_FOLDER}");
         eprintln!("{NO_CONFIG_FOLDER}");
-        std::process::exit(1);
+        platform::process::exit(1);
     };
     set_active_profile_dir(Some(selected_profile_dir(&root)));
 }
@@ -1222,7 +1222,7 @@ struct EguiApp {
     stats: crate::frame_stats::FrameStats,
     log_every: Option<f64>,
     last_log: f64,
-    last_frame: std::time::Instant,
+    last_frame: platform::time::Instant,
     shut_down: bool,
     /// Some app of this run opened the command-line song.
     song_opened: bool,
@@ -1243,18 +1243,18 @@ impl EguiApp {
             Stage::Swapping => return,
         };
         let delta = self.last_frame.elapsed();
-        self.last_frame = std::time::Instant::now();
+        self.last_frame = platform::time::Instant::now();
 
         if is_key_pressed(KeyCode::F3) {
             self.stats.visible = !self.stats.visible;
         }
 
-        let t0 = std::time::Instant::now();
+        let t0 = platform::time::Instant::now();
         app.update(delta);
-        let t1 = std::time::Instant::now();
+        let t1 = platform::time::Instant::now();
         app.render();
         self.stats.draw();
-        let t2 = std::time::Instant::now();
+        let t2 = platform::time::Instant::now();
         self.stats.push(crate::frame_stats::Frame {
             total: delta,
             update: t1 - t0,
@@ -1321,7 +1321,7 @@ impl EguiApp {
         self.song_opened |= app.opened_song;
         self.app = Stage::Running(Box::new(app));
         self.shut_down = false;
-        self.last_frame = std::time::Instant::now();
+        self.last_frame = platform::time::Instant::now();
     }
 
     /// Shut the running app down and drop it, leaving [`Stage::Swapping`]. It is dropped
@@ -1397,6 +1397,7 @@ impl eframe::App for EguiApp {
 }
 
 /// OpenGL by default; `SONICTHESIA_RENDERER=wgpu` uses wgpu (Vulkan, Metal, DX12).
+#[cfg(not(target_arch = "wasm32"))]
 fn renderer() -> eframe::Renderer {
     match std::env::var("SONICTHESIA_RENDERER").as_deref() {
         Ok("wgpu") => eframe::Renderer::Wgpu,
@@ -1406,10 +1407,39 @@ fn renderer() -> eframe::Renderer {
 
 pub fn main() {
     // Warnings and errors only by default; RUST_LOG (e.g. RUST_LOG=info) still overrides.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    platform::init_logging();
 
     crate::lumi_driver::panic_hook::install();
 
+    run_window();
+}
+
+/// The app as `eframe` starts it, in a window or on a page.
+fn create_app(cc: &eframe::CreationContext<'_>) -> EguiApp {
+    cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
+    activate_selected_profile();
+    let app = launch_stage();
+    let song_opened = matches!(&app, Stage::Running(app) if app.opened_song);
+    EguiApp {
+        app,
+        song_opened,
+        stats: crate::frame_stats::FrameStats::default(),
+        log_every: crate::frame_stats::log_interval_from_env(),
+        last_log: get_time(),
+        last_frame: platform::time::Instant::now(),
+        shut_down: false,
+    }
+}
+
+/// The page that runs the app in a browser is not built yet.
+#[cfg(target_arch = "wasm32")]
+fn run_window() {
+    let _ = create_app;
+    log::error!("there is no web entry point yet");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_window() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Neothesia")
@@ -1422,26 +1452,12 @@ pub fn main() {
     let result = eframe::run_native(
         "Neothesia",
         options,
-        Box::new(|cc| {
-            cc.egui_ctx.set_fonts(crate::gfx::font_definitions());
-            activate_selected_profile();
-            let app = launch_stage();
-            let song_opened = matches!(&app, Stage::Running(app) if app.opened_song);
-            Ok(Box::new(EguiApp {
-                app,
-                song_opened,
-                stats: crate::frame_stats::FrameStats::default(),
-                log_every: crate::frame_stats::log_interval_from_env(),
-                last_log: get_time(),
-                last_frame: std::time::Instant::now(),
-                shut_down: false,
-            }))
-        }),
+        Box::new(|cc| Ok(Box::new(create_app(cc)))),
     );
     if let Err(e) = result {
         log::error!("The window could not be opened: {e}");
         eprintln!("The window could not be opened: {e}");
-        std::process::exit(1);
+        platform::process::exit(1);
     }
 }
 

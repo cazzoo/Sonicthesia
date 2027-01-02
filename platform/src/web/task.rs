@@ -2,14 +2,18 @@
 //! never inside the caller.
 
 use std::{
-    cell::RefCell, collections::VecDeque, future::Future, io, ops::ControlFlow, rc::Rc,
+    collections::VecDeque,
+    future::Future,
+    io,
+    ops::ControlFlow,
+    sync::{Arc, Mutex, MutexGuard, TryLockError},
     time::Duration,
 };
 
 use wasm_bindgen::{JsCast, closure::Closure};
 
 /// Runs `f` on a later tick.
-pub fn spawn(name: &str, f: impl FnOnce() + 'static) -> io::Result<()> {
+pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
     let failed = || io::Error::other(format!("could not schedule {name}"));
     let callback = Closure::once_into_js(f);
     web_sys::window()
@@ -27,31 +31,42 @@ pub fn spawn_async(_name: &str, future: impl Future<Output = ()> + 'static) -> i
 /// The page must never wait: this does nothing.
 pub fn sleep(_duration: Duration) {}
 
-type Step<T> = Box<dyn FnMut(T, &mut dyn FnMut() -> Option<T>) -> ControlFlow<()>>;
+// `Send` as natively, although there is one thread: owners of a `Worker` move it into
+// closures that must be `Send`.
+type Step<T> = Box<dyn FnMut(T, &mut dyn FnMut() -> Option<T>) -> ControlFlow<()> + Send>;
 
 struct Shared<T> {
-    queue: RefCell<VecDeque<T>>,
+    queue: Mutex<VecDeque<T>>,
     /// `None` once the worker has stopped.
-    step: RefCell<Option<Step<T>>>,
+    step: Mutex<Option<Step<T>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The sending end of a [`worker`].
 pub struct Worker<T> {
-    shared: Rc<Shared<T>>,
+    shared: Arc<Shared<T>>,
 }
 
-impl<T: 'static> Worker<T> {
+impl<T: Send + 'static> Worker<T> {
     /// Gives the request back if the worker is gone.
     pub fn send(&self, request: T) -> Result<(), T> {
-        // A step that is running holds the borrow: the worker is alive.
-        if self.shared.step.try_borrow().is_ok_and(|s| s.is_none()) {
+        // A step that is running holds the lock: the worker is alive.
+        let stopped = match self.shared.step.try_lock() {
+            Ok(step) => step.is_none(),
+            Err(TryLockError::Poisoned(step)) => step.into_inner().is_none(),
+            Err(TryLockError::WouldBlock) => false,
+        };
+        if stopped {
             return Err(request);
         }
-        self.shared.queue.borrow_mut().push_back(request);
+        lock(&self.shared.queue).push_back(request);
         let shared = self.shared.clone();
         // One tick per request, so the page draws between them.
         if spawn("worker", move || run_one(&shared)).is_err() {
-            return match self.shared.queue.borrow_mut().pop_back() {
+            return match lock(&self.shared.queue).pop_back() {
                 Some(request) => Err(request),
                 None => Ok(()),
             };
@@ -61,27 +76,27 @@ impl<T: 'static> Worker<T> {
 }
 
 fn run_one<T>(shared: &Shared<T>) {
-    let mut step = shared.step.borrow_mut();
+    let mut step = lock(&shared.step);
     let Some(run) = step.as_mut() else { return };
     // `step` may have taken this tick's request already.
-    let Some(request) = shared.queue.borrow_mut().pop_front() else {
+    let Some(request) = lock(&shared.queue).pop_front() else {
         return;
     };
-    let flow = run(request, &mut || shared.queue.borrow_mut().pop_front());
+    let flow = run(request, &mut || lock(&shared.queue).pop_front());
     if flow.is_break() {
         *step = None;
     }
 }
 
 /// A worker that handles requests one at a time, in order, each on a tick of its own.
-pub fn worker<T: 'static>(
+pub fn worker<T: Send + 'static>(
     _name: &str,
-    step: impl FnMut(T, &mut dyn FnMut() -> Option<T>) -> ControlFlow<()> + 'static,
+    step: impl FnMut(T, &mut dyn FnMut() -> Option<T>) -> ControlFlow<()> + Send + 'static,
 ) -> io::Result<Worker<T>> {
     Ok(Worker {
-        shared: Rc::new(Shared {
-            queue: RefCell::default(),
-            step: RefCell::new(Some(Box::new(step))),
+        shared: Arc::new(Shared {
+            queue: Mutex::default(),
+            step: Mutex::new(Some(Box::new(step))),
         }),
     })
 }

@@ -9,7 +9,7 @@ mod view;
 #[cfg(test)]
 pub(crate) use tests::text_scale_shots;
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
@@ -85,7 +85,7 @@ impl FirstRunScene {
 
     /// Ask for a song folder, save it and scan the library again.
     fn add_folder(ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+        if let Some(folder) = platform::dialog::FileDialog::new().pick_folder() {
             log::info!("First-run: selected song directory {folder:?}");
             ctx.config.add_song_directory(folder);
             ctx.config.save();

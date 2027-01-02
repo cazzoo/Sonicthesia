@@ -26,7 +26,7 @@ pub fn load_at(path: &Path) -> Option<Identity> {
 /// The stored key, `None` when there is no file. A file that is there but holds no key is an
 /// `InvalidData` error; one that cannot be read is any other error.
 pub fn read_at(path: &Path) -> io::Result<Option<Identity>> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match platform::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -42,10 +42,10 @@ pub fn read_at(path: &Path) -> io::Result<Option<Identity>> {
 /// that cannot be read is not replaced.
 pub fn save_at(path: &Path, id: &Identity) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        platform::fs::create_dir_all(parent)?;
     }
     let code = id.recovery_code();
-    match std::fs::read(path) {
+    match platform::fs::read(path) {
         Ok(old) if old.trim_ascii() == code.as_bytes() => {}
         Ok(old) => copy_aside(path, &old)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -56,15 +56,15 @@ pub fn save_at(path: &Path, id: &Identity) -> io::Result<()> {
 
 /// Whether [`save_at`] can be expected to work, without touching the key file.
 pub fn check_writable(path: &Path) -> io::Result<()> {
-    match std::fs::read(path) {
+    match platform::fs::read(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     let parent = path.parent().ok_or_else(|| io::Error::other("no folder"))?;
-    std::fs::create_dir_all(parent)?;
+    platform::fs::create_dir_all(parent)?;
     let probe = path.with_extension("probe");
     crate::create::store::write_atomic_private(&probe, b"")?;
-    std::fs::remove_file(probe)
+    platform::fs::remove_file(probe)
 }
 
 /// Keep `bytes` under the first free `<name>.bak`, `.bak-2`, ... beside `path`.
@@ -75,10 +75,10 @@ fn copy_aside(path: &Path, bytes: &[u8]) -> io::Result<()> {
             1 => format!("{base}.bak"),
             n => format!("{base}.bak-{n}"),
         });
-        if std::fs::read(&backup).is_ok_and(|old| old == bytes) {
+        if platform::fs::read(&backup).is_ok_and(|old| old == bytes) {
             return Ok(());
         }
-        if backup.symlink_metadata().is_err() {
+        if platform::fs::symlink_metadata(&backup).is_err() {
             return crate::create::store::write_atomic_private(&backup, bytes);
         }
     }
@@ -86,7 +86,7 @@ fn copy_aside(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn forget_at(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
+    match platform::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }

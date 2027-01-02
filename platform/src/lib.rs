@@ -16,8 +16,10 @@ pub mod sqlite_vfs;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
+pub use native::{dialog, http, open_url};
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{dialog, fs, http, open_url, process, task};
+pub use native::{fs, process, task};
 
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -28,6 +30,18 @@ pub use web::{dialog, fs, http, open_url, process, task};
 pub mod time {
     pub use std::time::Duration;
     pub use web_time::{Instant, SystemTime, SystemTimeError, UNIX_EPOCH};
+
+    /// For libraries that only take `std`'s type. Only its arithmetic works on the web:
+    /// never ask it for the time.
+    pub fn to_std(time: SystemTime) -> std::time::SystemTime {
+        #[cfg(not(target_arch = "wasm32"))]
+        return time;
+        #[cfg(target_arch = "wasm32")]
+        return match time.duration_since(UNIX_EPOCH) {
+            Ok(after) => std::time::UNIX_EPOCH + after,
+            Err(before) => std::time::UNIX_EPOCH - before.duration(),
+        };
+    }
 }
 
 /// What this build can do. Scenes use it to hide controls that cannot exist.
@@ -57,4 +71,11 @@ pub fn init() {
     if let Err(code) = sqlite_vfs::register(memfs::global(), c"sonicthesia-memfs", true) {
         log::error!("could not register the SQLite file system: {code}");
     }
+}
+
+/// Sends log messages to stderr, warnings and above unless `RUST_LOG` says otherwise.
+#[cfg(feature = "desktop")]
+pub fn init_logging() {
+    #[cfg(not(target_arch = "wasm32"))]
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 }

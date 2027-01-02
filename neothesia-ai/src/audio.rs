@@ -8,7 +8,7 @@ use crate::SAMPLE_RATE;
 
 /// Decode any supported audio file to 16 kHz mono. Not padded.
 pub fn load(path: impl AsRef<Path>) -> anyhow::Result<Vec<f32>> {
-    let bytes = std::fs::read(path.as_ref())?;
+    let bytes = platform::fs::read(path.as_ref())?;
     let ext = path.as_ref().extension().and_then(|e| e.to_str());
     decode_to_16k_mono(&bytes, ext)
 }

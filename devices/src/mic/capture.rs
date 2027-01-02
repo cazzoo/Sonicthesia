@@ -2,6 +2,7 @@
 //! manager testable without an audio stack; `CpalCapture` is the real implementation.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use platform::time::{Duration, Instant};
 use std::{
     sync::{
         Arc, Mutex, TryLockError,
@@ -9,7 +10,6 @@ use std::{
         mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError, channel},
     },
     thread::JoinHandle,
-    time::{Duration, Instant},
 };
 
 /// Receives mono samples and the sample rate they were captured at.
@@ -198,7 +198,7 @@ impl AudioCapture for CpalCapture {
         let failed = self.failed.clone();
         let (stop_tx, stop_rx) = channel::<()>();
         let (ready_tx, ready_rx) = channel::<Result<(), String>>();
-        let thread = std::thread::Builder::new()
+        let thread = std::thread::Builder::new() // native only: fails cleanly in a browser
             .name("mic-capture".into())
             .spawn(move || match open_stream(device.as_deref(), sink, failed) {
                 Ok(stream) => {

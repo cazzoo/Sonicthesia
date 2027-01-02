@@ -10,10 +10,10 @@ use devices::{
 };
 use lumi::{DeviceMessage, LumiSession, SessionState, decode, serial_request};
 use midi_file::midly::MidiMessage;
+use platform::time::{Duration, Instant};
 use std::{
     collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
-    time::{Duration, Instant},
 };
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -61,7 +61,7 @@ impl RealIo {
 
 impl ProbeIo for RealIo {
     fn tick(&mut self) -> (Instant, Vec<DeviceEvent>) {
-        std::thread::sleep(Duration::from_millis(5));
+        platform::task::sleep(Duration::from_millis(5));
         let now = Instant::now();
         (now, self.mgr.poll(now))
     }
@@ -84,7 +84,7 @@ impl ProbeIo for RealIo {
         use std::io::Write;
         let _ = std::io::stdout().flush();
         // WinMM/CoreMIDI send SysEx asynchronously; exiting right away can drop it.
-        std::thread::sleep(Duration::from_millis(200));
+        platform::task::sleep(Duration::from_millis(200));
     }
 }
 

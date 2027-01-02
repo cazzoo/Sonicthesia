@@ -40,14 +40,15 @@ pub type ClientResult<T> = Result<T, ClientError>;
 pub struct Client {
     base: String,
     identity: Option<Identity>,
+    #[cfg(not(target_arch = "wasm32"))]
     agent: ureq::Agent,
     /// Last signing time: two identical requests must never share a signature (replay check).
     last_time: std::sync::atomic::AtomicI64,
 }
 
 fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
@@ -132,6 +133,7 @@ pub fn multipart(file: &[u8], meta: &impl serde::Serialize) -> (String, Vec<u8>)
 
 impl Client {
     pub fn new(base: String, identity: Option<Identity>) -> Client {
+        #[cfg(not(target_arch = "wasm32"))]
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
@@ -142,6 +144,7 @@ impl Client {
         Client {
             base: base.trim().trim_end_matches('/').to_string(),
             identity,
+            #[cfg(not(target_arch = "wasm32"))]
             agent,
             last_time: 0.into(),
         }
@@ -203,25 +206,47 @@ impl Client {
             headers.push(("X-Time", h.time.to_string()));
             headers.push(("X-Sig", h.sig));
         }
+        let (status, bytes) = self.transport(method, &url, &headers, content_type, body)?;
+        if (200..300).contains(&status) {
+            return Ok(bytes);
+        }
+        match serde_json::from_slice::<ApiError>(&bytes) {
+            Ok(e) => Err(ClientError::Api(e)),
+            Err(_) => Err(ClientError::BadResponse(format!(
+                "server answered HTTP {status}"
+            ))),
+        }
+    }
+
+    /// The request as it goes on the wire: the status and body of whatever answered.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn transport(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, String)],
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> ClientResult<(u16, Vec<u8>)> {
         let result = match method {
             "GET" | "DELETE" => {
                 let mut r = if method == "GET" {
-                    self.agent.get(&url)
+                    self.agent.get(url)
                 } else {
-                    self.agent.delete(&url)
+                    self.agent.delete(url)
                 };
-                for (k, v) in &headers {
+                for (k, v) in headers {
                     r = r.header(*k, v);
                 }
                 r.call()
             }
             _ => {
                 let mut r = if method == "PUT" {
-                    self.agent.put(&url)
+                    self.agent.put(url)
                 } else {
-                    self.agent.post(&url)
+                    self.agent.post(url)
                 };
-                for (k, v) in &headers {
+                for (k, v) in headers {
                     r = r.header(*k, v);
                 }
                 if let Some(ct) = content_type {
@@ -250,15 +275,20 @@ impl Client {
             .limit(MAX_DOWNLOAD)
             .read_to_vec()
             .map_err(|_| ClientError::Unreachable)?;
-        if (200..300).contains(&status) {
-            return Ok(bytes);
-        }
-        match serde_json::from_slice::<ApiError>(&bytes) {
-            Ok(e) => Err(ClientError::Api(e)),
-            Err(_) => Err(ClientError::BadResponse(format!(
-                "server answered HTTP {status}"
-            ))),
-        }
+        Ok((status, bytes))
+    }
+
+    /// No network in the browser yet.
+    #[cfg(target_arch = "wasm32")]
+    fn transport(
+        &self,
+        _method: &str,
+        _url: &str,
+        _headers: &[(&str, String)],
+        _content_type: Option<&str>,
+        _body: &[u8],
+    ) -> ClientResult<(u16, Vec<u8>)> {
+        Err(ClientError::Unreachable)
     }
 
     fn json<T: DeserializeOwned>(bytes: &[u8]) -> ClientResult<T> {

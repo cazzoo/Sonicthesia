@@ -161,7 +161,7 @@ mod tests {
 
 /// Resident memory of this process in MB (Linux only; elsewhere `None`).
 pub fn rss_mb() -> Option<f32> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let statm = platform::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: f32 = statm.split_whitespace().nth(1)?.parse().ok()?;
     Some(pages * 4096.0 / 1_048_576.0)
 }

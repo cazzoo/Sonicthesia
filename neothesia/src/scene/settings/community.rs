@@ -31,8 +31,8 @@ use crate::ui::kit::settings::{
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 use community_proto::space::{Device, LinkCode};
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 const NOTICE_GAP: f32 = space::CARD_GAP;
 const BOX_PAD: f32 = space::S12;

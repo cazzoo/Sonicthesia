@@ -2,10 +2,11 @@
 //! the audio thread never wait on file I/O.
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use super::bank::read_presets;
 
@@ -23,7 +24,7 @@ pub struct LoadedBank {
 }
 
 fn parse(path: &Path) -> Result<oxisynth::SoundFont, String> {
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut file = platform::fs::File::open(path).map_err(|e| e.to_string())?;
     oxisynth::SoundFont::load(&mut file).map_err(|e| e.to_string())
 }
 
@@ -77,7 +78,7 @@ type Done = (u64, PathBuf, Result<LoadedBank, String>);
 type LoadFn = dyn Fn(&Path, &dyn Fn() -> bool) -> Option<Result<LoadedBank, String>> + Send + Sync;
 
 struct Worker {
-    tx: Sender<(u64, PathBuf)>,
+    tx: platform::task::Worker<(u64, PathBuf)>,
     rx: Receiver<Done>,
 }
 
@@ -119,36 +120,33 @@ impl BankLoader {
     }
 
     fn spawn_worker(&self) -> Option<Worker> {
-        let (tx, req_rx) = channel::<(u64, PathBuf)>();
         let (done_tx, rx) = channel::<Done>();
         let latest = self.latest.clone();
         let load = self.load.clone();
-        let spawned = std::thread::Builder::new()
-            .name("bank-loader".into())
-            .spawn(move || {
-                while let Ok(mut req) = req_rx.recv() {
-                    // Skip to the newest request already queued.
-                    while let Ok(newer) = req_rx.try_recv() {
-                        req = newer;
-                    }
-                    let (seq, path) = req;
-                    let superseded = || seq != latest.load(Ordering::SeqCst);
-                    if superseded() {
-                        continue;
-                    }
-                    let Some(result) = load(&path, &superseded) else {
-                        continue;
-                    };
-                    if superseded() {
-                        continue;
-                    }
-                    if done_tx.send((seq, path, result)).is_err() {
-                        break;
-                    }
+        let spawned =
+            platform::task::worker("bank-loader", move |mut req: (u64, PathBuf), next| {
+                // Skip to the newest request already queued.
+                while let Some(newer) = next() {
+                    req = newer;
+                }
+                let (seq, path) = req;
+                let superseded = || seq != latest.load(Ordering::SeqCst);
+                if superseded() {
+                    return ControlFlow::Continue(());
+                }
+                let Some(result) = load(&path, &superseded) else {
+                    return ControlFlow::Continue(());
+                };
+                if superseded() {
+                    return ControlFlow::Continue(());
+                }
+                match done_tx.send((seq, path, result)) {
+                    Ok(()) => ControlFlow::Continue(()),
+                    Err(_) => ControlFlow::Break(()),
                 }
             });
         match spawned {
-            Ok(_) => Some(Worker { tx, rx }),
+            Ok(tx) => Some(Worker { tx, rx }),
             Err(e) => {
                 log::error!("Could not start the bank loader: {e}");
                 None

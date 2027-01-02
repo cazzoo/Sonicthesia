@@ -14,10 +14,10 @@ use community_proto::auth::Identity;
 use community_proto::space::{SpaceInfo, SpaceSongMeta};
 use community_proto::sync::{SyncRequest, SyncResponse};
 use neothesia_core::config::Config;
+use platform::time::Instant;
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// The detail of the error when this computer's new key cannot be written.
 pub const KEY_NOT_SAVED: &str = "could not save the key";
@@ -94,7 +94,7 @@ impl Space {
 
     pub(super) fn load(base: Option<&Path>) -> Space {
         let info = base
-            .and_then(|b| std::fs::read(b.join(INFO_FILE)).ok())
+            .and_then(|b| platform::fs::read(b.join(INFO_FILE)).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let mut space = Space {
             info,
@@ -388,7 +388,7 @@ impl Worker {
 
     fn remove_from_base(&self, name: &str) {
         if let Some(p) = self.file_in_base(name) {
-            let _ = std::fs::remove_file(p);
+            let _ = platform::fs::remove_file(p);
         }
     }
 
@@ -500,7 +500,10 @@ impl Worker {
 
     /// Songs still to download on a newly linked computer. The marker goes once all are here.
     fn missing_songs(&self) -> Vec<String> {
-        if !self.file_in_base(FETCH_FILE).is_some_and(|p| p.is_file()) {
+        if !self
+            .file_in_base(FETCH_FILE)
+            .is_some_and(platform::fs::is_file)
+        {
             return Vec::new();
         }
         let Ok(info) = self.client.space() else {
@@ -521,7 +524,7 @@ impl Worker {
 
     fn want_all_songs(&self) {
         if let Some(p) = self.file_in_base(FETCH_FILE)
-            && let Err(e) = std::fs::write(&p, b"")
+            && let Err(e) = platform::fs::write(&p, b"")
         {
             log::warn!("could not note the songs to download: {e}");
         }
@@ -535,7 +538,7 @@ impl Worker {
         };
         for (sha, title, subtitle) in songs {
             if local::song_path_in(&dir, sha).is_some()
-                && !dir.join(format!("{sha}.title")).exists()
+                && !platform::fs::exists(dir.join(format!("{sha}.title")))
                 && !title.trim().is_empty()
             {
                 match download::save_song_title(&dir, sha, title, subtitle) {
@@ -584,10 +587,12 @@ impl Worker {
     }
 
     pub(super) fn space_add(&mut self, path: &Path, title: String, subtitle: String) -> Response {
-        let r = std::fs::read(path).map_err(local_error).and_then(|bytes| {
-            self.client
-                .space_upload(&bytes, &SpaceSongMeta { title, subtitle })
-        });
+        let r = platform::fs::read(path)
+            .map_err(local_error)
+            .and_then(|bytes| {
+                self.client
+                    .space_upload(&bytes, &SpaceSongMeta { title, subtitle })
+            });
         self.space_result(Op::SpaceAdd, r)
     }
 
@@ -619,7 +624,7 @@ impl Worker {
         }
         // The title is in the space list; without it the library shows the file name.
         let cached = || -> Option<SpaceInfo> {
-            serde_json::from_slice(&std::fs::read(self.file_in_base(INFO_FILE)?).ok()?).ok()
+            serde_json::from_slice(&platform::fs::read(self.file_in_base(INFO_FILE)?).ok()?).ok()
         };
         let song = |info: SpaceInfo| info.songs.into_iter().find(|s| s.id == sha);
         let found = match cached().and_then(song) {
@@ -828,7 +833,7 @@ impl Worker {
             Err(_) => {
                 let cached = self
                     .file_in_base(INFO_FILE)
-                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|p| platform::fs::read(p).ok())
                     .and_then(|b| serde_json::from_slice::<SpaceInfo>(&b).ok());
                 cached.map_or_else(Vec::new, |i| i.songs.into_iter().map(|s| s.id).collect())
             }
@@ -845,7 +850,7 @@ impl Worker {
                 continue;
             }
             let bytes = match self.song_file(&known, &sha) {
-                Some(path) => std::fs::read(path).ok(),
+                Some(path) => platform::fs::read(path).ok(),
                 None => self.client.space_file(&sha).ok(),
             };
             match bytes {

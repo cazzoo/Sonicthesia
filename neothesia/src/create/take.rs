@@ -1,6 +1,6 @@
 //! Turns timestamped key events into a take of notes on a beat grid.
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use course_model::smf::{Hand, LessonNote};
 use midi_file::midly::MidiMessage;

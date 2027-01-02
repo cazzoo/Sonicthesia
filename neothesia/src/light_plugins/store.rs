@@ -72,7 +72,7 @@ fn file_in(dir: &Path, key: &str) -> Result<PathBuf, String> {
 /// Parse a file, without reading more than a plug-in may hold.
 fn read(path: &Path) -> Result<LightPlugin, String> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = platform::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
     // One byte over the limit, so that `parse` sees a file that is too large.
     file.take(MAX_FILE_BYTES as u64 + 1)
@@ -89,7 +89,7 @@ fn checked_text(plugin: &LightPlugin) -> Result<String, String> {
 }
 
 fn list_in(dir: &Path) -> Vec<(String, LightPlugin)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = platform::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -121,8 +121,8 @@ pub(super) fn load_in(dir: &Path, key: &str) -> Result<LightPlugin, String> {
 /// Replace `path` in one step, so a crash never leaves half a plug-in.
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let part = path.with_extension("part");
-    std::fs::write(&part, text)
-        .and_then(|()| std::fs::rename(&part, path))
+    platform::fs::write(&part, text)
+        .and_then(|()| platform::fs::rename(&part, path))
         .map_err(|e| e.to_string())
 }
 
@@ -131,7 +131,7 @@ pub(super) fn save_in(
     key: Option<&str>,
     plugin: &LightPlugin,
 ) -> Result<String, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    platform::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if let Some(key) = key {
         write(&file_in(dir, key)?, &checked_text(plugin)?)?;
         return Ok(key.to_owned());
@@ -148,7 +148,7 @@ pub(super) fn save_in(
         let kept = &base[..base.len().min(MAX_ID_CHARS - suffix.len())];
         plugin.id = format!("{kept}{suffix}");
         let text = checked_text(&plugin)?;
-        match std::fs::File::create_new(file_in(dir, &plugin.id)?) {
+        match platform::fs::File::create_new(file_in(dir, &plugin.id)?) {
             Ok(mut file) => {
                 file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
                 break;
@@ -161,12 +161,12 @@ pub(super) fn save_in(
 }
 
 fn delete_in(dir: &Path, key: &str) -> Result<(), String> {
-    std::fs::remove_file(file_in(dir, key)?).map_err(|e| e.to_string())
+    platform::fs::remove_file(file_in(dir, key)?).map_err(|e| e.to_string())
 }
 
 /// Whether the plug-in `id` of `nick` is in `dir`.
 pub fn has_in(dir: &Path, nick: &str, id: &str) -> bool {
-    file_in(dir, &format!("{nick}@{id}")).is_ok_and(|p| p.is_file())
+    file_in(dir, &format!("{nick}@{id}")).is_ok_and(platform::fs::is_file)
 }
 
 pub fn install_in(dir: &Path, nick: &str, text: &str) -> Result<String, String> {
@@ -174,7 +174,7 @@ pub fn install_in(dir: &Path, nick: &str, text: &str) -> Result<String, String> 
     let nick = validate_nickname(nick).map_err(|_| "bad uploader name".to_string())?;
     let plugin = LightPlugin::parse(text)?;
     let key = format!("{nick}@{}", plugin.id);
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    platform::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     write(&file_in(dir, &key)?, text)?;
     Ok(key)
 }
@@ -185,7 +185,7 @@ fn import_in(dir: &Path, path: &Path) -> Result<String, String> {
 
 fn export_in(dir: &Path, key: &str, path: &Path) -> Result<(), String> {
     let text = checked_text(&load_in(dir, key)?)?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    platform::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

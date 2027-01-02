@@ -43,9 +43,9 @@ impl Model {
             return (Self::default(), None);
         };
         let beside = backup.then_some(path.as_path());
-        if !path.exists()
+        if !platform::fs::exists(&path)
             && let Some(legacy) = crate::utils::resources::legacy_bundled_settings_ron()
-            && legacy.exists()
+            && platform::fs::exists(&legacy)
         {
             // The legacy folder is the app bundle: a backup goes beside the new file.
             return Self::load_reporting(&legacy, beside);
@@ -62,7 +62,7 @@ impl Model {
     /// unparsable file also gives defaults; with `backup_of`, it is first copied to a free
     /// `<backup_of>.bak` name so it is not lost when the next save overwrites it.
     fn load_reporting(path: &Path, backup_of: Option<&Path>) -> (Self, Option<SettingsProblem>) {
-        let bytes = match std::fs::read(path) {
+        let bytes = match platform::fs::read(path) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return (Self::default(), None);
@@ -205,7 +205,7 @@ fn keep_copy(path: &Path, bytes: &[u8]) -> std::io::Result<String> {
             n => format!("{base}.bak-{n}"),
         };
         let backup = path.with_file_name(&name);
-        match std::fs::OpenOptions::new()
+        match platform::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&backup)
@@ -214,13 +214,13 @@ fn keep_copy(path: &Path, bytes: &[u8]) -> std::io::Result<String> {
                 let written = file.write_all(bytes).and_then(|()| file.sync_all());
                 if let Err(e) = written {
                     // Only ever the file made just above.
-                    let _ = std::fs::remove_file(&backup);
+                    let _ = platform::fs::remove_file(&backup);
                     return Err(e);
                 }
                 return Ok(name);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if std::fs::read(&backup).is_ok_and(|old| old == bytes) {
+                if platform::fs::read(&backup).is_ok_and(|old| old == bytes) {
                     return Ok(name);
                 }
             }
@@ -447,9 +447,9 @@ impl Config {
     /// Whether a settings file exists on disk, including the legacy bundled file that
     /// `Model::load` falls back to (call before anything saves the config).
     pub fn settings_file_exists() -> bool {
-        let new_exists = crate::utils::resources::settings_ron().is_some_and(|p| p.exists());
-        let legacy_exists =
-            crate::utils::resources::legacy_bundled_settings_ron().is_some_and(|p| p.exists());
+        let new_exists = crate::utils::resources::settings_ron().is_some_and(platform::fs::exists);
+        let legacy_exists = crate::utils::resources::legacy_bundled_settings_ron()
+            .is_some_and(platform::fs::exists);
         settings_present(new_exists, legacy_exists)
     }
 
@@ -1001,25 +1001,25 @@ impl Config {
             )
             .map_err(|e| e.to_string())?;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            platform::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         // Write to a unique temp file then rename, so neither a crash nor a concurrent
         // save can leave a truncated or interleaved file.
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let tmp = path.with_extension(format!(
             "ron.{}.{}.tmp",
-            std::process::id(),
+            platform::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let result = std::fs::File::create(&tmp)
+        let result = platform::fs::File::create(&tmp)
             .and_then(|mut file| {
                 file.write_all(s.as_bytes())?;
                 file.sync_all()
             })
-            .and_then(|()| std::fs::rename(&tmp, path))
+            .and_then(|()| platform::fs::rename(&tmp, path))
             .map_err(|e| e.to_string());
         if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = platform::fs::remove_file(&tmp);
         }
         result
     }

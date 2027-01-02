@@ -102,15 +102,18 @@ pub mod task {
 }
 
 /// Native file dialogs. Each call blocks until the player answers.
+#[cfg(feature = "desktop")]
 pub mod dialog {
     pub use rfd::FileDialog;
 }
 
 /// Opens `url` in the player's browser.
+#[cfg(feature = "desktop")]
 pub fn open_url(url: &str) -> std::io::Result<()> {
     webbrowser::open(url)
 }
 
+#[cfg(feature = "desktop")]
 pub mod http {
     use std::time::Duration;
 

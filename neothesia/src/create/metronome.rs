@@ -1,6 +1,6 @@
 //! Metronome click schedule on the same clock as the recorder.
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use super::take::Metre;
 

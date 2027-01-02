@@ -46,7 +46,7 @@ pub enum DeviceEvent {
         channel: u8,
         message: midly::MidiMessage,
         /// When the event arrived, stamped on the input thread.
-        at: std::time::Instant,
+        at: platform::time::Instant,
     },
     /// Full message including F0 .. F7.
     SysEx {

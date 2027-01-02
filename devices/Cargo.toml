@@ -8,6 +8,7 @@ edition.workspace = true
 fake = []
 
 [dependencies]
+platform.workspace = true
 midi-io.workspace = true
 midi-file.workspace = true
 log.workspace = true

@@ -271,7 +271,7 @@ impl PianoSound {
         let mut banks = list_banks(bundled, imported, folders);
         // A selected file that vanished stays visible so the user sees why the default plays.
         if let Some(sel) = config.bank_selection()
-            && !sel.path.exists()
+            && !platform::fs::exists(&sel.path)
             && !banks.iter().any(|b| b.path == sel.path)
         {
             banks.insert(
@@ -291,7 +291,7 @@ impl PianoSound {
         self.banks = banks
             .into_iter()
             .map(|entry| {
-                let exists = entry.path.exists();
+                let exists = platform::fs::exists(&entry.path);
                 self.cache.forget(&entry.path);
                 if exists {
                     self.cache.request(&entry.path);

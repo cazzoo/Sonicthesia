@@ -13,8 +13,8 @@ mod view;
 #[cfg(test)]
 pub(crate) use view::tests::text_scale_shots;
 
+use platform::time::{Duration, Instant, SystemTime};
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
 
 use midi_file::midly::MidiMessage;
 

@@ -7,7 +7,13 @@ use std::{
 };
 
 type Sent = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
-type Sinks = HashMap<(String, usize), (DeviceId, Sender<(DeviceId, Vec<u8>, std::time::Instant)>)>;
+type Sinks = HashMap<
+    (String, usize),
+    (
+        DeviceId,
+        Sender<(DeviceId, Vec<u8>, platform::time::Instant)>,
+    ),
+>;
 
 #[derive(Default)]
 pub struct FakeState {
@@ -47,7 +53,7 @@ impl FakeBackend {
         let name = &st.ports[index];
         let occ = st.ports[..index].iter().filter(|p| *p == name).count();
         let (id, tx) = &st.sinks[&(name.clone(), occ)];
-        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now()))
+        tx.send((id.clone(), bytes.to_vec(), platform::time::Instant::now()))
             .unwrap();
     }
 
@@ -55,7 +61,7 @@ impl FakeBackend {
     pub fn send(&self, id: &str, bytes: &[u8]) {
         let st = self.0.borrow();
         let (id, tx) = st.sinks.values().find(|(i, _)| i.0 == id).unwrap();
-        tx.send((id.clone(), bytes.to_vec(), std::time::Instant::now()))
+        tx.send((id.clone(), bytes.to_vec(), platform::time::Instant::now()))
             .unwrap();
     }
 }
@@ -85,7 +91,7 @@ impl PortBackend for FakeBackend {
         port_name: &str,
         occurrence: usize,
         id: DeviceId,
-        sink: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
+        sink: Sender<(DeviceId, Vec<u8>, platform::time::Instant)>,
     ) -> Result<Box<dyn PortHandle>, String> {
         let mut st = self.0.borrow_mut();
         st.open_attempts.push(port_name.to_string());

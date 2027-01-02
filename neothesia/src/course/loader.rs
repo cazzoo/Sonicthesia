@@ -40,7 +40,7 @@ pub fn bundled_courses_dir() -> PathBuf {
     let exe = std::env::current_exe().ok();
     bundled_courses_candidates(exe.as_deref())
         .into_iter()
-        .find(|p| p.is_dir())
+        .find(|p| platform::fs::is_dir(p))
         .unwrap_or_else(|| PathBuf::from("assets/courses"))
 }
 
@@ -51,14 +51,14 @@ pub fn user_courses_dir() -> Option<PathBuf> {
 
 fn load_file(path: &Path) -> Result<Course, String> {
     // Asked before opening: opening a pipe waits for a writer.
-    if !std::fs::metadata(path)
+    if !platform::fs::metadata(path)
         .map_err(|e| e.to_string())?
         .is_file()
     {
         return Err("not a file".into());
     }
     let mut data = Vec::new();
-    std::fs::File::open(path)
+    platform::fs::File::open(path)
         .and_then(|f| f.take(MAX_COURSE_BYTES as u64 + 1).read_to_end(&mut data))
         .map_err(|e| e.to_string())?;
     // Before the text check: the cut may fall inside a character.
@@ -73,7 +73,7 @@ fn load_file(path: &Path) -> Result<Course, String> {
 pub fn load_courses(dirs: &[PathBuf]) -> Vec<Course> {
     let mut courses: Vec<Course> = Vec::new();
     for dir in dirs {
-        let Ok(read) = std::fs::read_dir(dir) else {
+        let Ok(read) = platform::fs::read_dir(dir) else {
             continue;
         };
         let mut files: Vec<PathBuf> = read

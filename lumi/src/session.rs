@@ -2,8 +2,8 @@
 //! challenge, key writes and keep-alive. Pure state machine: `poll(now, incoming)`
 //! returns the SysEx messages to send.
 
+use platform::time::{Duration, Instant};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
 use crate::codec::{
     DeviceCommand, DeviceMessage, HEAP_SIZE, HostMessage, PIXEL_HEAP_OFFSET, PROGRAM, decode,

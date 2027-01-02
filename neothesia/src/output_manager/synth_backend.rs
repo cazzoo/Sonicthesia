@@ -328,8 +328,9 @@ pub use oxi_engine::OxiEngine;
 #[cfg(all(feature = "oxi-synth", not(feature = "fluid-synth")))]
 mod oxi_engine {
     use std::collections::HashSet;
+    use std::ops::ControlFlow;
     use std::sync::Arc;
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::Receiver;
 
     use super::{SynthEvent, SynthSource};
     use crate::sound::engine::{SynthCmd, swap_sequence};
@@ -344,7 +345,7 @@ mod oxi_engine {
         synth: oxisynth::Synth,
         rx: Receiver<SynthEvent>,
         /// Dropped fonts are freed on another thread, never in the callback.
-        trash: Sender<oxisynth::SoundFont>,
+        trash: Option<platform::task::Worker<oxisynth::SoundFont>>,
         base_gain: f32,
         trim: f32,
         default: Option<(oxisynth::SoundFontId, Presets)>,
@@ -383,11 +384,11 @@ mod oxi_engine {
                 mode: Default::default(),
             });
 
-            let (trash, trash_rx) = std::sync::mpsc::channel::<oxisynth::SoundFont>();
-            std::thread::Builder::new()
-                .name("bank-trash".into())
-                .spawn(move || while trash_rx.recv().is_ok() {})
-                .ok();
+            // Dropping a font is slow: each one sent here is dropped off the audio thread.
+            let trash = platform::task::worker("bank-trash", |_font: oxisynth::SoundFont, _| {
+                ControlFlow::Continue(())
+            })
+            .ok();
 
             Self {
                 synth,
@@ -511,8 +512,10 @@ mod oxi_engine {
         }
 
         fn discard(&mut self, id: oxisynth::SoundFontId) {
-            if let Some(font) = self.synth.remove_font(id, false) {
-                self.trash.send(font).ok();
+            if let Some(font) = self.synth.remove_font(id, false)
+                && let Some(trash) = &self.trash
+            {
+                let _ = trash.send(font);
             }
         }
 

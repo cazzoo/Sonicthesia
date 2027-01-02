@@ -5,6 +5,7 @@ authors = ["Poly <bartek.marynczak@op.pl>"]
 edition.workspace = true
 
 [dependencies]
+platform.workspace = true
 midly.workspace = true
 
 [dev-dependencies]

@@ -8,7 +8,7 @@ pub fn resolve_song_id(repo: &dyn SongRepository, path: &Path) -> Result<i64> {
     if let Some(id) = repo.find_song_id_by_path(path)? {
         return Ok(id);
     }
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let metadata = MidiFileParser::for_current_player()
         .parse_metadata(&canonical)
         .map_err(|e| DatabaseError::InitializationFailed(e.to_string()))?;

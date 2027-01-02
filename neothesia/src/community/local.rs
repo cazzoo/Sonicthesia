@@ -85,7 +85,7 @@ pub fn song_path_in(dir: &Path, id: &str) -> Option<PathBuf> {
         return None;
     }
     let p = dir.join(format!("{id}.mid"));
-    p.is_file().then_some(p)
+    platform::fs::is_file(&p).then_some(p)
 }
 
 /// Local ids of a course downloaded from the community start with this.

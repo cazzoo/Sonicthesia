@@ -101,7 +101,7 @@ fn level_of(database: &Path) -> Option<u32> {
 /// A child's play time in minutes, 0 for no limit, `None` for a player who is not a child.
 /// A file that cannot be read or understood gives no limit.
 pub fn kids_minutes(data_dir: &Path) -> Option<u32> {
-    match std::fs::read_to_string(data_dir.join(KIDS_FILE)) {
+    match platform::fs::read_to_string(data_dir.join(KIDS_FILE)) {
         Ok(text) => Some(match text.trim() {
             "10" => 10,
             "20" => 20,
@@ -123,7 +123,7 @@ pub fn save_kids_minutes(data_dir: &Path, minutes: u32) -> Result<(), String> {
 
 /// A child's marks on the learning path. Missing or unreadable text means none yet.
 pub fn kids_marks(data_dir: &Path) -> Marks {
-    let text = match std::fs::read_to_string(data_dir.join(KIDS_MARKS_FILE)) {
+    let text = match platform::fs::read_to_string(data_dir.join(KIDS_MARKS_FILE)) {
         Ok(text) => text,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
@@ -163,7 +163,7 @@ pub fn save_kids_marks(data_dir: &Path, marks: &Marks) -> Result<(), String> {
 /// Write one of this module's files atomically. A file that is there but cannot be read is
 /// not replaced: what it holds was never seen.
 fn write_small(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    match std::fs::read(path) {
+    match platform::fs::read(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => write_atomic(path, bytes),
     }
@@ -210,7 +210,7 @@ pub fn prepare(
             match store.delete(&id) {
                 // `create` only ever takes a folder that did not exist.
                 Ok(()) => {
-                    let _ = std::fs::remove_dir_all(&data_dir);
+                    let _ = platform::fs::remove_dir_all(&data_dir);
                 }
                 Err(e) => log::warn!("Could not undo the new profile: {e}"),
             }
@@ -222,7 +222,7 @@ pub fn prepare(
 
 /// Make sure a player's folder and database can be opened.
 fn open_data(data_dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(data_dir)
+    platform::fs::create_dir_all(data_dir)
         .map_err(|e| format!("cannot open the profile data directory: {e}"))?;
     let (_, damaged) = SongLibraryDatabase::open_or_recover(data_dir.join(DATABASE_FILE))
         .map_err(|e| format!("cannot open the profile database: {e}"))?;
@@ -246,10 +246,10 @@ impl ProfileStore {
     /// left as it is.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, String> {
         let root = root.into();
-        std::fs::create_dir_all(&root)
+        platform::fs::create_dir_all(&root)
             .map_err(|e| format!("cannot create profile root {}: {e}", root.display()))?;
         let registry = root.join(REGISTRY_FILE);
-        let contents = match std::fs::read(&registry) {
+        let contents = match platform::fs::read(&registry) {
             Ok(contents) => contents,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let contents = b"default\tDefault\n".to_vec();
@@ -269,7 +269,7 @@ impl ProfileStore {
         };
 
         let active_path = root.join(ACTIVE_FILE);
-        let active_id = std::fs::read_to_string(active_path)
+        let active_id = platform::fs::read_to_string(active_path)
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|id| profiles.iter().any(|p| &p.id == id))
@@ -310,13 +310,13 @@ impl ProfileStore {
         let mut id = base.clone();
         let mut suffix = 2;
         while self.profiles.iter().any(|p| p.id == id)
-            || self.root.join("profiles").join(&id).exists()
+            || platform::fs::exists(self.root.join("profiles").join(&id))
         {
             id = format!("{base}-{suffix}");
             suffix += 1;
         }
         let data_dir = self.root.join("profiles").join(&id);
-        std::fs::create_dir_all(&data_dir)
+        platform::fs::create_dir_all(&data_dir)
             .map_err(|e| format!("cannot create profile data directory: {e}"))?;
         self.profiles.push(Profile {
             id,
@@ -327,7 +327,7 @@ impl ProfileStore {
             self.profiles.pop();
             // The directory was created by this operation and is still empty. Remove it
             // on rollback so a failed registry write does not leave a phantom profile.
-            let _ = std::fs::remove_dir(&data_dir);
+            let _ = platform::fs::remove_dir(&data_dir);
             return Err(error);
         }
         Ok(self.profiles.last().expect("profile was just inserted"))
@@ -367,7 +367,7 @@ impl ProfileStore {
                 None => save_kids_minutes(&profile.data_dir, 0),
             }
         } else {
-            match std::fs::remove_file(profile.data_dir.join(KIDS_FILE)) {
+            match platform::fs::remove_file(profile.data_dir.join(KIDS_FILE)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     Err(format!("cannot turn kids mode off: {e}"))
                 }
@@ -414,7 +414,7 @@ fn write_registry(root: &Path, profiles: &[Profile]) -> Result<(), String> {
     for p in profiles {
         text.push_str(&format!("{}\t{}\n", p.id, p.name));
     }
-    // `std::fs::rename` replaces an existing file on every platform, Windows too.
+    // `platform::fs::rename` replaces an existing file on every platform, Windows too.
     write_atomic(&root.join(REGISTRY_FILE), text.as_bytes())
         .map_err(|e| format!("cannot save profile registry: {e}"))
 }
@@ -430,7 +430,7 @@ fn rebuild_registry(root: &Path) -> Result<Vec<Profile>, String> {
     }];
     let players = root.join("profiles");
     let scan = |e| format!("cannot list the profile folders: {e}");
-    match std::fs::read_dir(&players) {
+    match platform::fs::read_dir(&players) {
         Ok(entries) => {
             for entry in entries {
                 let entry = entry.map_err(scan)?;
@@ -438,7 +438,7 @@ fn rebuild_registry(root: &Path) -> Result<Vec<Profile>, String> {
                 let Ok(id) = entry.file_name().into_string() else {
                     continue;
                 };
-                if id != "default" && valid_id(&id) && data_dir.is_dir() {
+                if id != "default" && valid_id(&id) && platform::fs::is_dir(&data_dir) {
                     profiles.push(Profile {
                         name: id.chars().take(40).collect(),
                         id,
@@ -454,11 +454,11 @@ fn rebuild_registry(root: &Path) -> Result<Vec<Profile>, String> {
 
     let mut backup = root.join("profiles.tsv.corrupt");
     let mut suffix = 1;
-    while backup.exists() {
+    while platform::fs::exists(&backup) {
         backup = root.join(format!("profiles.tsv.corrupt.{suffix}"));
         suffix += 1;
     }
-    std::fs::copy(root.join(REGISTRY_FILE), &backup)
+    platform::fs::copy(root.join(REGISTRY_FILE), &backup)
         .map_err(|e| format!("cannot back up corrupt profile registry: {e}"))?;
     write_registry(root, &profiles)?;
     log::warn!(

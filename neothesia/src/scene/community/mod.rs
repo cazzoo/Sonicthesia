@@ -1104,7 +1104,7 @@ impl CommunityScene {
                 self.request_account_then(ctx, Next::PublishPlugin);
             }
             ShareAction::SaveFile => {
-                let picked = rfd::FileDialog::new()
+                let picked = platform::dialog::FileDialog::new()
                     .set_file_name(format!("{}.lightplugin", form.key))
                     .add_filter("Light plug-in", &["lightplugin"])
                     .save_file();

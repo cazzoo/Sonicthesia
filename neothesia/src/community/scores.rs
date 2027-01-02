@@ -120,8 +120,8 @@ pub const STATS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5
 
 /// A push is due when the stats changed and the last push is at least five minutes old.
 pub fn stats_due(
-    last: Option<(std::time::Instant, &community_proto::api::PlayerStats)>,
-    now: std::time::Instant,
+    last: Option<(platform::time::Instant, &community_proto::api::PlayerStats)>,
+    now: platform::time::Instant,
     current: &community_proto::api::PlayerStats,
 ) -> bool {
     match last {

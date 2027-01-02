@@ -53,8 +53,9 @@ use app::main as app_main;
 // ============================================================================
 
 fn main() {
+    platform::init();
     if std::env::args().any(|a| a == "--lumi-probe") {
-        std::process::exit(lumi_probe::run_probe());
+        platform::process::exit(lumi_probe::run_probe());
     }
     app_main();
 }

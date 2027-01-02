@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Player-made descriptions of how a light-up keyboard is lit, as blocks or a sandboxed script"
 
 [dependencies]
+platform.workspace = true
 serde = { workspace = true, features = ["derive"] }
 ron.workspace = true
 # `no_closure`: a function cannot keep hold of variables, so no script can build a chain or a

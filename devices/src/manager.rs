@@ -8,6 +8,7 @@ use crate::{
     normalize_port_name,
 };
 use midi_file::midly::{MidiMessage, live::LiveEvent, num::u7};
+use platform::time::{Duration, Instant};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -15,7 +16,6 @@ use std::{
         atomic::{AtomicU32, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    time::{Duration, Instant},
 };
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,8 +73,8 @@ pub struct DeviceManager<B: PortBackend> {
     /// Groups whose size changed since the last reconcile: all their devices restart.
     restart_groups: HashSet<String>,
     mic: Option<Mic>,
-    tx: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
-    rx: Receiver<(DeviceId, Vec<u8>, std::time::Instant)>,
+    tx: Sender<(DeviceId, Vec<u8>, platform::time::Instant)>,
+    rx: Receiver<(DeviceId, Vec<u8>, platform::time::Instant)>,
 }
 
 impl<B: PortBackend> DeviceManager<B> {
@@ -339,7 +339,7 @@ impl<B: PortBackend> DeviceManager<B> {
                 } else {
                     vec![0x80, n.note, 0]
                 };
-                let _ = tx.send((device.clone(), bytes, std::time::Instant::now()));
+                let _ = tx.send((device.clone(), bytes, platform::time::Instant::now()));
             }
         });
         match mic

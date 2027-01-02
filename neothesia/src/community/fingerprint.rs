@@ -18,10 +18,10 @@ fn other(e: rusqlite::Error) -> io::Error {
     io::Error::other(e)
 }
 
-fn mtime_of(meta: &std::fs::Metadata) -> i64 {
+fn mtime_of(meta: &platform::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|t| t.duration_since(platform::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos() as i64)
         .unwrap_or(0)
 }
@@ -34,7 +34,7 @@ pub fn song_fingerprint(db_path: &Path, path: &Path) -> io::Result<String> {
 
 /// [`song_fingerprint`] over an open connection to the song library.
 pub fn fingerprint_on(c: &Connection, path: &Path) -> io::Result<String> {
-    let meta = std::fs::metadata(path)?;
+    let meta = platform::fs::metadata(path)?;
     let (size, mtime) = (meta.len() as i64, mtime_of(&meta));
     let key = path.to_string_lossy().into_owned();
     let cached: Option<(i64, i64, String)> = c
@@ -51,7 +51,7 @@ pub fn fingerprint_on(c: &Connection, path: &Path) -> io::Result<String> {
     {
         return Ok(sha);
     }
-    let sha = community_proto::ids::song_id(&std::fs::read(path)?);
+    let sha = community_proto::ids::song_id(&platform::fs::read(path)?);
     c.execute(
         "INSERT INTO song_fingerprints(path, size, mtime, sha) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(path) DO UPDATE SET size = ?2, mtime = ?3, sha = ?4",

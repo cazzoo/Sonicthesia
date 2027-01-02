@@ -27,8 +27,9 @@ use community_proto::api::{
 use community_proto::auth::Identity;
 use kids_pack::Pack;
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 
 /// Which operation a [`Response::Failed`] belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,7 +461,8 @@ pub enum AppEvent {
 
 /// Handle to the worker thread.
 pub struct CommunityState {
-    tx: Sender<Request>,
+    /// `None` when the worker could not start.
+    tx: Option<platform::task::Worker<Request>>,
     rx: Receiver<Response>,
     /// Requests whose answer has not been taken in by `pump` yet.
     pending: usize,
@@ -493,7 +495,6 @@ const INBOX_LIMIT: usize = 100;
 impl CommunityState {
     /// `base` is the game's config folder (`None`: nothing is stored on disk).
     pub fn new(server: Option<&str>, db_path: PathBuf, base: Option<PathBuf>) -> CommunityState {
-        let (tx, req_rx) = channel::<Request>();
         let (resp_tx, rx) = channel::<Response>();
         let identity = base
             .as_ref()
@@ -503,44 +504,40 @@ impl CommunityState {
         let has_server = server.is_some();
         let temporary_library = crate::context::is_temporary_library(&db_path);
         let client = Client::new(server.unwrap_or_default().to_string(), identity);
-        let spawned = std::thread::Builder::new()
-            .name("community".into())
-            .spawn(move || {
-                let mut worker = Worker {
-                    client,
-                    db_path,
-                    base,
-                    account: None,
-                    titles: HashMap::new(),
-                    named: Default::default(),
-                };
-                // The worker is tied to one player's database and key. After a change of
-                // player its `resp_tx` has no receiver: the running request ends on the old
-                // player's files, its answer is dropped, and the thread stops.
-                while let Ok(req) = req_rx.recv() {
-                    // Trying another identity must not sign this one out.
-                    let own_identity =
-                        !matches!(req, Request::RestoreSpace(_) | Request::LinkClaim { .. });
-                    let resp = worker.handle(req);
-                    let removed = own_identity && space::is_removed(&resp);
-                    if removed {
-                        worker.sign_out_removed();
-                    }
-                    if worker.named.take() && resp_tx.send(Response::TitlesNamed).is_err() {
-                        break;
-                    }
-                    // The extra answer goes first: the request's own answer follows.
-                    if removed && resp_tx.send(Response::DeviceRemoved).is_err() {
-                        break;
-                    }
-                    if resp_tx.send(resp).is_err() {
-                        break;
-                    }
-                }
-            });
-        if let Err(e) = spawned {
-            log::error!("could not start the community worker: {e}");
-        }
+        let mut worker = Worker {
+            client,
+            db_path,
+            base,
+            account: None,
+            titles: HashMap::new(),
+            named: Default::default(),
+        };
+        // The worker is tied to one player's database and key. After a change of player its
+        // `resp_tx` has no receiver: the running request ends on the old player's files, its
+        // answer is dropped, and the worker stops.
+        let spawned = platform::task::worker("community", move |req: Request, _| {
+            // Trying another identity must not sign this one out.
+            let own_identity = !matches!(req, Request::RestoreSpace(_) | Request::LinkClaim { .. });
+            let resp = worker.handle(req);
+            let removed = own_identity && space::is_removed(&resp);
+            if removed {
+                worker.sign_out_removed();
+            }
+            if worker.named.take() && resp_tx.send(Response::TitlesNamed).is_err() {
+                return ControlFlow::Break(());
+            }
+            // The extra answer goes first: the request's own answer follows.
+            if removed && resp_tx.send(Response::DeviceRemoved).is_err() {
+                return ControlFlow::Break(());
+            }
+            match resp_tx.send(resp) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(_) => ControlFlow::Break(()),
+            }
+        });
+        let tx = spawned
+            .inspect_err(|e| log::error!("could not start the community worker: {e}"))
+            .ok();
         CommunityState {
             tx,
             rx,
@@ -581,7 +578,7 @@ impl CommunityState {
         }
         self.pending += 1;
         self.silent.push_back(silent);
-        if self.tx.send(req).is_err() {
+        if self.tx.as_ref().is_none_or(|tx| tx.send(req).is_err()) {
             self.pending = self.pending.saturating_sub(1);
             self.silent.pop_back();
         }
@@ -919,7 +916,7 @@ impl Worker {
                 }
                 self.start_transcription(&wav, &upload_id)
             }
-            Request::ResumeTranscription { upload_id, path } => match std::fs::read(&path) {
+            Request::ResumeTranscription { upload_id, path } => match platform::fs::read(&path) {
                 Ok(wav) => self.start_transcription(&wav, &upload_id),
                 Err(_) => Response::Failed {
                     op: Op::TranscribeStart,

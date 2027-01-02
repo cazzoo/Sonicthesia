@@ -1,5 +1,5 @@
+use platform::time::Instant;
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use devices::mic::{AudioTap, CpalCapture, MicSettings, MicStatus};
 use devices::{

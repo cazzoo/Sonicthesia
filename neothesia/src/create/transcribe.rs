@@ -135,12 +135,12 @@ impl JobFile {
         let Ok(text) = ron::ser::to_string(self) else {
             return;
         };
-        let _ = std::fs::create_dir_all(dir);
+        let _ = platform::fs::create_dir_all(dir);
         let _ = super::store::write_atomic(&Self::path(dir), text.as_bytes());
     }
 
     pub fn load(dir: &Path) -> Option<JobFile> {
-        ron::from_str(&std::fs::read_to_string(Self::path(dir)).ok()?).ok()
+        ron::from_str(&platform::fs::read_to_string(Self::path(dir)).ok()?).ok()
     }
 
     /// Where the audio waits while the upload is not yet answered.
@@ -149,8 +149,8 @@ impl JobFile {
     }
 
     pub fn clear(dir: &Path) {
-        let _ = std::fs::remove_file(Self::path(dir));
-        let _ = std::fs::remove_file(Self::audio_path(dir));
+        let _ = platform::fs::remove_file(Self::path(dir));
+        let _ = platform::fs::remove_file(Self::audio_path(dir));
     }
 }
 

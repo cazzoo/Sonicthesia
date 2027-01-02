@@ -59,8 +59,8 @@ impl SongScanner {
         let mut visited_dirs = HashSet::new();
 
         for dir in directories {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                if let Ok(c) = std::fs::canonicalize(dir) {
+            if let Ok(entries) = platform::fs::read_dir(dir) {
+                if let Ok(c) = platform::fs::canonicalize(dir) {
                     visited_dirs.insert(c);
                 }
                 for entry in entries.flatten() {
@@ -82,25 +82,25 @@ impl SongScanner {
         if self.cancelled() {
             return;
         }
-        if path.is_dir() {
+        if platform::fs::is_dir(path) {
             // Enter each real directory once so symlink cycles terminate.
-            let canonical = match std::fs::canonicalize(path) {
+            let canonical = match platform::fs::canonicalize(path) {
                 Ok(c) => c,
                 Err(_) => return,
             };
             if !visited_dirs.insert(canonical) {
                 return;
             }
-            if let Ok(entries) = std::fs::read_dir(path) {
+            if let Ok(entries) = platform::fs::read_dir(path) {
                 for entry in entries.flatten() {
                     self.scan_entry(&entry.path(), midi_files, seen, visited_dirs);
                 }
             }
-        } else if path.is_file() {
+        } else if platform::fs::is_file(path) {
             if let Some(ext) = path.extension() {
                 if ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi") {
                     let canonical =
-                        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                        platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
                     if seen.insert(canonical.clone()) {
                         midi_files.push(canonical);
                     }

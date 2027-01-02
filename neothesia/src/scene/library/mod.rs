@@ -233,7 +233,7 @@ impl PlyScene for PlySongLibraryScene {
             }
         }
         if std::mem::take(&mut self.add_folder)
-            && let Some(folder) = rfd::FileDialog::new().pick_folder()
+            && let Some(folder) = platform::dialog::FileDialog::new().pick_folder()
         {
             log::info!("Library: selected song directory {folder:?}");
             ctx.config.add_song_directory(folder);

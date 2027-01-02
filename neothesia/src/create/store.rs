@@ -1,8 +1,8 @@
 //! Saving, reopening and autosaving recordings.
 
+use platform::time::SystemTime;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 use course_model::smf::{SmfMeta, read_smf, render_smf_with};
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ fn write_through(
 ) -> std::io::Result<()> {
     // A temp name of its own for every write: two threads may write the same file.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut options = std::fs::OpenOptions::new();
+    let mut options = platform::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     if private {
@@ -85,7 +85,7 @@ fn write_through(
     let (tmp, mut file) = loop {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        name.push(format!(".{}.{n}.tmp", std::process::id()));
+        name.push(format!(".{}.{n}.tmp", platform::process::id()));
         let tmp = path.with_file_name(name);
         match options.open(&tmp) {
             Ok(file) => break (tmp, file),
@@ -97,10 +97,10 @@ fn write_through(
         .and_then(|()| file.sync_all())
         .and_then(|()| {
             drop(file);
-            std::fs::rename(&tmp, path)
+            platform::fs::rename(&tmp, path)
         });
     if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = platform::fs::remove_file(&tmp);
     }
     result
 }
@@ -136,12 +136,12 @@ impl std::fmt::Display for SaveError {
 /// `<slug>.mid`, or `<slug>-2.mid`, `-3` ... the first that is free.
 pub fn next_free_name(dir: &Path, slug: &str) -> PathBuf {
     let first = dir.join(format!("{slug}.mid"));
-    if !first.exists() {
+    if !platform::fs::exists(&first) {
         return first;
     }
     (2u32..)
         .map(|n| dir.join(format!("{slug}-{n}.mid")))
-        .find(|p| !p.exists())
+        .find(|p| !platform::fs::exists(p))
         .expect("an unbounded range has a free name")
 }
 
@@ -177,7 +177,7 @@ pub fn save(
     let path = match target {
         SaveTarget::New => {
             let p = dir.join(format!("{}.mid", slug(title)));
-            if p.exists() {
+            if platform::fs::exists(&p) {
                 return Err(SaveError::NameTaken(p));
             }
             p
@@ -194,7 +194,7 @@ pub fn save(
     };
     let bytes = render_smf_with(&notes, &meta);
     let io = |e: std::io::Error| SaveError::Io(e.to_string());
-    std::fs::create_dir_all(dir).map_err(io)?;
+    platform::fs::create_dir_all(dir).map_err(io)?;
     write_atomic(&path, &bytes).map_err(io)?;
     let side = Sidecar {
         sha256: sha_hex(&bytes),
@@ -209,7 +209,7 @@ pub fn save(
 
 /// Title and artist stored in a recording.
 pub fn read_meta(path: &Path) -> Option<SmfMeta> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = platform::fs::read(path).ok()?;
     read_smf(&bytes).ok().map(|(_, m)| m)
 }
 
@@ -224,11 +224,11 @@ pub struct SidecarSummary {
 /// `.mid` changed behind it (the same sha check as [`open`], so a stale sidecar never shows).
 #[allow(dead_code)] // the Create landing reads it through `list_recordings`; kept public for the editor
 pub fn read_sidecar_summary(path: &Path) -> Option<SidecarSummary> {
-    sidecar_summary(path, &std::fs::read(path).ok()?)
+    sidecar_summary(path, &platform::fs::read(path).ok()?)
 }
 
 fn sidecar_summary(path: &Path, bytes: &[u8]) -> Option<SidecarSummary> {
-    let text = std::fs::read_to_string(sidecar_path(path)).ok()?;
+    let text = platform::fs::read_to_string(sidecar_path(path)).ok()?;
     let side = ron::from_str::<Sidecar>(&text).ok()?;
     (side.sha256 == sha_hex(bytes)).then_some(SidecarSummary {
         bpm: side.doc.bpm,
@@ -253,13 +253,13 @@ pub struct RecordingEntry {
 /// read are skipped.
 #[allow(dead_code)] // drawn by the Create landing in the next tasks
 pub fn list_recordings(dir: &Path) -> Vec<RecordingEntry> {
-    let Ok(read) = std::fs::read_dir(dir) else {
+    let Ok(read) = platform::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out: Vec<RecordingEntry> = read
         .flatten()
         .map(|e| e.path())
-        .filter(|p| is_recording(p, dir) && p.is_file())
+        .filter(|p| is_recording(p, dir) && platform::fs::is_file(p))
         .filter_map(|p| recording_entry(&p))
         .collect();
     out.sort_by(|a, b| {
@@ -271,8 +271,8 @@ pub fn list_recordings(dir: &Path) -> Vec<RecordingEntry> {
 }
 
 fn recording_entry(path: &Path) -> Option<RecordingEntry> {
-    let bytes = std::fs::read(path).ok()?;
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let bytes = platform::fs::read(path).ok()?;
+    let modified = platform::fs::metadata(path).ok()?.modified().ok()?;
     let (notes, meta) = read_smf(&bytes).ok()?;
     let end_beats = notes
         .iter()
@@ -301,8 +301,8 @@ fn recording_entry(path: &Path) -> Option<RecordingEntry> {
 }
 
 pub fn open(path: &Path) -> Result<EditDoc, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if let Ok(text) = std::fs::read_to_string(sidecar_path(path))
+    let bytes = platform::fs::read(path).map_err(|e| e.to_string())?;
+    if let Ok(text) = platform::fs::read_to_string(sidecar_path(path))
         && let Ok(side) = ron::from_str::<Sidecar>(&text)
         && side.sha256 == sha_hex(&bytes)
     {
@@ -332,17 +332,17 @@ pub fn write_draft(dir: &Path, doc: &EditDoc) {
     let Ok(text) = ron::ser::to_string(doc) else {
         return;
     };
-    let _ = std::fs::create_dir_all(dir);
+    let _ = platform::fs::create_dir_all(dir);
     let _ = write_atomic(&draft_path(dir), text.as_bytes());
 }
 
 pub fn read_draft(dir: &Path) -> Option<EditDoc> {
-    let text = std::fs::read_to_string(draft_path(dir)).ok()?;
+    let text = platform::fs::read_to_string(draft_path(dir)).ok()?;
     ron::from_str(&text).ok()
 }
 
 pub fn clear_draft(dir: &Path) {
-    let _ = std::fs::remove_file(draft_path(dir));
+    let _ = platform::fs::remove_file(draft_path(dir));
 }
 
 pub fn is_recording(path: &Path, dir: &Path) -> bool {

@@ -7,10 +7,10 @@ pub mod synth_backend;
 #[cfg(feature = "synth")]
 pub use synth_backend::SynthBackend;
 
+use platform::time::{Duration, Instant};
 use std::{
     fmt::{self, Display, Formatter},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 use midi_file::midly::{MidiMessage, num::u4};
@@ -241,7 +241,8 @@ impl SoundState {
         Self {
             default_loader: Default::default(),
             bank_loader: Default::default(),
-            default_path: crate::utils::resources::default_sf2().filter(|p| p.exists()),
+            default_path: crate::utils::resources::default_sf2()
+                .filter(|p| platform::fs::exists(p)),
             wanted: None,
             loaded: None,
             tone: Default::default(),
@@ -580,10 +581,12 @@ impl OutputManager {
         .collect();
         self.sound.begin_sync(available);
 
-        let missing = sel.filter(|s| !s.path.exists()).map(|s| s.path.clone());
+        let missing = sel
+            .filter(|s| !platform::fs::exists(&s.path))
+            .map(|s| s.path.clone());
         let plan = fallback::plan(
             sel.map(|s| s.path.as_path()),
-            |p| p.exists(),
+            |p| platform::fs::exists(p),
             self.sound.usable_bundled(),
             &self.sound.available,
             &[],
@@ -739,7 +742,7 @@ impl OutputManager {
         self.sound.fallback_of = Some((wanted.clone(), reason));
         let plan = fallback::plan(
             None,
-            |p| p.exists(),
+            |p| platform::fs::exists(p),
             self.sound.usable_bundled(),
             &self.sound.available,
             &self.sound.failed,

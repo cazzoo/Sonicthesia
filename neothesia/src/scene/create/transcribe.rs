@@ -3,10 +3,10 @@
 //! The state and the rules are in `create::transcribe`; this drives them, and
 //! `transcribe_view` draws them.
 
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, Instant};
 
 use community_proto::credits::{Credits, JobState, Pack};
 use devices::mic::{AudioTap, MicStatus};
@@ -367,7 +367,7 @@ impl TranscribePanel {
                 self.message =
                     Some("The server sent a checkout address that is not safe to open".to_string());
             }
-            Response::CheckoutUrl(url) => match webbrowser::open(&url) {
+            Response::CheckoutUrl(url) => match platform::open_url(&url) {
                 Ok(()) => {
                     self.message = Some("The checkout opened in your browser".to_string());
                     // Look for the new balance soon.
@@ -388,7 +388,7 @@ impl TranscribePanel {
                 };
                 if let Some(dir) = &self.dir {
                     job.save(dir);
-                    let _ = std::fs::remove_file(JobFile::audio_path(dir));
+                    let _ = platform::fs::remove_file(JobFile::audio_path(dir));
                 }
                 self.job = Some(job);
                 self.state.created(created.position);
@@ -522,11 +522,9 @@ impl TranscribePanel {
         let (tx, rx) = std::sync::mpsc::channel();
         self.prepare = Some(rx);
         // Resampling and encoding minutes of audio never run on the frame thread.
-        let spawned = std::thread::Builder::new()
-            .name("audio-prepare".into())
-            .spawn(move || {
-                let _ = tx.send(prepare_audio(&samples, rate));
-            });
+        let spawned = platform::task::spawn("audio-prepare", move || {
+            let _ = tx.send(prepare_audio(&samples, rate));
+        });
         if spawned.is_err() {
             self.prepare = None;
             self.state
@@ -545,7 +543,7 @@ impl TranscribePanel {
 
     /// Ask for a file, then decode it on a thread.
     fn import_file(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = platform::dialog::FileDialog::new()
             .add_filter("Audio", &["mp3", "wav", "flac", "ogg"])
             .pick_file()
         else {
@@ -557,23 +555,20 @@ impl TranscribePanel {
         self.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.state.start_preparing();
         self.message = None;
-        let spawned = std::thread::Builder::new()
-            .name("audio-import".into())
-            .spawn(move || {
-                let result = (|| {
-                    let bytes =
-                        std::fs::read(&path).map_err(|_| "Could not read that file".to_string())?;
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(str::to_lowercase);
-                    let samples =
-                        neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
-                            .map_err(|_| "That audio file could not be decoded".to_string())?;
-                    prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)
-                })();
-                let _ = tx.send(result);
-            });
+        let spawned = platform::task::spawn("audio-import", move || {
+            let result = (|| {
+                let bytes = platform::fs::read(&path)
+                    .map_err(|_| "Could not read that file".to_string())?;
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase);
+                let samples = neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
+                    .map_err(|_| "That audio file could not be decoded".to_string())?;
+                prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)
+            })();
+            let _ = tx.send(result);
+        });
         if spawned.is_err() {
             self.prepare = None;
             self.importing = false;
@@ -680,8 +675,8 @@ impl TranscribePanel {
 }
 
 fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }

@@ -92,7 +92,7 @@ impl DatabaseConnection {
             DatabaseError::InitializationFailed("Invalid database path".to_string())
         })?;
 
-        std::fs::create_dir_all(db_path_str).map_err(|e| {
+        platform::fs::create_dir_all(db_path_str).map_err(|e| {
             DatabaseError::InitializationFailed(format!(
                 "Failed to create database directory: {}",
                 e
@@ -576,11 +576,11 @@ fn move_aside(db_path: &Path) -> std::io::Result<String> {
         PathBuf::from(name)
     };
     let stem = db_path.file_stem().unwrap_or_default().to_string_lossy();
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let taken = |p: &Path| p.symlink_metadata().is_ok();
+    let taken = |p: &Path| platform::fs::symlink_metadata(p).is_ok();
     let (name, target) = (1..1000)
         .map(|n| match n {
             1 => format!("{stem}.damaged-{secs}.db"),
@@ -602,9 +602,9 @@ fn move_aside(db_path: &Path) -> std::io::Result<String> {
             continue;
         }
         let to = with_suffix(&target, suffix);
-        if let Err(e) = std::fs::rename(&from, &to) {
+        if let Err(e) = platform::fs::rename(&from, &to) {
             for (from, to) in moved {
-                let _ = std::fs::rename(to, from);
+                let _ = platform::fs::rename(to, from);
             }
             return Err(e);
         }
@@ -812,7 +812,7 @@ impl SongRepository for SqliteSongRepository {
     fn upsert_song(&self, metadata: &SongMetadata, file_path: &Path) -> Result<i64> {
         let conn = self.get_connection()?;
 
-        let (file_size, file_modified) = match std::fs::metadata(file_path) {
+        let (file_size, file_modified) = match platform::fs::metadata(file_path) {
             Ok(file_metadata) => {
                 let modified = file_metadata
                     .modified()
@@ -822,7 +822,7 @@ impl SongRepository for SqliteSongRepository {
                             e
                         ))
                     })?
-                    .duration_since(std::time::UNIX_EPOCH)
+                    .duration_since(platform::time::UNIX_EPOCH)
                     .map_err(|e| {
                         DatabaseError::InitializationFailed(format!(
                             "Failed to convert file time: {}",
@@ -1148,7 +1148,7 @@ impl SongRepository for SqliteSongRepository {
     fn find_song_id_by_path(&self, path: &Path) -> Result<Option<i64>> {
         let conn = self.get_connection()?;
         let mut candidates = vec![path.to_path_buf()];
-        if let Ok(canonical) = std::fs::canonicalize(path)
+        if let Ok(canonical) = platform::fs::canonicalize(path)
             && canonical != path
         {
             candidates.push(canonical);

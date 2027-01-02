@@ -1,8 +1,8 @@
 //! Pure view state for the Create scene: the recordings list, the take counter, the editor
 //! overline and status line, and the Transcribe state card. The drawing is in the views.
 
+use platform::time::{Instant, SystemTime};
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate};
 
@@ -50,7 +50,7 @@ pub fn recording_rows(entries: &[RecordingEntry], today: NaiveDate) -> Vec<Recor
     entries
         .iter()
         .map(|e| {
-            let modified = DateTime::<Local>::from(e.modified).date_naive();
+            let modified = DateTime::<Local>::from(platform::time::to_std(e.modified)).date_naive();
             RecordingRowView {
                 path: e.path.clone(),
                 title: e.title.clone(),
@@ -69,7 +69,7 @@ pub fn recording_rows(entries: &[RecordingEntry], today: NaiveDate) -> Vec<Recor
 
 /// The date a file's modified time falls on, in the player's time zone.
 pub fn local_date(t: SystemTime) -> NaiveDate {
-    DateTime::<Local>::from(t).date_naive()
+    DateTime::<Local>::from(platform::time::to_std(t)).date_naive()
 }
 
 #[derive(Debug, Clone, PartialEq)]

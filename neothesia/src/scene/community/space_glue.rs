@@ -12,8 +12,8 @@ use crate::community::{Request, download};
 use crate::context::Context;
 use crate::scene::settings::SettingsSection;
 use crate::song_library::{FilterState, SongRepository, SortPreference};
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 /// How often the balance is read again while a checkout may be under way.
 const BALANCE_EVERY: Duration = Duration::from_secs(10);
@@ -48,7 +48,7 @@ impl CommunityScene {
                 Effect::Toast(line) => ctx.toast.show(line),
                 Effect::Open(path) => self.space_host.open = Some(path),
                 Effect::Browse(url) => {
-                    let line = match webbrowser::open(&url) {
+                    let line = match platform::open_url(&url) {
                         Ok(()) => CHECKOUT_OPENED,
                         Err(_) => "Could not open your browser",
                     };
@@ -298,13 +298,13 @@ impl CommunityScene {
     }
 
     fn choose_file(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = platform::dialog::FileDialog::new()
             .add_filter("MIDI file", &["mid", "midi"])
             .pick_file()
         else {
             return;
         };
-        let bytes = match std::fs::read(&path) {
+        let bytes = match platform::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) => {
                 ctx.toast.show(format!("Couldn't read the file: {e}"));

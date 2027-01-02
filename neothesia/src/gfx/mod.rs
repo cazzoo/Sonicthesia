@@ -23,8 +23,8 @@ pub use text::*;
 #[allow(unused_imports)] // consumed by the redesigned screens in later batches
 pub use text_style::*;
 
+use platform::time::Instant;
 use std::cell::RefCell;
-use std::time::Instant;
 
 use egui::{Pos2, Rect, Shape, Stroke, pos2, vec2 as evec2};
 

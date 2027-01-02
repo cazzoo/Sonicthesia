@@ -22,7 +22,7 @@ pub enum ShareTarget {
 /// Courses the player made themselves, with their file text. Downloaded community courses
 /// are left out.
 pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
-    let Ok(read) = std::fs::read_dir(dir) else {
+    let Ok(read) = platform::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut files: Vec<PathBuf> = read
@@ -33,7 +33,7 @@ pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
     files
         .into_iter()
         .filter_map(|p| {
-            let text = std::fs::read_to_string(&p).ok()?;
+            let text = platform::fs::read_to_string(&p).ok()?;
             let course = course_model::parse_course(&text).ok()?;
             (!course.id.starts_with(super::local::LOCAL_ID_PREFIX)).then_some((course, text))
         })
@@ -112,7 +112,7 @@ fn default_meta(title: String, subtitle: String) -> ShareMeta {
 /// Read a song file for sharing; the title is prefilled from the file name and
 /// `rights_confirmed` stays false until the player ticks the box.
 pub fn prepare_song_share(path: &Path) -> Result<(Vec<u8>, ShareMeta), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
+    let bytes = platform::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
     midly::Smf::parse(&bytes).map_err(|_| "this is not a valid MIDI file".to_string())?;
     // A downloaded file is named by its bytes: its title is kept beside it.
     let (title, subtitle) = match super::download::song_title(path) {
@@ -133,7 +133,7 @@ pub fn prepare_course_share(course: &Course, source_text: &str) -> Result<Course
             end_bar,
         } = &lesson.source
         {
-            let bytes = std::fs::read(path)
+            let bytes = platform::fs::read(path)
                 .map_err(|e| format!("lesson '{}': cannot read its song file: {e}", lesson.id))?;
             let id = song_id(&bytes);
             if !songs.iter().any(|(_, i)| *i == id) {
@@ -169,7 +169,7 @@ pub fn run_share(
         ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta),
         ShareItem::Course(course) => {
             for (path, _) in &course.songs {
-                let bytes = std::fs::read(path)
+                let bytes = platform::fs::read(path)
                     .map_err(|e| ClientError::BadResponse(format!("cannot read a song: {e}")))?;
                 let song_meta = ShareMeta {
                     title: file_stem(path),
@@ -238,9 +238,9 @@ mod tests {
         let text = r#"(id: "c1", title: "T", description: "d", units: [(id: "u", title: "U", lessons: [
             (id: "l1", title: "L", instruction: "i", source: Scale(tonic: "C4", octaves: 1, hands: Both, value: 4),
              hands: Both, tags: [], bpm: 90.0)])])"#;
-        std::fs::write(dir.path().join("mine.ron"), text).unwrap();
+        platform::fs::write(dir.path().join("mine.ron"), text).unwrap();
         crate::community::download::install_course_in(dir.path(), "bob", text).unwrap();
-        std::fs::write(dir.path().join("broken.ron"), "nope").unwrap();
+        platform::fs::write(dir.path().join("broken.ron"), "nope").unwrap();
         let mine = user_courses_in(dir.path());
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].0.id, "c1");
