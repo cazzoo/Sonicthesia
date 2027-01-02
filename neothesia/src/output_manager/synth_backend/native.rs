@@ -26,7 +26,10 @@ impl AudioStream for cpal::Stream {}
 
 /// Reads and parses a bank on the loader's thread.
 pub fn load_bank(path: &Path, superseded: &dyn Fn() -> bool, reply: Reply) {
-    if let Some(result) = load_bank_checked(path, superseded) {
+    // Checked again: a stale font is then dropped here, not by the thread that polls.
+    if let Some(result) = load_bank_checked(path, superseded)
+        && !superseded()
+    {
         reply.send(result);
     }
 }

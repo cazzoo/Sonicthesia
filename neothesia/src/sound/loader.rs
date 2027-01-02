@@ -129,7 +129,9 @@ impl BankLoader {
         + 'static,
     ) -> Self {
         Self::with_async_loader(move |path, superseded, reply| {
-            if let Some(result) = load(path, superseded) {
+            if let Some(result) = load(path, superseded)
+                && !superseded()
+            {
                 reply.send(result);
             }
         })

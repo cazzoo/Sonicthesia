@@ -294,7 +294,7 @@ impl Drop for WebStream {
 
 /// A new synth in the worklet, playing on the browser's default output.
 pub fn open_default(rx: Receiver<SynthEvent>, failed: Arc<AtomicBool>) -> Result<Stream, String> {
-    LISTENER.with(|on| audio_start(on)).map_err(|e| {
+    LISTENER.with(audio_start).map_err(|e| {
         e.dyn_ref::<js_sys::Error>()
             .map_or_else(|| format!("{e:?}"), |e| String::from(e.message()))
     })?;
