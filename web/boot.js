@@ -181,6 +181,7 @@ async function run() {
   const [wasm, synth, ...files] = await download([boot.wasm, boot.synth, ...boot.files]);
   // Where the game finds the synth that runs on the audio thread.
   window.sonicthesiaSynth = { worklet: new URL(boot.worklet, document.baseURI).href, wasm: synth };
+  window.sonicthesiaMic = { worklet: new URL(boot.micWorklet, document.baseURI).href };
   screen("Starting\u2026");
   const game = await import(new URL(boot.js, document.baseURI).href);
   await game.default({ module_or_path: wasm });

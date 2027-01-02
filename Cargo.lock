@@ -991,11 +991,13 @@ name = "devices"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "js-sys",
  "log",
  "midi-file",
  "midi-io",
  "pitch-detection",
  "platform",
+ "wasm-bindgen",
 ]
 
 [[package]]

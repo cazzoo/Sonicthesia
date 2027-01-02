@@ -1,7 +1,7 @@
 use platform::time::Instant;
 use std::collections::{HashMap, HashSet};
 
-use devices::mic::{AudioTap, CpalCapture, MicSettings, MicStatus};
+use devices::mic::{AudioTap, MicSettings, MicStatus, SystemCapture};
 use devices::{
     DeviceEvent, DeviceId, DeviceInfo, DeviceManager, DeviceSettings, MIC_ID, MidirBackend,
 };
@@ -67,7 +67,7 @@ impl MidiInputManager {
             .get(&DeviceId(MIC_ID.into()))
             .is_some_and(|s| s.enabled);
         manager.set_microphone(
-            Some(Box::new(CpalCapture::with_tap(mic_tap.clone()))),
+            Some(Box::new(SystemCapture::with_tap(mic_tap.clone()))),
             mic_settings_from(config),
             mic_enabled,
         );
@@ -219,7 +219,7 @@ impl MidiInputManager {
             },
         );
         self.manager.set_microphone(
-            Some(Box::new(CpalCapture::with_tap(self.mic_tap.clone()))),
+            Some(Box::new(SystemCapture::with_tap(self.mic_tap.clone()))),
             mic_settings_from(config),
             enabled,
         );

@@ -443,9 +443,7 @@ fn mic_notice_text(
                 ChipTone::Danger,
                 NoticeLead::Icon(Icon::Warning),
                 Some("Microphone unavailable"),
-                format!(
-                    "{reason}. Check the connection, then turn the microphone off and on again."
-                ),
+                format!("{reason}. {}", crate::wording::words().mic_retry),
             ))
         }
         MicStatus::Starting => Some((

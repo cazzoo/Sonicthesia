@@ -22,6 +22,8 @@ pub struct Words {
     pub chosen_here: &'static str,
     pub scanning: &'static str,
     pub no_bank: &'static str,
+    /// What to do after the reason why the microphone cannot be used.
+    pub mic_retry: &'static str,
 }
 
 const COMPUTER: Words = Words {
@@ -47,6 +49,7 @@ const COMPUTER: Words = Words {
                   as they are here.",
     scanning: "Scanning your folders",
     no_bank: "No sound bank loaded. Import one or add a folder.",
+    mic_retry: "Check the connection, then turn the microphone off and on again.",
 };
 
 const BROWSER: Words = Words {
@@ -71,6 +74,7 @@ const BROWSER: Words = Words {
                   are here.",
     scanning: "Scanning your songs",
     no_bank: "No sound bank loaded. Import one.",
+    mic_retry: "Then turn the microphone off and on again.",
 };
 
 pub fn words() -> &'static Words {

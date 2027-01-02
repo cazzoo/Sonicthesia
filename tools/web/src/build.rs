@@ -68,7 +68,7 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
         optimise(&pkg.join("neothesia_bg.wasm"))?;
         optimise(&synth)?;
     }
-    for name in ["boot.js", "style.css", "synth-worklet.js"] {
+    for name in ["boot.js", "style.css", "synth-worklet.js", "mic-worklet.js"] {
         copy(&root.join("web").join(name), &pkg.join(name))?;
     }
     copy(&root.join("assets/icon.ico"), &pkg.join("icon.ico"))?;
@@ -114,7 +114,10 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
         &format!("{app}/neothesia.js"),
         (&wasm, size(&staging.join(&wasm))?),
         (&synth, size(&staging.join(&synth))?),
-        &format!("{app}/synth-worklet.js"),
+        (
+            &format!("{app}/synth-worklet.js"),
+            &format!("{app}/mic-worklet.js"),
+        ),
         &assets,
     );
     let page = read(&root.join("web/index.html"))?;
@@ -263,7 +266,7 @@ fn boot_json(
     js: &str,
     (wasm, wasm_size): (&str, u64),
     (synth, synth_size): (&str, u64),
-    worklet: &str,
+    (worklet, mic_worklet): (&str, &str),
     assets: &[Asset],
 ) -> String {
     let files: Vec<String> = assets
@@ -278,11 +281,12 @@ fn boot_json(
         })
         .collect();
     format!(
-        "{{\"js\":{},\"wasm\":{{\"url\":{},\"size\":{wasm_size}}},\"synth\":{{\"url\":{},\"size\":{synth_size}}},\"worklet\":{},\"files\":[{}]}}",
+        "{{\"js\":{},\"wasm\":{{\"url\":{},\"size\":{wasm_size}}},\"synth\":{{\"url\":{},\"size\":{synth_size}}},\"worklet\":{},\"micWorklet\":{},\"files\":[{}]}}",
         quoted(js),
         quoted(wasm),
         quoted(synth),
         quoted(worklet),
+        quoted(mic_worklet),
         files.join(",")
     )
 }
