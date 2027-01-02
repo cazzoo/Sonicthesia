@@ -19,7 +19,6 @@ members = [
   "light-plugins",
   "tools/try-pr",
   "tools/web",
-  "web-prototype",
 ]
 
 default-members = ["neothesia"]
