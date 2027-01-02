@@ -2,8 +2,14 @@
 
 use crate::smf::{Hand, LessonNote};
 
+const MAX_NOTE_NAME: usize = 16;
+
 /// Split `C4`, `F#3`, `Bb`, `G` into (pitch class, optional octave).
 pub fn split_note(s: &str) -> Result<(u8, Option<i32>), String> {
+    // A note name is a few letters, and lessons repeat it many times.
+    if s.len() > MAX_NOTE_NAME {
+        return Err("note name is too long".into());
+    }
     let mut chars = s.chars();
     let letter = chars.next().ok_or("empty note")?;
     let mut pc: i32 = match letter {
@@ -36,19 +42,27 @@ pub fn split_note(s: &str) -> Result<(u8, Option<i32>), String> {
     };
     // Cb / B# wrap into the neighbouring octave.
     let carry = pc.div_euclid(12);
-    Ok((pc.rem_euclid(12) as u8, octave.map(|o| o + carry)))
+    let octave = match octave {
+        Some(o) => Some(
+            o.checked_add(carry)
+                .ok_or_else(|| format!("bad octave in '{s}'"))?,
+        ),
+        None => None,
+    };
+    Ok((pc.rem_euclid(12) as u8, octave))
 }
 
 /// `C4` = MIDI 60.
 pub fn parse_pitch(s: &str) -> Result<u8, String> {
     let (pc, octave) = split_note(s)?;
     let octave = octave.ok_or_else(|| format!("note '{s}' needs an octave"))?;
-    let midi = (octave + 1) * 12 + pc as i32;
-    if (0..=127).contains(&midi) {
-        Ok(midi as u8)
-    } else {
-        Err(format!("note '{s}' is out of range"))
-    }
+    octave
+        .checked_add(1)
+        .and_then(|o| o.checked_mul(12))
+        .and_then(|o| o.checked_add(pc as i32))
+        .filter(|midi| (0..=127).contains(midi))
+        .map(|midi| midi as u8)
+        .ok_or_else(|| format!("note '{s}' is out of range"))
 }
 
 /// Note value (1/2/4/8/16, optional trailing `.`) to beats.
@@ -116,6 +130,13 @@ mod tests {
             .collect();
         assert_eq!(p, vec![(66, 0.0, 1.0), (69, 0.0, 1.0), (58, 1.0, 0.5)]);
         assert!(n.iter().all(|x| x.hand == Hand::Left && x.velocity == 70));
+    }
+
+    #[test]
+    fn huge_octaves_are_errors() {
+        for s in ["C2147483647", "B#2147483647", "Cb-2147483648"] {
+            assert!(parse_pitch(s).is_err(), "{s}");
+        }
     }
 
     #[test]

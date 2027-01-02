@@ -1,9 +1,13 @@
 //! Course file discovery and loading. A broken file never stops the others loading.
 
 use super::model::Course;
+use course_model::MAX_COURSE_BYTES;
 #[cfg(test)]
 use course_model::parse_course;
-use std::path::{Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 /// Places the bundled courses may live, best first.
 fn bundled_courses_candidates(exe: Option<&Path>) -> Vec<PathBuf> {
@@ -46,7 +50,22 @@ pub fn user_courses_dir() -> Option<PathBuf> {
 }
 
 fn load_file(path: &Path) -> Result<Course, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    // Asked before opening: opening a pipe waits for a writer.
+    if !std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .is_file()
+    {
+        return Err("not a file".into());
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_COURSE_BYTES as u64 + 1).read_to_end(&mut data))
+        .map_err(|e| e.to_string())?;
+    // Before the text check: the cut may fall inside a character.
+    if data.len() > MAX_COURSE_BYTES {
+        return Err("course file is too large".into());
+    }
+    let text = String::from_utf8(data).map_err(|e| e.to_string())?;
     course_model::parse_course(&text)
 }
 
@@ -135,6 +154,18 @@ Course(
         let courses = load_courses(&[dir.path().to_path_buf(), PathBuf::from("/nonexistent")]);
         assert_eq!(courses.len(), 1);
         assert_eq!(courses[0].id, "c1");
+    }
+
+    #[test]
+    fn an_oversized_course_file_is_not_loaded() {
+        let big = format!("{VALID}// {}", "x".repeat(1024 * 1024));
+        let dir = dir_with(&[("big.ron", &big)]);
+        assert_eq!(
+            load_file(&dir.path().join("big.ron")).unwrap_err(),
+            "course file is too large"
+        );
+        #[cfg(unix)]
+        assert_eq!(load_file(Path::new("/dev/null")).unwrap_err(), "not a file");
     }
 
     #[test]

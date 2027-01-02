@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::auth::{Signed, client_ip_hash};
 use crate::db;
 use crate::error::{ApiFail, ApiResult};
-use crate::limits::DAY;
+use crate::limits::{DAY, Daily};
 use crate::routes::reports::kind_str;
 use crate::validate;
 use axum::Json;
@@ -308,7 +308,12 @@ async fn download(
         }
         Ok(sha)
     })?;
-    let bytes = tokio::fs::read(state.file_path(&sha)).await?;
+    let bytes = match tokio::fs::read(state.file_path(&sha)).await {
+        Ok(b) => b,
+        // Deleted since the check.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ApiFail::not_found()),
+        Err(e) => return Err(e.into()),
+    };
     let ct = match kind {
         ItemKind::Song => "audio/midi",
         ItemKind::Course | ItemKind::KidsPack | ItemKind::LightPlugin => {
@@ -397,12 +402,16 @@ pub(crate) async fn read_multipart<M: DeserializeOwned>(s: &Signed) -> ApiResult
     Ok((meta, file.ok_or_else(|| bad("missing file part"))?))
 }
 
-/// Delete the file of `sha` unless an item or a personal space still needs it. Call with the
-/// database locked.
+/// Delete the file of `sha` unless an item or a personal space still needs it. An item whose
+/// owner deleted it, or whose account is gone, needs nothing: sharing it again writes the file
+/// again. Call with the database locked.
 pub(crate) fn remove_file_if_unused(state: &AppState, c: &Connection, sha: &str) {
     let used: bool = c
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE file_sha = ?1 AND taken_down_at IS NULL)
+            "SELECT EXISTS(SELECT 1 FROM items i
+                     LEFT JOIN accounts a ON a.public_key = i.uploader_key
+                     WHERE i.file_sha = ?1 AND i.taken_down_at IS NULL AND i.owner_deleted = 0
+                       AND a.deleted_at IS NULL)
                  OR EXISTS(SELECT 1 FROM space_songs WHERE sha = ?1)",
             params![sha],
             |r| r.get(0),
@@ -444,9 +453,10 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     }
     // The daily limit, before any work on the file. Checked again when the row is written.
     let max_uploads = limits.uploads_per_key_per_day;
-    if state.limiter().uploads_today(&s.key, now) >= max_uploads {
-        return Err(daily_limit());
-    }
+    // Reserved here and given back on any failure below.
+    let slot = state
+        .reserve(Daily::Upload, &s.key, max_uploads)
+        .ok_or_else(daily_limit)?;
     let (mut meta, bytes) = read_multipart::<ShareMeta>(&s).await?;
     // 2. rights
     if !meta.rights_confirmed {
@@ -515,7 +525,6 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
     };
     let tags_json = serde_json::to_string(&meta.tags).unwrap_or_else(|_| "[]".into());
     let key = s.key.clone();
-    let uploads_today = state.limiter().uploads_today(&key, now);
 
     let (summary, created) = state.with_db(|c| {
         let tx = c.unchecked_transaction()?;
@@ -661,10 +670,6 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
             }
             (None, _) => true,
         };
-        // 8. daily limit
-        if uploads_today >= max_uploads {
-            return Err(daily_limit());
-        }
         if created {
             tx.execute(
                 "INSERT INTO items(kind, id, title, subtitle, difficulty, tags_json, uploader_key,
@@ -714,7 +719,7 @@ async fn share(state: AppState, kind: ItemKind, s: Signed) -> ApiResult<Response
         )?;
         Ok((sum, created))
     })?;
-    state.limiter().count_upload(&key, now);
+    slot.keep();
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -756,21 +761,22 @@ pub async fn share_light_plugin(State(state): State<AppState>, s: Signed) -> Api
 
 fn owner_delete(state: &AppState, key: &str, kind: ItemKind, id: &str) -> ApiResult<Json<()>> {
     state.with_db(|c| {
-        let owner: Option<String> = c
+        let owner: Option<(String, String)> = c
             .query_row(
-                "SELECT uploader_key FROM items WHERE kind = ?1 AND id = ?2",
+                "SELECT uploader_key, file_sha FROM items WHERE kind = ?1 AND id = ?2",
                 params![kind_str(kind), id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         match owner {
             None => Err(ApiFail::not_found()),
-            Some(o) if o != key => Err(ApiFail::new(ApiErrorCode::NotOwner, "not your item")),
-            Some(_) => {
+            Some((o, _)) if o != key => Err(ApiFail::new(ApiErrorCode::NotOwner, "not your item")),
+            Some((_, sha)) => {
                 c.execute(
                     "UPDATE items SET owner_deleted = 1 WHERE kind = ?1 AND id = ?2",
                     params![kind_str(kind), id],
                 )?;
+                remove_file_if_unused(state, c, &sha);
                 Ok(Json(()))
             }
         }

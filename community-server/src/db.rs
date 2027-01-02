@@ -9,7 +9,11 @@ CREATE TABLE IF NOT EXISTS accounts(
     created_at INTEGER NOT NULL,
     deleted_at INTEGER,
     banned INTEGER NOT NULL DEFAULT 0,
-    upload_blocked INTEGER NOT NULL DEFAULT 0
+    upload_blocked INTEGER NOT NULL DEFAULT 0,
+    -- Public halves of the recovery code: the current one, and the one it replaced, until a date.
+    recovery_key TEXT,
+    old_recovery_key TEXT,
+    old_recovery_until INTEGER
 );
 -- hidden = moderator hide (reversible); owner_deleted = the uploader removed it.
 CREATE TABLE IF NOT EXISTS items(
@@ -206,6 +210,18 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE items ADD COLUMN owner_deleted INTEGER NOT NULL DEFAULT 0",
         [],
     );
+    for column in [
+        "recovery_key TEXT",
+        "old_recovery_key TEXT",
+        "old_recovery_until INTEGER",
+    ] {
+        let _ = c.execute(&format!("ALTER TABLE accounts ADD COLUMN {column}"), []);
+    }
+    // After the columns are there: an older database has none when `SCHEMA` runs.
+    c.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS accounts_recovery ON accounts(recovery_key)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -267,6 +283,17 @@ pub fn device_by_key(c: &Connection, device_key: &str) -> rusqlite::Result<Optio
     .optional()
 }
 
+/// Whether `key` already stands for something: an account, a computer or a recovery code.
+pub fn key_in_use(c: &Connection, key: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM accounts
+             WHERE public_key = ?1 OR recovery_key = ?1 OR old_recovery_key = ?1)
+         OR EXISTS(SELECT 1 FROM devices WHERE device_key = ?1)",
+        params![key],
+        |r| r.get(0),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +311,31 @@ mod tests {
             )
             .unwrap();
         assert!(plan.contains("items_file"), "{plan}");
+    }
+
+    #[test]
+    fn an_older_database_gets_the_recovery_columns() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE accounts(public_key TEXT PRIMARY KEY, nickname TEXT NOT NULL UNIQUE,
+                 created_at INTEGER NOT NULL, deleted_at INTEGER,
+                 banned INTEGER NOT NULL DEFAULT 0, upload_blocked INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO accounts(public_key, nickname, created_at) VALUES ('a', 'alice', 0);
+             INSERT INTO accounts(public_key, nickname, created_at) VALUES ('b', 'bob', 0);",
+        )
+        .unwrap();
+        init(&c).unwrap();
+        init(&c).unwrap();
+        assert!(account_by_key(&c, "a").unwrap().is_some());
+        c.execute(
+            "UPDATE accounts SET recovery_key = 'k' WHERE public_key = 'a'",
+            [],
+        )
+        .unwrap();
+        let twice = c.execute(
+            "UPDATE accounts SET recovery_key = 'k' WHERE public_key = 'b'",
+            [],
+        );
+        assert!(twice.is_err(), "one account per recovery key");
     }
 }

@@ -25,7 +25,7 @@ const RECOVERY_CHARS: usize = 60;
 
 const HOW: &str = "On your other computer, open Settings, Community, then \u{201c}Link a \
                    device\u{201d}. Type the code it shows.";
-const HOW_RECOVERY: &str = "Type the recovery code you kept when you made your account.";
+const HOW_RECOVERY: &str = "Type the last recovery code you kept for your account.";
 const CHOSEN_HERE: &str = "Keyboard, sound and song folders are chosen on each computer, \
                            because they are different everywhere.";
 

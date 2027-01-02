@@ -1,6 +1,8 @@
 //! Installing downloaded songs and courses into the player's folders.
 
+use crate::create::store::write_atomic;
 use community_proto::ids::{local_course_prefix, song_id, validate_course_id, validate_nickname};
+use course_model::model::NoteSource;
 use std::path::{Path, PathBuf};
 
 /// `<config dir>/neothesia`.
@@ -27,8 +29,12 @@ pub fn community_songs_dir() -> Option<PathBuf> {
 pub fn install_song_in(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.mid", song_id(bytes)));
-    if !path.is_file() {
-        std::fs::write(&path, bytes)?;
+    // A file of that name is kept only when it still holds these bytes.
+    let intact = std::fs::metadata(&path)
+        .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && std::fs::read(&path).is_ok_and(|old| old == bytes);
+    if !intact {
+        write_atomic(&path, bytes)?;
     }
     Ok(path)
 }
@@ -44,9 +50,9 @@ fn is_sha(s: &str) -> bool {
 pub fn save_song_title(dir: &Path, sha: &str, title: &str, subtitle: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let line = |s: &str| s.replace(['\n', '\r'], " ");
-    std::fs::write(
-        dir.join(format!("{sha}.title")),
-        format!("{}\n{}", line(title), line(subtitle)),
+    write_atomic(
+        &dir.join(format!("{sha}.title")),
+        format!("{}\n{}", line(title), line(subtitle)).as_bytes(),
     )
 }
 
@@ -71,6 +77,13 @@ pub fn localize_course(nick: &str, ron_text: &str) -> Result<(String, String), S
     if !validate_course_id(&original) {
         return Err("bad course id".into());
     }
+    // Nor may its lessons name files on this computer.
+    if course
+        .lessons()
+        .any(|l| matches!(l.source, NoteSource::SongFile { .. }))
+    {
+        return Err("a downloaded course cannot use files of this computer".into());
+    }
     let prefix = local_course_prefix(&nick, &original);
     course.id = prefix.clone();
     for unit in &mut course.units {
@@ -81,6 +94,10 @@ pub fn localize_course(nick: &str, ron_text: &str) -> Result<(String, String), S
     }
     let text = ron::ser::to_string_pretty(&course, ron::ser::PrettyConfig::default())
         .map_err(|e| e.to_string())?;
+    // Written out in full it can outgrow what the loader reads.
+    if text.len() > course_model::MAX_COURSE_BYTES {
+        return Err("course file is too large".into());
+    }
     // `@` is in neither part, so two different (nick, id) pairs never share a file name.
     Ok((format!("{nick}@{original}.ron"), text))
 }
@@ -92,7 +109,7 @@ pub fn install_course_in(dir: &Path, nick: &str, ron_text: &str) -> Result<PathB
     if path.parent() != Some(dir) {
         return Err("bad course file name".into());
     }
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
@@ -102,7 +119,7 @@ pub fn course_song_ids(ron_text: &str) -> Result<Vec<String>, String> {
     let mut ids: Vec<String> = course
         .lessons()
         .filter_map(|l| match &l.source {
-            course_model::model::NoteSource::CommunitySong { id, .. } => Some(id.clone()),
+            NoteSource::CommunitySong { id, .. } => Some(id.clone()),
             _ => None,
         })
         .collect();
@@ -204,6 +221,51 @@ Course(
             .unwrap()
             .0;
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_damaged_song_file_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = install_song_in(dir.path(), b"MThd-fake").unwrap();
+        std::fs::write(&path, b"MTh").unwrap();
+        install_song_in(dir.path(), b"MThd-fake").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"MThd-fake");
+        // Same length, other bytes.
+        std::fs::write(&path, b"MThd-fakX").unwrap();
+        install_song_in(dir.path(), b"MThd-fake").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"MThd-fake");
+    }
+
+    /// A second name for a file sees writes made into it, not a file renamed over it.
+    #[test]
+    fn titles_and_courses_are_replaced_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let sha = song_id(b"MThd-fake");
+        let title = dir.path().join(format!("{sha}.title"));
+        let course = dir.path().join("bob@c1.ron");
+        for path in [&title, &course] {
+            std::fs::write(path, "old").unwrap();
+            std::fs::hard_link(path, path.with_extension("kept")).unwrap();
+        }
+        save_song_title(dir.path(), &sha, "Ode to Joy", "Beethoven").unwrap();
+        install_course_in(dir.path(), "bob", COURSE).unwrap();
+        for path in [&title, &course] {
+            assert_ne!(std::fs::read_to_string(path).unwrap(), "old");
+            let kept = std::fs::read_to_string(path.with_extension("kept")).unwrap();
+            assert_eq!(kept, "old", "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_downloaded_course_may_not_name_local_files() {
+        let text = COURSE.replace(
+            r#"Melody(right: "C4/4 D4/4")"#,
+            r#"SongFile(path: "/home/someone/x.mid", start_bar: 1, end_bar: 2)"#,
+        );
+        assert!(course_model::parse_course(&text).is_ok());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(install_course_in(dir.path(), "bob", &text).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

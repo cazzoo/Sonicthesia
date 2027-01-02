@@ -40,7 +40,7 @@ impl MidiOutputManager {
     }
 
     pub fn connect_output(port: MidiOutputPort) -> Option<MidiOutputConnection> {
-        let output = midir::MidiOutput::new("MidiIo-out").unwrap();
+        let output = midir::MidiOutput::new("MidiIo-out").ok()?;
 
         let port = output.ports().into_iter().find(|info| {
             output
@@ -79,7 +79,7 @@ impl MidiInputManager {
     where
         F: FnMut(&[u8]) + Send + 'static,
     {
-        let input = midir::MidiInput::new("MidiIo-in").unwrap();
+        let input = midir::MidiInput::new("MidiIo-in").ok()?;
 
         let port = input.ports().into_iter().find(|info| {
             input
@@ -224,5 +224,19 @@ impl From<midir::SendError> for SendError {
             midir::SendError::InvalidData(e) => Self::InvalidData(e),
             midir::SendError::Other(e) => Self::Other(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A machine without MIDI (a container, a server) has no client to create.
+    #[test]
+    fn connecting_without_midi_gives_no_connection() {
+        let output = MidiOutputManager::connect_output(MidiOutputPort("no such port".into()));
+        assert!(output.is_none());
+        let port = MidiInputPort("no such port".into());
+        assert!(MidiInputManager::connect_input(port, |_| {}).is_none());
     }
 }

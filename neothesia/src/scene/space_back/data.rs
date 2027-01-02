@@ -47,9 +47,6 @@ pub fn claim_problem(e: &ClientError, recovery: bool) -> Problem {
                 "That space already has 10 computers. Remove one there first.".to_string()
             }
             ApiErrorCode::NotFound => "No account was found for this recovery code".to_string(),
-            ApiErrorCode::DeviceRemoved => {
-                "This computer was removed from that space. Use a link code instead.".to_string()
-            }
             _ => user_message(e),
         },
     };

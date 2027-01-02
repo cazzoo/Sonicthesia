@@ -1,6 +1,7 @@
 //! Saving, reopening and autosaving recordings.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use course_model::smf::{SmfMeta, read_smf, render_smf_with};
@@ -57,15 +58,47 @@ pub fn write_atomic_with(
     path: &Path,
     write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
-    let tmp = path.with_file_name(name);
-    let result = (|| {
-        let mut file = std::fs::File::create(&tmp)?;
-        write(&mut file)?;
-        file.sync_all()
-    })()
-    .and_then(|()| std::fs::rename(&tmp, path));
+    write_through(path, false, write)
+}
+
+/// [`write_atomic`] for a secret: the file is readable by its owner alone from the moment it
+/// exists.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_through(path, true, |w| w.write_all(bytes))
+}
+
+fn write_through(
+    path: &Path,
+    private: bool,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    // A temp name of its own for every write: two threads may write the same file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let (tmp, mut file) = loop {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        name.push(format!(".{}.{n}.tmp", std::process::id()));
+        let tmp = path.with_file_name(name);
+        match options.open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    };
+    let result = write(&mut file)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&tmp, path)
+        });
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -381,6 +414,18 @@ mod tests {
         assert_eq!(leftovers.len(), 1, "no temp file is left behind");
         write_atomic(&target, b"new").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
+
+    #[test]
+    fn two_writers_of_one_file_do_not_share_a_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.ron");
+        write_atomic_with(&target, |w| {
+            w.write_all(b"outer")?;
+            write_atomic(&target, b"inner")
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"outer");
     }
 
     #[test]

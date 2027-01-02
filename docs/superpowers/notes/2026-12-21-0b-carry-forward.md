@@ -367,3 +367,19 @@ Code-only cleanup:
 - Test debt: reduce-motion gallery assertions (the test only proves no panic); multi-byte and backspace edge cases in text fields; star and avatar edge cases; `Ready` cover paint; the texture budget (LRU 128) to revisit with real libraries; the leave-save path end to end; `event_for` and Search Enter opening the Library; the `wait_mode` line restored from a session; new icons and the mic detail; skip-all and `select_device` and `toggle_mic` in first-run; "Run setup again" beyond the flag; a Tab-position test for the overflow button; "Show fewer" beyond layout; `tab_reaches_the_pill_and_swap` asserts `swap.is_some() || community`; the stacked-row branch of the XP card; the cancelled-path cover retry; no app-level test that search-field Escape suppresses global Back; the Library and Create pages have `texts_cut` tests, but whether they cover every page state was not re-checked in the final pass (Settings is covered); the kit choice tile test name says "once", and the disabled-row behaviour is undocumented.
 - Not checked in the final pass (design comparisons against the mockups, with no code claim to verify): the Community, Learn, Library, Settings and Play view fidelity items above, and the raw pixel literal list. They stay listed as they were recorded.
 - Small notes: the "*2 mockups*" spec line has its path outside backticks; `design/` snapshot fixtures use numbered titles in the Library; the kit gallery display and settings PNGs differ slightly from a fresh render (not regenerated); no 130 % play snapshot at 1440 (covered by `hud_layout` tests only); the Free Play snapshot shows a fixture preset name ("Grand Piano"); Light play snapshots equal Dark (ruling Q1); rustfmt and import-order nits in `store.rs`, `database.rs`, `view.rs`, `data.rs`, `results.rs`, `play_hud/logic.rs`; the batch 0c tautological test `update_and_render_use_the_same_virtual_mapping`; the unlit white keys in the Light theme (`#F6F4F0`) have low contrast on the white panel.
+
+## Hardening pass: open (plan `docs/superpowers/plans/2026-12-29-hardening.md`)
+
+Done since: the recovery code is its own key, no longer the first computer's. A linked computer may still remove the first one; the code still links a new computer (past the 10-computer limit). Replacing the code keeps the old one for 30 days, and the earlier of two replaced codes is the one kept.
+
+Needs the owner:
+
+- A stolen linked computer can delete the account or its space.
+- Leaderboard scores can be forged by a modified client (`notes_total` is trusted).
+- The signature does not cover the host name.
+- Heavy work in the audio callbacks (possible glitches, not crashes).
+
+Not checked:
+
+- The leftover `KeyLights`/fluid-synth path is not compiled.
+- Device unplug and I24 and mono output are untested on hardware.

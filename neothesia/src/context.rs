@@ -8,7 +8,121 @@ use crate::{
     ui::toast::ToastManager,
 };
 
-use neothesia_core::config::Config;
+use neothesia_core::config::{Config, SettingsProblem};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Messages about saved data, waiting to be shown as toasts.
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Queue a message for the player; the same one waits only once.
+pub(crate) fn notify(message: &str) {
+    let mut queue = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+    if !queue.iter().any(|m| m == message) {
+        queue.push(message.to_string());
+    }
+}
+
+pub(crate) fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *NOTICES.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+pub(crate) fn has_notice(message: &str) -> bool {
+    let queue = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+    queue.iter().any(|m| m == message)
+}
+
+const TEMPORARY_LIBRARY: &str =
+    "The song library cannot be opened. Progress will not be kept this time.";
+/// How the name of the folder of a temporary library starts.
+const TEMPORARY_PREFIX: &str = "sonicthesia-temporary-";
+/// Why a session on a temporary library does not sync.
+pub(crate) const TEMPORARY_NOT_SYNCED: &str =
+    "Nothing is synced while the song library cannot be opened.";
+const SETTINGS_NOT_SAVED: &str =
+    "Your settings could not be read. Changes will not be saved this time.";
+
+pub(crate) fn damaged_library_notice(kept: &str) -> String {
+    format!("Damaged library, new one started. Old kept as {kept}")
+}
+
+fn settings_notice(problem: &SettingsProblem) -> String {
+    match problem {
+        SettingsProblem::KeptAs(name) => {
+            format!("Your settings could not be read. The old file is kept as {name}")
+        }
+        SettingsProblem::NotSaved => SETTINGS_NOT_SAVED.to_string(),
+    }
+}
+
+/// The library of this run: the player's own, else a temporary one that is thrown away, with
+/// the message that says what happened. `None` when not even that can be made.
+fn session_library(
+    path: Option<PathBuf>,
+    temp_base: &Path,
+) -> (Option<SongLibraryDatabase>, Option<String>) {
+    let opened = path
+        .ok_or(crate::song_library::DatabaseError::PathNotSet)
+        .and_then(SongLibraryDatabase::open_or_recover);
+    match opened {
+        Ok((db, kept)) => (Some(db), kept.map(|name| damaged_library_notice(&name))),
+        Err(e) => {
+            log::error!("cannot open the song library: {e}");
+            let temporary = private_folder(temp_base)
+                .map_err(|e| log::error!("cannot make a temporary folder: {e}"))
+                .ok()
+                .and_then(|dir| {
+                    SongLibraryDatabase::new(dir.join("song_library.db"))
+                        .map_err(|e| log::error!("cannot make a temporary library: {e}"))
+                        .ok()
+                });
+            (temporary, Some(TEMPORARY_LIBRARY.to_string()))
+        }
+    }
+}
+
+/// Whether `db` is the throw-away library of a run whose own could not be opened. It is not
+/// the player's data: it is never synced.
+pub(crate) fn is_temporary_library(db: &Path) -> bool {
+    db.parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(TEMPORARY_PREFIX))
+}
+
+/// Delete the folder of a temporary library; any other library is left alone.
+fn remove_temporary_library(db: &Path) {
+    if is_temporary_library(db)
+        && let Some(folder) = db.parent()
+        && let Err(e) = std::fs::remove_dir_all(folder)
+    {
+        log::warn!("cannot remove the temporary library: {e}");
+    }
+}
+
+/// A new folder under `base` that only this user can open. Never one that already exists.
+fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut n = 0;
+    loop {
+        let dir = base.join(format!(
+            "{TEMPORARY_PREFIX}{}-{stamp}-{n}",
+            std::process::id()
+        ));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 /// Placeholder input handler (input is read through `crate::gfx`).
 pub struct InputHandler {
@@ -148,6 +262,7 @@ pub struct Context {
 impl Drop for Context {
     fn drop(&mut self) {
         self.config.save();
+        remove_temporary_library(self.song_library_db.path());
     }
 }
 
@@ -157,17 +272,11 @@ fn read_players() -> Players {
         .unwrap_or_default()
 }
 
-/// Where the library database goes when the real one cannot be opened: the test root while
-/// testing, else the same fixed path as ever.
-pub(crate) fn disabled_library_path() -> std::path::PathBuf {
-    disabled_library_path_in(crate::utils::resources::test_root())
-}
-
-fn disabled_library_path_in(test_root: Option<&std::path::Path>) -> std::path::PathBuf {
-    match test_root {
-        Some(root) => root.join("neothesia_song_library_disabled.db"),
-        None => std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db"),
-    }
+/// Where temporary files of this run go: the test root while testing.
+pub(crate) fn temporary_base() -> PathBuf {
+    crate::utils::resources::test_root()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// Replace the engine by one read from the database again. Keeps the old one, and returns
@@ -241,38 +350,105 @@ mod tests {
     }
 
     #[test]
-    fn the_disabled_library_path_is_the_fixed_one_outside_tests() {
-        assert_eq!(
-            disabled_library_path_in(None),
-            std::path::PathBuf::from("/tmp/neothesia_song_library_disabled.db")
-        );
-        let root = std::path::Path::new("/root");
-        assert_eq!(
-            disabled_library_path_in(Some(root)),
-            root.join("neothesia_song_library_disabled.db")
-        );
+    fn a_library_that_cannot_open_gives_a_private_temporary_one() {
+        let root = tempfile::tempdir().unwrap();
+        // A folder where the database should be: not damage, so it is left alone.
+        let real = root.path().join("song_library.db");
+        std::fs::create_dir(&real).unwrap();
+
+        let (first, notice) = session_library(Some(real.clone()), root.path());
+        let (second, _) = session_library(Some(real.clone()), root.path());
+
+        assert_eq!(notice.as_deref(), Some(TEMPORARY_LIBRARY));
+        assert!(real.is_dir());
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert!(first.path().starts_with(root.path()));
+        assert_ne!(first.path(), second.path());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = first.path().parent().unwrap();
+            let mode = std::fs::metadata(folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+    }
+
+    #[test]
+    fn only_a_temporary_library_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("song_library.db");
+        std::fs::create_dir(&real).unwrap();
+        let (db, _) = session_library(Some(real), root.path());
+        let db = db.unwrap().path().to_path_buf();
+        let own = root.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::write(own.join("song_library.db"), b"x").unwrap();
+
+        remove_temporary_library(&own.join("song_library.db"));
+        remove_temporary_library(&db);
+
+        assert!(own.join("song_library.db").exists());
+        assert!(!db.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_damaged_library_is_replaced_and_said() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("song_library.db");
+        std::fs::write(&real, b"not a database ".repeat(200)).unwrap();
+
+        let (db, notice) = session_library(Some(real.clone()), root.path());
+
+        let db = db.unwrap();
+        assert_eq!(db.path(), real);
+        assert!(!is_temporary_library(db.path()), "a new library syncs");
+        let notice = notice.unwrap();
+        assert!(notice.contains("song_library.damaged-"), "{notice}");
+        assert!(notice.contains("damaged") && notice.contains("new one started"));
+    }
+
+    #[test]
+    fn the_saved_data_messages_fit_their_toast() {
+        use crate::ui::kit::toast::whole_in_a_toast;
+        let messages = [
+            TEMPORARY_LIBRARY.to_string(),
+            damaged_library_notice("song_library.damaged-1900000000.db"),
+            settings_notice(&SettingsProblem::KeptAs("settings.ron.bak-12".into())),
+            settings_notice(&SettingsProblem::NotSaved),
+            TEMPORARY_NOT_SYNCED.to_string(),
+            crate::community::ACCOUNT_KEY_UNSAVED.to_string(),
+        ];
+        for message in messages {
+            for pct in [100, 115, 130] {
+                assert!(whole_in_a_toast(&message, pct), "{pct}%: {message}");
+            }
+        }
     }
 }
 
 impl Context {
     pub fn new() -> Self {
-        let config = Config::new();
+        let mut config = Config::new();
+        if let Some(problem) = config.take_load_problem() {
+            notify(&settings_notice(&problem));
+        }
         let (theme_env, reduce_motion_env) = crate::ui::theme::env_overrides();
         // The first frame refreshes these from the settings; set now for anything drawn before it.
         let prefs = crate::ui::theme::ui_prefs(&config, theme_env, reduce_motion_env);
         crate::ui::theme::set_theme_kind(prefs.theme);
         crate::ui::theme::set_reduce_motion(prefs.reduce_motion);
 
-        let song_library_db = SongLibraryDatabase::with_default_path().unwrap_or_else(|e| {
-            log::error!(
-                "Failed to initialize song library: {}. Song library features will be disabled.",
-                e
-            );
-            SongLibraryDatabase::new(disabled_library_path()).unwrap_or_else(|_| {
-                log::error!("Completely unable to initialize any song library database");
-                std::process::exit(1);
-            })
-        });
+        let (song_library_db, notice) = session_library(
+            SongLibraryDatabase::default_db_path().ok(),
+            &temporary_base(),
+        );
+        if let Some(notice) = notice {
+            notify(&notice);
+        }
+        let Some(song_library_db) = song_library_db else {
+            log::error!("Completely unable to initialize any song library database");
+            std::process::exit(1);
+        };
 
         let window_state = WindowState::new();
         let ply_input_handler = InputHandler::new();

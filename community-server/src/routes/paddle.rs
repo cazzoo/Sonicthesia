@@ -1,9 +1,10 @@
 //! Paddle webhook: verified by the Paddle signature, not by ours.
 
 use crate::AppState;
+use crate::auth::read_body;
 use crate::credits;
 use crate::error::{ApiFail, ApiResult};
-use axum::body::Bytes;
+use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use community_proto::api::ApiErrorCode;
@@ -12,6 +13,7 @@ use sha2::Sha256;
 
 /// Allowed distance between the signature timestamp and the server clock.
 pub const TOLERANCE_SECS: i64 = 300;
+const MAX_EVENT_BYTES: usize = 2 * 1024 * 1024;
 
 fn bad() -> ApiFail {
     let mut f = ApiFail::new(ApiErrorCode::BadSignature, "bad webhook signature");
@@ -77,7 +79,7 @@ fn paid_price_matches(data: &serde_json::Value, price_id: &str) -> bool {
 pub async fn webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> ApiResult<StatusCode> {
     let secret = state
         .config
@@ -88,6 +90,8 @@ pub async fn webhook(
         .get("paddle-signature")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(bad)?;
+    let secs = state.config.limits.body_timeout_secs;
+    let body = read_body(body, MAX_EVENT_BYTES, secs, ApiErrorCode::Busy).await?;
     if !verify(&secret.0, sig, &body, state.now()) {
         return Err(bad());
     }
@@ -138,6 +142,14 @@ pub async fn webhook(
             let total = amount(&data["totals"]["total"]);
             state.with_db(|c| {
                 if credits::apply_adjustment(c, txn, adj, reason, total, now)?.is_none() {
+                    // Ours and not credited yet: the completed payment is still on its way,
+                    // so the provider has to send this again.
+                    if credits::awaits_credit(c, txn)? {
+                        return Err(ApiFail::new(
+                            ApiErrorCode::Busy,
+                            "the payment of this adjustment has not arrived yet",
+                        ));
+                    }
                     log::warn!("adjustment {adj} for a transaction we did not credit");
                 }
                 Ok(())

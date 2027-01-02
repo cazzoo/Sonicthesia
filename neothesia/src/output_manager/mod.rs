@@ -10,7 +10,7 @@ pub use synth_backend::SynthBackend;
 use std::{
     fmt::{self, Display, Formatter},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use midi_file::midly::{MidiMessage, num::u4};
@@ -113,7 +113,7 @@ impl OutputConnection {
 
 pub struct OutputManager {
     #[cfg(feature = "synth")]
-    synth_backend: Option<SynthBackend>,
+    synth_backend: SynthBackend,
     midi_backend: Option<MidiBackend>,
 
     output_connection: (OutputDescriptor, OutputConnection),
@@ -189,9 +189,41 @@ struct SoundState {
     /// The wanted bank that could not play, and why: what plays now is a fallback.
     fallback_of: Option<(PathBuf, Reason)>,
     notices: Vec<Notice>,
+    recovery: Recovery,
     /// Text of the last fallback notice, so the same one is not shown again on every sync.
     last_notice: Option<String>,
 }
+
+/// Where the rebuilding of a dead sound stream stands.
+#[cfg(feature = "synth")]
+#[derive(Default)]
+struct Recovery {
+    /// Tries since the sound last worked for a while.
+    attempt: u32,
+    /// When to try next; `None` while the sound works.
+    next: Option<Instant>,
+    rebuilt: Option<Instant>,
+}
+
+/// A rebuilt stream that lasts this long starts the waits over.
+#[cfg(feature = "synth")]
+const STABLE: Duration = Duration::from_secs(10);
+
+/// How long to wait before try number `attempt` (0-based) to rebuild the stream.
+#[cfg(feature = "synth")]
+fn retry_delay(attempt: u32) -> Duration {
+    Duration::from_secs(match attempt {
+        0 => 1,
+        1 => 2,
+        2 => 5,
+        _ => 10,
+    })
+}
+
+#[cfg(feature = "synth")]
+const NO_SOUND: &str = "No sound: the audio device could not be opened.";
+#[cfg(feature = "synth")]
+const SOUND_STOPPED: &str = "The sound stopped. Trying to restart it.";
 
 #[cfg(feature = "synth")]
 const PREVIEW_TAIL_SECS: f64 = 1.0;
@@ -222,6 +254,7 @@ impl SoundState {
             bundled_failed: false,
             fallback_of: None,
             notices: Vec::new(),
+            recovery: Default::default(),
             last_notice: None,
         }
     }
@@ -276,15 +309,6 @@ impl Default for OutputManager {
 
 impl OutputManager {
     pub fn new() -> Self {
-        #[cfg(feature = "synth")]
-        let synth_backend = match SynthBackend::new() {
-            Ok(synth_backend) => Some(synth_backend),
-            Err(err) => {
-                log::error!("{err:?}");
-                None
-            }
-        };
-
         let midi_backend = match MidiBackend::new() {
             Ok(midi_device_manager) => Some(midi_device_manager),
             Err(e) => {
@@ -295,7 +319,7 @@ impl OutputManager {
 
         Self {
             #[cfg(feature = "synth")]
-            synth_backend,
+            synth_backend: SynthBackend::new(),
             midi_backend,
 
             output_connection: (OutputDescriptor::DummyOutput, OutputConnection::DummyOutput),
@@ -313,9 +337,7 @@ impl OutputManager {
         let mut outs = Vec::new();
 
         #[cfg(feature = "synth")]
-        if let Some(synth) = &self.synth_backend {
-            outs.append(&mut synth.get_outputs());
-        }
+        outs.append(&mut self.synth_backend.get_outputs());
         if let Some(midi) = &self.midi_backend {
             outs.append(&mut midi.get_outputs());
         }
@@ -334,18 +356,27 @@ impl OutputManager {
             match desc {
                 #[cfg(feature = "synth")]
                 OutputDescriptor::Synth(_) => {
-                    if let Some(ref mut synth) = self.synth_backend {
-                        log::info!("Creating dual synth connections");
+                    log::info!("Creating dual synth connections");
 
-                        self.output_connection = (
-                            desc.clone(),
-                            OutputConnection::Synth(synth.new_output_connection()),
-                        );
-
-                        self.keyboard_connection =
-                            Some(OutputConnection::Synth(synth.new_output_connection()));
-
-                        self.reload_sound();
+                    let synth = &self.synth_backend;
+                    let connections = synth
+                        .new_output_connection()
+                        .and_then(|main| Ok((main, synth.new_output_connection()?)));
+                    match connections {
+                        Ok((main, keyboard)) => {
+                            self.output_connection = (desc, OutputConnection::Synth(main));
+                            self.keyboard_connection = Some(OutputConnection::Synth(keyboard));
+                            self.sound.recovery = Default::default();
+                            self.reload_sound();
+                        }
+                        Err(err) => {
+                            log::error!("Could not open the sound output: {err}");
+                            self.sound.notices.push(Notice {
+                                kind: NoticeKind::Error,
+                                text: NO_SOUND.into(),
+                            });
+                            self.connect(OutputDescriptor::DummyOutput);
+                        }
                     }
                 }
                 OutputDescriptor::MidiOut(ref info) => {
@@ -847,8 +878,60 @@ impl OutputManager {
     pub fn update(&mut self) {
         #[cfg(feature = "synth")]
         {
+            self.recover(Instant::now());
             self.poll_loads();
             self.tick_preview(Instant::now());
+        }
+    }
+
+    /// Rebuilds the synth's streams on the default device after one of them died, waiting
+    /// longer after each failed try. Until then events are dropped.
+    #[cfg(feature = "synth")]
+    fn recover(&mut self, now: Instant) {
+        let connections: Vec<_> = self.synth_connections().into_iter().cloned().collect();
+        if connections.is_empty() {
+            return;
+        }
+        let recovery = &self.sound.recovery;
+        match recovery.next {
+            None if connections.iter().any(|c| c.failed()) => {
+                let lasted = recovery
+                    .rebuilt
+                    .is_none_or(|t| now.duration_since(t) >= STABLE);
+                let attempt = if lasted { 0 } else { recovery.attempt + 1 };
+                self.cancel_preview();
+                connections.iter().for_each(|c| c.close());
+                crate::mic_filter::clear_output();
+                if attempt == 0 {
+                    self.sound.notices.push(Notice {
+                        kind: NoticeKind::Warning,
+                        text: SOUND_STOPPED.into(),
+                    });
+                }
+                self.sound.recovery.attempt = attempt;
+                self.sound.recovery.next = Some(now + retry_delay(attempt));
+            }
+            Some(at) if now >= at => {
+                let opened = connections
+                    .iter()
+                    .try_for_each(|c| c.reopen(&self.synth_backend));
+                match opened {
+                    Ok(()) => {
+                        self.sound.recovery.next = None;
+                        self.sound.recovery.rebuilt = Some(now);
+                        // Bank, preset and tone; each connection kept its own volume.
+                        self.reload_sound();
+                    }
+                    Err(err) => {
+                        log::warn!("Could not reopen the sound output: {err}");
+                        connections.iter().for_each(|c| c.close());
+                        let attempt = self.sound.recovery.attempt.saturating_add(1);
+                        self.sound.recovery.attempt = attempt;
+                        self.sound.recovery.next = Some(now + retry_delay(attempt));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -957,6 +1040,16 @@ impl OutputManager {
 #[cfg(all(test, feature = "synth"))]
 mod tests {
     use super::*;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{Receiver, TryRecvError},
+        },
+    };
+    use synth_backend::SynthEvent;
 
     #[test]
     fn without_a_usable_bundled_bank_the_status_is_no_bank() {
@@ -989,6 +1082,146 @@ mod tests {
         assert_eq!(s.bundled_status(), BankStatus::NoBank);
         assert_eq!(s.available, vec![PathBuf::from("/x/Other.sf2")]);
         assert!(s.fallback_of.is_none());
+    }
+
+    /// A synth backend with no device: it keeps the far end of every stream it "opened".
+    #[derive(Default)]
+    struct FakeAudio {
+        broken: Cell<bool>,
+        tries: Cell<usize>,
+        streams: RefCell<Vec<(Receiver<SynthEvent>, Arc<AtomicBool>)>>,
+    }
+
+    fn manager_with(audio: &Rc<FakeAudio>) -> OutputManager {
+        let audio = audio.clone();
+        let mut manager = OutputManager::new();
+        manager.synth_backend = SynthBackend::with_opener(Rc::new(move |rx, failed| {
+            audio.tries.set(audio.tries.get() + 1);
+            if audio.broken.get() {
+                return Err("no device".into());
+            }
+            audio.streams.borrow_mut().push((rx, failed));
+            Ok(Box::new(()))
+        }));
+        manager
+    }
+
+    fn gains(rx: &Receiver<SynthEvent>) -> Vec<f32> {
+        rx.try_iter()
+            .filter_map(|e| match e {
+                SynthEvent::SetGain(g) => Some(g),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_synth_that_cannot_open_falls_back_to_no_output_and_says_so() {
+        let audio = Rc::new(FakeAudio::default());
+        audio.broken.set(true);
+        let mut manager = manager_with(&audio);
+        manager.connect(OutputDescriptor::Synth(None));
+        assert_eq!(manager.output_connection.0, OutputDescriptor::DummyOutput);
+        assert!(matches!(
+            manager.keyboard_connection(),
+            OutputConnection::DummyOutput
+        ));
+        assert_eq!(
+            manager.take_notices(),
+            vec![Notice {
+                kind: NoticeKind::Error,
+                text: NO_SOUND.into()
+            }]
+        );
+        // Choosing it again tries the device again.
+        audio.broken.set(false);
+        manager.connect(OutputDescriptor::Synth(None));
+        assert!(manager.is_synth_output());
+        // A working output is given up too when the new one cannot open.
+        audio.broken.set(true);
+        manager.connect(OutputDescriptor::Synth(Some("Other.sf2".into())));
+        assert_eq!(manager.output_connection.0, OutputDescriptor::DummyOutput);
+    }
+
+    #[test]
+    fn a_dead_stream_is_rebuilt_after_growing_waits() {
+        let audio = Rc::new(FakeAudio::default());
+        let mut manager = manager_with(&audio);
+        manager.connect(OutputDescriptor::Synth(None));
+        manager.connection().set_gain(0.7);
+        manager.set_keyboard_gain(0.4);
+        // A scene holds on to its connection across the rebuild.
+        let held = manager.connection().clone();
+        let t0 = Instant::now();
+        manager.recover(t0);
+        assert_eq!(audio.tries.get(), 2, "nothing died yet");
+
+        audio.streams.borrow()[0].1.store(true, Ordering::Relaxed);
+        audio.broken.set(true);
+        manager.recover(t0);
+        assert_eq!(manager.take_notices()[0].text, SOUND_STOPPED);
+        // Both streams are gone, so nothing can pile up.
+        held.stop_all();
+        for (rx, _) in audio.streams.borrow().iter() {
+            rx.try_iter().for_each(drop);
+            assert_eq!(rx.try_recv().err(), Some(TryRecvError::Disconnected));
+        }
+
+        let mut at = t0;
+        for (i, wait) in [1, 2, 5, 10, 10].into_iter().enumerate() {
+            at += Duration::from_secs(wait);
+            manager.recover(at - Duration::from_millis(1));
+            assert_eq!(audio.tries.get(), 2 + i, "try {i} came early");
+            manager.recover(at);
+            assert_eq!(audio.tries.get(), 3 + i, "try {i} is due");
+        }
+
+        audio.broken.set(false);
+        manager.recover(at + Duration::from_secs(10));
+        let streams = audio.streams.borrow();
+        assert_eq!(streams.len(), 4);
+        assert_eq!(gains(&streams[2].0), [0.7]);
+        assert_eq!(gains(&streams[3].0), [0.4]);
+        held.set_gain(0.9);
+        assert_eq!(gains(&streams[2].0), [0.9]);
+        assert!(manager.take_notices().is_empty(), "told once");
+    }
+
+    #[test]
+    fn a_stream_that_dies_again_at_once_keeps_waiting_longer() {
+        let audio = Rc::new(FakeAudio::default());
+        let mut manager = manager_with(&audio);
+        manager.connect(OutputDescriptor::Synth(None));
+        let die = || {
+            let streams = audio.streams.borrow();
+            streams.last().unwrap().1.store(true, Ordering::Relaxed);
+        };
+        let t0 = Instant::now();
+        die();
+        manager.recover(t0);
+        let t1 = t0 + retry_delay(0);
+        manager.recover(t1);
+        die();
+        manager.recover(t1);
+        assert_eq!(manager.sound.recovery.next, Some(t1 + retry_delay(1)));
+        let t2 = t1 + retry_delay(1);
+        manager.recover(t2);
+        die();
+        manager.recover(t2 + STABLE);
+        assert_eq!(
+            manager.sound.recovery.next,
+            Some(t2 + STABLE + retry_delay(0))
+        );
+    }
+
+    #[test]
+    fn the_sound_messages_fit_their_toast() {
+        use crate::ui::kit::toast::whole_in_a_toast;
+        for pct in [100, 130] {
+            for message in [NO_SOUND, SOUND_STOPPED] {
+                assert!(whole_in_a_toast(message, pct), "{pct}%: {message}");
+            }
+        }
     }
 
     #[test]

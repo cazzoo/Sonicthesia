@@ -2142,7 +2142,8 @@ const REPORT_W: f32 = 560.0;
 const MODAL_PAD: f32 = space::S32;
 const NICKNAME_HINT: &str =
     "Other players see it next to what you share. 3 to 20 letters, digits, - or _.";
-const RECOVERY_NOTE: &str = "Save this code to restore your account on another computer";
+const RECOVERY_NOTE: &str =
+    "Save this code now: it is not shown again. It restores your account on another computer";
 const FIELD_H: f32 = size::CONTROL;
 const BLOCK_GAP_Y: f32 = space::S16;
 const LABEL_GAP: f32 = space::S8;

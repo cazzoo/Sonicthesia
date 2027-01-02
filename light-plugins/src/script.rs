@@ -187,6 +187,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deeply_nested_code_is_an_error() {
+        const N: usize = 100_000;
+        let nest = |open: &str, core: &str, close: &str| {
+            format!("{}{core}{}", open.repeat(N), close.repeat(N))
+        };
+        let bodies = [
+            nest("(", "1", ")"),
+            nest("[", "1", "]"),
+            nest("#{a:", "1", "}"),
+            nest("{", "", "}"),
+            nest("if true {", "", "}"),
+            nest("!", "true", ""),
+            nest("-", "key", ""),
+            nest("if false {} else ", "{}", ""),
+            format!("let x = {};", nest("", "1", "+1")),
+            format!("let x = {};", nest("", "2", "**2")),
+            format!("let x = 0; {}", nest("x = ", "1", "")),
+            format!("let x = {};", nest("`${", "1", "}`")),
+            format!("key{};", ".abs()".repeat(N)),
+            format!("key{};", "[0]".repeat(N)),
+            nest("loop {", "break;", "}"),
+            nest("switch key { _ => ", "1", " }"),
+            nest("|| ", "1", ""),
+        ];
+        // A test thread's stack is small (2 MiB), as a worker thread's is.
+        for body in bodies {
+            let source = format!("fn light(key, colour) {{ {body} }}\nfn dark(key) {{}}");
+            let result = Script::new(&source).and_then(|mut s| s.light(1, [0; 3]));
+            assert!(result.is_err(), "{}", &body[..40]);
+        }
+    }
+
+    #[test]
     fn a_call_past_its_deadline_is_stopped() {
         let mut script =
             Script::new("fn light(key, colour) { let x = 1; }\nfn dark(key) {}").unwrap();

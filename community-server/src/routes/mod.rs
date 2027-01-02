@@ -81,6 +81,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/v1/link/start", post(devices::link_start))
         .route("/v1/link/claim", post(devices::link_claim))
+        .route("/v1/link/recover", post(devices::recover))
+        .route("/v1/space/recovery", put(devices::set_recovery))
         .route("/v1/space", get(space::get).delete(space::delete_space))
         .route("/v1/sync", post(sync::sync))
         .route("/v1/space/songs", post(space::upload))

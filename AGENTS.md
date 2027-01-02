@@ -98,6 +98,8 @@ The synced personal space (on branch `claude/project-thread-3sddws`, awaiting re
 
 Play has six ways to show the notes (falling, 3D highway, sheet music, sheet with falling notes, side scroll, keys only), built on the working branch and awaiting review and merge (plan `docs/superpowers/plans/2026-12-27-note-views.md`, "Note views" in `design/STUDIO_STAGE.md`).
 
+A hardening pass is built on branch `claude/project-thread-ly31mk`, awaiting review and merge (plan `docs/superpowers/plans/2026-12-29-hardening.md`): imported files, damaged saved data, lost devices and hostile requests no longer crash the app, lose the player's data or take down the community server. What it left out is in the carry-forward note, "Hardening pass: open".
+
 A settings fix is also merged. On macOS, settings now live in `~/Library/Application Support/neothesia/settings.ron`, so the library and soundfont folders persist.
 
 ## Next steps

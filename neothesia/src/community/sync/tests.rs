@@ -1133,7 +1133,7 @@ fn two_computers_converge_through_the_real_server() {
     let srv = start_server(|_| {});
     // One client for both: two with one key could sign the same request twice.
     let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-    let account = client.create_account("Alice").unwrap().public_key;
+    let account = client.create_account("Alice", None).unwrap().public_key;
     let run = |d: &Device| sync(&d.conn, &account, &mut Http(&client), None);
 
     let a = Device::with_songs(&["Ode to Joy", "Greensleeves"]);

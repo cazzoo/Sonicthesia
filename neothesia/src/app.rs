@@ -1122,6 +1122,7 @@ impl Sonicthesia {
                 None => {}
             }
         }
+        show_start_up_notices(&mut self.context.toast, self.kids);
         self.context.toast.render();
         let now = get_time();
         if let Some(toast) = self.context.progress_toasts.update(now).cloned() {
@@ -1142,16 +1143,46 @@ fn canvas_frame(width: f32, draw: impl FnOnce()) {
     crate::virtual_resolution::clear_letterbox();
 }
 
+const NO_CONFIG_FOLDER: &str = "Sonicthesia cannot find a folder for your files. Set the \
+                                HOME (or APPDATA) variable and start it again.";
+const PLAYERS_NOT_LOADED: &str = "The player list could not be loaded. Playing as Default.";
+
 /// Point every per-player path at the player chosen last. Call before the first
 /// [`Sonicthesia`] is built.
 fn activate_selected_profile() {
-    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
+    let Some(root) = installation_data_dir() else {
+        log::error!("{NO_CONFIG_FOLDER}");
+        eprintln!("{NO_CONFIG_FOLDER}");
+        std::process::exit(1);
+    };
+    set_active_profile_dir(Some(selected_profile_dir(&root)));
+}
+
+/// The folder of the player chosen last; Default's, with a notice, when the list of players
+/// cannot be loaded or rebuilt.
+fn selected_profile_dir(root: &std::path::Path) -> std::path::PathBuf {
     // A passing read error at launch must not stop the app.
     let profiles = with_retries(3, Duration::from_millis(200), || {
-        crate::profiles::ProfileStore::open(root.clone())
-    })
-    .unwrap_or_else(|e| panic!("could not load local profiles: {e}"));
-    set_active_profile_dir(Some(profiles.active().data_dir.clone()));
+        crate::profiles::ProfileStore::open(root)
+    });
+    match profiles {
+        Ok(profiles) => profiles.active().data_dir.clone(),
+        Err(e) => {
+            log::error!("could not load local profiles: {e}");
+            crate::context::notify(PLAYERS_NOT_LOADED);
+            root.to_path_buf()
+        }
+    }
+}
+
+/// The messages queued while saved data was read, as toasts that stay until closed. A child's
+/// screen is not the place for them: they wait.
+fn show_start_up_notices(toast: &mut crate::ui::toast::ToastManager, kids: bool) {
+    if !kids {
+        for notice in crate::context::take_notices() {
+            toast.error(notice);
+        }
+    }
 }
 
 /// Whether the app starts on "Who's playing?". The dev gallery never does.
@@ -1161,8 +1192,9 @@ fn starts_on_picker(players: usize, dev_kit: bool) -> bool {
 
 /// The first screen. The active profile folder must be set.
 fn launch_stage() -> Stage {
-    let root = installation_data_dir().expect("could not resolve the Sonicthesia config directory");
-    let players = Players::read(&root);
+    let players = installation_data_dir()
+        .map(|root| Players::read(&root))
+        .unwrap_or_default();
     if starts_on_picker(players.list.len(), dev_kit()) {
         Stage::Picking(Box::new(Picker::new(&players)))
     } else {
@@ -1506,6 +1538,22 @@ mod tests {
         assert_eq!(run(0), (true, 1));
         assert_eq!(run(2), (true, 3));
         assert_eq!(run(9), (false, 3));
+    }
+
+    #[test]
+    fn an_unloadable_player_list_starts_on_default_with_a_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the registry should be: it cannot be read or rebuilt.
+        std::fs::create_dir(dir.path().join("profiles.tsv")).unwrap();
+
+        assert_eq!(super::selected_profile_dir(dir.path()), dir.path());
+        assert!(crate::context::has_notice(super::PLAYERS_NOT_LOADED));
+        for pct in [100, 115, 130] {
+            assert!(crate::ui::kit::toast::whole_in_a_toast(
+                super::PLAYERS_NOT_LOADED,
+                pct
+            ));
+        }
     }
 
     #[test]

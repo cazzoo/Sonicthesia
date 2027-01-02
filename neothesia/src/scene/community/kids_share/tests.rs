@@ -30,6 +30,7 @@ fn account(recovery_code: Option<&str>) -> Response {
             nickname: "moonlit_keys".into(),
             public_key: "k".into(),
         },
+        created: recovery_code.is_some(),
         recovery_code: recovery_code.map(str::to_string),
     }
 }

@@ -196,17 +196,23 @@ pub enum Request {
     /// "Get your space back" with a recovery code: look its account up, then download every
     /// song of the space and switch syncing on.
     RestoreSpace(String),
+    /// Replace the recovery code of the account; answered with the new one.
+    NewRecoveryCode,
     DeleteSpace,
     ExportSpace(PathBuf),
 }
 
 pub enum Response {
     Info(ServerInfo),
-    /// The account of this computer; the recovery code is set only right after creating it.
+    /// The account of this computer. `created` right after creating it, with the recovery
+    /// code to show (none when the server kept another one).
     Account {
         account: Account,
+        created: bool,
         recovery_code: Option<String>,
     },
+    /// A new recovery code, to show once. Never stored.
+    RecoveryCode(String),
     /// No key, or the key has no account.
     NoAccount,
     AccountRemoved,
@@ -397,6 +403,7 @@ impl Response {
             Response::Credits(_)
                 | Response::Account { .. }
                 | Response::NoAccount
+                | Response::RecoveryCode(_)
                 | Response::AccountRemoved
                 | Response::Forgotten
                 | Response::Failed {
@@ -412,7 +419,10 @@ impl Response {
             && !self.is_transcribe()
             && !matches!(
                 self,
-                Response::FollowingList(_) | Response::FeedItems(_) | Response::Scores(_)
+                Response::FollowingList(_)
+                    | Response::FeedItems(_)
+                    | Response::Scores(_)
+                    | Response::RecoveryCode(_)
             )
             && !matches!(
                 self,
@@ -468,7 +478,14 @@ pub struct CommunityState {
     /// The personal space: status, last known songs and places, and the sync schedule.
     pub space: space::Space,
     has_server: bool,
+    /// The library of this run is a temporary one: nothing of it is synced.
+    temporary_library: bool,
 }
+
+/// A new account whose key could not be written: the wording of a link and a restore.
+pub const ACCOUNT_KEY_UNSAVED: &str = "This computer could not save its key. Keep your \
+                                       recovery code: you need it after you close the app.";
+const KEY_UNREADABLE: &str = "the key file cannot be read, so no account was made";
 
 /// Answers kept for a scene that has not polled yet.
 const INBOX_LIMIT: usize = 100;
@@ -484,6 +501,7 @@ impl CommunityState {
         let has_key = identity.is_some();
         let space = space::Space::load(base.as_deref());
         let has_server = server.is_some();
+        let temporary_library = crate::context::is_temporary_library(&db_path);
         let client = Client::new(server.unwrap_or_default().to_string(), identity);
         let spawned = std::thread::Builder::new()
             .name("community".into())
@@ -536,6 +554,7 @@ impl CommunityState {
             app_events: Vec::new(),
             space,
             has_server,
+            temporary_library,
         }
     }
 
@@ -692,7 +711,7 @@ impl Worker {
                     error,
                 },
             },
-            Request::LoadAccount | Request::RefreshAccount => self.load_account(None),
+            Request::LoadAccount | Request::RefreshAccount => self.load_account(),
             Request::CreateAccount(nick) => self.create_account(&nick),
             Request::DeleteAccount => match self.client.delete_account() {
                 Ok(()) => {
@@ -921,6 +940,10 @@ impl Worker {
                     error,
                 },
             },
+            // A temporary library holds none of the player's totals.
+            Request::PushStats(_) if crate::context::is_temporary_library(&self.db_path) => {
+                Response::StatsPushed
+            }
             Request::PushStats(s) => match self.client.put_stats(&s) {
                 Ok(()) => Response::StatsPushed,
                 Err(error) => Response::Failed {
@@ -958,6 +981,7 @@ impl Worker {
             },
             Request::LinkClaim { code, name } => self.link_claim(&code, &name),
             Request::RestoreSpace(code) => self.restore_space(&code),
+            Request::NewRecoveryCode => self.new_recovery_code(),
             Request::DeleteSpace => self.delete_space(),
             Request::ExportSpace(path) => self.export_space(path),
         }
@@ -1051,17 +1075,39 @@ impl Worker {
         true
     }
 
+    /// Whether [`save_key`](Self::save_key) can be expected to work.
+    fn can_save_key(&self) -> bool {
+        self.base.as_ref().is_none_or(|b| {
+            keystore::check_writable(&keystore::key_path_in(b))
+                .inspect_err(|e| log::warn!("the key cannot be saved: {e}"))
+                .is_ok()
+        })
+    }
+
+    /// Remove the key file, only when it holds the key that is signed in.
     fn forget_key(&self) {
         if let Some(b) = &self.base {
-            let _ = keystore::forget_at(&keystore::key_path_in(b));
+            let path = keystore::key_path_in(b);
+            let stored = keystore::load_at(&path).map(|id| id.public_hex());
+            if stored.is_some() && stored == self.client.identity().map(Identity::public_hex) {
+                let _ = keystore::forget_at(&path);
+            }
         }
+    }
+
+    /// A key file that is there but cannot be read: it may hold the player's only key.
+    fn key_unreadable(&self) -> bool {
+        self.base.as_ref().is_some_and(|b| {
+            keystore::read_at(&keystore::key_path_in(b))
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::InvalidData)
+        })
     }
 
     fn db(&self) -> Option<rusqlite::Connection> {
         rusqlite::Connection::open(&self.db_path).ok()
     }
 
-    fn load_account(&mut self, recovery_code: Option<String>) -> Response {
+    fn load_account(&mut self) -> Response {
         if self.client.identity().is_none() {
             return Response::NoAccount;
         }
@@ -1070,7 +1116,8 @@ impl Worker {
                 self.account = Some(account.public_key.clone());
                 Response::Account {
                     account,
-                    recovery_code,
+                    created: false,
+                    recovery_code: None,
                 }
             }
             Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::NotFound => {
@@ -1095,13 +1142,31 @@ impl Worker {
         let fresh = self.client.identity().is_none();
         let previous = self.client.identity().map(keystore::duplicate);
         if fresh {
+            if self.key_unreadable() {
+                return Response::Failed {
+                    op: Op::Account,
+                    error: ClientError::BadResponse(KEY_UNREADABLE.into()),
+                };
+            }
             self.set_identity(Some(Identity::generate()));
         }
-        match self.client.create_account(nick) {
-            Ok(account) => {
+        // The recovery code is a key of its own: only its public half leaves, and nothing
+        // here keeps it.
+        let recovery = Identity::generate();
+        let public = recovery.public_hex();
+        match self.client.create_account(nick, Some(&public)) {
+            Ok(created) => {
                 let id = self.client.identity().expect("identity set above");
-                self.save_key(id);
-                let code = id.recovery_code();
+                if !self.save_key(id) {
+                    crate::context::notify(ACCOUNT_KEY_UNSAVED);
+                }
+                // An account that was there already kept its first code: ours is not one.
+                let code = (created.recovery_key.as_deref() == Some(public.as_str()))
+                    .then(|| recovery.recovery_code());
+                let account = Account {
+                    nickname: created.nickname,
+                    public_key: created.public_key,
+                };
                 self.account = Some(account.public_key.clone());
                 // Names this computer in the list of devices; it can be renamed there.
                 if let Err(e) = self.client.rename_device(space::default_device_name()) {
@@ -1109,7 +1174,8 @@ impl Worker {
                 }
                 Response::Account {
                     account,
-                    recovery_code: Some(code),
+                    created: true,
+                    recovery_code: code,
                 }
             }
             Err(error) => {

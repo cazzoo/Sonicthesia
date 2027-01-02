@@ -26,7 +26,10 @@ impl TempoTrack {
             for event in events.iter() {
                 pulses += event.delta.as_int() as u64;
 
-                if let TrackEventKind::Meta(MetaMessage::Tempo(t)) = &event.kind {
+                // A tempo of 0 would stop time: the running tempo stays.
+                if let TrackEventKind::Meta(MetaMessage::Tempo(t)) = &event.kind
+                    && t.as_int() > 0
+                {
                     tempo_events.insert(
                         pulses,
                         TempoEvent {
