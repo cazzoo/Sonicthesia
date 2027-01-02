@@ -4,7 +4,9 @@
 //! Compiled for the browser and for the native tests of this crate.
 //!
 //! No shared memory is offered, so WAL is not available: `PRAGMA journal_mode = WAL`
-//! leaves the rollback journal in place without an error.
+//! leaves the rollback journal in place without an error. A database that a desktop left
+//! in WAL mode says so in its header: it is read as a rollback journal one, which it is
+//! once its log has been folded in, and the next write records that.
 
 use std::{
     collections::HashMap,
@@ -44,6 +46,8 @@ struct Open {
     file: File,
     /// Removed on close.
     delete: Option<PathBuf>,
+    /// The log beside a main database file.
+    wal: Option<PathBuf>,
     level: c_int,
 }
 
@@ -146,8 +150,8 @@ unsafe extern "C" fn x_open(
     unsafe {
         (*file).pMethods = std::ptr::null();
         let vfs = vfs_data(vfs);
-        let (opened, delete) = if name.is_null() {
-            (vfs.fs.anonymous(), None)
+        let (opened, delete, wal) = if name.is_null() {
+            (vfs.fs.anonymous(), None, None)
         } else {
             let Some(path) = path_of(name) else {
                 return ffi::SQLITE_CANTOPEN;
@@ -163,13 +167,19 @@ unsafe extern "C" fn x_open(
                 Ok(f) if f.metadata().is_ok_and(|m| m.is_file()) => f,
                 _ => return ffi::SQLITE_CANTOPEN,
             };
+            let wal = (flags & ffi::SQLITE_OPEN_MAIN_DB != 0).then(|| {
+                let mut wal = path.clone().into_os_string();
+                wal.push("-wal");
+                PathBuf::from(wal)
+            });
             let delete = (flags & ffi::SQLITE_OPEN_DELETEONCLOSE != 0).then_some(path);
-            (opened, delete)
+            (opened, delete, wal)
         };
         let open = Box::new(Open {
             vfs,
             file: opened,
             delete,
+            wal,
             level: ffi::SQLITE_LOCK_NONE,
         });
         let handle = file.cast::<Handle>();
@@ -223,11 +233,29 @@ unsafe extern "C" fn x_read(
     if result.is_err() {
         return ffi::SQLITE_IOERR_READ;
     }
+    leave_wal_mode(open, offset, &mut buffer[..filled]);
     if filled < buffer.len() {
         buffer[filled..].fill(0);
         return ffi::SQLITE_IOERR_SHORT_READ;
     }
     ffi::SQLITE_OK
+}
+
+/// The header's write and read versions: 2 asks for WAL, which this file system cannot do.
+/// A log with anything in it holds changes the file does not have: then say nothing else,
+/// and let SQLite fail rather than lose them.
+fn leave_wal_mode(open: &Open, offset: ffi::sqlite3_int64, read: &mut [u8]) {
+    let Some(wal) = &open.wal else { return };
+    let versions = (18..20).filter_map(|at| usize::try_from(at - offset).ok());
+    let asks_for_wal = versions.clone().any(|i| read.get(i) == Some(&2));
+    if !asks_for_wal || open.vfs.fs.metadata(wal).is_ok_and(|m| m.len() > 0) {
+        return;
+    }
+    for i in versions {
+        if let Some(byte @ 2) = read.get_mut(i) {
+            *byte = 1;
+        }
+    }
 }
 
 unsafe extern "C" fn x_write(
@@ -560,6 +588,50 @@ mod tests {
             .unwrap();
         assert_eq!(mode, "delete");
         db.execute_batch("CREATE TABLE t(x)").unwrap();
+    }
+
+    /// A database as a desktop leaves it: in WAL mode, its log folded in and removed.
+    fn desktop_database() -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.db");
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        db.execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1), (2);")
+            .unwrap();
+        drop(db);
+        std::fs::read(path).unwrap()
+    }
+
+    #[test]
+    fn a_database_from_a_desktop_in_wal_mode_opens() {
+        let bytes = desktop_database();
+        assert_eq!(bytes[18..20], [2, 2]);
+        let dir = folder("from-desktop");
+        let (path, read_only) = (format!("{dir}/a.db"), format!("{dir}/b.db"));
+        fs().write(&path, &bytes).unwrap();
+        fs().write(&read_only, &bytes).unwrap();
+
+        let db = open(&path);
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        assert_eq!(count(&db), 2);
+        db.execute_batch("INSERT INTO t VALUES (3)").unwrap();
+        drop(db);
+        assert_eq!(fs().read(&path).unwrap()[18..20], [1, 1]);
+        assert_eq!(count(&open(&path)), 3);
+
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY;
+        let db = Connection::open_with_flags_and_vfs(&read_only, flags, NAME).unwrap();
+        assert_eq!(count(&db), 2);
+        assert_eq!(fs().read(&read_only).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_database_with_changes_left_in_its_log_is_not_opened_without_them() {
+        let path = format!("{}/a.db", folder("left-in-wal"));
+        fs().write(&path, desktop_database()).unwrap();
+        fs().write(format!("{path}-wal"), b"not folded in").unwrap();
+        let db = open(&path);
+        assert!(db.query_row("SELECT count(*) FROM t", [], |_| Ok(())).is_err());
     }
 
     #[test]

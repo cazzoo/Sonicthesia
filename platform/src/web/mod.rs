@@ -2,16 +2,18 @@
 
 pub mod dialog;
 pub mod fs;
+pub mod host;
+pub mod storage;
 pub mod task;
 
-/// Opens `url` in a new tab.
+/// Opens `url` in a new tab. When the browser blocks that, the page shows the link and
+/// this is an error.
 pub fn open_url(url: &str) -> std::io::Result<()> {
-    let failed = || std::io::Error::other("the browser did not open the page");
-    web_sys::window()
-        .ok_or_else(failed)?
-        .open_with_url_and_target_and_features(url, "_blank", "noopener")
-        .map(drop)
-        .map_err(|_| failed())
+    if host::open_url(url) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("the browser did not open the page"))
+    }
 }
 
 pub mod process {

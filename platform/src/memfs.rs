@@ -1015,20 +1015,17 @@ impl MemFs {
         changes
     }
 
-    /// Saving `changes` failed: the next [`take_dirty`](Self::take_dirty) offers them again.
+    /// Saving `changes` failed: the next [`take_dirty`](Self::take_dirty) offers them again,
+    /// as the tree is by then. A path removed in the meantime is offered as a removal: the
+    /// saved copy may still hold an older version of it.
     pub fn unsaved(&self, changes: &[Change]) {
         let mut tree = lock(&self.0.tree);
         for change in changes {
-            match change {
-                Change::Put { path, .. } | Change::Mkdir { path } => {
-                    tree.persisted.remove(&*String::from_utf8_lossy(path));
-                }
-                // Version 0 is no file's: whatever is there now differs from it.
-                Change::Delete { path } => {
-                    tree.persisted
-                        .insert(String::from_utf8_lossy(path).into_owned(), Stamp::File(0));
-                }
-            }
+            let (Change::Put { path, .. } | Change::Mkdir { path } | Change::Delete { path }) =
+                change;
+            // Version 0 is no file's: whatever is there now differs from it.
+            tree.persisted
+                .insert(String::from_utf8_lossy(path).into_owned(), Stamp::File(0));
         }
         self.0.touched();
     }
@@ -1201,6 +1198,21 @@ mod tests {
         let first = fs.take_dirty();
         fs.unsaved(&first);
         assert_eq!(fs.take_dirty(), first);
+    }
+
+    #[test]
+    fn a_file_removed_while_its_save_was_failing_is_removed_from_the_saved_copy() {
+        let fs = MemFs::new();
+        fs.write("/f", "one").unwrap();
+        fs.take_dirty();
+        fs.write("/f", "two").unwrap();
+        fs.create_dir("/d").unwrap();
+        let failed = fs.take_dirty();
+        fs.remove_file("/f").unwrap();
+        fs.remove_dir("/d").unwrap();
+        fs.unsaved(&failed);
+        assert_eq!(fs.take_dirty(), [delete("/f"), delete("/d")]);
+        assert!(fs.take_dirty().is_empty());
     }
 
     #[test]

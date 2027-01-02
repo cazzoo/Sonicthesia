@@ -5,10 +5,10 @@
 //! signatures over an in-memory file tree ([`memfs`]) and the browser's own APIs.
 //!
 //! Shared code must reach the file system, clocks, threads, dialogs and the network only
-//! through this crate; `clippy.toml` at the workspace root enforces it.
-// This crate is the one place allowed to use what `clippy.toml` bans elsewhere.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+//! through this crate; `tests/web_safe_sources.rs` enforces it.
 
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod flush_schedule;
 mod http_types;
 pub mod memfs;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -24,7 +24,16 @@ pub use native::{fs, process, task};
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::{dialog, fs, http, open_url, process, task};
+pub use web::{dialog, fs, host, http, open_url, process, storage, task};
+
+/// Saving the player's files: the disk does it natively.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod storage {
+    /// A message for the player about saving, once. Never one natively.
+    pub fn take_notice() -> Option<&'static str> {
+        None
+    }
+}
 
 /// Clocks: `std::time` natively, the browser's clocks on the web.
 pub mod time {
@@ -53,6 +62,9 @@ pub struct Caps {
     pub audio_device_choice: bool,
     /// Songs and options can be given on the command line.
     pub desktop_launch_args: bool,
+    /// Typing may need an on-screen keyboard that the game has to ask for, and text then
+    /// arrives composed, as from an input method.
+    pub soft_keyboard: bool,
 }
 
 pub const fn caps() -> Caps {
@@ -61,6 +73,7 @@ pub const fn caps() -> Caps {
         folders: desktop,
         audio_device_choice: desktop,
         desktop_launch_args: desktop,
+        soft_keyboard: !desktop,
     }
 }
 
