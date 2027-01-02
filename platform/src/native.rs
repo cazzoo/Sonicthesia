@@ -50,6 +50,14 @@ pub mod task {
         time::Duration,
     };
 
+    /// Runs `step` on its own thread, again and again until it says to stop.
+    pub fn spawn_steps(
+        name: &str,
+        mut step: impl FnMut() -> ControlFlow<()> + Send + 'static,
+    ) -> io::Result<()> {
+        spawn(name, move || while step().is_continue() {})
+    }
+
     /// Runs `f` on its own thread.
     pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
         std::thread::Builder::new()

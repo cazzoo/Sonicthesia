@@ -23,6 +23,22 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
         .map_err(|_| failed())
 }
 
+/// Runs `step` until it says to stop, each time on a later tick: a long job done a piece
+/// at a time, so that the page draws and answers in between.
+pub fn spawn_steps(
+    name: &str,
+    mut step: impl FnMut() -> ControlFlow<()> + Send + 'static,
+) -> io::Result<()> {
+    let again = name.to_string();
+    spawn(name, move || {
+        if step().is_continue()
+            && let Err(e) = spawn_steps(&again, step)
+        {
+            log::error!("{e}");
+        }
+    })
+}
+
 pub fn spawn_async(_name: &str, future: impl Future<Output = ()> + 'static) -> io::Result<()> {
     wasm_bindgen_futures::spawn_local(future);
     Ok(())

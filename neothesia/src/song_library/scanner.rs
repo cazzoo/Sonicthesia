@@ -117,35 +117,63 @@ impl SongScanner {
         repository: &dyn crate::song_library::database::SongRepository,
         progress: Option<&dyn ProgressCallback>,
     ) -> ScanSummary {
-        let files = self.scan_directories(directories);
-        let total = files.len();
-        let mut summary = ScanSummary::default();
+        let mut run = IndexRun::new(self.scan_directories(directories));
+        while self.index_next(&mut run, repository, progress) {}
+        run.summary
+    }
 
-        for (idx, path) in files.iter().enumerate() {
-            if self.cancelled() {
-                break;
-            }
-            if let Some(prog) = progress {
-                prog.on_file_scanned(path);
-                prog.on_progress(idx + 1, total, &path.display().to_string());
-            }
-
-            match self.parser.parse_metadata(path) {
-                Ok(mut metadata) => {
-                    metadata.cover_path = crate::ui::kit::images::find_cover(path);
-                    match repository.upsert_song(&metadata, path) {
-                        Ok(_) => summary.songs_added += 1,
-                        Err(e) => summary.errors.push(format!("{}: {}", path.display(), e)),
-                    }
-                }
-                Err(e) => {
-                    summary.errors.push(format!("{}: {}", path.display(), e));
-                    summary.songs_skipped += 1;
-                }
-            }
+    /// Indexes one more file of `run`. `false` when there is none left, or on cancel.
+    pub fn index_next(
+        &self,
+        run: &mut IndexRun,
+        repository: &dyn crate::song_library::database::SongRepository,
+        progress: Option<&dyn ProgressCallback>,
+    ) -> bool {
+        let total = run.files.len();
+        let Some(path) = run.files.get(run.next) else {
+            return false;
+        };
+        if self.cancelled() {
+            return false;
+        }
+        run.next += 1;
+        if let Some(prog) = progress {
+            prog.on_file_scanned(path);
+            prog.on_progress(run.next, total, &path.display().to_string());
         }
 
-        summary
+        let summary = &mut run.summary;
+        match self.parser.parse_metadata(path) {
+            Ok(mut metadata) => {
+                metadata.cover_path = crate::ui::kit::images::find_cover(path);
+                match repository.upsert_song(&metadata, path) {
+                    Ok(_) => summary.songs_added += 1,
+                    Err(e) => summary.errors.push(format!("{}: {}", path.display(), e)),
+                }
+            }
+            Err(e) => {
+                summary.errors.push(format!("{}: {}", path.display(), e));
+                summary.songs_skipped += 1;
+            }
+        }
+        true
+    }
+}
+
+/// The files of one indexing and how far it has got.
+pub struct IndexRun {
+    files: Vec<PathBuf>,
+    next: usize,
+    pub summary: ScanSummary,
+}
+
+impl IndexRun {
+    pub fn new(files: Vec<PathBuf>) -> Self {
+        Self {
+            files,
+            next: 0,
+            summary: ScanSummary::default(),
+        }
     }
 }
 
