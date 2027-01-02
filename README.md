@@ -54,6 +54,8 @@ cargo web            # build, then serve on http://localhost:8080
 
 `--build` only builds, into `target/web/`; `--debug` builds faster; `--port N` serves elsewhere. The first build installs the matching `wasm-bindgen` into `target/web-tools`. With `wasm-opt` on the `PATH` the download gets smaller. Any static host works for `target/web/`, over HTTPS. With the page served, `node web/tests/smoke.js http://localhost:8080` runs the browser smoke test (needs Playwright).
 
+In the browser, sound starts with the first click or key. MIDI keyboards work in Chrome, Edge and Firefox on a computer and in Chrome on Android, after you allow MIDI. Both need HTTPS or `localhost`.
+
 ## Try a pull request
 
 Launch the build of any open pull request or branch with one command. You need a clone of this repository, Rust, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). On Linux you also need `unzip`.
