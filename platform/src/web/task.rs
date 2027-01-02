@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+use futures_channel::mpsc::{UnboundedSender, unbounded};
+use futures_util::StreamExt;
 use wasm_bindgen::{JsCast, closure::Closure};
 
 /// Runs `f` on a later tick.
@@ -46,6 +48,49 @@ pub fn spawn_async(_name: &str, future: impl Future<Output = ()> + 'static) -> i
 
 /// The page must never wait: this does nothing.
 pub fn sleep(_duration: Duration) {}
+
+/// Resolves on a later tick: what is on screen can be drawn first.
+async fn next_tick() {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback(&resolve);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
+/// The sending end of an [`async_worker`].
+pub struct AsyncWorker<T> {
+    queue: UnboundedSender<T>,
+}
+
+impl<T> AsyncWorker<T> {
+    /// Gives the request back if the worker is gone.
+    pub fn send(&self, request: T) -> Result<(), T> {
+        self.queue
+            .unbounded_send(request)
+            .map_err(|e| e.into_inner())
+    }
+}
+
+/// Handles requests with a future each, one at a time and in order: the next one starts when
+/// the one before is done, however long it waits. As natively, it ends once the sender is
+/// dropped and what was sent has been handled, or when `step` says `Break`.
+pub fn async_worker<T: Send + 'static>(
+    _name: &str,
+    mut step: impl AsyncFnMut(T) -> ControlFlow<()> + Send + 'static,
+) -> io::Result<AsyncWorker<T>> {
+    let (queue, mut requests) = unbounded();
+    wasm_bindgen_futures::spawn_local(async move {
+        while let Some(request) = requests.next().await {
+            next_tick().await;
+            if step(request).await.is_break() {
+                break;
+            }
+        }
+    });
+    Ok(AsyncWorker { queue })
+}
 
 // `Send` as natively, although there is one thread: owners of a `Worker` move it into
 // closures that must be `Send`.

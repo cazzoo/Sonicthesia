@@ -50,6 +50,18 @@ pub mod task {
         time::Duration,
     };
 
+    /// An [`async_worker`] is a thread here, so it is a [`Worker`].
+    pub type AsyncWorker<T> = Worker<T>;
+
+    /// A [`worker`] whose requests are handled by a future, one at a time, in order. The
+    /// thread blocks on each; futures of this crate never pend here.
+    pub fn async_worker<T: Send + 'static>(
+        name: &str,
+        mut step: impl AsyncFnMut(T) -> ControlFlow<()> + Send + 'static,
+    ) -> io::Result<AsyncWorker<T>> {
+        worker(name, move |request, _| pollster::block_on(step(request)))
+    }
+
     /// Runs `step` on its own thread, again and again until it says to stop.
     pub fn spawn_steps(
         name: &str,
@@ -151,6 +163,10 @@ pub mod dialog {
     }
 }
 
+/// What to tell the player when [`open_url`] fails.
+#[cfg(feature = "desktop")]
+pub const OPEN_URL_FAILED: &str = "Could not open your browser";
+
 /// Opens `url` in the player's browser.
 #[cfg(feature = "desktop")]
 pub fn open_url(url: &str) -> std::io::Result<()> {
@@ -159,35 +175,62 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
 
 #[cfg(feature = "desktop")]
 pub mod http {
-    use std::time::Duration;
+    use std::{sync::LazyLock, time::Duration};
 
     pub use crate::http_types::{Error, Method, Response};
 
-    /// One request. Any HTTP status is a response; `Err` means no answer came.
-    /// Natively this blocks while it runs and never pends.
+    /// One connection pool for the whole program, so that connections are used again.
+    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            // A signed request goes to the address asked and nowhere else.
+            .max_redirects(0)
+            .build()
+            .into()
+    });
+
+    /// One request. Any HTTP status is a response, a redirect included (it is never
+    /// followed); `Err` means no answer came. `timeout` covers the whole exchange and an
+    /// answer body over `max_body` bytes is no answer. Natively this blocks while it runs and
+    /// never pends.
     pub async fn request(
         method: Method,
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
         timeout: Duration,
+        max_body: u64,
     ) -> Result<Response, Error> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .http_status_as_error(false)
-            .build()
-            .into();
         let mut builder = ureq::http::Request::builder()
             .method(method.as_str())
             .uri(url);
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
-        let failed = |e: &dyn std::fmt::Display| Error::Unreachable(e.to_string());
-        let request = builder
-            .body(body.unwrap_or_default())
-            .map_err(|e| failed(&e))?;
-        let mut response = agent.run(request).map_err(|e| failed(&e))?;
+        let bad = |e: &dyn std::fmt::Display| Error::BadAddress(e.to_string());
+        let result = match body {
+            Some(body) => {
+                let request = builder.body(body).map_err(|e| bad(&e))?;
+                let request = AGENT
+                    .configure_request(request)
+                    .timeout_global(Some(timeout))
+                    .build();
+                AGENT.run(request)
+            }
+            None => {
+                let request = builder.body(()).map_err(|e| bad(&e))?;
+                let request = AGENT
+                    .configure_request(request)
+                    .timeout_global(Some(timeout))
+                    .build();
+                AGENT.run(request)
+            }
+        };
+        let failed = |e: ureq::Error| match e {
+            ureq::Error::BadUri(e) => Error::BadAddress(e),
+            e => Error::Unreachable(e.to_string()),
+        };
+        let mut response = result.map_err(failed)?;
         let status = response.status().as_u16();
         let headers = response
             .headers()
@@ -197,11 +240,94 @@ pub mod http {
                 (n.as_str().to_string(), value)
             })
             .collect();
-        let body = response.body_mut().read_to_vec().map_err(|e| failed(&e))?;
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(max_body)
+            .read_to_vec()
+            .map_err(failed)?;
         Ok(Response {
             status,
             headers,
             body,
         })
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+mod tests {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        ops::ControlFlow,
+        sync::mpsc::channel,
+        time::Duration,
+    };
+
+    use super::{http, task};
+
+    /// A server that gives `response` to one request; returns its address.
+    fn one_answer(response: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let _ = s.read(&mut [0; 4096]);
+                let _ = s.write_all(response.as_bytes());
+            }
+        });
+        url
+    }
+
+    fn get(url: &str, max_body: u64) -> Result<http::Response, http::Error> {
+        pollster::block_on(http::request(
+            http::Method::Get,
+            url,
+            &[],
+            None,
+            Duration::from_secs(5),
+            max_body,
+        ))
+    }
+
+    #[test]
+    fn an_answer_over_the_limit_is_no_answer() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfour";
+        assert_eq!(get(&one_answer(ok.into()), 4).unwrap().body, b"four");
+        assert!(matches!(
+            get(&one_answer(ok.into()), 3),
+            Err(http::Error::Unreachable(_))
+        ));
+    }
+
+    #[test]
+    fn a_redirect_is_the_answer_and_an_error_status_is_one_too() {
+        let moved = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/\r\n\
+                     Content-Length: 0\r\nConnection: close\r\n\r\n";
+        assert_eq!(get(&one_answer(moved.into()), 10).unwrap().status, 302);
+        let missing = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        assert_eq!(get(&one_answer(missing.into()), 10).unwrap().status, 404);
+        assert!(matches!(
+            get("not an address", 10),
+            Err(http::Error::BadAddress(_) | http::Error::Unreachable(_))
+        ));
+    }
+
+    #[test]
+    fn an_async_worker_handles_one_request_at_a_time_in_order() {
+        let (done, results) = channel();
+        let mut total = 0;
+        let worker = task::async_worker("test", async move |n: u32| {
+            std::future::ready(()).await;
+            total += n;
+            done.send(total).unwrap();
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        for n in [1, 2, 3] {
+            worker.send(n).unwrap();
+        }
+        drop(worker);
+        assert_eq!(results.iter().collect::<Vec<_>>(), [1, 3, 6]);
     }
 }

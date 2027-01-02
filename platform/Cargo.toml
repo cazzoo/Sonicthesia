@@ -20,11 +20,14 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 webbrowser = { version = "1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
     "Document",
+    "Location",
     "PageTransitionEvent",
     "VisibilityState",
     "Window",

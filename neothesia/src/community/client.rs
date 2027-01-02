@@ -1,4 +1,5 @@
-//! Blocking HTTP client for the community server. Always called from the worker thread.
+//! HTTP client for the community server, over [`platform::http`]. Always called from the
+//! worker: natively a thread where no call pends, in a browser a task of the page's one thread.
 
 use super::server_url::is_safe_url;
 use community_proto::api::{
@@ -14,6 +15,7 @@ use community_proto::space::{
 };
 use community_proto::sync::{SyncRequest, SyncResponse};
 use kids_pack::PackKind;
+use platform::http::{self, Method};
 use serde::de::DeserializeOwned;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -40,8 +42,6 @@ pub type ClientResult<T> = Result<T, ClientError>;
 pub struct Client {
     base: String,
     identity: Option<Identity>,
-    #[cfg(not(target_arch = "wasm32"))]
-    agent: ureq::Agent,
     /// Last signing time: two identical requests must never share a signature (replay check).
     last_time: std::sync::atomic::AtomicI64,
 }
@@ -133,19 +133,9 @@ pub fn multipart(file: &[u8], meta: &impl serde::Serialize) -> (String, Vec<u8>)
 
 impl Client {
     pub fn new(base: String, identity: Option<Identity>) -> Client {
-        #[cfg(not(target_arch = "wasm32"))]
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .http_status_as_error(false)
-            // A signed request goes to the configured server and nowhere else.
-            .max_redirects(0)
-            .build()
-            .into();
         Client {
             base: base.trim().trim_end_matches('/').to_string(),
             identity,
-            #[cfg(not(target_arch = "wasm32"))]
-            agent,
             last_time: 0.into(),
         }
     }
@@ -159,21 +149,22 @@ impl Client {
     }
 
     /// Send a request (signed when `sign` is set) and return its successful body.
-    fn send(
+    async fn send(
         &self,
-        method: &str,
+        method: Method,
         path: &str,
         sign: bool,
         content_type: Option<&str>,
         body: &[u8],
     ) -> ClientResult<Vec<u8>> {
         self.send_with(method, path, sign, content_type, body, &[])
+            .await
     }
 
     /// `send` with extra request headers.
-    fn send_with(
+    async fn send_with(
         &self,
-        method: &str,
+        method: Method,
         path: &str,
         sign: bool,
         content_type: Option<&str>,
@@ -201,12 +192,14 @@ impl Client {
             })?;
             let t = now().max(self.last_time.load(Ordering::SeqCst) + 1);
             self.last_time.store(t, Ordering::SeqCst);
-            let h = id.sign_request(method, route, t, body);
+            let h = id.sign_request(method.as_str(), route, t, body);
             headers.push(("X-Key", h.key));
             headers.push(("X-Time", h.time.to_string()));
             headers.push(("X-Sig", h.sig));
         }
-        let (status, bytes) = self.transport(method, &url, &headers, content_type, body)?;
+        let (status, bytes) = self
+            .transport(method, &url, &headers, content_type, body)
+            .await?;
         if (200..300).contains(&status) {
             return Ok(bytes);
         }
@@ -219,88 +212,42 @@ impl Client {
     }
 
     /// The request as it goes on the wire: the status and body of whatever answered.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn transport(
+    async fn transport(
         &self,
-        method: &str,
+        method: Method,
         url: &str,
         headers: &[(&str, String)],
         content_type: Option<&str>,
         body: &[u8],
     ) -> ClientResult<(u16, Vec<u8>)> {
-        let result = match method {
-            "GET" | "DELETE" => {
-                let mut r = if method == "GET" {
-                    self.agent.get(url)
-                } else {
-                    self.agent.delete(url)
-                };
-                for (k, v) in headers {
-                    r = r.header(*k, v);
-                }
-                r.call()
-            }
-            _ => {
-                let mut r = if method == "PUT" {
-                    self.agent.put(url)
-                } else {
-                    self.agent.post(url)
-                };
-                for (k, v) in headers {
-                    r = r.header(*k, v);
-                }
-                if let Some(ct) = content_type {
-                    r = r.header("Content-Type", ct);
-                }
-                if body.len() > UPLOAD_SLOW_FROM {
-                    // A recording is megabytes: give a slow connection time.
-                    r.config()
-                        .timeout_global(Some(upload_timeout(body.len())))
-                        .build()
-                        .send(body)
-                } else {
-                    r.send(body)
-                }
-            }
+        let mut headers: Vec<(&str, &str)> =
+            headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let body = matches!(method, Method::Post | Method::Put).then_some(body);
+        if let Some(ct) = content_type.filter(|_| body.is_some()) {
+            headers.push(("Content-Type", ct));
+        }
+        // A recording is megabytes: give a slow connection time.
+        let timeout = match body {
+            Some(body) if body.len() > UPLOAD_SLOW_FROM => upload_timeout(body.len()),
+            _ => TIMEOUT,
         };
-        let mut resp = match result {
-            Ok(r) => r,
-            Err(ureq::Error::BadUri(e)) => return Err(ClientError::BadResponse(e)),
-            Err(_) => return Err(ClientError::Unreachable),
-        };
-        let status = resp.status().as_u16();
-        let bytes = resp
-            .body_mut()
-            .with_config()
-            .limit(MAX_DOWNLOAD)
-            .read_to_vec()
-            .map_err(|_| ClientError::Unreachable)?;
-        Ok((status, bytes))
-    }
-
-    /// No network in the browser yet.
-    #[cfg(target_arch = "wasm32")]
-    fn transport(
-        &self,
-        _method: &str,
-        _url: &str,
-        _headers: &[(&str, String)],
-        _content_type: Option<&str>,
-        _body: &[u8],
-    ) -> ClientResult<(u16, Vec<u8>)> {
-        Err(ClientError::Unreachable)
+        match http::request(method, url, &headers, body, timeout, MAX_DOWNLOAD).await {
+            Ok(response) => Ok((response.status, response.body)),
+            Err(http::Error::BadAddress(e)) => Err(ClientError::BadResponse(e)),
+            Err(http::Error::Unreachable(_)) => Err(ClientError::Unreachable),
+        }
     }
 
     fn json<T: DeserializeOwned>(bytes: &[u8]) -> ClientResult<T> {
         serde_json::from_slice(bytes).map_err(|e| ClientError::BadResponse(e.to_string()))
     }
 
-    pub fn info(&self) -> ClientResult<ServerInfo> {
-        Self::json(&self.send("GET", "/v1/info", false, None, b"")?)
+    pub async fn info(&self) -> ClientResult<ServerInfo> {
+        Self::json(&self.send(Method::Get, "/v1/info", false, None, b"").await?)
     }
 
     /// `recovery_key` is the public half of the recovery code made for the new account.
-    pub fn create_account(
+    pub async fn create_account(
         &self,
         nick: &str,
         recovery_key: Option<&str>,
@@ -310,55 +257,79 @@ impl Client {
             recovery_key: recovery_key.map(str::to_string),
         })
         .expect("serialises");
-        Self::json(&self.send(
-            "POST",
-            "/v1/accounts",
-            true,
-            Some("application/json"),
-            &body,
-        )?)
+        Self::json(
+            &self
+                .send(
+                    Method::Post,
+                    "/v1/accounts",
+                    true,
+                    Some("application/json"),
+                    &body,
+                )
+                .await?,
+        )
     }
 
     /// The account registered for this identity's key.
-    pub fn account_for_key(&self) -> ClientResult<Account> {
+    pub async fn account_for_key(&self) -> ClientResult<Account> {
         let key = self
             .identity
             .as_ref()
             .map(|i| i.public_hex())
             .ok_or(ClientError::BadResponse("no key".into()))?;
-        Self::json(&self.send(
-            "GET",
-            &format!("/v1/accounts/by-key/{key}"),
-            false,
-            None,
-            b"",
-        )?)
+        Self::json(
+            &self
+                .send(
+                    Method::Get,
+                    &format!("/v1/accounts/by-key/{key}"),
+                    false,
+                    None,
+                    b"",
+                )
+                .await?,
+        )
     }
 
-    pub fn delete_account(&self) -> ClientResult<()> {
-        self.send("DELETE", "/v1/accounts/me", true, None, b"")
+    pub async fn delete_account(&self) -> ClientResult<()> {
+        self.send(Method::Delete, "/v1/accounts/me", true, None, b"")
+            .await
             .map(|_| ())
     }
 
     /// `POST /v1/sync`.
-    pub fn sync(&self, req: &SyncRequest) -> ClientResult<SyncResponse> {
+    pub async fn sync(&self, req: &SyncRequest) -> ClientResult<SyncResponse> {
         let body = serde_json::to_vec(req).expect("serialises");
-        Self::json(&self.send("POST", "/v1/sync", true, Some("application/json"), &body)?)
+        Self::json(
+            &self
+                .send(
+                    Method::Post,
+                    "/v1/sync",
+                    true,
+                    Some("application/json"),
+                    &body,
+                )
+                .await?,
+        )
     }
 
     /// Delete the online space: songs and synced records.
-    pub fn delete_space(&self) -> ClientResult<()> {
-        self.send("DELETE", "/v1/space", true, None, b"")
+    pub async fn delete_space(&self) -> ClientResult<()> {
+        self.send(Method::Delete, "/v1/space", true, None, b"")
+            .await
             .map(|_| ())
     }
 
-    pub fn list(&self, kind: ItemKind, q: &ListQuery) -> ClientResult<ListPage> {
+    pub async fn list(&self, kind: ItemKind, q: &ListQuery) -> ClientResult<ListPage> {
         let path = list_path(kind, q);
-        Self::json(&self.send("GET", &path, false, None, b"")?)
+        Self::json(&self.send(Method::Get, &path, false, None, b"").await?)
     }
 
     /// The list of kids packs, filtered by kind (game, course) and age (3 to 6).
-    pub fn list_kids_packs(&self, q: &ListQuery, filter: KidsFilter) -> ClientResult<ListPage> {
+    pub async fn list_kids_packs(
+        &self,
+        q: &ListQuery,
+        filter: KidsFilter,
+    ) -> ClientResult<ListPage> {
         let mut path = list_path(ItemKind::KidsPack, q);
         match filter.kind {
             Some(PackKind::Game) => path.push_str("&kind=game"),
@@ -368,27 +339,30 @@ impl Client {
         if let Some(age) = filter.age {
             path.push_str(&format!("&age={age}"));
         }
-        Self::json(&self.send("GET", &path, false, None, b"")?)
+        Self::json(&self.send(Method::Get, &path, false, None, b"").await?)
     }
 
     /// Delete an item of one's own; the server refuses anyone else.
-    pub fn delete_item(&self, kind: ItemKind, id: &str) -> ClientResult<()> {
+    pub async fn delete_item(&self, kind: ItemKind, id: &str) -> ClientResult<()> {
         let path = format!("/v1/{}/{}", kind_path(kind), id_path(kind, id));
-        self.send("DELETE", &path, true, None, b"").map(|_| ())
+        self.send(Method::Delete, &path, true, None, b"")
+            .await
+            .map(|_| ())
     }
 
-    pub fn download(&self, kind: ItemKind, id: &str) -> ClientResult<Vec<u8>> {
+    pub async fn download(&self, kind: ItemKind, id: &str) -> ClientResult<Vec<u8>> {
         let id = id_path(kind, id);
         self.send(
-            "GET",
+            Method::Get,
             &format!("/v1/{}/{id}/file", kind_path(kind)),
             false,
             None,
             b"",
         )
+        .await
     }
 
-    pub fn share(
+    pub async fn share(
         &self,
         kind: ItemKind,
         file: Vec<u8>,
@@ -396,235 +370,320 @@ impl Client {
     ) -> ClientResult<ItemSummary> {
         let (ct, body) = multipart(&file, meta);
         let path = format!("/v1/{}", kind_path(kind));
-        Self::json(&self.send("POST", &path, true, Some(&ct), &body)?)
+        Self::json(
+            &self
+                .send(Method::Post, &path, true, Some(&ct), &body)
+                .await?,
+        )
     }
 
-    pub fn report(&self, report: &Report) -> ClientResult<()> {
+    pub async fn report(&self, report: &Report) -> ClientResult<()> {
         let body = serde_json::to_vec(report).expect("serialises");
-        self.send("POST", "/v1/reports", true, Some("application/json"), &body)
-            .map(|_| ())
+        self.send(
+            Method::Post,
+            "/v1/reports",
+            true,
+            Some("application/json"),
+            &body,
+        )
+        .await
+        .map(|_| ())
     }
 }
 
 impl Client {
-    pub fn submit_score(&self, s: &ScoreSubmit) -> ClientResult<ScoreAck> {
+    pub async fn submit_score(&self, s: &ScoreSubmit) -> ClientResult<ScoreAck> {
         let body = serde_json::to_vec(s).expect("serialises");
-        Self::json(&self.send("POST", "/v1/scores", true, Some("application/json"), &body)?)
+        Self::json(
+            &self
+                .send(
+                    Method::Post,
+                    "/v1/scores",
+                    true,
+                    Some("application/json"),
+                    &body,
+                )
+                .await?,
+        )
     }
 
     /// A board; signed when there is an account (to get the caller's own row).
-    pub fn board(&self, song_id: &str, scope: Scope) -> ClientResult<Board> {
+    pub async fn board(&self, song_id: &str, scope: Scope) -> ClientResult<Board> {
         let scope = match scope {
             Scope::All => "all",
             Scope::Following => "following",
         };
         let path = format!("/v1/scores/{}?scope={scope}", enc(song_id));
-        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+        Self::json(
+            &self
+                .send(Method::Get, &path, self.identity.is_some(), None, b"")
+                .await?,
+        )
     }
 
-    pub fn put_stats(&self, stats: &PlayerStats) -> ClientResult<()> {
+    pub async fn put_stats(&self, stats: &PlayerStats) -> ClientResult<()> {
         let body = serde_json::to_vec(stats).expect("serialises");
         self.send(
-            "PUT",
+            Method::Put,
             "/v1/players/me/stats",
             true,
             Some("application/json"),
             &body,
         )
+        .await
         .map(|_| ())
     }
 
-    pub fn follow(&self, nickname: &str) -> ClientResult<()> {
+    pub async fn follow(&self, nickname: &str) -> ClientResult<()> {
         self.send(
-            "POST",
+            Method::Post,
             &format!("/v1/follows/{}", enc(nickname)),
             true,
             None,
             b"",
         )
+        .await
         .map(|_| ())
     }
 
-    pub fn unfollow(&self, nickname: &str) -> ClientResult<()> {
+    pub async fn unfollow(&self, nickname: &str) -> ClientResult<()> {
         self.send(
-            "DELETE",
+            Method::Delete,
             &format!("/v1/follows/{}", enc(nickname)),
             true,
             None,
             b"",
         )
+        .await
         .map(|_| ())
     }
 
-    pub fn following(&self) -> ClientResult<Vec<PlayerSummary>> {
-        Self::json(&self.send("GET", "/v1/follows", true, None, b"")?)
+    pub async fn following(&self) -> ClientResult<Vec<PlayerSummary>> {
+        Self::json(
+            &self
+                .send(Method::Get, "/v1/follows", true, None, b"")
+                .await?,
+        )
     }
 
-    pub fn players(&self, q: &str) -> ClientResult<Vec<PlayerSummary>> {
+    pub async fn players(&self, q: &str) -> ClientResult<Vec<PlayerSummary>> {
         let path = format!("/v1/players?q={}", enc(q.trim()));
-        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+        Self::json(
+            &self
+                .send(Method::Get, &path, self.identity.is_some(), None, b"")
+                .await?,
+        )
     }
 
-    pub fn player(&self, nickname: &str) -> ClientResult<PlayerProfile> {
+    pub async fn player(&self, nickname: &str) -> ClientResult<PlayerProfile> {
         let path = format!("/v1/players/{}", enc(nickname));
-        Self::json(&self.send("GET", &path, self.identity.is_some(), None, b"")?)
+        Self::json(
+            &self
+                .send(Method::Get, &path, self.identity.is_some(), None, b"")
+                .await?,
+        )
     }
 
-    pub fn feed(&self) -> ClientResult<Vec<FeedItem>> {
-        Self::json(&self.send("GET", "/v1/feed", true, None, b"")?)
+    pub async fn feed(&self) -> ClientResult<Vec<FeedItem>> {
+        Self::json(&self.send(Method::Get, "/v1/feed", true, None, b"").await?)
     }
 }
 
 impl Client {
-    pub fn credits(&self) -> ClientResult<Credits> {
-        Self::json(&self.send("GET", "/v1/credits", true, None, b"")?)
+    pub async fn credits(&self) -> ClientResult<Credits> {
+        Self::json(
+            &self
+                .send(Method::Get, "/v1/credits", true, None, b"")
+                .await?,
+        )
     }
 
     /// The page to pay on for this pack.
-    pub fn checkout(&self, pack_id: &str) -> ClientResult<Checkout> {
+    pub async fn checkout(&self, pack_id: &str) -> ClientResult<Checkout> {
         let body = serde_json::to_vec(&CheckoutReq {
             pack_id: pack_id.to_string(),
         })
         .expect("serialises");
-        Self::json(&self.send(
-            "POST",
-            "/v1/credits/checkout",
-            true,
-            Some("application/json"),
-            &body,
-        )?)
+        Self::json(
+            &self
+                .send(
+                    Method::Post,
+                    "/v1/credits/checkout",
+                    true,
+                    Some("application/json"),
+                    &body,
+                )
+                .await?,
+        )
     }
 
     /// Queue a transcription of this 16 kHz mono WAV. A repeated `upload_id` gets the first job
     /// back instead of charging again.
-    pub fn start_transcription(&self, wav: &[u8], upload_id: &str) -> ClientResult<JobCreated> {
-        let bytes = self.send_with(
-            "POST",
-            "/v1/transcriptions",
-            true,
-            Some("audio/wav"),
-            wav,
-            &[("X-Upload-Id", upload_id)],
-        )?;
+    pub async fn start_transcription(
+        &self,
+        wav: &[u8],
+        upload_id: &str,
+    ) -> ClientResult<JobCreated> {
+        let bytes = self
+            .send_with(
+                Method::Post,
+                "/v1/transcriptions",
+                true,
+                Some("audio/wav"),
+                wav,
+                &[("X-Upload-Id", upload_id)],
+            )
+            .await?;
         Self::json(&bytes)
     }
 
-    pub fn job(&self, id: &str) -> ClientResult<JobState> {
-        Self::json(&self.send(
-            "GET",
-            &format!("/v1/transcriptions/{}", enc(id)),
-            true,
-            None,
-            b"",
-        )?)
+    pub async fn job(&self, id: &str) -> ClientResult<JobState> {
+        Self::json(
+            &self
+                .send(
+                    Method::Get,
+                    &format!("/v1/transcriptions/{}", enc(id)),
+                    true,
+                    None,
+                    b"",
+                )
+                .await?,
+        )
     }
 
     /// Cancel a queued job; answers its state afterwards.
-    pub fn cancel_job(&self, id: &str) -> ClientResult<JobState> {
-        Self::json(&self.send(
-            "DELETE",
-            &format!("/v1/transcriptions/{}", enc(id)),
-            true,
-            None,
-            b"",
-        )?)
+    pub async fn cancel_job(&self, id: &str) -> ClientResult<JobState> {
+        Self::json(
+            &self
+                .send(
+                    Method::Delete,
+                    &format!("/v1/transcriptions/{}", enc(id)),
+                    true,
+                    None,
+                    b"",
+                )
+                .await?,
+        )
     }
 }
 
 /// The personal space: linked computers, songs and places.
 impl Client {
-    fn post_json<B: serde::Serialize, T: DeserializeOwned>(
+    async fn post_json<B: serde::Serialize, T: DeserializeOwned>(
         &self,
-        method: &str,
+        method: Method,
         path: &str,
         body: &B,
     ) -> ClientResult<T> {
         let body = serde_json::to_vec(body).expect("serialises");
-        Self::json(&self.send(method, path, true, Some("application/json"), &body)?)
+        Self::json(
+            &self
+                .send(method, path, true, Some("application/json"), &body)
+                .await?,
+        )
     }
 
-    pub fn link_start(&self) -> ClientResult<LinkCode> {
-        Self::json(&self.send("POST", "/v1/link/start", true, None, b"")?)
+    pub async fn link_start(&self) -> ClientResult<LinkCode> {
+        Self::json(
+            &self
+                .send(Method::Post, "/v1/link/start", true, None, b"")
+                .await?,
+        )
     }
 
     /// Sent with the key of the new computer.
-    pub fn link_claim(&self, code: &str, name: &str) -> ClientResult<Account> {
+    pub async fn link_claim(&self, code: &str, name: &str) -> ClientResult<Account> {
         let claim = LinkClaim {
             code: code.to_string(),
             name: name.to_string(),
         };
-        self.post_json("POST", "/v1/link/claim", &claim)
+        self.post_json(Method::Post, "/v1/link/claim", &claim).await
     }
 
     /// Sent with the recovery identity: links the computer whose public key is `device_key`.
-    pub fn link_recover(&self, device_key: &str, name: &str) -> ClientResult<Account> {
+    pub async fn link_recover(&self, device_key: &str, name: &str) -> ClientResult<Account> {
         let recover = LinkRecover {
             device_key: device_key.to_string(),
             name: name.to_string(),
         };
-        self.post_json("POST", "/v1/link/recover", &recover)
+        self.post_json(Method::Post, "/v1/link/recover", &recover)
+            .await
     }
 
     /// Make `recovery_key` the public half of the account's recovery code.
-    pub fn set_recovery_key(&self, recovery_key: &str) -> ClientResult<()> {
+    pub async fn set_recovery_key(&self, recovery_key: &str) -> ClientResult<()> {
         let key = NewRecoveryKey {
             recovery_key: recovery_key.to_string(),
         };
-        self.post_json("PUT", "/v1/space/recovery", &key)
+        self.post_json(Method::Put, "/v1/space/recovery", &key)
+            .await
     }
 
-    pub fn devices(&self) -> ClientResult<Vec<Device>> {
-        Self::json(&self.send("GET", "/v1/space/devices", true, None, b"")?)
+    pub async fn devices(&self) -> ClientResult<Vec<Device>> {
+        Self::json(
+            &self
+                .send(Method::Get, "/v1/space/devices", true, None, b"")
+                .await?,
+        )
     }
 
-    pub fn rename_device(&self, name: &str) -> ClientResult<()> {
+    pub async fn rename_device(&self, name: &str) -> ClientResult<()> {
         let name = DeviceName {
             name: name.to_string(),
         };
-        self.post_json("PUT", "/v1/space/devices/me", &name)
+        self.post_json(Method::Put, "/v1/space/devices/me", &name)
+            .await
     }
 
-    pub fn remove_device(&self, device_key: &str) -> ClientResult<()> {
+    pub async fn remove_device(&self, device_key: &str) -> ClientResult<()> {
         let path = format!("/v1/space/devices/{}", enc(device_key));
-        self.send("DELETE", &path, true, None, b"").map(|_| ())
+        self.send(Method::Delete, &path, true, None, b"")
+            .await
+            .map(|_| ())
     }
 
-    pub fn space(&self) -> ClientResult<SpaceInfo> {
-        Self::json(&self.send("GET", "/v1/space", true, None, b"")?)
+    pub async fn space(&self) -> ClientResult<SpaceInfo> {
+        Self::json(&self.send(Method::Get, "/v1/space", true, None, b"").await?)
     }
 
-    pub fn space_upload(&self, file: &[u8], meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
+    pub async fn space_upload(&self, file: &[u8], meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
         let (ct, body) = multipart(file, meta);
-        Self::json(&self.send("POST", "/v1/space/songs", true, Some(&ct), &body)?)
+        Self::json(
+            &self
+                .send(Method::Post, "/v1/space/songs", true, Some(&ct), &body)
+                .await?,
+        )
     }
 
     /// Keep a catalogue song in the space, without uploading it.
-    pub fn space_pick(&self, sha: &str, meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
-        self.post_json("PUT", &format!("/v1/space/songs/{}", enc(sha)), meta)
+    pub async fn space_pick(&self, sha: &str, meta: &SpaceSongMeta) -> ClientResult<SpaceInfo> {
+        self.post_json(Method::Put, &format!("/v1/space/songs/{}", enc(sha)), meta)
+            .await
     }
 
-    pub fn space_file(&self, sha: &str) -> ClientResult<Vec<u8>> {
+    pub async fn space_file(&self, sha: &str) -> ClientResult<Vec<u8>> {
         let path = format!("/v1/space/songs/{}/file", enc(sha));
-        self.send("GET", &path, true, None, b"")
+        self.send(Method::Get, &path, true, None, b"").await
     }
 
-    pub fn space_remove(&self, sha: &str) -> ClientResult<SpaceInfo> {
+    pub async fn space_remove(&self, sha: &str) -> ClientResult<SpaceInfo> {
         let path = format!("/v1/space/songs/{}", enc(sha));
-        Self::json(&self.send("DELETE", &path, true, None, b"")?)
+        Self::json(&self.send(Method::Delete, &path, true, None, b"").await?)
     }
 
     /// The same `request_id` never charges twice.
-    pub fn buy_places(&self, request_id: &str) -> ClientResult<SpaceInfo> {
+    pub async fn buy_places(&self, request_id: &str) -> ClientResult<SpaceInfo> {
         let buy = BuyPlaces {
             request_id: request_id.to_string(),
         };
-        self.post_json("POST", "/v1/space/places", &buy)
+        self.post_json(Method::Post, "/v1/space/places", &buy).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pollster::block_on;
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -660,7 +719,7 @@ mod tests {
             ),
         );
         assert_eq!(
-            Client::new(url, None).info(),
+            block_on(Client::new(url, None).info()),
             Err(ClientError::BadResponse("server answered HTTP 302".into()))
         );
     }
@@ -669,7 +728,7 @@ mod tests {
     fn nothing_is_sent_in_the_clear_to_another_computer() {
         let c = Client::new("http://community.invalid".into(), None);
         assert_eq!(
-            c.info(),
+            block_on(c.info()),
             Err(ClientError::BadResponse(
                 "the server address is not https".into()
             ))
@@ -681,6 +740,6 @@ mod tests {
     fn localhost_reaches_a_server_on_127_0_0_1() {
         let srv = crate::community::testutil::start_server(|_| {});
         let url = srv.url.replace("127.0.0.1", "localhost");
-        assert!(Client::new(url, None).info().is_ok());
+        assert!(block_on(Client::new(url, None).info()).is_ok());
     }
 }

@@ -3,8 +3,17 @@
 pub mod dialog;
 pub mod fs;
 pub mod host;
+pub mod http;
 pub mod storage;
 pub mod task;
+
+/// What to tell the player when [`open_url`] fails.
+pub const OPEN_URL_FAILED: &str = "Your browser blocked the new tab. Use the link above.";
+
+/// The origin the page was served from (`https://host:port`).
+pub fn page_origin() -> Option<String> {
+    web_sys::window()?.location().origin().ok()
+}
 
 /// Opens `url` in a new tab. When the browser blocks that, the page shows the link and
 /// this is an error.
@@ -25,24 +34,5 @@ pub mod process {
     /// A page cannot close itself: this is fatal, and the page offers to reload.
     pub fn exit(code: i32) -> ! {
         panic!("the game stopped (code {code})")
-    }
-}
-
-pub mod http {
-    use std::time::Duration;
-
-    pub use crate::http_types::{Error, Method, Response};
-
-    /// Not built yet: every request is unreachable.
-    pub async fn request(
-        _method: Method,
-        _url: &str,
-        _headers: &[(&str, &str)],
-        _body: Option<&[u8]>,
-        _timeout: Duration,
-    ) -> Result<Response, Error> {
-        Err(Error::Unreachable(
-            "no network access in the browser yet".to_string(),
-        ))
     }
 }

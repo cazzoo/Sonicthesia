@@ -3468,6 +3468,8 @@ name = "platform"
 version = "0.1.0"
 dependencies = [
  "env_logger",
+ "futures-channel",
+ "futures-util",
  "js-sys",
  "log",
  "pollster 0.4.0",

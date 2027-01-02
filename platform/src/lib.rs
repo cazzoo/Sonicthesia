@@ -18,14 +18,16 @@ pub mod sqlite_vfs;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
-pub use native::{dialog, http, open_url};
+pub use native::{OPEN_URL_FAILED, dialog, http, open_url};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{fs, process, task};
 
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::{dialog, fs, host, http, open_url, process, storage, task};
+pub use web::{
+    OPEN_URL_FAILED, dialog, fs, host, http, open_url, page_origin, process, storage, task,
+};
 
 /// Saving the player's files: the disk does it natively.
 #[cfg(not(target_arch = "wasm32"))]

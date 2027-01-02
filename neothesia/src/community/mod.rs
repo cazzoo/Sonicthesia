@@ -1,6 +1,11 @@
 #![allow(clippy::result_large_err)] // `ClientError::Api` carries the server error as is
-//! Community library, game side: a blocking client run on a worker thread, the key store,
-//! and what has been downloaded. The UI thread only talks to [`CommunityState`].
+//! Community library, game side: a client run on a worker, the key store, and what has been
+//! downloaded. The UI only talks to [`CommunityState`].
+//!
+//! The worker handles one request at a time, in order. Natively it is a thread that the
+//! requests block; in a browser it is a task of the page's one thread, so the game runs while
+//! a request waits. Nothing that the game also uses (a database transaction, a borrow) may be
+//! held across an `.await`, and what was read before one is checked again after it.
 
 pub mod client;
 pub mod download;
@@ -462,7 +467,7 @@ pub enum AppEvent {
 /// Handle to the worker thread.
 pub struct CommunityState {
     /// `None` when the worker could not start.
-    tx: Option<platform::task::Worker<Request>>,
+    tx: Option<platform::task::AsyncWorker<Request>>,
     rx: Receiver<Response>,
     /// Requests whose answer has not been taken in by `pump` yet.
     pending: usize,
@@ -515,10 +520,10 @@ impl CommunityState {
         // The worker is tied to one player's database and key. After a change of player its
         // `resp_tx` has no receiver: the running request ends on the old player's files, its
         // answer is dropped, and the worker stops.
-        let spawned = platform::task::worker("community", move |req: Request, _| {
+        let spawned = platform::task::async_worker("community", async move |req: Request| {
             // Trying another identity must not sign this one out.
             let own_identity = !matches!(req, Request::RestoreSpace(_) | Request::LinkClaim { .. });
-            let resp = worker.handle(req);
+            let resp = worker.handle(req).await;
             let removed = own_identity && space::is_removed(&resp);
             if removed {
                 worker.sign_out_removed();
@@ -689,8 +694,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn start_transcription(&self, wav: &[u8], upload_id: &str) -> Response {
-        match self.client.start_transcription(wav, upload_id) {
+    async fn start_transcription(&self, wav: &[u8], upload_id: &str) -> Response {
+        match self.client.start_transcription(wav, upload_id).await {
             Ok(j) => Response::JobStarted(j),
             Err(error) => Response::Failed {
                 op: Op::TranscribeStart,
@@ -699,18 +704,18 @@ impl Worker {
         }
     }
 
-    fn handle(&mut self, req: Request) -> Response {
+    async fn handle(&mut self, req: Request) -> Response {
         match req {
-            Request::Info => match self.client.info() {
+            Request::Info => match self.client.info().await {
                 Ok(i) => Response::Info(i),
                 Err(error) => Response::Failed {
                     op: Op::Info,
                     error,
                 },
             },
-            Request::LoadAccount | Request::RefreshAccount => self.load_account(),
-            Request::CreateAccount(nick) => self.create_account(&nick),
-            Request::DeleteAccount => match self.client.delete_account() {
+            Request::LoadAccount | Request::RefreshAccount => self.load_account().await,
+            Request::CreateAccount(nick) => self.create_account(&nick).await,
+            Request::DeleteAccount => match self.client.delete_account().await {
                 Ok(()) => {
                     self.sign_out();
                     Response::AccountRemoved
@@ -724,7 +729,7 @@ impl Worker {
                 self.sign_out();
                 Response::Forgotten
             }
-            Request::List { kind, query } => match self.client.list(kind, &query) {
+            Request::List { kind, query } => match self.client.list(kind, &query).await {
                 Ok(page) => {
                     if kind == ItemKind::Song {
                         self.name_songs(
@@ -757,13 +762,15 @@ impl Worker {
                     error,
                 },
             },
-            Request::Download { kind, id, version } => match self.download(kind, &id, version) {
-                Ok(()) => Response::Downloaded { kind, id, version },
-                Err(error) => Response::Failed {
-                    op: Op::Download,
-                    error,
-                },
-            },
+            Request::Download { kind, id, version } => {
+                match self.download(kind, &id, version).await {
+                    Ok(()) => Response::Downloaded { kind, id, version },
+                    Err(error) => Response::Failed {
+                        op: Op::Download,
+                        error,
+                    },
+                }
+            }
             Request::InstallLightPlugin { id, version, text } => {
                 match self.install_light_plugin(&id, version, &text) {
                     Ok(()) => Response::Downloaded {
@@ -777,21 +784,23 @@ impl Worker {
                     },
                 }
             }
-            Request::LightPluginFile { id, version } => match self.light_plugin_text(&id) {
+            Request::LightPluginFile { id, version } => match self.light_plugin_text(&id).await {
                 Ok(text) => Response::LightPluginFile { id, version, text },
                 Err(error) => Response::Failed {
                     op: Op::Download,
                     error,
                 },
             },
-            Request::Share { item, meta } => match share::run_share(&self.client, item, &meta) {
-                Ok(summary) => Response::Shared(summary),
-                Err(error) => Response::Failed {
-                    op: Op::Share,
-                    error,
-                },
-            },
-            Request::Report(r) => match self.client.report(&r) {
+            Request::Share { item, meta } => {
+                match share::run_share(&self.client, item, &meta).await {
+                    Ok(summary) => Response::Shared(summary),
+                    Err(error) => Response::Failed {
+                        op: Op::Share,
+                        error,
+                    },
+                }
+            }
+            Request::Report(r) => match self.client.report(&r).await {
                 Ok(()) => Response::Reported,
                 Err(error) => Response::Failed {
                     op: Op::Report,
@@ -799,7 +808,7 @@ impl Worker {
                 },
             },
             Request::ListKidsPacks { query, filter } => {
-                match self.client.list_kids_packs(&query, filter) {
+                match self.client.list_kids_packs(&query, filter).await {
                     Ok(page) => Response::KidsListed {
                         query,
                         filter,
@@ -811,14 +820,14 @@ impl Worker {
                     },
                 }
             }
-            Request::FetchKidsPack(id) => match kids::fetch(&self.client, &id) {
+            Request::FetchKidsPack(id) => match kids::fetch(&self.client, &id).await {
                 Ok(pack) => Response::KidsPack {
                     id,
                     pack: Box::new(pack),
                 },
                 Err(error) => Response::KidsPackFailed { id, error },
             },
-            Request::DeleteItem { kind, id } => match self.client.delete_item(kind, &id) {
+            Request::DeleteItem { kind, id } => match self.client.delete_item(kind, &id).await {
                 Ok(()) => Response::ItemDeleted { kind, id },
                 Err(error) => Response::Failed {
                     op: Op::Delete,
@@ -827,23 +836,24 @@ impl Worker {
             },
             Request::SubmitScore { path, score } => {
                 scores::queue_best(&self.db_path, &path, score);
-                self.send_pending()
+                self.send_pending().await
             }
-            Request::SendPending => self.send_pending(),
+            Request::SendPending => self.send_pending().await,
             Request::Board { song, scope } => {
                 let id = match &song {
                     SongRef::Id(id) => Ok(id.clone()),
                     SongRef::Path(p) => fingerprint::song_fingerprint(&self.db_path, p),
                 };
-                match id
-                    .map_err(|e| ClientError::BadResponse(e.to_string()))
-                    .and_then(|id| self.client.board(&id, scope))
-                {
+                let board = match id {
+                    Ok(id) => self.client.board(&id, scope).await,
+                    Err(e) => Err(ClientError::BadResponse(e.to_string())),
+                };
+                match board {
                     Ok(board) => Response::Board { song, scope, board },
                     Err(error) => Response::BoardFailed { song, scope, error },
                 }
             }
-            Request::Follow(nick) => match self.client.follow(&nick) {
+            Request::Follow(nick) => match self.client.follow(&nick).await {
                 Ok(()) => Response::Followed {
                     nickname: nick,
                     followed: true,
@@ -853,7 +863,7 @@ impl Worker {
                     error,
                 },
             },
-            Request::Unfollow(nick) => match self.client.unfollow(&nick) {
+            Request::Unfollow(nick) => match self.client.unfollow(&nick).await {
                 Ok(()) => Response::Followed {
                     nickname: nick,
                     followed: false,
@@ -863,42 +873,42 @@ impl Worker {
                     error,
                 },
             },
-            Request::Following => match self.client.following() {
+            Request::Following => match self.client.following().await {
                 Ok(v) => Response::FollowingList(v),
                 Err(error) => Response::Failed {
                     op: Op::Following,
                     error,
                 },
             },
-            Request::Players(q) => match self.client.players(&q) {
+            Request::Players(q) => match self.client.players(&q).await {
                 Ok(players) => Response::PlayerResults { query: q, players },
                 Err(error) => Response::Failed {
                     op: Op::Players,
                     error,
                 },
             },
-            Request::Player(nick) => match self.client.player(&nick) {
+            Request::Player(nick) => match self.client.player(&nick).await {
                 Ok(p) => Response::PlayerProfile(Box::new(self.with_local_titles(p))),
                 Err(error) => Response::Failed {
                     op: Op::Players,
                     error,
                 },
             },
-            Request::Feed => match self.client.feed() {
+            Request::Feed => match self.client.feed().await {
                 Ok(v) => Response::FeedItems(self.with_local_feed_titles(v)),
                 Err(error) => Response::Failed {
                     op: Op::Feed,
                     error,
                 },
             },
-            Request::Credits => match self.client.credits() {
+            Request::Credits => match self.client.credits().await {
                 Ok(c) => Response::Credits(c),
                 Err(error) => Response::Failed {
                     op: Op::TranscribeCredits,
                     error,
                 },
             },
-            Request::Checkout(pack) => match self.client.checkout(&pack) {
+            Request::Checkout(pack) => match self.client.checkout(&pack).await {
                 Ok(c) => Response::CheckoutUrl(c.checkout_url),
                 Err(error) => Response::Failed {
                     op: Op::TranscribeCheckout,
@@ -914,23 +924,23 @@ impl Worker {
                     // Saved before sending: if the answer is lost, the same audio can be re-sent.
                     let _ = crate::create::store::write_atomic(&path, &wav);
                 }
-                self.start_transcription(&wav, &upload_id)
+                self.start_transcription(&wav, &upload_id).await
             }
             Request::ResumeTranscription { upload_id, path } => match platform::fs::read(&path) {
-                Ok(wav) => self.start_transcription(&wav, &upload_id),
+                Ok(wav) => self.start_transcription(&wav, &upload_id).await,
                 Err(_) => Response::Failed {
                     op: Op::TranscribeStart,
                     error: ClientError::BadResponse("the saved audio is gone".into()),
                 },
             },
-            Request::JobState(id) => match self.client.job(&id) {
+            Request::JobState(id) => match self.client.job(&id).await {
                 Ok(state) => Response::Job { id, state },
                 Err(error) => Response::Failed {
                     op: Op::TranscribeJob,
                     error,
                 },
             },
-            Request::CancelJob(id) => match self.client.cancel_job(&id) {
+            Request::CancelJob(id) => match self.client.cancel_job(&id).await {
                 Ok(state) => Response::Job { id, state },
                 Err(error) => Response::Failed {
                     op: Op::TranscribeJob,
@@ -941,46 +951,46 @@ impl Worker {
             Request::PushStats(_) if crate::context::is_temporary_library(&self.db_path) => {
                 Response::StatsPushed
             }
-            Request::PushStats(s) => match self.client.put_stats(&s) {
+            Request::PushStats(s) => match self.client.put_stats(&s).await {
                 Ok(()) => Response::StatsPushed,
                 Err(error) => Response::Failed {
                     op: Op::Stats,
                     error,
                 },
             },
-            Request::Sync { prefs } => self.sync(prefs),
-            Request::SpaceInfo => self.space_info(),
+            Request::Sync { prefs } => self.sync(prefs).await,
+            Request::SpaceInfo => self.space_info().await,
             Request::SpaceAdd {
                 path,
                 title,
                 subtitle,
-            } => self.space_add(&path, title, subtitle),
-            Request::SpaceRemove(sha) => self.space_remove(&sha),
-            Request::SpaceDownload(sha) => self.space_download(sha),
-            Request::SpacePick(sha) => self.space_pick(&sha),
-            Request::Fetch(item) => self.fetch(item),
-            Request::BuyPlaces { request_id } => self.buy_places(&request_id),
-            Request::Devices => self.devices(),
+            } => self.space_add(&path, title, subtitle).await,
+            Request::SpaceRemove(sha) => self.space_remove(&sha).await,
+            Request::SpaceDownload(sha) => self.space_download(sha).await,
+            Request::SpacePick(sha) => self.space_pick(&sha).await,
+            Request::Fetch(item) => self.fetch(item).await,
+            Request::BuyPlaces { request_id } => self.buy_places(&request_id).await,
+            Request::Devices => self.devices().await,
             Request::RenameDevice(name) => {
-                let done = self.client.rename_device(&name);
-                self.devices_after(done)
+                let done = self.client.rename_device(&name).await;
+                self.devices_after(done).await
             }
             Request::RemoveDevice(key) => {
-                let done = self.client.remove_device(&key);
-                self.devices_after(done)
+                let done = self.client.remove_device(&key).await;
+                self.devices_after(done).await
             }
-            Request::LinkStart => match self.client.link_start() {
+            Request::LinkStart => match self.client.link_start().await {
                 Ok(code) => Response::LinkCode(code),
                 Err(error) => Response::Failed {
                     op: Op::Link,
                     error,
                 },
             },
-            Request::LinkClaim { code, name } => self.link_claim(&code, &name),
-            Request::RestoreSpace(code) => self.restore_space(&code),
-            Request::NewRecoveryCode => self.new_recovery_code(),
-            Request::DeleteSpace => self.delete_space(),
-            Request::ExportSpace(path) => self.export_space(path),
+            Request::LinkClaim { code, name } => self.link_claim(&code, &name).await,
+            Request::RestoreSpace(code) => self.restore_space(&code).await,
+            Request::NewRecoveryCode => self.new_recovery_code().await,
+            Request::DeleteSpace => self.delete_space().await,
+            Request::ExportSpace(path) => self.export_space(path).await,
         }
     }
 
@@ -992,7 +1002,7 @@ impl Worker {
     /// Send every pending score; answers with what happened to each song's score. A retryable
     /// error (unreachable, rate limited, an account the server does not know) keeps the row
     /// queued and reads as pending; a score the server will never take is dropped and rejected.
-    fn send_pending(&mut self) -> Response {
+    async fn send_pending(&mut self) -> Response {
         use scores::ScoreOutcome;
         let all = scores::take_all(&self.db_path);
         let mut results: Vec<(PathBuf, ScoreOutcome)> = Vec::new();
@@ -1010,7 +1020,7 @@ impl Worker {
                     continue;
                 }
             };
-            match self.client.submit_score(&pending.submit(id)) {
+            match self.client.submit_score(&pending.submit(id)).await {
                 Ok(ack) => {
                     scores::clear(&self.db_path, &path);
                     results.push((path, ScoreOutcome::Sent(ack)));
@@ -1104,11 +1114,11 @@ impl Worker {
         rusqlite::Connection::open(&self.db_path).ok()
     }
 
-    fn load_account(&mut self) -> Response {
+    async fn load_account(&mut self) -> Response {
         if self.client.identity().is_none() {
             return Response::NoAccount;
         }
-        match self.client.account_for_key() {
+        match self.client.account_for_key().await {
             Ok(account) => {
                 self.account = Some(account.public_key.clone());
                 Response::Account {
@@ -1120,7 +1130,7 @@ impl Worker {
             Err(ClientError::Api(e)) if e.code == community_proto::api::ApiErrorCode::NotFound => {
                 // A removed computer reads as no account here: a signed route tells them
                 // apart.
-                match self.client.devices() {
+                match self.client.devices().await {
                     Err(error) if space::is_device_removed(&error) => Response::Failed {
                         op: Op::Account,
                         error,
@@ -1135,7 +1145,7 @@ impl Worker {
         }
     }
 
-    fn create_account(&mut self, nick: &str) -> Response {
+    async fn create_account(&mut self, nick: &str) -> Response {
         let fresh = self.client.identity().is_none();
         let previous = self.client.identity().map(keystore::duplicate);
         if fresh {
@@ -1151,7 +1161,7 @@ impl Worker {
         // here keeps it.
         let recovery = Identity::generate();
         let public = recovery.public_hex();
-        match self.client.create_account(nick, Some(&public)) {
+        match self.client.create_account(nick, Some(&public)).await {
             Ok(created) => {
                 let id = self.client.identity().expect("identity set above");
                 if !self.save_key(id) {
@@ -1166,7 +1176,11 @@ impl Worker {
                 };
                 self.account = Some(account.public_key.clone());
                 // Names this computer in the list of devices; it can be renamed there.
-                if let Err(e) = self.client.rename_device(space::default_device_name()) {
+                if let Err(e) = self
+                    .client
+                    .rename_device(space::default_device_name())
+                    .await
+                {
                     log::debug!("could not name this computer: {e:?}");
                 }
                 Response::Account {
@@ -1187,8 +1201,8 @@ impl Worker {
         }
     }
 
-    fn light_plugin_text(&self, id: &str) -> Result<String, ClientError> {
-        let bytes = self.client.download(ItemKind::LightPlugin, id)?;
+    async fn light_plugin_text(&self, id: &str) -> Result<String, ClientError> {
+        let bytes = self.client.download(ItemKind::LightPlugin, id).await?;
         String::from_utf8(bytes).map_err(|e| ClientError::BadResponse(e.to_string()))
     }
 
@@ -1224,7 +1238,7 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn download(
+    pub(super) async fn download(
         &mut self,
         kind: ItemKind,
         id: &str,
@@ -1236,7 +1250,7 @@ impl Worker {
             .clone()
             .ok_or_else(|| bad("no config directory".into()))?;
         let songs = download::songs_dir_in(&base);
-        let bytes = self.client.download(kind, id)?;
+        let bytes = self.client.download(kind, id).await?;
         match kind {
             ItemKind::Song => {
                 if community_proto::ids::song_id(&bytes) != id {
@@ -1259,7 +1273,7 @@ impl Worker {
                     if local::song_path_in(&songs, &song).is_some() {
                         continue;
                     }
-                    let midi = self.client.download(ItemKind::Song, &song)?;
+                    let midi = self.client.download(ItemKind::Song, &song).await?;
                     if community_proto::ids::song_id(&midi) != song {
                         return Err(bad("the server sent a different file than asked for".into()));
                     }

@@ -46,6 +46,11 @@ pub async fn start(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
         previous(info);
     }));
 
+    // Before the app is made: it asks for its account at once.
+    if let Some(origin) = platform::page_origin() {
+        crate::community::server_url::use_page_origin(origin).await;
+    }
+
     let options = eframe::WebOptions {
         renderer: eframe::Renderer::Glow,
         ..Default::default()

@@ -150,9 +150,16 @@ pub struct Report {
     pub note: Option<String>,
 }
 
+/// What [`ServerInfo::software`] says.
+pub const SOFTWARE: &str = "sonicthesia-community";
+
 /// Returned by `GET /v1/info`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ServerInfo {
+    /// [`SOFTWARE`]: how the browser version knows that the server which gave it the page is
+    /// also a community server.
+    #[serde(default)]
+    pub software: String,
     #[serde(default)]
     pub takedown_contact: Option<String>,
 }

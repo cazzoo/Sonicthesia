@@ -16,6 +16,7 @@ use community_proto::api::ApiErrorCode;
 use community_proto::auth::Identity;
 use community_proto::sync::Accepted;
 use neothesia_core::config::{Config, NoteNaming, NoteView};
+use pollster::block_on;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -80,7 +81,7 @@ impl Server {
 impl SyncTransport for Server {
     type Error = String;
 
-    fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, String> {
+    async fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, String> {
         if self.down {
             return Err("offline".into());
         }
@@ -234,7 +235,7 @@ impl Device {
     }
 
     fn sync(&mut self, server: &mut Server) -> SyncReport {
-        let report = sync(&self.conn, "player", server, Some(&self.prefs)).unwrap();
+        let report = block_on(sync(&self.conn, "player", server, Some(&self.prefs))).unwrap();
         if let Some(p) = &report.prefs {
             self.prefs = p.clone();
         }
@@ -632,7 +633,7 @@ fn an_offline_sync_fails_and_the_next_one_carries_on() {
     store::set_state(&a.conn, "stat:n", 1).unwrap();
     server.down = true;
     assert!(matches!(
-        sync(&a.conn, "player", &mut server, None),
+        block_on(sync(&a.conn, "player", &mut server, None)),
         Err(SyncError::Transport(_))
     ));
     server.down = false;
@@ -647,7 +648,7 @@ fn another_account_starts_over() {
     a.sync(&mut server);
     assert!(!server_records(&a.conn).unwrap().is_empty());
     let mut other = Server::new();
-    let report = sync(&a.conn, "someone else", &mut other, None).unwrap();
+    let report = block_on(sync(&a.conn, "someone else", &mut other, None)).unwrap();
     assert_eq!(report.pushed, 1, "everything is new to that account");
     assert_eq!(other.of("stat").len(), 1);
 }
@@ -1110,7 +1111,7 @@ fn a_deleted_space_is_not_filled_again_by_itself() {
     server.records.clear();
     server.rev = 0;
     server.epoch += 1;
-    let again = sync(&a.conn, "player", &mut server, None);
+    let again = block_on(sync(&a.conn, "player", &mut server, None));
     assert!(matches!(again, Err(SyncError::Transport(e)) if e == "space_reset"));
     assert!(server.records.is_empty());
     // Asked again, the worker forgets what the server had.
@@ -1123,8 +1124,8 @@ struct Http<'a>(&'a Client);
 impl SyncTransport for Http<'_> {
     type Error = ClientError;
 
-    fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, ClientError> {
-        self.0.sync(req)
+    async fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, ClientError> {
+        self.0.sync(req).await
     }
 }
 
@@ -1133,8 +1134,10 @@ fn two_computers_converge_through_the_real_server() {
     let srv = start_server(|_| {});
     // One client for both: two with one key could sign the same request twice.
     let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-    let account = client.create_account("Alice", None).unwrap().public_key;
-    let run = |d: &Device| sync(&d.conn, &account, &mut Http(&client), None);
+    let account = block_on(client.create_account("Alice", None))
+        .unwrap()
+        .public_key;
+    let run = |d: &Device| block_on(sync(&d.conn, &account, &mut Http(&client), None));
 
     let a = Device::with_songs(&["Ode to Joy", "Greensleeves"]);
     let b = Device::with_songs(&["Ode to Joy", "Greensleeves"]);
@@ -1148,7 +1151,7 @@ fn two_computers_converge_through_the_real_server() {
     assert_eq!(run(&a).unwrap().pushed, 0);
     assert_eq!(run(&b).unwrap().pushed, 0);
 
-    client.delete_space().unwrap();
+    block_on(client.delete_space()).unwrap();
     match run(&a) {
         Err(SyncError::Transport(ClientError::Api(e))) => {
             assert_eq!(e.code, ApiErrorCode::SpaceReset)
@@ -1157,4 +1160,56 @@ fn two_computers_converge_through_the_real_server() {
     }
     reset(&a.conn).unwrap();
     assert!(run(&a).unwrap().pushed > 0);
+}
+
+/// A [`Server`] that the player outpaces: while the first push is on its way, they play on.
+struct Slow<'a> {
+    server: &'a mut Server,
+    device: &'a Device,
+    played: bool,
+}
+
+impl SyncTransport for Slow<'_> {
+    type Error = String;
+
+    async fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, String> {
+        // Nothing of the database is held while a request waits: in a browser the game
+        // writes from the same thread and could not wait for a lock.
+        let other = Connection::open(self.device.dir.path().join("lib.db")).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE; COMMIT").unwrap();
+        let answer = self.server.exchange(req).await;
+        if !req.push.is_empty() && !self.played {
+            self.played = true;
+            self.device.play("Ode to Joy", 2000, 2, 500);
+        }
+        answer
+    }
+}
+
+#[test]
+fn what_changes_while_a_request_is_out_is_not_lost_or_taken_as_sent() {
+    let mut server = Server::new();
+    let a = Device::with_songs(&["Ode to Joy"]);
+    let mut b = Device::with_songs(&["Ode to Joy"]);
+    a.play("Ode to Joy", 900, 1, 100);
+    let mut slow = Slow {
+        server: &mut server,
+        device: &a,
+        played: false,
+    };
+    block_on(sync(&a.conn, "player", &mut slow, Some(&a.prefs))).unwrap();
+    assert!(slow.played);
+    // The run made meanwhile is still here, and the next sync at the latest sends it.
+    assert_eq!(a.count("SELECT COUNT(*) FROM high_scores"), 2);
+    block_on(sync(&a.conn, "player", &mut server, Some(&a.prefs))).unwrap();
+    assert_eq!(server.of("score").len(), 2);
+    assert_eq!(server.of("run").len(), 2);
+    b.sync(&mut server);
+    assert_converged(&[&a, &b]);
+    assert_eq!(
+        b.count("SELECT CAST(MAX(best_score) AS INTEGER) FROM song_stats"),
+        a.count("SELECT CAST(MAX(best_score) AS INTEGER) FROM song_stats")
+    );
+    assert_eq!(b.count("SELECT MAX(score) FROM high_scores"), 2000);
 }

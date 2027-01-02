@@ -385,7 +385,7 @@ impl TranscribePanel {
                     // Look for the new balance soon.
                     self.last_credits = None;
                 }
-                Err(_) => self.message = Some("Could not open your browser".to_string()),
+                Err(_) => self.message = Some(platform::OPEN_URL_FAILED.to_string()),
             },
             Response::JobStarted(created) => {
                 let upload_id = self

@@ -29,6 +29,9 @@ pub struct Response {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// No answer came: no network, a refused or timed out connection, a bad address.
+    /// No answer came: no network, a refused or timed out connection, an answer over the
+    /// size limit.
     Unreachable(String),
+    /// The address is not one a request can be made to.
+    BadAddress(String),
 }

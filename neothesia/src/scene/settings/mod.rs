@@ -407,7 +407,7 @@ impl SettingsScene {
             SettingsInteraction::ShowSection(section) => self.select(ctx, section),
             SettingsInteraction::OpenUrl(url) => {
                 if platform::open_url(url).is_err() {
-                    ctx.toast.show("Could not open your browser".to_string());
+                    ctx.toast.show(platform::OPEN_URL_FAILED.to_string());
                 }
             }
             SettingsInteraction::AddSongDirectory => self.pick_song_directory(ctx),

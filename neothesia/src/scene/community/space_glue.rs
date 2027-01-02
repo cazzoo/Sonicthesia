@@ -57,7 +57,7 @@ impl CommunityScene {
                 Effect::Browse(url) => {
                     let line = match platform::open_url(&url) {
                         Ok(()) => CHECKOUT_OPENED,
-                        Err(_) => "Could not open your browser",
+                        Err(_) => platform::OPEN_URL_FAILED,
                     };
                     ctx.toast.show(line.to_string());
                 }
