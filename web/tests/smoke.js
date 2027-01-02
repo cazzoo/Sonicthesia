@@ -1,4 +1,5 @@
-// Smoke test of the browser build. Serve it (`cargo web`), then:
+// Smoke test of the browser build. Serve it (`cargo web`, or `cargo web --community`: both
+// are checked, with the server's headers), then:
 //   node web/tests/smoke.js http://localhost:8080
 // Needs the `playwright` package and its Chromium, and the repository around it (it reads
 // two sound banks). It checks loading, saving, the one-tab lock, the crash page, the
@@ -17,6 +18,8 @@ const SIZE = { width: 1280, height: 720 };
 const SETTINGS = "/sonicthesia/settings.ron";
 
 const errors = [];
+/** Whether the page is served by a community server (set at the start). */
+let community = false;
 
 async function open(context) {
   const page = await context.newPage();
@@ -95,11 +98,14 @@ const SECOND_CARD = [535, 200];
 const START_SONG = [1125, 155];
 const SONG_MENU = [1228, 155];
 const MENU_REMOVE = [1150, 195];
+// With a community server the menu has "Share to Community" above it.
+const MENU_REMOVE_WITH_COMMUNITY = [1150, 224];
 const CONFIRM_REMOVE = [752, 425];
 const LIGHT_PLUGINS = [1123, 526];
 const OPEN_PLUGIN = [810, 484];
 const SHARE_PLUGIN = [1106, 421];
 const SAVE_PLUGIN = [890, 303];
+const SAVE_PLUGIN_WITH_COMMUNITY = [890, 355];
 const BANKS = { bundled: [477, 225], broken: [477, 265], sine: [477, 305] };
 
 /** Runs before the page: an audio tap, a log of what the synth is told, and timing. */
@@ -519,7 +525,7 @@ async function addedFiles(browser) {
     await press(page, SECOND_CARD, 2000);
     await press(page, SONG_MENU);
     await shot(page, "song-menu");
-    await press(page, MENU_REMOVE);
+    await press(page, community ? MENU_REMOVE_WITH_COMMUNITY : MENU_REMOVE);
     await shot(page, "remove-confirm");
     await press(page, CONFIRM_REMOVE, 2000);
     await shot(page, "removed");
@@ -551,7 +557,7 @@ async function addedFiles(browser) {
     assert.equal((await inFolder(page, "light_plugins")).length, 1);
     await press(page, SHARE_PLUGIN, 2000);
     const download = page.waitForEvent("download", { timeout: 5000 });
-    await click(page, ...SAVE_PLUGIN);
+    await click(page, ...(community ? SAVE_PLUGIN_WITH_COMMUNITY : SAVE_PLUGIN));
     const file = await download;
     assert.equal(file.suggestedFilename(), "glow.lightplugin");
     assert.match(fs.readFileSync(await file.path(), "utf8"), /name: "Glow"/);
@@ -606,6 +612,7 @@ async function step(name, body) {
 }
 
 (async () => {
+  community = (await fetch(new URL("/v1/info", url))).status === 200;
   const browser = await chromium.launch({ args: ARGS });
   const context = await browser.newContext({ viewport: SIZE });
   let page;

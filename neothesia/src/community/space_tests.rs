@@ -906,3 +906,48 @@ fn an_account_that_was_there_already_shows_no_code() {
         }
     ));
 }
+
+/// The desktop's side of `web/tests/community.js` (with `DESKTOP=1` there): joins the account
+/// of a browser with its link code, brings that browser's song and records here, then sends
+/// it a song and progress of its own.
+#[test]
+#[ignore = "run by web/tests/community.js, which gives the server and the link code"]
+fn a_desktop_joins_a_browsers_space() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let srv = TestServer {
+        url: var("COMMUNITY_URL"),
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let mut pc = Pc::new(&srv);
+    let linked = pc.ask(Request::LinkClaim {
+        code: var("COMMUNITY_LINK_CODE"),
+        name: "Desktop".into(),
+    });
+    assert!(matches!(linked, Response::Linked { .. }), "link failed");
+    pc.sync();
+    pc.sync();
+    let Response::Space { info, local } = pc.ask(Request::SpaceInfo) else {
+        panic!("no space");
+    };
+    assert_eq!(info.songs.len(), 1, "the browser's song");
+    assert_eq!(info.songs[0].title, "Greensleeves");
+    assert_eq!(local.len(), 1, "downloaded here");
+    let records = super::sync::server_records(&super::sync::open(&pc.db).unwrap()).unwrap();
+    for collection in ["score", "run", "song"] {
+        assert!(
+            records.iter().any(|r| r.collection == collection),
+            "no {collection} record from the browser"
+        );
+    }
+
+    let path = pc.song(70, "Amazing Grace.mid");
+    let added = pc.ask(Request::SpaceAdd {
+        path,
+        title: "Amazing Grace".into(),
+        subtitle: String::new(),
+    });
+    assert!(matches!(added, Response::Space { .. }), "song not added");
+    pc.play("Amazing Grace", 40);
+    assert!(pc.total_xp() > 0);
+    pc.sync();
+}

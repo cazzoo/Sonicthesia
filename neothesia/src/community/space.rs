@@ -144,7 +144,9 @@ impl Space {
 
 /// The name this computer gets in the list of devices (never the host name).
 pub fn default_device_name() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_family = "wasm") {
+        "Web browser"
+    } else if cfg!(target_os = "macos") {
         "Mac"
     } else if cfg!(target_os = "windows") {
         "Windows computer"
