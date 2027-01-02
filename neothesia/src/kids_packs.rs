@@ -124,7 +124,7 @@ fn folder(data_dir: &Path, drafts: bool) -> Result<Option<PathBuf>, String> {
     let mut path = data_dir.to_path_buf();
     for name in [DIR, DRAFTS].iter().take(1 + usize::from(drafts)) {
         path.push(name);
-        match std::fs::symlink_metadata(&path) {
+        match platform::fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return Err(format!("{} is not a folder", path.display())),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -144,7 +144,8 @@ fn create_folder(data_dir: &Path, drafts: bool) -> Result<PathBuf, String> {
         folder(data_dir, false)?;
         path.push(DRAFTS);
     }
-    std::fs::create_dir_all(&path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    platform::fs::create_dir_all(&path)
+        .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -152,14 +153,14 @@ fn create_folder(data_dir: &Path, drafts: bool) -> Result<PathBuf, String> {
 /// one a file that is not acceptable: not a plain file, too big or not text.
 fn read_file(path: &Path, cap: usize) -> std::io::Result<Option<Result<String, String>>> {
     // A link is not followed, and a pipe would block.
-    match std::fs::symlink_metadata(path) {
+    match platform::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Ok(Some(Err("not a plain file".into()))),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    platform::fs::File::open(path)?
         .take(cap as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > cap {
@@ -175,7 +176,7 @@ fn read_file(path: &Path, cap: usize) -> std::io::Result<Option<Result<String, S
 fn write_file(path: &Path, text: &str) -> Result<(), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("pack");
     let temp = path.with_file_name(format!(".{name}.{}.tmp", new_id()));
-    let written = std::fs::OpenOptions::new()
+    let written = platform::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)
@@ -183,15 +184,15 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
             file.write_all(text.as_bytes())?;
             file.sync_all()
         })
-        .and_then(|()| std::fs::rename(&temp, path));
+        .and_then(|()| platform::fs::rename(&temp, path));
     written.map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
+        let _ = platform::fs::remove_file(&temp);
         format!("cannot save {}: {e}", path.display())
     })
 }
 
 fn remove_file(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path) {
+    match platform::fs::remove_file(path) {
         Err(e) if e.kind() != ErrorKind::NotFound => {
             Err(format!("cannot remove {}: {e}", path.display()))
         }
@@ -201,7 +202,7 @@ fn remove_file(path: &Path) -> Result<(), String> {
 
 /// The names in a folder that end in `.ron`, without it.
 fn ron_names(dir: &Path) -> Vec<String> {
-    let entries = match std::fs::read_dir(dir) {
+    let entries = match platform::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
             log::warn!("Could not list {}: {e}", dir.display());

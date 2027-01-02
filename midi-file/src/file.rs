@@ -1,9 +1,10 @@
 use crate::{MidiTrack, program_track::ProgramTrack, tempo_track::TempoTrack};
 use midly::{Format, Smf, Timing};
-use std::{fs, io::Read, path::Path, sync::Arc, time::Duration};
+use platform::fs;
+use std::{io::Read, path::Path, sync::Arc, time::Duration};
 
 /// Limits past which a file is no song: reading it would only exhaust memory.
-const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SONG: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_MEASURES: u64 = 100_000;
 

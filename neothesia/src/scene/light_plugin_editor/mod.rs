@@ -12,7 +12,7 @@ mod setup_view;
 mod view;
 mod words;
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use ::devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
 use light_plugins::{Body, LightPlugin, PluginError, Rgb, apply};

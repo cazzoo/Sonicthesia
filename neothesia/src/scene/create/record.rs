@@ -1,6 +1,6 @@
 //! The Record screen: input choice, tempo, metre, metronome, count-in, and the live take.
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use devices::mic::MicStatus;
 use devices::{DeviceInfo, DeviceSettings, MIC_ID};

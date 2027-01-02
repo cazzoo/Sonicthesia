@@ -203,13 +203,16 @@ impl PlySongSelectedScene {
         };
         let own = crate::create::store::recordings_dir()
             .is_some_and(|dir| crate::create::store::is_recording(&file, &dir));
-        let overflow = overflow_items(
+        let mut overflow = overflow_items(
             crate::community::server_url::server_url().is_some(),
             // A private song of the space is the player's own, wherever its file is.
             crate::community::local::is_community_file(&file)
                 && !ctx.community.space.is_private_song(&file),
             own,
         );
+        if crate::added_songs::is_added(&file) {
+            overflow.push(Overflow::Remove);
+        }
         let song_has_both_hands = song.hands.has_both_hands();
         Self {
             song,
@@ -334,6 +337,16 @@ impl PlyScene for PlySongSelectedScene {
             Pending::Overflow(Overflow::EditRecording) => Some(NeothesiaEvent::ShowCreate {
                 open: Some(self.file.clone()),
             }),
+            Pending::Overflow(Overflow::Remove) => match ctx.remove_added_song(&self.file) {
+                Ok(()) => {
+                    ctx.toast.show("Song removed".to_string());
+                    Some(NeothesiaEvent::Back)
+                }
+                Err(e) => {
+                    ctx.toast.error(format!("Couldn't remove the song: {e}"));
+                    None
+                }
+            },
         }
     }
 

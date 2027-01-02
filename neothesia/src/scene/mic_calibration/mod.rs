@@ -133,7 +133,7 @@ impl PlyScene for MicCalibrationScene {
         &mut self,
         _channel: u8,
         message: &MidiMessage,
-        _at: std::time::Instant,
+        _at: platform::time::Instant,
         _offset: f64,
         from_mic: bool,
     ) {

@@ -80,6 +80,11 @@ const RUNS_SCHEMA: &str = "
     );
 ";
 
+/// A song the player removed in a browser: kept, with its scores, and left out of lists.
+fn gone(path: &Path) -> bool {
+    crate::added_songs::is_removed(path)
+}
+
 const CURRENT_SCHEMA_VERSION: i32 = 12;
 
 struct DatabaseConnection {
@@ -92,7 +97,7 @@ impl DatabaseConnection {
             DatabaseError::InitializationFailed("Invalid database path".to_string())
         })?;
 
-        std::fs::create_dir_all(db_path_str).map_err(|e| {
+        platform::fs::create_dir_all(db_path_str).map_err(|e| {
             DatabaseError::InitializationFailed(format!(
                 "Failed to create database directory: {}",
                 e
@@ -576,11 +581,11 @@ fn move_aside(db_path: &Path) -> std::io::Result<String> {
         PathBuf::from(name)
     };
     let stem = db_path.file_stem().unwrap_or_default().to_string_lossy();
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let taken = |p: &Path| p.symlink_metadata().is_ok();
+    let taken = |p: &Path| platform::fs::symlink_metadata(p).is_ok();
     let (name, target) = (1..1000)
         .map(|n| match n {
             1 => format!("{stem}.damaged-{secs}.db"),
@@ -602,9 +607,9 @@ fn move_aside(db_path: &Path) -> std::io::Result<String> {
             continue;
         }
         let to = with_suffix(&target, suffix);
-        if let Err(e) = std::fs::rename(&from, &to) {
+        if let Err(e) = platform::fs::rename(&from, &to) {
             for (from, to) in moved {
-                let _ = std::fs::rename(to, from);
+                let _ = platform::fs::rename(to, from);
             }
             return Err(e);
         }
@@ -812,7 +817,7 @@ impl SongRepository for SqliteSongRepository {
     fn upsert_song(&self, metadata: &SongMetadata, file_path: &Path) -> Result<i64> {
         let conn = self.get_connection()?;
 
-        let (file_size, file_modified) = match std::fs::metadata(file_path) {
+        let (file_size, file_modified) = match platform::fs::metadata(file_path) {
             Ok(file_metadata) => {
                 let modified = file_metadata
                     .modified()
@@ -822,7 +827,7 @@ impl SongRepository for SqliteSongRepository {
                             e
                         ))
                     })?
-                    .duration_since(std::time::UNIX_EPOCH)
+                    .duration_since(platform::time::UNIX_EPOCH)
                     .map_err(|e| {
                         DatabaseError::InitializationFailed(format!(
                             "Failed to convert file time: {}",
@@ -941,6 +946,7 @@ impl SongRepository for SqliteSongRepository {
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
         let entries = stmt
             .query_map(param_refs.as_slice(), song_from_row)?
+            .filter(|e| e.as_ref().map_or(true, |e| !gone(&e.file_path)))
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(entries)
@@ -952,10 +958,9 @@ impl SongRepository for SqliteSongRepository {
             "SELECT s.name, s.file_path, st.best_score, st.last_played_at, s.composer
              FROM songs s JOIN song_stats st ON st.song_id = s.id
              WHERE st.last_played_at IS NOT NULL
-             ORDER BY st.last_played_at DESC, s.id DESC
-             LIMIT ?1",
+             ORDER BY st.last_played_at DESC, s.id DESC",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
+        let rows = stmt.query_map([], |row| {
             let best: Option<f64> = row.get(2)?;
             Ok(RecentSong {
                 title: row.get(0)?,
@@ -965,7 +970,9 @@ impl SongRepository for SqliteSongRepository {
                 last_played_at: DateTime::from_timestamp(row.get(3)?, 0).unwrap_or_default(),
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
+        rows.filter(|r| r.as_ref().map_or(true, |r| !gone(&r.path)))
+            .take(limit)
+            .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
 
@@ -974,17 +981,18 @@ impl SongRepository for SqliteSongRepository {
         let mut stmt = conn.prepare(
             "SELECT name, file_path, duration FROM songs
              WHERE duration > 0
-             ORDER BY duration ASC, id ASC
-             LIMIT ?1",
+             ORDER BY duration ASC, id ASC",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
+        let rows = stmt.query_map([], |row| {
             Ok(SongRef {
                 title: row.get(0)?,
                 path: PathBuf::from(row.get::<_, String>(1)?),
                 duration_secs: row.get::<_, i64>(2)?.max(0) as u32,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
+        rows.filter(|r| r.as_ref().map_or(true, |r| !gone(&r.path)))
+            .take(limit)
+            .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
 
@@ -1030,9 +1038,13 @@ impl SongRepository for SqliteSongRepository {
     fn song_count(&self) -> Result<usize> {
         let conn = self.get_connection()?;
 
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))?;
+        let mut stmt = conn.prepare("SELECT file_path FROM songs")?;
+        let mut count = 0;
+        for path in stmt.query_map([], |row| row.get::<_, String>(0))? {
+            count += usize::from(!gone(Path::new(&path?)));
+        }
 
-        Ok(count as usize)
+        Ok(count)
     }
 
     fn update_genre(&self, song_id: i64, genre: Option<String>) -> Result<()> {
@@ -1148,7 +1160,7 @@ impl SongRepository for SqliteSongRepository {
     fn find_song_id_by_path(&self, path: &Path) -> Result<Option<i64>> {
         let conn = self.get_connection()?;
         let mut candidates = vec![path.to_path_buf()];
-        if let Ok(canonical) = std::fs::canonicalize(path)
+        if let Ok(canonical) = platform::fs::canonicalize(path)
             && canonical != path
         {
             candidates.push(canonical);

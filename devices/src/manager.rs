@@ -1,6 +1,6 @@
 use crate::{
-    Capabilities, DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings, OutputHandle,
-    PortBackend, PortHandle, classify, default_settings,
+    Capabilities, DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings, LiveTap,
+    OutputHandle, PortBackend, PortHandle, PortMessage, PortSink, classify, default_settings,
     mic::{
         AudioCapture, DetectorConfig, MicSettings, MicStatus, MonophonicDetector, NoteDetector,
         rms_db,
@@ -8,6 +8,7 @@ use crate::{
     normalize_port_name,
 };
 use midi_file::midly::{MidiMessage, live::LiveEvent, num::u7};
+use platform::time::{Duration, Instant};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -15,7 +16,6 @@ use std::{
         atomic::{AtomicU32, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    time::{Duration, Instant},
 };
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,8 +73,11 @@ pub struct DeviceManager<B: PortBackend> {
     /// Groups whose size changed since the last reconcile: all their devices restart.
     restart_groups: HashSet<String>,
     mic: Option<Mic>,
-    tx: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
-    rx: Receiver<(DeviceId, Vec<u8>, std::time::Instant)>,
+    tx: Sender<PortMessage>,
+    rx: Receiver<PortMessage>,
+    live_tap: Option<LiveTap>,
+    /// Which events of the last poll the tap had already sounded, by position.
+    sounded: Vec<usize>,
 }
 
 impl<B: PortBackend> DeviceManager<B> {
@@ -101,11 +104,25 @@ impl<B: PortBackend> DeviceManager<B> {
             mic: None,
             tx,
             rx,
+            live_tap: None,
+            sounded: Vec::new(),
         }
+    }
+
+    /// `tap` sees every message of the ports opened from now on, as it arrives.
+    pub fn set_live_tap(&mut self, tap: LiveTap) {
+        self.live_tap = Some(tap);
+    }
+
+    /// Whether event number `index` of the last [`poll`](Self::poll) was already sounded
+    /// by the tap.
+    pub fn was_sounded(&self, index: usize) -> bool {
+        self.sounded.contains(&index)
     }
 
     pub fn poll(&mut self, now: Instant) -> Vec<DeviceEvent> {
         let mut events = Vec::new();
+        self.sounded.clear();
         self.drain(&mut events);
 
         let due = self
@@ -250,10 +267,8 @@ impl<B: PortBackend> DeviceManager<B> {
             if !enabled || self.open.contains_key(&id) || self.failed.contains(&id) {
                 continue;
             }
-            match self
-                .backend
-                .open(&name, occurrence, id.clone(), self.tx.clone())
-            {
+            let sink = PortSink::new(id.clone(), self.tx.clone(), self.live_tap);
+            match self.backend.open(&name, occurrence, sink) {
                 Ok(handle) => {
                     self.open.insert(
                         id.clone(),
@@ -339,7 +354,12 @@ impl<B: PortBackend> DeviceManager<B> {
                 } else {
                     vec![0x80, n.note, 0]
                 };
-                let _ = tx.send((device.clone(), bytes, std::time::Instant::now()));
+                let _ = tx.send(PortMessage {
+                    id: device.clone(),
+                    bytes,
+                    at: platform::time::Instant::now(),
+                    live: false,
+                });
             }
         });
         match mic
@@ -494,7 +514,13 @@ impl<B: PortBackend> DeviceManager<B> {
     }
 
     fn drain(&mut self, events: &mut Vec<DeviceEvent>) {
-        while let Ok((id, raw, at)) = self.rx.try_recv() {
+        while let Ok(PortMessage {
+            id,
+            bytes: raw,
+            at,
+            live,
+        }) = self.rx.try_recv()
+        {
             let Some(port) = self.open.get_mut(&id) else {
                 continue;
             };
@@ -506,14 +532,7 @@ impl<B: PortBackend> DeviceManager<B> {
                     None => continue,
                 }
             }
-            if let Ok(LiveEvent::Midi { channel, message }) = LiveEvent::parse(rest) {
-                let channel = channel.as_int();
-                let message = match message {
-                    MidiMessage::NoteOn { key, vel } if vel.as_int() == 0 => {
-                        MidiMessage::NoteOff { key, vel }
-                    }
-                    m => m,
-                };
+            if let Some((channel, message)) = parse_channel_message(rest) {
                 match message {
                     MidiMessage::NoteOn { key, .. } => {
                         if !port.held.contains(&(channel, key)) {
@@ -530,6 +549,9 @@ impl<B: PortBackend> DeviceManager<B> {
                         }
                     }
                     _ => {}
+                }
+                if live {
+                    self.sounded.push(events.len());
                 }
                 events.push(DeviceEvent::Midi {
                     device: id,
@@ -609,6 +631,18 @@ impl<B: PortBackend> DeviceManager<B> {
     pub fn set_settings(&mut self, id: &DeviceId, s: DeviceSettings) {
         self.settings.insert(id.clone(), s);
     }
+}
+
+/// The channel message in `bytes`, a note-on of velocity 0 as the note-off it means.
+pub fn parse_channel_message(bytes: &[u8]) -> Option<(u8, MidiMessage)> {
+    let Ok(LiveEvent::Midi { channel, message }) = LiveEvent::parse(bytes) else {
+        return None;
+    };
+    let message = match message {
+        MidiMessage::NoteOn { key, vel } if vel.as_int() == 0 => MidiMessage::NoteOff { key, vel },
+        m => m,
+    };
+    Some((channel.as_int(), message))
 }
 
 /// Feeds `raw` to the SysEx reassembler of `port`. Returns the offset of a channel
@@ -691,6 +725,32 @@ mod tests {
             [DeviceEvent::Midi { at, .. }] => assert!(*at >= before && *at <= after),
             other => panic!("unexpected events {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_tap_sees_a_message_as_it_arrives_and_the_poll_marks_it() {
+        fn tap(id: &DeviceId, bytes: &[u8]) -> bool {
+            id.0 == "A" && parse_channel_message(bytes).is_some()
+        }
+        let (mut m, fake) = mgr(&["A", "B"]);
+        m.set_live_tap(tap);
+        let t0 = Instant::now();
+        m.poll(t0);
+        fake.send("B", &[0x90, 60, 100]);
+        fake.send("A", &[0x90, 62, 0]);
+        let events = m.poll(t0 + Duration::from_millis(10));
+        assert_eq!(events.len(), 2);
+        assert!(!m.was_sounded(0));
+        assert!(m.was_sounded(1));
+        assert!(matches!(
+            events[1],
+            DeviceEvent::Midi {
+                message: MidiMessage::NoteOff { .. },
+                ..
+            }
+        ));
+        m.poll(t0 + Duration::from_millis(20));
+        assert!(!m.was_sounded(1));
     }
 
     #[test]

@@ -46,6 +46,53 @@ with `real_ip_header = "x-forwarded-for"` in `community.toml`.
 
 SIGTERM and Ctrl-C stop the server; open requests get 10 seconds to finish.
 
+## The browser version of the game
+
+The server can also serve the game as a web page, on the same address as the API. Build the
+page, then point `web_root` (or `COMMUNITY_WEB_ROOT`) at it:
+
+```sh
+cargo web --build     # writes target/web/
+```
+
+```toml
+web_root = "target/web"
+```
+
+or build the Docker image with the page in it:
+
+```sh
+docker build -f community-server/Dockerfile --build-arg WEB=page -t community-server .
+```
+
+**HTTPS is required.** A browser only gives a page sound, MIDI keyboards and the microphone in a
+secure context: `https`, or `http://localhost` on the computer that runs the server. A page opened
+as `http://192.168.1.10:8080` has no sound, no MIDI and no community features. Put the server
+behind a reverse proxy that terminates TLS, as above; the same Caddy setup serves the page and
+the API, and `real_ip_header = "x-forwarded-for"` applies as before:
+
+```
+game.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Serve it at the root of its own host name, not under a path. The page talks to the server that
+gave it and to no other: its Content-Security-Policy says so, and the API allows no other site
+(no CORS headers). The server sends the security headers itself (`web/headers.txt`); a proxy
+should not add a second `Content-Security-Policy`.
+
+The files are read into memory at start (restart the server after rebuilding the page). Names
+that hold a hash of their content are cached for good, `index.html` is asked for each time, and
+the `.gz` copies the build makes are sent to browsers that take them. Requests for the page do
+not count against `requests_per_ip_per_min`; requests to `/v1` do.
+
+Everything a player does in the browser is kept in that browser (IndexedDB), including the key
+that signs their requests, which is stored as the desktop app's key file is: readable by whoever
+has the browser profile, and by any script the page's own origin runs. Clearing the site's data
+loses it, so players should keep their recovery code. To try it all on this computer:
+`cargo web --community`.
+
 ## Configuration
 
 A TOML file (`--config`, default `community.toml`; a missing file means defaults). See
@@ -54,6 +101,7 @@ A TOML file (`--config`, default `community.toml`; a missing file means defaults
 - `COMMUNITY_BIND` address to listen on (default `127.0.0.1:8080`), for example `0.0.0.0:8080`
 - `COMMUNITY_DATA_DIR` where `community.db` and `files/` live
 - `COMMUNITY_TAKEDOWN_CONTACT` text shown to rights holders (`GET /v1/info`)
+- `COMMUNITY_WEB_ROOT` folder of the browser version to serve (see above; empty: none)
 - `PADDLE_API_KEY` Paddle API key (secret; env only, never written to files or logged)
 - `PADDLE_WEBHOOK_SECRET` Paddle notification secret (secret; env only)
 
@@ -272,7 +320,8 @@ Copies in your backups are yours to expire.
 
 ## Pointing the game at a server
 
-The game has no address setting.
+The game has no address setting. In a browser it uses the server that served the page, when
+that is a community server (see "The browser version of the game").
 
 - Development: start this server, then run the game with `--community-local`
   (`cargo run --release -- --community-local`); it uses `http://localhost:8080`.

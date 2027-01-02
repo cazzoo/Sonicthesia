@@ -1,7 +1,7 @@
 //! The 220 ms page change: the content fades in from the background and slides 16 px in the
 //! direction of travel. Only the content moves; the sidebar stays put.
 
-use std::time::Instant;
+use platform::time::Instant;
 
 use neothesia_core::design::studio::motion;
 

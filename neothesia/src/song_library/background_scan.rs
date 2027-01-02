@@ -1,12 +1,13 @@
+use platform::time::{Duration, Instant};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use super::SongScanner;
 use super::database::{SongRepository, SqliteSongRepository};
-use super::scanner::ProgressCallback;
+use super::scanner::{IndexRun, ProgressCallback};
 
 /// How far a running scan has got.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +60,44 @@ impl ProgressCallback for Throttled {
     fn on_file_scanned(&self, _file: &std::path::Path) {}
 }
 
-/// Indexes song folders on a worker thread so startup is not blocked.
+/// How long one step goes on taking files: short enough for the browser to draw between
+/// steps. The desktop runs the steps back to back on a thread.
+const STEP_TIME: Duration = Duration::from_millis(5);
+
+/// A scan done a step at a time: first the walk of the folders, then the files.
+struct ScanJob {
+    scanner: SongScanner,
+    db_path: PathBuf,
+    dirs: Vec<PathBuf>,
+    progress: Throttled,
+    open: Option<(SqliteSongRepository, IndexRun)>,
+}
+
+impl ScanJob {
+    /// `Some` with the outcome once there is nothing left to do.
+    fn step(&mut self) -> Option<Result<usize, String>> {
+        let Some((repo, run)) = &mut self.open else {
+            return match SqliteSongRepository::new(self.db_path.clone()) {
+                Ok(repo) => {
+                    let files = self.scanner.scan_directories(&self.dirs);
+                    self.open = Some((repo, IndexRun::new(files)));
+                    None
+                }
+                Err(e) => Some(Err(e.to_string())),
+            };
+        };
+        let started = Instant::now();
+        while self.scanner.index_next(run, repo, Some(&self.progress)) {
+            if started.elapsed() >= STEP_TIME {
+                return None;
+            }
+        }
+        run.summary.log_errors();
+        Some(repo.song_count().map_err(|e| e.to_string()))
+    }
+}
+
+/// Indexes song folders in the background so startup is not blocked.
 pub struct BackgroundScan {
     rx: Receiver<Result<usize, String>>,
     done: bool,
@@ -81,27 +119,30 @@ impl BackgroundScan {
         let cancel = Arc::new(AtomicBool::new(false));
         // Read here: the worker must not look up the player, who may have changed by then.
         let scanner = SongScanner::new(crate::create::store::recordings_dir(), cancel.clone());
-        let spawned = std::thread::Builder::new()
-            .name("song-library-scan".into())
-            .spawn({
-                let tx = tx.clone();
-                let progress = progress.clone();
-                move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let repo = SqliteSongRepository::new(db_path).map_err(|e| e.to_string())?;
-                        let cb = Throttled {
-                            shared: progress,
-                            state: Mutex::new((Instant::now(), 0)),
-                        };
-                        scanner
-                            .index_directories(&dirs, &repo, Some(&cb))
-                            .log_errors();
-                        repo.song_count().map_err(|e| e.to_string())
-                    }))
-                    .unwrap_or_else(|_| Err("song scan panicked".to_string()));
-                    let _ = tx.send(result);
+        let mut job = ScanJob {
+            scanner,
+            db_path,
+            dirs,
+            progress: Throttled {
+                shared: progress.clone(),
+                state: Mutex::new((Instant::now(), 0)),
+            },
+            open: None,
+        };
+        let spawned = platform::task::spawn_steps("song-library-scan", {
+            let tx = tx.clone();
+            move || {
+                let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step()))
+                    .unwrap_or_else(|_| Some(Err("song scan panicked".to_string())));
+                match step {
+                    Some(result) => {
+                        let _ = tx.send(result);
+                        ControlFlow::Break(())
+                    }
+                    None => ControlFlow::Continue(()),
                 }
-            });
+            }
+        });
         if let Err(e) = spawned {
             let _ = tx.send(Err(format!("could not start scan thread: {e}")));
         }

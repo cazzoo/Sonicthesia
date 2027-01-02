@@ -1,7 +1,51 @@
 use crate::DeviceId;
 use crate::normalize_port_name;
 use midi_io::{MidiInputConnection, MidiInputManager, MidiOutputConnection, MidiOutputManager};
+use platform::time::Instant;
 use std::sync::mpsc::Sender;
+
+/// Looks at a message the moment it arrives, before the app's next poll, and answers
+/// whether it took care of sounding it.
+pub type LiveTap = fn(&DeviceId, &[u8]) -> bool;
+
+/// A message as it arrived.
+pub struct PortMessage {
+    pub id: DeviceId,
+    pub bytes: Vec<u8>,
+    pub at: Instant,
+    /// A [`LiveTap`] already sounded it.
+    pub live: bool,
+}
+
+/// Where an open input port puts what it receives.
+pub struct PortSink {
+    id: DeviceId,
+    tx: Sender<PortMessage>,
+    tap: Option<LiveTap>,
+}
+
+impl PortSink {
+    pub(crate) fn new(id: DeviceId, tx: Sender<PortMessage>, tap: Option<LiveTap>) -> Self {
+        Self { id, tx, tap }
+    }
+
+    #[cfg(any(test, feature = "fake"))]
+    pub(crate) fn id(&self) -> &DeviceId {
+        &self.id
+    }
+
+    pub fn send(&self, bytes: &[u8]) {
+        let now = Instant::now();
+        let at = now.checked_sub(midi_io::message_age()).unwrap_or(now);
+        let live = self.tap.is_some_and(|tap| tap(&self.id, bytes));
+        let _ = self.tx.send(PortMessage {
+            id: self.id.clone(),
+            bytes: bytes.to_vec(),
+            at,
+            live,
+        });
+    }
+}
 
 /// Dropping the handle closes the port.
 pub trait PortHandle: Send {}
@@ -75,13 +119,12 @@ pub trait PortBackend {
     /// Err means the listing is unavailable (not that no devices exist).
     fn list_inputs(&mut self) -> Result<Vec<String>, String>;
     /// Opens the `occurrence`-th (0-based) physical port called `port_name` in the current
-    /// listing; raw MIDI byte messages go to `sink` tagged with `id`.
+    /// listing; raw MIDI byte messages go to `sink`.
     fn open(
         &mut self,
         port_name: &str,
         occurrence: usize,
-        id: DeviceId,
-        sink: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
+        sink: PortSink,
     ) -> Result<Box<dyn PortHandle>, String>;
     /// Names of the visible output ports (diagnostics only).
     fn list_outputs(&mut self) -> Result<Vec<String>, String>;
@@ -127,11 +170,10 @@ impl PortBackend for MidirBackend {
         &mut self,
         port_name: &str,
         occurrence: usize,
-        id: DeviceId,
-        sink: Sender<(DeviceId, Vec<u8>, std::time::Instant)>,
+        sink: PortSink,
     ) -> Result<Box<dyn PortHandle>, String> {
         let conn = MidiInputManager::connect_input_raw(port_name, occurrence, move |data| {
-            let _ = sink.send((id.clone(), data.to_vec(), std::time::Instant::now()));
+            sink.send(data);
         })?;
         Ok(Box::new(MidirHandle(conn)))
     }

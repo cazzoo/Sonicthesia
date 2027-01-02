@@ -12,11 +12,16 @@ use crate::community::{Request, download};
 use crate::context::Context;
 use crate::scene::settings::SettingsSection;
 use crate::song_library::{FilterState, SongRepository, SortPreference};
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 /// How often the balance is read again while a checkout may be under way.
 const BALANCE_EVERY: Duration = Duration::from_secs(10);
+
+const MIDI_LIMITS: platform::pick::Limits = &[
+    ("mid", midi_file::MAX_FILE_BYTES),
+    ("midi", midi_file::MAX_FILE_BYTES),
+];
 
 /// What the scene keeps for the tab, besides what it draws.
 #[derive(Default)]
@@ -28,6 +33,8 @@ pub(super) struct SpaceHost {
     seen_synced: Option<i64>,
     /// The song page to open.
     open: Option<PathBuf>,
+    /// The file chooser, while the player is in it.
+    choosing: Option<platform::dialog::Picking>,
     /// A file chosen from disk, kept here once the space has taken it.
     picked: Option<Picked>,
     pub event: Option<NeothesiaEvent>,
@@ -48,9 +55,9 @@ impl CommunityScene {
                 Effect::Toast(line) => ctx.toast.show(line),
                 Effect::Open(path) => self.space_host.open = Some(path),
                 Effect::Browse(url) => {
-                    let line = match webbrowser::open(&url) {
+                    let line = match platform::open_url(&url) {
                         Ok(()) => CHECKOUT_OPENED,
-                        Err(_) => "Could not open your browser",
+                        Err(_) => platform::OPEN_URL_FAILED,
                     };
                     ctx.toast.show(line.to_string());
                 }
@@ -83,6 +90,7 @@ impl CommunityScene {
             self.space_host.last_balance = Some(Instant::now());
             ctx.community.submit(Request::SpaceInfo);
         }
+        self.take_chosen_file(ctx);
         self.keep_picked_file(ctx);
 
         let space = &ctx.community.space;
@@ -298,13 +306,24 @@ impl CommunityScene {
     }
 
     fn choose_file(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("MIDI file", &["mid", "midi"])
-            .pick_file()
-        else {
+        let dialog = platform::dialog::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]);
+        self.space_host.choosing = Some(platform::dialog::ask_for_file(dialog, MIDI_LIMITS));
+        self.take_chosen_file(ctx);
+    }
+
+    /// Sends the chosen file to the space, once there is one.
+    fn take_chosen_file(&mut self, ctx: &mut Context) {
+        let Some(picked) = self.space_host.choosing.as_ref().and_then(|p| p.poll()) else {
             return;
         };
-        let bytes = match std::fs::read(&path) {
+        self.space_host.choosing = None;
+        if !picked.refused.is_empty() {
+            ctx.toast.show("Couldn't read the file".to_string());
+        }
+        let Some(path) = picked.files.into_iter().next() else {
+            return;
+        };
+        let bytes = match platform::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) => {
                 ctx.toast.show(format!("Couldn't read the file: {e}"));

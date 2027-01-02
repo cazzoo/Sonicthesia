@@ -19,7 +19,6 @@ use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
 const CHEVRON: f32 = 24.0;
-const SETUP_HELP: &str = "Walk through your keyboard, song folders and sound check again. Nothing is changed until you choose.";
 const RESET_HELP: &str = "Put every setting back to its default. Your songs, progress, devices and Community account are kept.";
 
 fn glance_props(row: &GlanceRow, first: bool) -> SettingRow<'_> {
@@ -56,7 +55,7 @@ fn reset_button() -> ButtonProps<'static> {
 fn setup_row(button: &ButtonProps) -> SettingRow<'static> {
     SettingRow {
         title: "Run setup again",
-        help: Some(SETUP_HELP),
+        help: Some(crate::wording::words().setup_again_help),
         control_w: button_width(button),
         first: true,
         ..Default::default()

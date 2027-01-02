@@ -157,7 +157,10 @@ impl KidsShareForm {
             .map_err(|e| log::warn!("Could not read the draft to share: {e}"))
             .ok();
         let step = match &draft {
-            _ if !server => Step::Stopped("Community isn't available in this build."),
+            _ if !server => Step::Stopped(crate::wording::here(
+                "Community isn't available in this build.",
+                "This page has no community server.",
+            )),
             None => Step::Stopped("This could not be opened. Close and try again."),
             Some(_) if nick.is_some() => Step::Form,
             Some(_) if has_key => Step::Checking(None),

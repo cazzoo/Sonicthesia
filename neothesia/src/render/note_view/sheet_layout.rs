@@ -226,12 +226,10 @@ impl SheetLoader {
         });
         let (generation, tx) = (self.generation, self.tx.clone());
         let (file, hands) = (file.clone(), hands.clone());
-        let spawned = std::thread::Builder::new()
-            .name("sheet-builder".into())
-            .spawn(move || {
-                // The scene may be gone by now: nobody then wants the result.
-                let _ = tx.send((generation, SheetLayout::build(&file, &hands, &hidden)));
-            });
+        let spawned = platform::task::spawn("sheet-builder", move || {
+            // The scene may be gone by now: nobody then wants the result.
+            let _ = tx.send((generation, SheetLayout::build(&file, &hands, &hidden)));
+        });
         if let Err(e) = spawned {
             log::error!("Could not start the sheet builder: {e}");
         }

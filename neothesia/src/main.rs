@@ -1,11 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(clippy::collapsible_match, clippy::single_match)]
 
+mod added_songs;
 mod common;
 mod computer_keyboard;
 mod context;
 mod device_routing;
 mod kids_packs;
+mod live_play;
 mod lumi_driver;
 mod lumi_probe;
 mod mic_calibration;
@@ -36,6 +38,7 @@ mod scoring;
 mod settings;
 mod ui;
 mod virtual_resolution;
+mod wording;
 
 pub use common::DifficultyLevel;
 pub use common::HandSelection;
@@ -53,8 +56,9 @@ use app::main as app_main;
 // ============================================================================
 
 fn main() {
+    platform::init();
     if std::env::args().any(|a| a == "--lumi-probe") {
-        std::process::exit(lumi_probe::run_probe());
+        platform::process::exit(lumi_probe::run_probe());
     }
     app_main();
 }

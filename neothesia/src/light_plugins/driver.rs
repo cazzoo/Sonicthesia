@@ -1,10 +1,10 @@
 //! Lights every keyboard that has a plug-in, one `Runner` and `KeyLights` each. It runs during
 //! songs and, for the editor, as a preview between them.
 
+use platform::time::Instant;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
-    time::Instant,
 };
 
 use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};

@@ -3,8 +3,8 @@
 //! The mapping from pointer to note, edge or empty space ([`hit_test`]) and the playback
 //! schedule ([`Playback`]) are pure; the rest draws and reads the mouse.
 
+use platform::time::Instant;
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use course_model::smf::{Hand, LessonNote};
 use neothesia_core::design::studio::{TextStyle, ThemeKind, radius};

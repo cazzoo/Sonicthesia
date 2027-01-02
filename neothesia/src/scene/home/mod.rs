@@ -157,7 +157,12 @@ fn event_for(ctx: &mut Context, action: HomeAction) -> Option<NeothesiaEvent> {
             })
         }
         HomeAction::ShowCourses => Some(NeothesiaEvent::ShowCourses),
-        HomeAction::ShowSettings => Some(NeothesiaEvent::ShowSettings),
+        // On a computer songs come from folders, which Settings manages.
+        HomeAction::AddSongs if platform::caps().folders => Some(NeothesiaEvent::ShowSettings),
+        HomeAction::AddSongs => {
+            ctx.add_song_source();
+            None
+        }
     }
 }
 

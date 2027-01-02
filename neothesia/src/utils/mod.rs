@@ -9,8 +9,6 @@ pub fn config_root() -> Option<std::path::PathBuf> {
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
-pub mod task;
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,4 +9,5 @@ description = "ROLI LUMI Keys per-key LED control via the BLOCKS SysEx host prot
 sim = []
 
 [dependencies]
+platform.workspace = true
 log.workspace = true

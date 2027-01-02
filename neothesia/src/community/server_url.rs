@@ -4,6 +4,9 @@
 //! - otherwise the address built into the binary: release builds set
 //!   `SONICTHESIA_COMMUNITY_URL=https://… cargo build --release`;
 //! - a build without it has no community features.
+//!
+//! In a browser neither applies: the server is the one that served the page, when it is a
+//! community server (see `use_page_origin`). The page may talk to no other.
 
 use std::sync::OnceLock;
 
@@ -11,11 +14,14 @@ use std::sync::OnceLock;
 pub const LOCAL_URL: &str = "http://localhost:8080";
 /// What the game shows when this build has no community server.
 pub const UNAVAILABLE: &str = "Community isn't available in this build";
+/// The same, said in a browser.
+pub const NO_PAGE_SERVER: &str = "This page has no community server";
 
 /// Command-line flag that selects [`LOCAL_URL`].
 pub const LOCAL_FLAG: &str = "--community-local";
 
 /// The server for these command-line arguments and this built-in address.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // a browser has neither
 pub fn resolve<S: AsRef<str>>(args: &[S], built_in: Option<&str>) -> Option<String> {
     if args.iter().any(|a| a.as_ref() == LOCAL_FLAG) {
         return Some(LOCAL_URL.to_string());
@@ -49,9 +55,33 @@ pub fn is_safe_url(url: &str) -> bool {
     })
 }
 
+static URL: OnceLock<Option<String>> = OnceLock::new();
+
+/// Takes the server that served the page at `origin` as the server, if it is a community
+/// server. Call before the app starts: nothing asks again.
+#[cfg(target_arch = "wasm32")]
+pub async fn use_page_origin(origin: String) {
+    use super::client::{Client, ClientError};
+    use community_proto::api::{ApiErrorCode, SOFTWARE};
+
+    if !is_safe_url(&origin) {
+        return;
+    }
+    let found = match Client::new(origin.clone(), None).info().await {
+        Ok(info) => info.software == SOFTWARE,
+        // A community server that is asked too often just now.
+        Err(ClientError::Api(e)) => e.code == ApiErrorCode::RateLimited,
+        Err(_) => false,
+    };
+    let _ = URL.set(found.then_some(origin));
+}
+
 /// The server of this run (resolved once).
 pub fn server_url() -> Option<&'static str> {
-    static URL: OnceLock<Option<String>> = OnceLock::new();
+    // Nothing found, or never looked: there is no built-in address to fall back on.
+    #[cfg(target_arch = "wasm32")]
+    return URL.get().and_then(Option::as_deref);
+    #[cfg(not(target_arch = "wasm32"))]
     URL.get_or_init(|| {
         let args: Vec<String> = std::env::args().collect();
         resolve(&args, option_env!("SONICTHESIA_COMMUNITY_URL"))

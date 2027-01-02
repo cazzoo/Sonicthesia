@@ -2,10 +2,11 @@
 //! textures, and the generated cover shown when there is no image.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use image::RgbaImage;
 use neothesia_core::design::studio::NOTE_PALETTE;
@@ -73,7 +74,6 @@ impl Queue {
 
 struct Shared {
     queue: Mutex<Queue>,
-    wake: Condvar,
     /// The frame counter, advanced by `poll`.
     frame: AtomicU64,
 }
@@ -101,7 +101,7 @@ pub fn find_cover(midi_path: &Path) -> Option<PathBuf> {
         }
     };
     let mut best: Option<(usize, PathBuf)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+    for entry in platform::fs::read_dir(dir).ok()?.flatten() {
         let Some(r) = entry.file_name().to_str().and_then(rank) else {
             continue;
         };
@@ -118,17 +118,20 @@ pub fn find_cover(midi_path: &Path) -> Option<PathBuf> {
 
 /// Read, validate and downscale an image file. Never panics; every failure is an `Err`.
 pub fn decode(path: &Path) -> Result<RgbaImage, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let meta = platform::fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("not a file".into());
     }
     if meta.len() > MAX_FILE_BYTES {
         return Err(format!("file too large ({} bytes)", meta.len()));
     }
-    let mut reader = image::ImageReader::open(path)
-        .map_err(|e| e.to_string())?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
+    let file = platform::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(file));
+    // The extension names the format unless the content says otherwise.
+    if let Ok(format) = image::ImageFormat::from_path(path) {
+        reader.set_format(format);
+    }
+    let mut reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -166,6 +169,8 @@ pub struct ImageCache {
     tick: u64,
     max_textures: usize,
     shared: Arc<Shared>,
+    /// Wakes the decoder; dropping it ends the decoder.
+    wake: Option<platform::task::Worker<()>>,
     /// Decoded images taken from the worker, waiting for their upload slot.
     pending: std::collections::VecDeque<(PathBuf, Result<RgbaImage, String>)>,
     results: Receiver<(PathBuf, Result<RgbaImage, String>)>,
@@ -178,7 +183,6 @@ impl Drop for ImageCache {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .closed = true;
-        self.shared.wake.notify_all();
     }
 }
 
@@ -188,54 +192,42 @@ impl ImageCache {
     pub fn new(max_textures: usize) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
-            wake: Condvar::new(),
             frame: AtomicU64::new(0),
         });
         let (result_tx, results) = std::sync::mpsc::channel();
         let worker = shared.clone();
-        let spawned = std::thread::Builder::new()
-            .name("cover-decoder".into())
-            .spawn(move || {
-                loop {
-                    let (dropped, next) = {
-                        let mut q = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
-                        loop {
-                            if q.closed {
-                                return;
-                            }
-                            let taken = q.take_next(worker.frame.load(Ordering::Relaxed));
-                            if taken.0.is_empty() && taken.1.is_none() {
-                                q = worker.wake.wait(q).unwrap_or_else(|e| e.into_inner());
-                            } else {
-                                break taken;
-                            }
-                        }
-                    };
-                    for path in dropped {
-                        if result_tx.send((path, Err(CANCELLED.to_string()))).is_err() {
-                            return;
-                        }
-                    }
-                    if let Some(path) = next {
-                        // A decoder panic becomes a failed cover, not a dead worker.
-                        let decoded =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                decode(&path)
-                            }))
-                            .unwrap_or_else(|_| {
-                                log::warn!("cover decoder panicked on {}", path.display());
-                                Err("decoder panicked".into())
-                            });
-                        if result_tx.send((path, decoded)).is_err() {
-                            return;
-                        }
-                    }
+        // One wake-up for each cover queued; each decodes at most one.
+        let spawned = platform::task::worker("cover-decoder", move |(), _| {
+            let (dropped, next) = {
+                let mut q = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if q.closed {
+                    return ControlFlow::Break(());
                 }
-            });
-        let decoder_down = spawned.is_err();
-        if let Err(e) = spawned {
-            log::warn!("cover decoder thread did not start: {e}");
-        }
+                q.take_next(worker.frame.load(Ordering::Relaxed))
+            };
+            for path in dropped {
+                if result_tx.send((path, Err(CANCELLED.to_string()))).is_err() {
+                    return ControlFlow::Break(());
+                }
+            }
+            if let Some(path) = next {
+                // A decoder panic becomes a failed cover, not a dead worker.
+                let decoded =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(&path)))
+                        .unwrap_or_else(|_| {
+                            log::warn!("cover decoder panicked on {}", path.display());
+                            Err("decoder panicked".into())
+                        });
+                if result_tx.send((path, decoded)).is_err() {
+                    return ControlFlow::Break(());
+                }
+            }
+            ControlFlow::Continue(())
+        });
+        let wake = spawned
+            .inspect_err(|e| log::warn!("cover decoder thread did not start: {e}"))
+            .ok();
+        let decoder_down = wake.is_none();
         Self {
             entries: HashMap::new(),
             failed: Default::default(),
@@ -243,6 +235,7 @@ impl ImageCache {
             tick: 0,
             max_textures: max_textures.max(1),
             shared,
+            wake,
             pending: Default::default(),
             results,
         }
@@ -275,7 +268,10 @@ impl ImageCache {
     fn queue(&self, path: &Path, frame: u64) {
         let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         q.push_or_touch(path, frame);
-        self.shared.wake.notify_one();
+        drop(q);
+        if let Some(wake) = &self.wake {
+            let _ = wake.send(());
+        }
     }
 
     /// Take decoded images from the worker and upload them. Call once per frame, inside a

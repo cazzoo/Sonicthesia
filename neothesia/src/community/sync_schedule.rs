@@ -1,7 +1,7 @@
 //! When to sync the personal space: at launch, after a finished song or lesson, every five
 //! minutes on a shell page and on demand. Never during play, never two at once.
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 pub const INTERVAL: Duration = Duration::from_secs(5 * 60);
 

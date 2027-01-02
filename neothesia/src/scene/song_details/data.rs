@@ -578,6 +578,8 @@ pub fn fit_rows(rows: &[PanelRow], room: f32, row_h: f32, sep_h: f32, gap: f32) 
 pub enum Overflow {
     Share,
     EditRecording,
+    /// In a browser, a song the player added: asks first.
+    Remove,
 }
 
 impl Overflow {
@@ -585,6 +587,7 @@ impl Overflow {
         match self {
             Overflow::Share => "Share to Community",
             Overflow::EditRecording => "Edit recording",
+            Overflow::Remove => "Remove from this browser",
         }
     }
 }

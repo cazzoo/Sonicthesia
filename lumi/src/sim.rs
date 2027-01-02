@@ -2,7 +2,7 @@
 //! with the device-wide packet counter (which ping/begin/end packets advance too), echoes the readiness challenge and can
 //! drop/delay replies or be "unplugged".
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use crate::codec::{BitReader, BitWriter, PROGRAM, checksum};
 

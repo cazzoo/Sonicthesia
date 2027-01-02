@@ -14,10 +14,10 @@ use community_proto::auth::Identity;
 use community_proto::space::{SpaceInfo, SpaceSongMeta};
 use community_proto::sync::{SyncRequest, SyncResponse};
 use neothesia_core::config::Config;
+use platform::time::Instant;
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// The detail of the error when this computer's new key cannot be written.
 pub const KEY_NOT_SAVED: &str = "could not save the key";
@@ -94,7 +94,7 @@ impl Space {
 
     pub(super) fn load(base: Option<&Path>) -> Space {
         let info = base
-            .and_then(|b| std::fs::read(b.join(INFO_FILE)).ok())
+            .and_then(|b| platform::fs::read(b.join(INFO_FILE)).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let mut space = Space {
             info,
@@ -144,7 +144,9 @@ impl Space {
 
 /// The name this computer gets in the list of devices (never the host name).
 pub fn default_device_name() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_family = "wasm") {
+        "Web browser"
+    } else if cfg!(target_os = "macos") {
         "Mac"
     } else if cfg!(target_os = "windows") {
         "Windows computer"
@@ -360,8 +362,8 @@ struct Transport<'a>(&'a Client);
 impl SyncTransport for Transport<'_> {
     type Error = ClientError;
 
-    fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, ClientError> {
-        self.0.sync(req)
+    async fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, ClientError> {
+        self.0.sync(req).await
     }
 }
 
@@ -388,7 +390,7 @@ impl Worker {
 
     fn remove_from_base(&self, name: &str) {
         if let Some(p) = self.file_in_base(name) {
-            let _ = std::fs::remove_file(p);
+            let _ = platform::fs::remove_file(p);
         }
     }
 
@@ -416,11 +418,11 @@ impl Worker {
         self.sign_out();
     }
 
-    fn account_id(&mut self) -> Result<String, ClientError> {
+    async fn account_id(&mut self) -> Result<String, ClientError> {
         if let Some(a) = &self.account {
             return Ok(a.clone());
         }
-        match self.load_account() {
+        match self.load_account().await {
             Response::Account { account, .. } => Ok(account.public_key),
             Response::Failed { error, .. } => Err(error),
             _ => Err(ClientError::BadResponse(
@@ -430,25 +432,17 @@ impl Worker {
     }
 
     /// Every sync, asked for or automatic, goes through here.
-    pub(super) fn sync(&mut self, prefs: Prefs) -> Response {
+    pub(super) async fn sync(&mut self, prefs: Prefs) -> Response {
         // A temporary library is empty of what the player did: it is not their data.
         if crate::context::is_temporary_library(&self.db_path) {
             return Response::Synced(Err(local_error(crate::context::TEMPORARY_NOT_SYNCED)));
         }
-        let report = self.account_id().and_then(|account| {
-            let conn = sync::open(&self.db_path).map_err(local_error)?;
-            sync::sync(&conn, &account, &mut Transport(&self.client), Some(&prefs)).map_err(|e| {
-                match e {
-                    SyncError::Transport(e) => e,
-                    SyncError::Database(e) => local_error(e),
-                }
-            })
-        });
+        let report = self.sync_records(&prefs).await;
         match report {
             Ok(report) => {
-                self.flush_picks();
+                self.flush_picks().await;
                 let mut fetch = self.missing_courses(&report.applied.missing_courses);
-                fetch.extend(self.missing_songs().into_iter().map(Fetch::Song));
+                fetch.extend(self.missing_songs().await.into_iter().map(Fetch::Song));
                 Response::Synced(Ok(Box::new(SyncDone {
                     report,
                     sent_prefs: prefs,
@@ -461,6 +455,18 @@ impl Worker {
             }
             Err(error) => Response::Synced(Err(error)),
         }
+    }
+
+    /// The sync itself, on a connection of its own.
+    async fn sync_records(&mut self, prefs: &Prefs) -> Result<SyncReport, ClientError> {
+        let account = self.account_id().await?;
+        let conn = sync::open(&self.db_path).map_err(local_error)?;
+        sync::sync(&conn, &account, &mut Transport(&self.client), Some(prefs))
+            .await
+            .map_err(|e| match e {
+                SyncError::Transport(e) => e,
+                SyncError::Database(e) => local_error(e),
+            })
     }
 
     fn missing_courses(&self, ids: &[String]) -> Vec<Fetch> {
@@ -499,11 +505,14 @@ impl Worker {
     }
 
     /// Songs still to download on a newly linked computer. The marker goes once all are here.
-    fn missing_songs(&self) -> Vec<String> {
-        if !self.file_in_base(FETCH_FILE).is_some_and(|p| p.is_file()) {
+    async fn missing_songs(&self) -> Vec<String> {
+        if !self
+            .file_in_base(FETCH_FILE)
+            .is_some_and(platform::fs::is_file)
+        {
             return Vec::new();
         }
-        let Ok(info) = self.client.space() else {
+        let Ok(info) = self.client.space().await else {
             return Vec::new();
         };
         let known = self.local_songs();
@@ -521,7 +530,7 @@ impl Worker {
 
     fn want_all_songs(&self) {
         if let Some(p) = self.file_in_base(FETCH_FILE)
-            && let Err(e) = std::fs::write(&p, b"")
+            && let Err(e) = platform::fs::write(&p, b"")
         {
             log::warn!("could not note the songs to download: {e}");
         }
@@ -535,7 +544,7 @@ impl Worker {
         };
         for (sha, title, subtitle) in songs {
             if local::song_path_in(&dir, sha).is_some()
-                && !dir.join(format!("{sha}.title")).exists()
+                && !platform::fs::exists(dir.join(format!("{sha}.title")))
                 && !title.trim().is_empty()
             {
                 match download::save_song_title(&dir, sha, title, subtitle) {
@@ -578,31 +587,40 @@ impl Worker {
         }
     }
 
-    pub(super) fn space_info(&mut self) -> Response {
-        let r = self.client.space();
+    pub(super) async fn space_info(&mut self) -> Response {
+        let r = self.client.space().await;
         self.space_result(Op::SpaceInfo, r)
     }
 
-    pub(super) fn space_add(&mut self, path: &Path, title: String, subtitle: String) -> Response {
-        let r = std::fs::read(path).map_err(local_error).and_then(|bytes| {
-            self.client
-                .space_upload(&bytes, &SpaceSongMeta { title, subtitle })
-        });
+    pub(super) async fn space_add(
+        &mut self,
+        path: &Path,
+        title: String,
+        subtitle: String,
+    ) -> Response {
+        let r = match platform::fs::read(path) {
+            Ok(bytes) => {
+                self.client
+                    .space_upload(&bytes, &SpaceSongMeta { title, subtitle })
+                    .await
+            }
+            Err(e) => Err(local_error(e)),
+        };
         self.space_result(Op::SpaceAdd, r)
     }
 
-    pub(super) fn space_remove(&mut self, sha: &str) -> Response {
-        let r = self.client.space_remove(sha);
+    pub(super) async fn space_remove(&mut self, sha: &str) -> Response {
+        let r = self.client.space_remove(sha).await;
         self.space_result(Op::SpaceRemove, r)
     }
 
-    pub(super) fn buy_places(&mut self, request_id: &str) -> Response {
-        let r = self.client.buy_places(request_id);
+    pub(super) async fn buy_places(&mut self, request_id: &str) -> Response {
+        let r = self.client.buy_places(request_id).await;
         self.space_result(Op::BuyPlaces, r)
     }
 
     /// Download a song of the space into the community songs folder.
-    fn install_space_song(&mut self, sha: &str) -> Result<PathBuf, ClientError> {
+    async fn install_space_song(&mut self, sha: &str) -> Result<PathBuf, ClientError> {
         let dir = self
             .base
             .as_ref()
@@ -611,7 +629,7 @@ impl Worker {
         if let Some(path) = self.song_file(&self.local_songs(), sha) {
             return Ok(path);
         }
-        let bytes = self.client.space_file(sha)?;
+        let bytes = self.client.space_file(sha).await?;
         if community_proto::ids::song_id(&bytes) != sha {
             return Err(local_error(
                 "the server sent a different file than asked for",
@@ -619,12 +637,12 @@ impl Worker {
         }
         // The title is in the space list; without it the library shows the file name.
         let cached = || -> Option<SpaceInfo> {
-            serde_json::from_slice(&std::fs::read(self.file_in_base(INFO_FILE)?).ok()?).ok()
+            serde_json::from_slice(&platform::fs::read(self.file_in_base(INFO_FILE)?).ok()?).ok()
         };
         let song = |info: SpaceInfo| info.songs.into_iter().find(|s| s.id == sha);
         let found = match cached().and_then(song) {
             Some(s) => Some(s),
-            None => match self.client.space() {
+            None => match self.client.space().await {
                 Ok(info) => {
                     self.space_response(info.clone());
                     song(info)
@@ -639,17 +657,17 @@ impl Worker {
         download::install_song_in(&dir, &bytes).map_err(local_error)
     }
 
-    pub(super) fn space_download(&mut self, sha: String) -> Response {
-        match self.install_space_song(&sha) {
+    pub(super) async fn space_download(&mut self, sha: String) -> Response {
+        match self.install_space_song(&sha).await {
             Ok(path) => Response::SpaceDownloaded { sha, path },
             Err(error) => failed(Op::SpaceDownload, error),
         }
     }
 
-    pub(super) fn fetch(&mut self, item: Fetch) -> Response {
+    pub(super) async fn fetch(&mut self, item: Fetch) -> Response {
         let result = match &item {
-            Fetch::Song(sha) => self.install_space_song(sha).map(|_| ()),
-            Fetch::Course { id, version } => self.download(ItemKind::Course, id, *version),
+            Fetch::Song(sha) => self.install_space_song(sha).await.map(|_| ()),
+            Fetch::Course { id, version } => self.download(ItemKind::Course, id, *version).await,
         };
         Response::Fetched {
             item,
@@ -669,24 +687,29 @@ impl Worker {
 
     /// Add the waiting catalogue songs to the space. A passing failure is tried again at the
     /// next sync; nothing is ever shown.
-    fn flush_picks(&mut self) {
+    async fn flush_picks(&mut self) {
         let Ok((c, picks)) = self.picks() else {
             return;
         };
+        // Opened again after each answer: nothing of the database is held while waiting.
+        drop(c);
         for (sha, title, subtitle) in picks {
             match self
                 .client
                 .space_pick(&sha, &SpaceSongMeta { title, subtitle })
+                .await
             {
                 Err(e) if is_passing(&e) || is_device_removed(&e) => break,
                 Ok(_) => {}
                 Err(e) => log::warn!("a song could not be added to the space: {e:?}"),
             }
-            let _ = c.execute("DELETE FROM space_picks WHERE sha = ?1", [&sha]);
+            if let Ok(c) = sync::open(&self.db_path) {
+                let _ = c.execute("DELETE FROM space_picks WHERE sha = ?1", [&sha]);
+            }
         }
     }
 
-    pub(super) fn space_pick(&mut self, sha: &str) -> Response {
+    pub(super) async fn space_pick(&mut self, sha: &str) -> Response {
         if let Some((title, subtitle)) = self.titles.get(sha)
             && let Ok((c, _)) = self.picks()
             && let Err(e) = c.execute(
@@ -696,30 +719,30 @@ impl Worker {
         {
             log::warn!("could not note a song for the space: {e}");
         }
-        self.flush_picks();
+        self.flush_picks().await;
         Response::SpacePicked
     }
 
-    pub(super) fn devices(&mut self) -> Response {
-        match self.client.devices() {
+    pub(super) async fn devices(&mut self) -> Response {
+        match self.client.devices().await {
             Ok(list) => Response::Devices(list),
             Err(error) => failed(Op::Devices, error),
         }
     }
 
-    pub(super) fn devices_after(&mut self, done: Result<(), ClientError>) -> Response {
+    pub(super) async fn devices_after(&mut self, done: Result<(), ClientError>) -> Response {
         match done {
-            Ok(()) => self.devices(),
+            Ok(()) => self.devices().await,
             Err(error) => failed(Op::Devices, error),
         }
     }
 
     /// Whether another account can be joined: no key yet, or one without an account.
-    fn free_to_join(&mut self) -> Result<(), ClientError> {
+    async fn free_to_join(&mut self) -> Result<(), ClientError> {
         if self.client.identity().is_none() {
             return Ok(());
         }
-        match self.client.account_for_key() {
+        match self.client.account_for_key().await {
             Ok(_) => Err(local_error("forget the account of this computer first")),
             Err(ClientError::Api(e)) if e.code == ApiErrorCode::NotFound => Ok(()),
             Err(e) => Err(e),
@@ -728,13 +751,13 @@ impl Worker {
 
     /// Join an account as a new computer. The new key is saved only if the server took it;
     /// if it cannot be saved, it still serves until the app closes and the answer says so.
-    pub(super) fn link_claim(&mut self, code: &str, name: &str) -> Response {
-        if let Err(error) = self.free_to_join() {
+    pub(super) async fn link_claim(&mut self, code: &str, name: &str) -> Response {
+        if let Err(error) = self.free_to_join().await {
             return failed(Op::Link, error);
         }
         let previous = self.client.identity().map(keystore::duplicate);
         self.set_identity(Some(Identity::generate()));
-        match self.client.link_claim(code, name) {
+        match self.client.link_claim(code, name).await {
             Ok(account) => {
                 let key_saved = self.client.identity().is_some_and(|id| self.save_key(id));
                 self.forget_space();
@@ -752,8 +775,8 @@ impl Worker {
     /// Join the account of a recovery code as a new computer. The code's key only signs that
     /// request: this computer gets a key of its own, and nothing is asked when it could not be
     /// saved.
-    pub(super) fn restore_space(&mut self, code: &str) -> Response {
-        if let Err(error) = self.free_to_join() {
+    pub(super) async fn restore_space(&mut self, code: &str) -> Response {
+        if let Err(error) = self.free_to_join().await {
             return failed(Op::Link, error);
         }
         let recovery = match Identity::from_recovery_code(code) {
@@ -769,6 +792,7 @@ impl Worker {
         match self
             .client
             .link_recover(&device.public_hex(), default_device_name())
+            .await
         {
             Ok(account) => {
                 let saved = self.save_key(&device);
@@ -790,16 +814,16 @@ impl Worker {
     }
 
     /// Make another recovery code: the server gets its public half, the page shows it once.
-    pub(super) fn new_recovery_code(&mut self) -> Response {
+    pub(super) async fn new_recovery_code(&mut self) -> Response {
         let recovery = Identity::generate();
-        match self.client.set_recovery_key(&recovery.public_hex()) {
+        match self.client.set_recovery_key(&recovery.public_hex()).await {
             Ok(()) => Response::RecoveryCode(recovery.recovery_code()),
             Err(error) => failed(Op::Account, error),
         }
     }
 
-    pub(super) fn delete_space(&mut self) -> Response {
-        match self.client.delete_space() {
+    pub(super) async fn delete_space(&mut self) -> Response {
+        match self.client.delete_space().await {
             Ok(()) => {
                 self.forget_space();
                 Response::SpaceDeleted
@@ -811,7 +835,7 @@ impl Worker {
     /// A zip with `space.json` (the records as the server has them and as this computer has
     /// them) and `songs/`: the songs of the space, or the downloaded ones when the server
     /// cannot be asked.
-    fn export(&mut self, to: &Path) -> Result<usize, ClientError> {
+    async fn export(&mut self, to: &Path) -> Result<usize, ClientError> {
         let conn = sync::open(&self.db_path).map_err(local_error)?;
         sync::migrate(&conn).map_err(local_error)?;
         let records = serde_json::json!({
@@ -823,12 +847,14 @@ impl Worker {
             serde_json::to_vec_pretty(&records).map_err(local_error)?,
         )];
         let known = self.local_songs();
-        let mut shas: Vec<String> = match self.client.space() {
+        // Nothing of the database is held while the server is asked.
+        drop(conn);
+        let mut shas: Vec<String> = match self.client.space().await {
             Ok(info) => info.songs.into_iter().map(|s| s.id).collect(),
             Err(_) => {
                 let cached = self
                     .file_in_base(INFO_FILE)
-                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|p| platform::fs::read(p).ok())
                     .and_then(|b| serde_json::from_slice::<SpaceInfo>(&b).ok());
                 cached.map_or_else(Vec::new, |i| i.songs.into_iter().map(|s| s.id).collect())
             }
@@ -845,8 +871,8 @@ impl Worker {
                 continue;
             }
             let bytes = match self.song_file(&known, &sha) {
-                Some(path) => std::fs::read(path).ok(),
-                None => self.client.space_file(&sha).ok(),
+                Some(path) => platform::fs::read(path).ok(),
+                None => self.client.space_file(&sha).await.ok(),
             };
             match bytes {
                 Some(bytes) if seen.insert(sha.clone()) => {
@@ -861,8 +887,8 @@ impl Worker {
         Ok(missing)
     }
 
-    pub(super) fn export_space(&mut self, path: PathBuf) -> Response {
-        match self.export(&path) {
+    pub(super) async fn export_space(&mut self, path: PathBuf) -> Response {
+        match self.export(&path).await {
             Ok(missing) => Response::Exported { path, missing },
             Err(error) => failed(Op::Export, error),
         }
@@ -929,7 +955,11 @@ mod tests {
             titles: HashMap::new(),
             named: Default::default(),
         };
-        assert_eq!(worker.export(&out).unwrap(), 1, "counted as missing");
+        assert_eq!(
+            pollster::block_on(worker.export(&out)).unwrap(),
+            1,
+            "counted as missing"
+        );
         let zip = std::fs::read(out).unwrap();
         assert!(!zip.windows(7).any(|w| w == b"outside"));
     }

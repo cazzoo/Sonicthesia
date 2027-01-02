@@ -13,6 +13,7 @@ use community_proto::api::{ApiErrorCode, ItemKind, ListQuery, PlayerStats};
 use community_proto::auth::Identity;
 use community_proto::ids::song_id;
 use neothesia_core::config::Config;
+use pollster::block_on;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -324,7 +325,7 @@ fn a_space_deleted_elsewhere_is_not_uploaded_again_by_itself() {
     };
     let start = Instant::now();
     let records = loop {
-        match b.client().sync(&empty) {
+        match block_on(b.client().sync(&empty)) {
             Err(ClientError::Api(e))
                 if e.code == ApiErrorCode::Replay && start.elapsed() < Duration::from_secs(20) =>
             {
@@ -345,14 +346,12 @@ fn nothing_is_sent_without_a_yes() {
     a.play("lesson:one", 30);
     a.st.sync_now();
     a.settle();
-    let got = a
-        .client()
-        .sync(&community_proto::sync::SyncRequest {
-            since: 0,
-            epoch: None,
-            push: Vec::new(),
-        })
-        .unwrap();
+    let got = block_on(a.client().sync(&community_proto::sync::SyncRequest {
+        since: 0,
+        epoch: None,
+        push: Vec::new(),
+    }))
+    .unwrap();
     // The launch sync of the new account ran before the choice was changed.
     assert!(got.changes.iter().all(|r| r.collection != "xp"));
 }
@@ -361,10 +360,9 @@ fn nothing_is_sent_without_a_yes() {
 fn a_downloaded_catalogue_song_joins_the_space() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob", None).unwrap();
-    let item = sharer
-        .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
-        .unwrap();
+    block_on(sharer.create_account("bob", None)).unwrap();
+    let item =
+        block_on(sharer.share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))).unwrap();
     let mut a = Pc::new(&srv);
     a.create_account("alice");
 
@@ -382,7 +380,7 @@ fn a_downloaded_catalogue_song_joins_the_space() {
         download::song_title(&file).map(|t| t.0).as_deref(),
         Some("Ode to Joy")
     );
-    let info = a.client().space().unwrap();
+    let info = block_on(a.client().space()).unwrap();
     assert_eq!(info.songs.len(), 1);
     assert!(info.songs[0].from_catalogue);
     assert_eq!(info.places_used, 0);
@@ -392,10 +390,9 @@ fn a_downloaded_catalogue_song_joins_the_space() {
 fn a_listing_names_a_song_downloaded_without_a_title_once() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob", None).unwrap();
-    let item = sharer
-        .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
-        .unwrap();
+    block_on(sharer.create_account("bob", None)).unwrap();
+    let item =
+        block_on(sharer.share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))).unwrap();
     let mut a = Pc::new(&srv);
     let dir = download::songs_dir_in(a.base.path());
     let file = download::install_song_in(&dir, &midi(72)).unwrap();
@@ -420,10 +417,9 @@ fn a_listing_names_a_song_downloaded_without_a_title_once() {
 fn a_failed_pick_is_tried_again_at_the_next_sync() {
     let srv = server();
     let sharer = Client::new(srv.url.clone(), Some(Identity::generate()));
-    sharer.create_account("bob", None).unwrap();
-    let item = sharer
-        .share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))
-        .unwrap();
+    block_on(sharer.create_account("bob", None)).unwrap();
+    let item =
+        block_on(sharer.share(ItemKind::Song, midi(72), &share_meta("Ode to Joy", true))).unwrap();
     let mut a = Pc::new(&srv);
     a.create_account("alice");
     // Noted while the server could not be reached.
@@ -439,7 +435,7 @@ fn a_failed_pick_is_tried_again_at_the_next_sync() {
     )
     .unwrap();
     a.sync();
-    assert_eq!(a.client().space().unwrap().songs.len(), 1);
+    assert_eq!(block_on(a.client().space()).unwrap().songs.len(), 1);
     let left: i64 = c
         .query_row("SELECT COUNT(*) FROM space_picks", [], |r| r.get(0))
         .unwrap();
@@ -466,7 +462,10 @@ fn a_wrong_link_code_keeps_no_key_and_an_account_is_not_replaced() {
     b.create_account("bob");
     let r = b.ask(Request::RestoreSpace(Identity::generate().recovery_code()));
     assert!(matches!(r, Response::Failed { op: Op::Link, .. }));
-    assert_eq!(b.client().account_for_key().unwrap().nickname, "bob");
+    assert_eq!(
+        block_on(b.client().account_for_key()).unwrap().nickname,
+        "bob"
+    );
 }
 
 #[test]
@@ -634,7 +633,7 @@ fn a_recovery_whose_key_cannot_be_saved_signs_nobody_in() {
     assert!(!b.st.has_key && b.st.account.is_none());
     // Nothing was linked for it on the server either.
     a.settle();
-    assert_eq!(a.client().devices().unwrap().len(), 1);
+    assert_eq!(block_on(a.client().devices()).unwrap().len(), 1);
 }
 
 #[test]
@@ -719,7 +718,7 @@ fn make_temporary(pc: &mut Pc) {
 /// The player's totals on the server, as the profile shows them: (level, current, best streak).
 /// Reuse one client for several reads: its signed requests move on in time, so none is a replay.
 fn server_stats(client: &Client, nickname: &str) -> (u32, u32, u32) {
-    let p = client.player(nickname).unwrap();
+    let p = block_on(client.player(nickname)).unwrap();
     (p.level, p.current_streak, p.best_streak)
 }
 
@@ -859,7 +858,7 @@ fn the_code_still_works_after_the_first_computer_is_removed() {
     let r = b.ask(Request::RestoreSpace(code));
     assert!(matches!(r, Response::Recovered(_)));
     b.settle();
-    assert_eq!(b.client().devices().unwrap().len(), 2);
+    assert_eq!(block_on(b.client().devices()).unwrap().len(), 2);
 }
 
 #[test]
@@ -906,4 +905,49 @@ fn an_account_that_was_there_already_shows_no_code() {
             ..
         }
     ));
+}
+
+/// The desktop's side of `web/tests/community.js` (with `DESKTOP=1` there): joins the account
+/// of a browser with its link code, brings that browser's song and records here, then sends
+/// it a song and progress of its own.
+#[test]
+#[ignore = "run by web/tests/community.js, which gives the server and the link code"]
+fn a_desktop_joins_a_browsers_space() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let srv = TestServer {
+        url: var("COMMUNITY_URL"),
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let mut pc = Pc::new(&srv);
+    let linked = pc.ask(Request::LinkClaim {
+        code: var("COMMUNITY_LINK_CODE"),
+        name: "Desktop".into(),
+    });
+    assert!(matches!(linked, Response::Linked { .. }), "link failed");
+    pc.sync();
+    pc.sync();
+    let Response::Space { info, local } = pc.ask(Request::SpaceInfo) else {
+        panic!("no space");
+    };
+    assert_eq!(info.songs.len(), 1, "the browser's song");
+    assert_eq!(info.songs[0].title, "Greensleeves");
+    assert_eq!(local.len(), 1, "downloaded here");
+    let records = super::sync::server_records(&super::sync::open(&pc.db).unwrap()).unwrap();
+    for collection in ["score", "run", "song"] {
+        assert!(
+            records.iter().any(|r| r.collection == collection),
+            "no {collection} record from the browser"
+        );
+    }
+
+    let path = pc.song(70, "Amazing Grace.mid");
+    let added = pc.ask(Request::SpaceAdd {
+        path,
+        title: "Amazing Grace".into(),
+        subtitle: String::new(),
+    });
+    assert!(matches!(added, Response::Space { .. }), "song not added");
+    pc.play("Amazing Grace", 40);
+    assert!(pc.total_xp() > 0);
+    pc.sync();
 }

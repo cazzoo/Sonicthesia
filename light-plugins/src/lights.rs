@@ -1,9 +1,7 @@
 //! Which keys to change, and how fast.
 
-use std::{
-    cmp::Reverse,
-    time::{Duration, Instant},
-};
+use platform::time::{Duration, Instant};
+use std::cmp::Reverse;
 
 use crate::{PluginError, Runner, model::Rgb};
 

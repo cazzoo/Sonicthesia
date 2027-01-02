@@ -833,7 +833,7 @@ fn scan_card(rect: Rect, scan: &ScanProgress) {
         c(p.text_muted),
     );
     let title = if scan.folder.is_empty() {
-        "Scanning your folders".to_string()
+        crate::wording::words().scanning.to_string()
     } else {
         format!("Scanning {}", scan.folder)
     };
@@ -1023,12 +1023,13 @@ fn empty_page(
 fn empty_library(body: Rect, out: &mut Outcome) {
     let res = empty_page(
         body,
-        Icon::Folder,
+        crate::wording::words().source_icon,
         "Your library is empty",
-        "Point Sonicthesia at a folder of MIDI files. Songs in every subfolder show up here.",
-        "Add a folder",
+        crate::wording::words().library_empty_body,
+        crate::wording::words().library_empty_button,
         Some("Browse Community songs"),
-        true,
+        // Covers are found beside song files, which a browser has no way to add to.
+        platform::caps().folders,
         "empty",
     );
     out.add_folder |= res.primary;

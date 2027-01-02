@@ -57,6 +57,8 @@ pub struct ViewModel<'a> {
     pub last: Option<(u8, u8)>,
     /// Song folders as (title, full path).
     pub folders: &'a [(String, String)],
+    /// In a browser, how many songs were added; `None` where songs come from folders.
+    pub added_songs: Option<usize>,
     /// Sound outputs to choose from, and the index of the current one.
     pub outputs: &'a [String],
     pub output_selected: usize,
@@ -474,7 +476,7 @@ fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
         left,
         "Step 3 of 5",
         "Add your songs",
-        "Choose a folder that holds your MIDI files. They show up in your Library. You can skip this and add songs later.",
+        crate::wording::words().setup_songs_intro,
     );
     for (i, (title, path)) in vm.folders.iter().take(MAX_FOLDER_ROWS).enumerate() {
         let rect = Rect::new(left.x, y, left.w, folder_row_h());
@@ -493,17 +495,17 @@ fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
         y += 24.0 + ROW_GAP;
     }
     if vm.folders.is_empty() {
-        draw_styled(
-            "No folders added yet",
-            left.x,
-            y,
-            TextStyle::Small,
-            c(p.text_muted),
-        );
+        let none = match vm.added_songs {
+            None => "No folders added yet".to_string(),
+            Some(0) => "No songs added yet".to_string(),
+            Some(1) => "1 song added".to_string(),
+            Some(n) => format!("{n} songs added"),
+        };
+        draw_styled(&none, left.x, y, TextStyle::Small, c(p.text_muted));
         y += 24.0 + 12.0;
     }
     let add = props(
-        "Add folder",
+        crate::wording::words().setup_songs_button,
         ButtonKind::Secondary,
         ButtonSize::Large,
         Some(Icon::Plus),
@@ -525,8 +527,9 @@ fn songs(vm: &ViewModel, main: Rect) -> Option<Action> {
     );
     let (cx, cy) = (panel.x + panel.w / 2.0, panel.y + panel.h / 2.0);
     draw_circle(cx, cy - 60.0, 56.0, c(p.surface_raised));
-    draw_icon(Icon::Folder, cx, cy - 60.0, 56.0, c(p.accent_text));
-    let note = "Any .mid file in a folder you add joins your Library.";
+    let icon = crate::wording::words().source_icon;
+    draw_icon(icon, cx, cy - 60.0, 56.0, c(p.accent_text));
+    let note = crate::wording::words().setup_songs_note;
     let lines = crate::gfx::wrap_lines(note, TextStyle::Body, (panel.w - 96.0).max(0.0), Some(3));
     let lh = TextStyle::Body.spec().line_height;
     for (i, line) in lines.iter().enumerate() {
@@ -590,28 +593,31 @@ fn done(main: Rect) -> Option<Action> {
 const KEYBOARD_TITLE: &str = "Connect your keyboard";
 const KEYBOARD_BODY: &str = "Plug in a USB or Bluetooth MIDI keyboard. It shows up here as soon as it's connected. Press any key to check it works.";
 
+fn keyboard_body() -> &'static str {
+    crate::midi_input::access_hint().unwrap_or(KEYBOARD_BODY)
+}
+
 /// This step stacks the most; when its title at Display size would push the last card out of
 /// the column (large text), the title is set in H1, which keeps it whole on one line.
 fn keyboard_title_style(vm: &ViewModel, left: Rect) -> TextStyle {
-    let height =
-        |title: TextStyle| {
-            let title_lines =
-                crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
-            let body_lines =
-                crate::gfx::wrap_lines(KEYBOARD_BODY, TextStyle::Body, left.w.min(680.0), Some(3))
-                    .len() as f32;
-            let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
-            (20.0 + 20.0)
-                + title_lines * title.spec().line_height
-                + 20.0
-                + body_lines * TextStyle::Body.spec().line_height
-                + 12.0
-                + rows * (ROW_H + ROW_GAP)
-                + (64.0 + 12.0 + ROW_GAP)
-                + (24.0 + 12.0)
-                + 2.0 * ROW_H
-                + ROW_GAP
-        };
+    let height = |title: TextStyle| {
+        let title_lines =
+            crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
+        let body_lines =
+            crate::gfx::wrap_lines(keyboard_body(), TextStyle::Body, left.w.min(680.0), Some(3))
+                .len() as f32;
+        let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
+        (20.0 + 20.0)
+            + title_lines * title.spec().line_height
+            + 20.0
+            + body_lines * TextStyle::Body.spec().line_height
+            + 12.0
+            + rows * (ROW_H + ROW_GAP)
+            + (64.0 + 12.0 + ROW_GAP)
+            + (24.0 + 12.0)
+            + 2.0 * ROW_H
+            + ROW_GAP
+    };
     if height(TextStyle::Display) <= left.h {
         TextStyle::Display
     } else {
@@ -647,7 +653,7 @@ fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
         Some(2),
     ) + 20.0;
     y += draw_wrapped(
-        KEYBOARD_BODY,
+        keyboard_body(),
         left.x,
         y,
         left.w.min(680.0),
@@ -969,6 +975,7 @@ mod tests {
             lit: &[],
             last: None,
             folders: &folders,
+            added_songs: None,
             outputs: &outputs,
             output_selected: 0,
         };
@@ -1042,6 +1049,7 @@ mod tests {
                             lit: &lit,
                             last: played,
                             folders: &folders,
+                            added_songs: None,
                             outputs: &outputs,
                             output_selected: 0,
                         };
@@ -1086,6 +1094,7 @@ mod tests {
             lit: &[],
             last: None,
             folders,
+            added_songs: None,
             outputs: &[],
             output_selected: 0,
         }

@@ -1,0 +1,14 @@
+[package]
+name = "synth-engine"
+version = "0.1.0"
+edition.workspace = true
+description = "The synth as the audio side runs it: shared by the desktop stream and the browser's AudioWorklet"
+
+[features]
+default = ["engine"]
+# The synth itself. Without it: channel routing and preset headers only.
+engine = ["dep:oxisynth"]
+
+[dependencies]
+log.workspace = true
+oxisynth = { workspace = true, optional = true }

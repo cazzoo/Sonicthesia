@@ -56,10 +56,11 @@ const THEMES: [ThemeKind; 3] = [ThemeKind::Dark, ThemeKind::Light, ThemeKind::Hi
 
 fn follow_row() -> SettingRow<'static> {
     SettingRow {
-        title: "Match my computer",
-        help: Some(
+        title: crate::wording::here("Match my computer", "Match my device"),
+        help: Some(crate::wording::here(
             "Switch between Dark and Light when your computer does. High contrast stays as you set it.",
-        ),
+            "Switch between Dark and Light when your device does. High contrast stays as you set it.",
+        )),
         control_w: TOGGLE_W,
         ..Default::default()
     }

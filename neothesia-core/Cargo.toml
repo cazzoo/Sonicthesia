@@ -8,6 +8,7 @@ edition.workspace = true
 test-isolation = []
 
 [dependencies]
+platform.workspace = true
 serde = { workspace = true, features = ["serde_derive"] }
 bytes.workspace = true
 ron.workspace = true

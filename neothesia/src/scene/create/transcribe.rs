@@ -3,10 +3,10 @@
 //! The state and the rules are in `create::transcribe`; this drives them, and
 //! `transcribe_view` draws them.
 
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, Instant};
 
 use community_proto::credits::{Credits, JobState, Pack};
 use devices::mic::{AudioTap, MicStatus};
@@ -35,6 +35,14 @@ const TAP_BLOCKS: usize = 512;
 /// Audio resampled and encoded on a thread: its seconds and the WAV, or why not.
 type Prepared = Receiver<Result<(f32, Vec<u8>), String>>;
 
+/// Far more than the length the server takes.
+const AUDIO_LIMITS: platform::pick::Limits = &[
+    ("mp3", 200 << 20),
+    ("wav", 200 << 20),
+    ("flac", 200 << 20),
+    ("ogg", 200 << 20),
+];
+
 pub struct TranscribePanel {
     state: TranscribeState,
     credits: Option<Credits>,
@@ -52,6 +60,8 @@ pub struct TranscribePanel {
     recorded: Vec<f32>,
     rate: u32,
     prepare: Option<Prepared>,
+    /// The file chooser, while the player is in it.
+    choosing: Option<platform::dialog::Picking>,
     message: Option<String>,
     dir: Option<PathBuf>,
     resumed: bool,
@@ -92,6 +102,7 @@ impl TranscribePanel {
             recorded: Vec::new(),
             rate: 0,
             prepare: None,
+            choosing: None,
             message: None,
             dir,
             resumed: false,
@@ -281,6 +292,7 @@ impl TranscribePanel {
         self.mic_level = super::record::mic_meter(ctx.midi_input.microphone_level_db());
         self.has_account = Self::has_account(ctx);
         self.drain_audio();
+        self.take_chosen_file();
         self.drain_prepare();
         let now = Instant::now();
         let mut opened = None;
@@ -367,13 +379,13 @@ impl TranscribePanel {
                 self.message =
                     Some("The server sent a checkout address that is not safe to open".to_string());
             }
-            Response::CheckoutUrl(url) => match webbrowser::open(&url) {
+            Response::CheckoutUrl(url) => match platform::open_url(&url) {
                 Ok(()) => {
                     self.message = Some("The checkout opened in your browser".to_string());
                     // Look for the new balance soon.
                     self.last_credits = None;
                 }
-                Err(_) => self.message = Some("Could not open your browser".to_string()),
+                Err(_) => self.message = Some(platform::OPEN_URL_FAILED.to_string()),
             },
             Response::JobStarted(created) => {
                 let upload_id = self
@@ -388,7 +400,7 @@ impl TranscribePanel {
                 };
                 if let Some(dir) = &self.dir {
                     job.save(dir);
-                    let _ = std::fs::remove_file(JobFile::audio_path(dir));
+                    let _ = platform::fs::remove_file(JobFile::audio_path(dir));
                 }
                 self.job = Some(job);
                 self.state.created(created.position);
@@ -522,11 +534,9 @@ impl TranscribePanel {
         let (tx, rx) = std::sync::mpsc::channel();
         self.prepare = Some(rx);
         // Resampling and encoding minutes of audio never run on the frame thread.
-        let spawned = std::thread::Builder::new()
-            .name("audio-prepare".into())
-            .spawn(move || {
-                let _ = tx.send(prepare_audio(&samples, rate));
-            });
+        let spawned = platform::task::spawn("audio-prepare", move || {
+            let _ = tx.send(prepare_audio(&samples, rate));
+        });
         if spawned.is_err() {
             self.prepare = None;
             self.state
@@ -545,10 +555,24 @@ impl TranscribePanel {
 
     /// Ask for a file, then decode it on a thread.
     fn import_file(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Audio", &["mp3", "wav", "flac", "ogg"])
-            .pick_file()
-        else {
+        let dialog =
+            platform::dialog::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg"]);
+        self.choosing = Some(platform::dialog::ask_for_file(dialog, AUDIO_LIMITS));
+        self.take_chosen_file();
+    }
+
+    /// Decodes the chosen file, once there is one.
+    fn take_chosen_file(&mut self) {
+        let Some(picked) = self.choosing.as_ref().and_then(|p| p.poll()) else {
+            return;
+        };
+        self.choosing = None;
+        if !picked.refused.is_empty() {
+            self.state.start_preparing();
+            self.state
+                .prepared(Err("Could not read that file".to_string()));
+        }
+        let Some(path) = picked.files.into_iter().next() else {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -557,23 +581,21 @@ impl TranscribePanel {
         self.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.state.start_preparing();
         self.message = None;
-        let spawned = std::thread::Builder::new()
-            .name("audio-import".into())
-            .spawn(move || {
-                let result = (|| {
-                    let bytes =
-                        std::fs::read(&path).map_err(|_| "Could not read that file".to_string())?;
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(str::to_lowercase);
-                    let samples =
-                        neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
-                            .map_err(|_| "That audio file could not be decoded".to_string())?;
-                    prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)
-                })();
-                let _ = tx.send(result);
-            });
+        let spawned = platform::task::spawn("audio-import", move || {
+            let result = (|| {
+                let bytes = platform::fs::read(&path)
+                    .map_err(|_| "Could not read that file".to_string())?;
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase);
+                platform::dialog::discard(&path);
+                let samples = neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
+                    .map_err(|_| "That audio file could not be decoded".to_string())?;
+                prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)
+            })();
+            let _ = tx.send(result);
+        });
         if spawned.is_err() {
             self.prepare = None;
             self.importing = false;
@@ -680,8 +702,8 @@ impl TranscribePanel {
 }
 
 fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }

@@ -1,0 +1,42 @@
+[package]
+name = "platform"
+version = "0.1.0"
+edition.workspace = true
+description = "Everything that differs between the desktop app and the browser one"
+
+[features]
+# Logging, native file dialogs, opening the browser and HTTP: what only the game itself needs.
+desktop = ["dep:env_logger", "dep:rfd", "dep:ureq", "dep:webbrowser"]
+
+[dependencies]
+log.workspace = true
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+env_logger = { workspace = true, optional = true }
+pollster.workspace = true
+rfd = { workspace = true, optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+webbrowser = { version = "1", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Location",
+    "PageTransitionEvent",
+    "VisibilityState",
+    "Window",
+] }
+rusqlite = { version = "0.44", default-features = false, features = ["ffi-sqlite-wasm-rs"] }
+# SQLite asks its host for the clock and random bytes: answered with the browser's.
+sqlite-wasm-rs = { version = "0.7", features = ["wasm-bindgen"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+regex = "1"
+tempfile = "3"

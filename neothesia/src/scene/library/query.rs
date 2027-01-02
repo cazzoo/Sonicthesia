@@ -32,7 +32,8 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::MyFolders => "My folders",
+            Self::MyFolders if platform::caps().folders => "My folders",
+            Self::MyFolders => "My songs",
             Self::Downloads => "Downloads",
             Self::Recordings => "Recordings",
         }
@@ -67,7 +68,7 @@ impl SourceDirs {
     /// The scanner stores canonical paths, so the folders are compared the same way. A folder
     /// that does not exist yet keeps its raw path.
     pub fn canonical(community: PathBuf, recordings: PathBuf) -> Self {
-        let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        let canon = |p: PathBuf| platform::fs::canonicalize(&p).unwrap_or(p);
         Self {
             community: canon(community),
             recordings: canon(recordings),

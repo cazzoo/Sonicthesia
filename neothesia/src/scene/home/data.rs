@@ -90,7 +90,7 @@ impl HomeSources {
             ..Default::default()
         };
         if let Some(engine) = ctx.progress.as_ref() {
-            s.resume = usable_resume(engine.load_resume(), |p| p.exists());
+            s.resume = usable_resume(engine.load_resume(), |p| platform::fs::exists(p));
             s.week_secs = engine.week_secs(today);
             let snap = engine.snapshot();
             s.level = snap.level;

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#141416">
+<title>Sonicthesia</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="__APP__/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Sonicthesia"></canvas>
+<div id="banner" role="status" hidden><span></span><button type="button" aria-label="Close">&times;</button></div>
+<main id="screen">
+  <h1>Sonicthesia</h1>
+  <p id="message">Loading&hellip;</p>
+  <progress id="progress" max="1" value="0"></progress>
+  <p id="amount" class="quiet"></p>
+  <button id="action" type="button" hidden></button>
+  <details id="details" hidden><summary>Details</summary><pre></pre></details>
+  <noscript><p>Sonicthesia needs JavaScript to run.</p></noscript>
+</main>
+<script type="application/json" id="boot">__BOOT__</script>
+<script type="module" src="__APP__/boot.js"></script>
+</body>
+</html>

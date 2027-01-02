@@ -62,10 +62,12 @@ pub fn client_ip_hash(state: &AppState, parts: &Parts) -> String {
     state.limiter().ip_hash(&ip, state.now())
 }
 
-/// The limit of requests per address, before any other check of a request.
+/// The limit of requests per address, before any other check of a request. The files of the
+/// page are not counted: loading it takes many, all from memory.
 pub async fn limit_address(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let (parts, body) = req.into_parts();
-    if parts.uri.path() != WEBHOOK_PATH {
+    let file_of_page = state.page.is_some() && !crate::page::is_api(parts.uri.path());
+    if parts.uri.path() != WEBHOOK_PATH && !file_of_page {
         let ip = client_ip_hash(&state, &parts);
         let max = state.config.limits.requests_per_ip_per_min;
         if !state.limiter().allow_address(&ip, state.now(), max) {

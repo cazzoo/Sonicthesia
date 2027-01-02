@@ -9,7 +9,7 @@ mod view;
 #[cfg(test)]
 pub(crate) use tests::text_scale_shots;
 
-use std::time::{Duration, Instant};
+use platform::time::{Duration, Instant};
 
 use crate::NeothesiaEvent;
 use crate::context::Context;
@@ -83,16 +83,6 @@ impl FirstRunScene {
         }
     }
 
-    /// Ask for a song folder, save it and scan the library again.
-    fn add_folder(ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-            log::info!("First-run: selected song directory {folder:?}");
-            ctx.config.add_song_directory(folder);
-            ctx.config.save();
-            ctx.rescan_library();
-        }
-    }
-
     /// Connect the output at `index` of the list and remember it.
     fn select_output(ctx: &mut Context, index: usize) {
         let Some(desc) = ctx.output_manager.outputs().into_iter().nth(index) else {
@@ -140,7 +130,7 @@ impl PlyScene for FirstRunScene {
                 steps::toggle_computer_keyboard(&mut ctx.config);
                 ctx.config.save();
             }
-            Action::AddFolder => Self::add_folder(ctx),
+            Action::AddFolder => ctx.add_song_source(),
             Action::SelectOutput(i) => Self::select_output(ctx, i),
         }
         None
@@ -179,6 +169,7 @@ impl PlyScene for FirstRunScene {
             lit: &self.played.lit,
             last: self.played.last,
             folders: &folders,
+            added_songs: (!platform::caps().folders).then(|| crate::added_songs::totals().0),
             outputs: &outputs,
             output_selected,
         };
@@ -283,6 +274,7 @@ mod tests {
                             lit: &lit,
                             last: (!empty).then_some((60, 82)),
                             folders: if empty { &[] } else { &folders },
+                            added_songs: None,
                             outputs: if empty { &[] } else { &outputs },
                             output_selected: 0,
                         };
@@ -342,6 +334,7 @@ mod tests {
             lit: &[],
             last: None,
             folders: &folders,
+            added_songs: None,
             outputs: &outputs,
             output_selected: 1,
         };
@@ -471,6 +464,7 @@ mod tests {
                 lit: &lit,
                 last: Some((60, 82)),
                 folders: &folders[..2],
+                added_songs: None,
                 outputs: &outputs,
                 output_selected: 0,
             };
@@ -595,6 +589,7 @@ mod tests {
                 lit: &lit,
                 last: Some((64, 82)),
                 folders: &folders[..2],
+                added_songs: None,
                 outputs: &outputs,
                 output_selected: 0,
             };

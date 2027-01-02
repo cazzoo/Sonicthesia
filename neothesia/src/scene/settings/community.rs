@@ -31,8 +31,8 @@ use crate::ui::kit::settings::{
 use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 use community_proto::space::{Device, LinkCode};
+use platform::time::{Duration, Instant};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 const NOTICE_GAP: f32 = space::CARD_GAP;
 const BOX_PAD: f32 = space::S12;
@@ -190,6 +190,10 @@ impl CommunityPage {
             }
             Response::Exported { path, missing } => {
                 self.export_busy = false;
+                // In a browser the copy now becomes a download.
+                if let Err(e) = platform::dialog::finish_save(path) {
+                    log::warn!("could not hand over the copy: {e}");
+                }
                 self.export_line = Some(exported_line(path, *missing));
                 None
             }
@@ -208,7 +212,7 @@ impl CommunityPage {
             }
             Response::Failed { op: Op::Export, .. } => {
                 self.export_busy = false;
-                self.export_line = Some("Couldn't save the copy. Try another folder.".to_string());
+                self.export_line = Some(crate::wording::words().export_failed.to_string());
                 None
             }
             Response::Failed {
@@ -320,7 +324,10 @@ fn account_row(view: &AccountView) -> SettingRow<'_> {
             ..Default::default()
         },
         None => SettingRow {
-            title: "No account on this computer",
+            title: crate::wording::here(
+                "No account on this computer",
+                "No account in this browser",
+            ),
             help: None,
             leading: Some(Icon::Profile),
             control_w: chip_w,
@@ -624,7 +631,7 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
             id("unavailable"),
             card,
             Icon::Community,
-            UNAVAILABLE,
+            crate::wording::here(UNAVAILABLE, crate::community::server_url::NO_PAGE_SERVER),
             "",
             None,
             None,

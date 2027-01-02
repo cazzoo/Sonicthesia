@@ -22,7 +22,7 @@ pub enum ShareTarget {
 /// Courses the player made themselves, with their file text. Downloaded community courses
 /// are left out.
 pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
-    let Ok(read) = std::fs::read_dir(dir) else {
+    let Ok(read) = platform::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut files: Vec<PathBuf> = read
@@ -33,7 +33,7 @@ pub fn user_courses_in(dir: &Path) -> Vec<(Course, String)> {
     files
         .into_iter()
         .filter_map(|p| {
-            let text = std::fs::read_to_string(&p).ok()?;
+            let text = platform::fs::read_to_string(&p).ok()?;
             let course = course_model::parse_course(&text).ok()?;
             (!course.id.starts_with(super::local::LOCAL_ID_PREFIX)).then_some((course, text))
         })
@@ -112,7 +112,7 @@ fn default_meta(title: String, subtitle: String) -> ShareMeta {
 /// Read a song file for sharing; the title is prefilled from the file name and
 /// `rights_confirmed` stays false until the player ticks the box.
 pub fn prepare_song_share(path: &Path) -> Result<(Vec<u8>, ShareMeta), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
+    let bytes = platform::fs::read(path).map_err(|e| format!("cannot read the file: {e}"))?;
     midly::Smf::parse(&bytes).map_err(|_| "this is not a valid MIDI file".to_string())?;
     // A downloaded file is named by its bytes: its title is kept beside it.
     let (title, subtitle) = match super::download::song_title(path) {
@@ -133,7 +133,7 @@ pub fn prepare_course_share(course: &Course, source_text: &str) -> Result<Course
             end_bar,
         } = &lesson.source
         {
-            let bytes = std::fs::read(path)
+            let bytes = platform::fs::read(path)
                 .map_err(|e| format!("lesson '{}': cannot read its song file: {e}", lesson.id))?;
             let id = song_id(&bytes);
             if !songs.iter().any(|(_, i)| *i == id) {
@@ -156,20 +156,24 @@ pub fn prepare_course_share(course: &Course, source_text: &str) -> Result<Course
     Ok(CourseShare { songs, ron })
 }
 
-/// Upload (called on the worker thread). A course's songs go first; a song that is already
+/// Upload (called on the worker). A course's songs go first; a song that is already
 /// on the server counts as shared.
-pub fn run_share(
+pub async fn run_share(
     client: &Client,
     item: ShareItem,
     meta: &ShareMeta,
 ) -> Result<ItemSummary, ClientError> {
     match item {
-        ShareItem::Song(bytes) => client.share(ItemKind::Song, bytes, meta),
-        ShareItem::KidsPack(pack) => client.share(ItemKind::KidsPack, pack.ron.into_bytes(), meta),
-        ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta),
+        ShareItem::Song(bytes) => client.share(ItemKind::Song, bytes, meta).await,
+        ShareItem::KidsPack(pack) => {
+            client
+                .share(ItemKind::KidsPack, pack.ron.into_bytes(), meta)
+                .await
+        }
+        ShareItem::LightPlugin(bytes) => client.share(ItemKind::LightPlugin, bytes, meta).await,
         ShareItem::Course(course) => {
             for (path, _) in &course.songs {
-                let bytes = std::fs::read(path)
+                let bytes = platform::fs::read(path)
                     .map_err(|e| ClientError::BadResponse(format!("cannot read a song: {e}")))?;
                 let song_meta = ShareMeta {
                     title: file_stem(path),
@@ -178,13 +182,15 @@ pub fn run_share(
                     tags: Vec::new(),
                     rights_confirmed: meta.rights_confirmed,
                 };
-                match client.share(ItemKind::Song, bytes, &song_meta) {
+                match client.share(ItemKind::Song, bytes, &song_meta).await {
                     Ok(_) => {}
                     Err(ClientError::Api(e)) if e.code == ApiErrorCode::AlreadyShared => {}
                     Err(e) => return Err(e),
                 }
             }
-            client.share(ItemKind::Course, course.ron.into_bytes(), meta)
+            client
+                .share(ItemKind::Course, course.ron.into_bytes(), meta)
+                .await
         }
     }
 }
@@ -194,6 +200,7 @@ mod tests {
     use super::*;
     use crate::community::testutil::*;
     use community_proto::auth::Identity;
+    use pollster::block_on;
 
     fn course_with_song_file(path: &Path) -> String {
         format!(
@@ -238,9 +245,9 @@ mod tests {
         let text = r#"(id: "c1", title: "T", description: "d", units: [(id: "u", title: "U", lessons: [
             (id: "l1", title: "L", instruction: "i", source: Scale(tonic: "C4", octaves: 1, hands: Both, value: 4),
              hands: Both, tags: [], bpm: 90.0)])])"#;
-        std::fs::write(dir.path().join("mine.ron"), text).unwrap();
+        platform::fs::write(dir.path().join("mine.ron"), text).unwrap();
         crate::community::download::install_course_in(dir.path(), "bob", text).unwrap();
-        std::fs::write(dir.path().join("broken.ron"), "nope").unwrap();
+        platform::fs::write(dir.path().join("broken.ron"), "nope").unwrap();
         let mine = user_courses_in(dir.path());
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].0.id, "c1");
@@ -264,20 +271,20 @@ mod tests {
     fn share_without_rights_is_refused_by_server() {
         let srv = start_server(|_| {});
         let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-        client.create_account("alice", None).unwrap();
-        match run_share(
+        block_on(client.create_account("alice", None)).unwrap();
+        match block_on(run_share(
             &client,
             ShareItem::Song(midi(60)),
             &share_meta("Tune", false),
-        ) {
+        )) {
             Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::RightsRequired),
             other => panic!("expected RightsRequired, got {other:?}"),
         }
-        run_share(
+        block_on(run_share(
             &client,
             ShareItem::Song(midi(60)),
             &share_meta("Tune", true),
-        )
+        ))
         .unwrap();
     }
 
@@ -285,22 +292,20 @@ mod tests {
     fn course_share_uploads_songs_first_and_tolerates_already_shared() {
         let srv = start_server(|_| {});
         let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-        client.create_account("alice", None).unwrap();
+        block_on(client.create_account("alice", None)).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mid = dir.path().join("t.mid");
         std::fs::write(&mid, midi(65)).unwrap();
         // The song is already on the server.
-        client
-            .share(ItemKind::Song, midi(65), &share_meta("t", true))
-            .unwrap();
+        block_on(client.share(ItemKind::Song, midi(65), &share_meta("t", true))).unwrap();
         let text = course_with_song_file(&mid);
         let course: Course = ron::from_str(&text).unwrap();
         let share = prepare_course_share(&course, &text).unwrap();
-        let item = run_share(
+        let item = block_on(run_share(
             &client,
             ShareItem::Course(share),
             &share_meta("Course", true),
-        )
+        ))
         .unwrap();
         assert_eq!(item.id, "alice/c1");
     }

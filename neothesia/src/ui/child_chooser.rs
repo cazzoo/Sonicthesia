@@ -17,8 +17,14 @@ use crate::ui::layout::Rect;
 use crate::ui::theme::{c, theme};
 
 /// Said in place of the cards when there is no child.
-pub const NO_CHILD: &str = "No child on this computer yet. To add one, choose New player in the \
-    player switcher of the sidebar, or in Settings > Local profiles, and tick For a child.";
+pub fn no_child() -> &'static str {
+    crate::wording::here(
+        "No child on this computer yet. To add one, choose New player in the \
+         player switcher of the sidebar, or in Settings > Local profiles, and tick For a child.",
+        "No child in this browser yet. To add one, choose New player in the \
+         player switcher of the sidebar, or in Settings > Local profiles, and tick For a child.",
+    )
+}
 pub const HAS_IT: &str = "Already has it";
 
 const AVATAR: f32 = 52.0;
@@ -111,7 +117,7 @@ impl ChildChooser {
     /// The height [`ChildChooser::draw`] takes in a width of `w`.
     pub fn height(&self, w: f32) -> f32 {
         if self.is_empty() {
-            let lines = wrap_lines(NO_CHILD, TextStyle::Body, w, None).len();
+            let lines = wrap_lines(no_child(), TextStyle::Body, w, None).len();
             return lines as f32 * TextStyle::Body.spec().line_height;
         }
         let rows = self.children.len().div_ceil(columns(w)) as f32;
@@ -140,7 +146,7 @@ impl ChildChooser {
         let p = theme();
         if self.is_empty() {
             draw_wrapped(
-                NO_CHILD,
+                no_child(),
                 rect.x,
                 rect.y,
                 rect.w,

@@ -27,12 +27,12 @@ pub fn community_songs_dir() -> Option<PathBuf> {
 }
 
 pub fn install_song_in(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    platform::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.mid", song_id(bytes)));
     // A file of that name is kept only when it still holds these bytes.
-    let intact = std::fs::metadata(&path)
+    let intact = platform::fs::metadata(&path)
         .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
-        && std::fs::read(&path).is_ok_and(|old| old == bytes);
+        && platform::fs::read(&path).is_ok_and(|old| old == bytes);
     if !intact {
         write_atomic(&path, bytes)?;
     }
@@ -48,7 +48,7 @@ fn is_sha(s: &str) -> bool {
 /// Keep the title of an installed community song next to it (its file is named by its
 /// bytes). Write it before the library sees the file.
 pub fn save_song_title(dir: &Path, sha: &str, title: &str, subtitle: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    platform::fs::create_dir_all(dir)?;
     let line = |s: &str| s.replace(['\n', '\r'], " ");
     write_atomic(
         &dir.join(format!("{sha}.title")),
@@ -61,7 +61,7 @@ pub fn song_title(path: &Path) -> Option<(String, Option<String>)> {
     if !path.file_stem()?.to_str().is_some_and(is_sha) {
         return None;
     }
-    let text = std::fs::read_to_string(path.with_extension("title")).ok()?;
+    let text = platform::fs::read_to_string(path.with_extension("title")).ok()?;
     let mut lines = text.lines();
     let title = lines.next()?.trim();
     let composer = lines.next().map(str::trim).filter(|s| !s.is_empty());
@@ -104,7 +104,7 @@ pub fn localize_course(nick: &str, ron_text: &str) -> Result<(String, String), S
 
 pub fn install_course_in(dir: &Path, nick: &str, ron_text: &str) -> Result<PathBuf, String> {
     let (name, text) = localize_course(nick, ron_text)?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    platform::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     if path.parent() != Some(dir) {
         return Err("bad course file name".into());

@@ -198,7 +198,10 @@ impl SettingsUi {
         self.ask(
             Confirm::Forget,
             "Forget this account?".into(),
-            "This computer signs out. Your account stays on the server; restore it with your recovery code.",
+            crate::wording::here(
+                "This computer signs out. Your account stays on the server; restore it with your recovery code.",
+                "This browser signs out. Your account stays on the server; restore it with your recovery code.",
+            ),
             "Forget",
             Icon::Logout,
         );
@@ -226,7 +229,10 @@ impl SettingsUi {
         self.ask(
             Confirm::DeleteSpace,
             "Delete your online space?".into(),
-            "Scores and songs online are deleted. This computer keeps everything. Places you bought stay yours.",
+            crate::wording::here(
+                "Scores and songs online are deleted. This computer keeps everything. Places you bought stay yours.",
+                "Scores and songs online are deleted. This browser keeps everything. Places you bought stay yours.",
+            ),
             "Delete",
             Icon::Trash,
         );

@@ -52,3 +52,4 @@ opt-level = 2
 
 [alias]
 try = "run --quiet --package try-pr --"
+web = "run --quiet --package web-tool --"

@@ -34,3 +34,52 @@ jobs:
       - name: ls
         run: ls -l target/release/neothesia.exe
 
+
+  build_web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_VERSION: "1.63.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web
+      - name: Check types for wasm
+        run: cargo check --target wasm32-unknown-unknown -p neothesia -p synth-worklet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: target/web
+          if-no-files-found: error
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+      - name: Install Playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" "playwright@$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Browser tests
+        env:
+          NODE_PATH: ${{ runner.temp }}/playwright/node_modules
+          COMMUNITY_DATA_DIR: ${{ runner.temp }}/community-data
+        run: |
+          served() {
+            for _ in $(seq 180); do
+              curl --silent --fail --output /dev/null "$1" && return
+              sleep 5
+            done
+            cat "$2"
+            return 1
+          }
+          cargo web --port 8080 > "$RUNNER_TEMP/page.log" 2>&1 &
+          served http://localhost:8080 "$RUNNER_TEMP/page.log"
+          node web/tests/smoke.js http://localhost:8080
+          node web/tests/mic.js http://localhost:8080
+          # The next build replaces the folder this one serves.
+          kill $!
+          cargo web --community --port 8081 > "$RUNNER_TEMP/community.log" 2>&1 &
+          served http://localhost:8081 "$RUNNER_TEMP/community.log"
+          node web/tests/community.js http://localhost:8081

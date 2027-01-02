@@ -1,8 +1,7 @@
 //! Bank catalogue: discovery of sound banks, header-only preset listing,
 //! piano preset filtering, and import/remove of user banks.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use platform::fs::File;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,12 +17,7 @@ pub enum BankFormat {
     Sf3,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresetInfo {
-    pub name: String,
-    pub bank: u16,
-    pub program: u16,
-}
+pub use synth_engine::bank::PresetInfo;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BankEntry {
@@ -54,13 +48,13 @@ fn entry_for(path: &Path, source: BankSource) -> Option<BankEntry> {
 }
 
 fn scan_dir(dir: &Path, source: BankSource) -> Vec<BankEntry> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = platform::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = rd
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.is_file())
+        .filter(|p| platform::fs::is_file(p))
         .collect();
     paths.sort();
     paths.iter().filter_map(|p| entry_for(p, source)).collect()
@@ -87,7 +81,7 @@ pub fn list_banks(
 
     let mut seen = std::collections::HashSet::new();
     all.retain(|e| {
-        let key = std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
+        let key = platform::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
         seen.insert(key)
     });
     all
@@ -97,67 +91,11 @@ fn io_err(e: std::io::Error) -> String {
     e.to_string()
 }
 
-/// Reads only the `pdta/phdr` chunk of a RIFF `sfbk` file.
+/// Reads only the preset headers of the bank at `path`.
 pub fn read_presets(path: &Path) -> Result<Vec<PresetInfo>, String> {
     let mut f = File::open(path).map_err(io_err)?;
     let file_len = f.metadata().map_err(io_err)?.len();
-
-    let mut head = [0u8; 12];
-    f.read_exact(&mut head)
-        .map_err(|_| "not a soundfont".to_string())?;
-    if &head[0..4] != b"RIFF" || &head[8..12] != b"sfbk" {
-        return Err("not a soundfont".into());
-    }
-
-    let mut pos = 12u64;
-    while pos + 8 <= file_len {
-        f.seek(SeekFrom::Start(pos)).map_err(io_err)?;
-        let mut ch = [0u8; 12];
-        let mut hdr = [0u8; 8];
-        f.read_exact(&mut hdr).map_err(io_err)?;
-        let size = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
-        let next = pos + 8 + size + (size & 1);
-        if &hdr[0..4] == b"LIST" && size >= 4 {
-            f.read_exact(&mut ch[0..4]).map_err(io_err)?;
-            if &ch[0..4] == b"pdta" {
-                // A corrupt size must not reach past the file (it bounds later allocations).
-                return read_pdta(&mut f, pos + 12, (pos + 8 + size).min(file_len));
-            }
-        }
-        pos = next;
-    }
-    Err("no preset headers found".into())
-}
-
-fn read_pdta(f: &mut File, mut pos: u64, end: u64) -> Result<Vec<PresetInfo>, String> {
-    while pos + 8 <= end {
-        f.seek(SeekFrom::Start(pos)).map_err(io_err)?;
-        let mut hdr = [0u8; 8];
-        f.read_exact(&mut hdr).map_err(io_err)?;
-        let size = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
-        if &hdr[0..4] == b"phdr" {
-            if pos + 8 + size > end || !size.is_multiple_of(38) {
-                return Err("corrupt preset header".into());
-            }
-            let mut buf = vec![0u8; size as usize];
-            f.read_exact(&mut buf).map_err(io_err)?;
-            let mut out = Vec::new();
-            let count = buf.len() / 38;
-            // The final record is the terminal "EOP" sentinel.
-            for rec in buf.chunks_exact(38).take(count.saturating_sub(1)) {
-                let name_end = rec[..20].iter().position(|&b| b == 0).unwrap_or(20);
-                let name = String::from_utf8_lossy(&rec[..name_end]).trim().to_string();
-                out.push(PresetInfo {
-                    name,
-                    program: u16::from_le_bytes([rec[20], rec[21]]),
-                    bank: u16::from_le_bytes([rec[22], rec[23]]),
-                });
-            }
-            return Ok(out);
-        }
-        pos += 8 + size + (size & 1);
-    }
-    Err("no preset headers found".into())
+    synth_engine::bank::read_presets_from(&mut f, file_len)
 }
 
 fn is_piano_name(name: &str) -> bool {
@@ -202,7 +140,7 @@ pub fn imported_dir_in(installation_root: &Path) -> PathBuf {
 /// Copies `src` into `dir`; on a name clash saves as `name (2).ext`, `(3)`...
 pub fn import_bank(src: &Path, dir: &Path) -> Result<PathBuf, String> {
     format_of(src).ok_or_else(|| "not an .sf2/.sf3 file".to_string())?;
-    std::fs::create_dir_all(dir).map_err(io_err)?;
+    platform::fs::create_dir_all(dir).map_err(io_err)?;
     let stem = src
         .file_stem()
         .ok_or("invalid file name")?
@@ -216,11 +154,11 @@ pub fn import_bank(src: &Path, dir: &Path) -> Result<PathBuf, String> {
 
     let mut dest = dir.join(format!("{stem}.{ext}"));
     let mut n = 2;
-    while dest.exists() {
+    while platform::fs::exists(&dest) {
         dest = dir.join(format!("{stem} ({n}).{ext}"));
         n += 1;
     }
-    std::fs::copy(src, &dest).map_err(io_err)?;
+    platform::fs::copy(src, &dest).map_err(io_err)?;
     Ok(dest)
 }
 
@@ -229,7 +167,7 @@ pub fn remove_bank(entry: &BankEntry) -> Result<(), String> {
     if entry.source != BankSource::Imported {
         return Err("only imported banks can be removed".into());
     }
-    std::fs::remove_file(&entry.path).map_err(io_err)
+    platform::fs::remove_file(&entry.path).map_err(io_err)
 }
 
 #[cfg(test)]

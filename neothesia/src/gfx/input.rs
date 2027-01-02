@@ -179,6 +179,23 @@ pub(super) fn capture(ctx: &egui::Context) {
                         shift: modifiers.shift,
                         command: modifiers.command,
                     }),
+                    // An on-screen keyboard composes words and corrects them.
+                    Event::Ime(egui::ImeEvent::Commit(t)) if platform::caps().soft_keyboard => {
+                        s.edits.push(EditEvent::Text(t.clone()));
+                        s.typed.extend(t.chars().filter(|c| !c.is_control()));
+                    }
+                    Event::Ime(egui::ImeEvent::DeleteSurrounding { before_chars, .. })
+                        if platform::caps().soft_keyboard =>
+                    {
+                        s.backspaces += before_chars;
+                        let backspace = EditEvent::Key {
+                            key: Key::Backspace,
+                            shift: false,
+                            command: false,
+                        };
+                        s.edits
+                            .extend(std::iter::repeat_n(backspace, *before_chars));
+                    }
                     _ => {}
                 }
                 match event {

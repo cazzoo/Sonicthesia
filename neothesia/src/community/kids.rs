@@ -16,10 +16,10 @@ fn split_id(server_id: &str) -> Option<(&str, &str)> {
 }
 
 /// The pack at `<nick>/<id>`: parsed, checked, and the one that was asked for.
-pub fn fetch(client: &Client, server_id: &str) -> ClientResult<Pack> {
+pub async fn fetch(client: &Client, server_id: &str) -> ClientResult<Pack> {
     let bad = |m: &str| ClientError::BadResponse(m.to_string());
     let (_, id) = split_id(server_id).ok_or_else(|| bad("bad pack id"))?;
-    let bytes = client.download(ItemKind::KidsPack, server_id)?;
+    let bytes = client.download(ItemKind::KidsPack, server_id).await?;
     read(&bytes, id).map_err(ClientError::BadResponse)
 }
 

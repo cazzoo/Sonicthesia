@@ -95,7 +95,7 @@ pub(crate) fn is_temporary_library(db: &Path) -> bool {
 fn remove_temporary_library(db: &Path) {
     if is_temporary_library(db)
         && let Some(folder) = db.parent()
-        && let Err(e) = std::fs::remove_dir_all(folder)
+        && let Err(e) = platform::fs::remove_dir_all(folder)
     {
         log::warn!("cannot remove the temporary library: {e}");
     }
@@ -103,18 +103,18 @@ fn remove_temporary_library(db: &Path) {
 
 /// A new folder under `base` that only this user can open. Never one that already exists.
 fn private_folder(base: &Path) -> std::io::Result<PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
+    let mut builder = platform::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let stamp = platform::time::SystemTime::now()
+        .duration_since(platform::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let mut n = 0;
     loop {
         let dir = base.join(format!(
             "{TEMPORARY_PREFIX}{}-{stamp}-{n}",
-            std::process::id()
+            platform::process::id()
         ));
         match builder.create(&dir) {
             Ok(()) => return Ok(dir),
@@ -162,10 +162,10 @@ pub struct Context {
     /// Community library worker (network, key, downloads)
     pub community: crate::community::CommunityState,
     /// When the player stats were last pushed to the server, and what was pushed.
-    pub stats_pushed: Option<(std::time::Instant, community_proto::api::PlayerStats)>,
+    pub stats_pushed: Option<(platform::time::Instant, community_proto::api::PlayerStats)>,
 
     /// Last frame timestamp
-    pub frame_timestamp: std::time::Instant,
+    pub frame_timestamp: platform::time::Instant,
 
     pub midi_input: MidiInputManager,
 
@@ -246,6 +246,11 @@ pub struct Context {
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
+    /// Songs the player is choosing, in a browser.
+    pub song_pick: Option<platform::dialog::Picking>,
+    /// A sound bank was imported: a page listing them reads the list again.
+    pub banks_changed: bool,
+
     /// A change of player was asked for; the app carries it out after the frame.
     pub profile_request: Option<ProfileRequest>,
 
@@ -276,7 +281,7 @@ fn read_players() -> Players {
 pub(crate) fn temporary_base() -> PathBuf {
     crate::utils::resources::test_root()
         .map(Path::to_path_buf)
-        .unwrap_or_else(std::env::temp_dir)
+        .unwrap_or_else(platform::fs::temp_dir)
 }
 
 /// Replace the engine by one read from the database again. Keeps the old one, and returns
@@ -447,7 +452,7 @@ impl Context {
         }
         let Some(song_library_db) = song_library_db else {
             log::error!("Completely unable to initialize any song library database");
-            std::process::exit(1);
+            platform::process::exit(1);
         };
 
         let window_state = WindowState::new();
@@ -486,7 +491,7 @@ impl Context {
             ),
             stats_pushed: None,
             song_library_db,
-            frame_timestamp: std::time::Instant::now(),
+            frame_timestamp: platform::time::Instant::now(),
             midi_input,
             lumi,
             lumi_view: None,
@@ -521,6 +526,8 @@ impl Context {
             theme_env,
             reduce_motion_env,
             library_scan: None,
+            song_pick: None,
+            banks_changed: false,
             profile_request: None,
             leave_kids: false,
             players: read_players(),
@@ -576,8 +583,13 @@ impl Context {
                 AppEvent::Removed => {
                     self.set_sync_space(None);
                     self.synced_data_changed();
-                    self.toast
-                        .warning("This computer was removed from your space.".to_string());
+                    self.toast.warning(
+                        crate::wording::here(
+                            "This computer was removed from your space.",
+                            "This browser was removed from your space.",
+                        )
+                        .to_string(),
+                    );
                 }
                 AppEvent::Synced {
                     changed: records,
@@ -642,7 +654,7 @@ impl Context {
         let config = &self.config;
         let sync_on = !kids && config.sync_space() == Some(true);
         self.community.tick(
-            std::time::Instant::now(),
+            platform::time::Instant::now(),
             sync_on,
             in_play,
             shell_page,
@@ -721,7 +733,7 @@ impl Context {
             current_streak: snap.streak.current,
             best_streak: snap.streak.longest,
         };
-        let now = std::time::Instant::now();
+        let now = platform::time::Instant::now();
         if stats_due(
             self.stats_pushed.as_ref().map(|(t, s)| (*t, s)),
             now,

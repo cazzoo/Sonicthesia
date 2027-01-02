@@ -43,10 +43,21 @@ pub fn dir_name(target: &Target) -> String {
     }
 }
 
+/// The port the browser version of `name` is served on: the same every time, because a
+/// browser keeps what a page saves per address, and its own for each version.
+pub fn web_port(name: &str) -> u16 {
+    let hash = name
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    8100 + u16::try_from(hash % 900).unwrap_or(0)
+}
+
 pub struct Version {
     root: PathBuf,
     pub src: PathBuf,
     pub bin: PathBuf,
+    /// The browser version's files.
+    pub web: PathBuf,
     pub data: PathBuf,
 }
 
@@ -56,6 +67,7 @@ impl Version {
         Self {
             src: base.join("src"),
             bin: base.join("bin"),
+            web: base.join("web"),
             data: base.join("data"),
             root,
         }
@@ -141,13 +153,51 @@ impl Version {
     }
 
     fn clear_bin(&self) -> Result<(), String> {
-        match fs::remove_dir_all(&self.bin) {
-            Err(e) if e.kind() != ErrorKind::NotFound => {
-                return Err(format!("cannot replace the old build: {e}"));
-            }
-            _ => {}
+        clear(&self.bin)
+    }
+
+    /// Download the browser version CI run `run` built, unless it is already there.
+    pub fn download_web(&self, run: u64) -> Result<(), String> {
+        let stamp = format!("run:{run}");
+        if self.has_web_stamp(&stamp) {
+            return Ok(());
         }
-        fs::create_dir_all(&self.bin).map_err(|e| format!("cannot create folder: {e}"))
+        clear(&self.web)?;
+        println!("Downloading the browser version from CI...");
+        github::download(run, "web", &self.web).map_err(|_| {
+            "that build has no browser version (made before there was one, or expired); \
+             --build compiles it here"
+                .to_string()
+        })?;
+        self.stamp_web(&stamp)
+    }
+
+    /// Compile the browser version of `sha`, which `src` must have checked out.
+    pub fn build_web(&self, sha: &str) -> Result<(), String> {
+        let stamp = format!("build:{sha}");
+        if self.has_web_stamp(&stamp) {
+            return Ok(());
+        }
+        self.touch_sources()?;
+        let target = self.root.join("target").join("try").join("cargo");
+        println!("Building (the first build takes several minutes)...");
+        cargo(&self.src, &target, &["web", "--build"])?;
+        clear(&self.web)?;
+        copy_tree(&target.join("web"), &self.web)?;
+        self.stamp_web(&stamp)
+    }
+
+    fn has_web_stamp(&self, stamp: &str) -> bool {
+        self.web.join("index.html").is_file()
+            && fs::read_to_string(self.web.join("version")).is_ok_and(|s| s.trim() == stamp)
+    }
+
+    /// Written last, so an interrupted download is done again.
+    fn stamp_web(&self, stamp: &str) -> Result<(), String> {
+        if !self.web.join("index.html").is_file() {
+            return Err("the build has no index.html".into());
+        }
+        fs::write(self.web.join("version"), stamp).map_err(|e| format!("cannot write stamp: {e}"))
     }
 
     fn unzip(&self) -> Result<(), String> {
@@ -186,17 +236,11 @@ impl Version {
         self.touch_sources()?;
         let target = self.root.join("target").join("try").join("cargo");
         println!("Building (the first build takes several minutes)...");
-        let status = Command::new("cargo")
-            .args(["build", "--release", "--bin", "neothesia"])
-            .current_dir(&self.src)
-            .env("CARGO_TARGET_DIR", &target)
-            // Let the version pick its own toolchain.
-            .env_remove("RUSTUP_TOOLCHAIN")
-            .status()
-            .map_err(|e| format!("cannot run cargo: {e}"))?;
-        if !status.success() {
-            return Err("build failed (see above)".into());
-        }
+        cargo(
+            &self.src,
+            &target,
+            &["build", "--release", "--bin", "neothesia"],
+        )?;
         self.clear_bin()?;
         fs::copy(target.join("release").join(EXE), self.exe())
             .map_err(|e| format!("cannot copy the build: {e}"))?;
@@ -273,6 +317,49 @@ impl Version {
     }
 }
 
+/// An empty folder at `dir`.
+fn clear(dir: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != ErrorKind::NotFound => {
+            return Err(format!("cannot replace the old build: {e}"));
+        }
+        _ => {}
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create folder: {e}"))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("cannot copy the build: {e}");
+    fs::create_dir_all(to).map_err(failed)?;
+    for entry in fs::read_dir(from).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let target = to.join(entry.file_name());
+        if entry.file_type().map_err(failed)?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target).map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run cargo on the sources in `src`.
+fn cargo(src: &Path, target: &Path, args: &[&str]) -> Result<(), String> {
+    let status = Command::new("cargo")
+        .args(args)
+        .current_dir(src)
+        .env("CARGO_TARGET_DIR", target)
+        // Let the version pick its own toolchain.
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("build failed (see above)".into())
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
     let out = Command::new("git")
         .arg("-C")
@@ -313,6 +400,15 @@ mod tests {
                 path.components().next(),
                 Some(std::path::Component::Normal(_))
             ));
+        }
+    }
+
+    #[test]
+    fn each_version_has_one_port_of_its_own() {
+        assert_eq!(web_port("pr-70"), web_port("pr-70"));
+        assert_ne!(web_port("pr-70"), web_port("pr-71"));
+        for name in ["pr-1", "branch-master", "branch-feat-x"] {
+            assert!((8100..9000).contains(&web_port(name)));
         }
     }
 

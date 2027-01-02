@@ -48,7 +48,7 @@ pub trait PlyScene {
         &mut self,
         channel: u8,
         message: &midi_file::midly::MidiMessage,
-        _at: std::time::Instant,
+        _at: platform::time::Instant,
         time_offset_secs: f64,
         _from_mic: bool,
     ) {

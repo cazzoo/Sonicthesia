@@ -19,6 +19,7 @@ pub const RESERVE_SECS: i64 = 30 * DAY;
 
 pub async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
     Json(ServerInfo {
+        software: community_proto::api::SOFTWARE.to_string(),
         takedown_contact: state.config.takedown_contact.clone(),
     })
 }

@@ -143,6 +143,9 @@ fn delete_and_unassign(config: &mut Config, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A plug-in is a small text file: reading it checks the exact limit.
+const PLUGIN_LIMITS: platform::pick::Limits = &[("lightplugin", 1024 * 1024)];
+
 pub struct SettingsScene {
     section: SettingsSection,
     ui: view::SettingsUi,
@@ -172,6 +175,8 @@ pub struct SettingsScene {
     plugins: Vec<(String, light_plugins::LightPlugin)>,
     /// Result of a bank import running on a worker thread.
     import_rx: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+    bank_pick: Option<platform::dialog::Picking>,
+    plugin_pick: Option<platform::dialog::Picking>,
 }
 
 impl SettingsScene {
@@ -200,6 +205,8 @@ impl SettingsScene {
             plugins_open: std::mem::take(&mut ctx.light_plugins_page),
             plugins: Vec::new(),
             import_rx: None,
+            bank_pick: None,
+            plugin_pick: None,
         };
         if scene.plugins_open {
             scene.plugins = store::list();
@@ -266,6 +273,7 @@ impl SettingsScene {
             lumi_open: self.lumi_open.clone(),
             home: self.home.clone(),
             built_in: self.built_in.clone(),
+            browser_songs: (!platform::caps().folders).then(crate::added_songs::totals),
             scan: data::scan_view(
                 ctx.library_scan_progress().as_ref(),
                 ctx.library_scan.is_some(),
@@ -365,7 +373,7 @@ impl SettingsScene {
 
     /// Ask where to write the copy of the space.
     fn save_space_copy(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = platform::dialog::FileDialog::new()
             .add_filter("Zip", &["zip"])
             .set_file_name("sonicthesia-space.zip")
             .save_file()
@@ -398,8 +406,8 @@ impl SettingsScene {
             SettingsInteraction::ResetSettings => self.reset_settings(ctx),
             SettingsInteraction::ShowSection(section) => self.select(ctx, section),
             SettingsInteraction::OpenUrl(url) => {
-                if webbrowser::open(url).is_err() {
-                    ctx.toast.show("Could not open your browser".to_string());
+                if platform::open_url(url).is_err() {
+                    ctx.toast.show(platform::OPEN_URL_FAILED.to_string());
                 }
             }
             SettingsInteraction::AddSongDirectory => self.pick_song_directory(ctx),
@@ -504,7 +512,7 @@ impl SettingsScene {
                     ctx.output_manager.preview(path, preset);
                 }
             }
-            SettingsInteraction::PianoSoundImport => self.start_import(),
+            SettingsInteraction::PianoSoundImport => self.start_import(ctx),
             SettingsInteraction::PianoSoundRemove(path) => {
                 let banks =
                     crate::sound::bank::list_banks(None, &crate::sound::bank::imported_dir(), &[]);
@@ -631,17 +639,12 @@ impl SettingsScene {
     }
 
     fn pick_song_directory(&mut self, ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-            log::info!("Selected song directory: {:?}", folder);
-            ctx.config.add_song_directory(folder);
-            ctx.config.save();
-            self.read_built_in(ctx);
-            ctx.rescan_library();
-        }
+        ctx.add_song_source();
+        self.read_built_in(ctx);
     }
 
     fn pick_soundfont_folder(&mut self, ctx: &mut Context) {
-        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+        if let Some(folder) = platform::dialog::FileDialog::new().pick_folder() {
             log::info!("Selected soundfont folder: {:?}", folder);
             ctx.config.synth_config.add_soundfont_folder(folder);
             ctx.config.save();
@@ -675,42 +678,73 @@ impl SettingsScene {
     }
 
     fn import_plugin(&mut self, ctx: &mut Context) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Light plug-in", &["lightplugin"])
-            .pick_file()
-        else {
-            return;
-        };
-        match store::import(&path) {
-            Ok(_) => {
-                self.plugins = store::list();
-                ctx.toast.success("Plug-in added");
-            }
-            Err(e) => ctx.toast.error(format!(
-                "Could not open the file. {}",
-                plain_import_error(&e)
-            )),
-        }
+        let dialog =
+            platform::dialog::FileDialog::new().add_filter("Light plug-in", &["lightplugin"]);
+        self.plugin_pick = Some(platform::dialog::ask_for_file(dialog, PLUGIN_LIMITS));
+        self.take_picks(ctx);
     }
 
     /// Asks for a file, then copies it into the banks folder on a worker thread.
-    fn start_import(&mut self) {
-        let Some(src) = rfd::FileDialog::new()
-            .add_filter("Sound bank", &["sf2", "sf3", "SF2", "SF3"])
-            .pick_file()
-        else {
-            return;
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.import_rx = Some(rx);
-        let spawned = std::thread::Builder::new()
-            .name("bank-import".into())
-            .spawn(move || {
+    fn start_import(&mut self, ctx: &mut Context) {
+        let dialog = platform::dialog::FileDialog::new()
+            .add_filter("Sound bank", &["sf2", "sf3", "SF2", "SF3"]);
+        self.bank_pick = Some(platform::dialog::ask_for_file(
+            dialog,
+            crate::added_songs::BANK_LIMITS,
+        ));
+        self.take_picks(ctx);
+    }
+
+    /// Uses the files chosen since the last frame. On a computer the choice is there as
+    /// soon as the dialog closes.
+    fn take_picks(&mut self, ctx: &mut Context) {
+        if let Some(picked) = self.plugin_pick.as_ref().and_then(|p| p.poll()) {
+            self.plugin_pick = None;
+            if !picked.refused.is_empty() {
+                ctx.toast.error("Could not open the file.");
+            }
+            let Some(path) = picked.files.into_iter().next() else {
+                return;
+            };
+            match store::import(&path) {
+                Ok(_) => {
+                    self.plugins = store::list();
+                    ctx.toast.success("Plug-in added");
+                }
+                Err(e) => ctx.toast.error(format!(
+                    "Could not open the file. {}",
+                    plain_import_error(&e)
+                )),
+            }
+            platform::dialog::discard(&path);
+        }
+        if let Some(picked) = self.bank_pick.as_ref().and_then(|p| p.poll()) {
+            self.bank_pick = None;
+            if let Some(refused) = picked.refused.first() {
+                ctx.toast.show(match refused.reason {
+                    platform::dialog::Refusal::TooLarge => "Import failed: the file is too large",
+                    platform::dialog::Refusal::NoSpace => {
+                        "Import failed: not enough space in this browser"
+                    }
+                    platform::dialog::Refusal::Unreadable => {
+                        "Import failed: the file could not be read"
+                    }
+                });
+            }
+            let Some(src) = picked.files.into_iter().next() else {
+                return;
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.import_rx = Some(rx);
+            let spawned = platform::task::spawn("bank-import", move || {
                 let dir = crate::sound::bank::imported_dir();
-                tx.send(crate::sound::bank::import_bank(&src, &dir)).ok();
+                let result = crate::sound::bank::import_bank(&src, &dir);
+                platform::dialog::discard(&src);
+                tx.send(result).ok();
             });
-        if spawned.is_err() {
-            self.import_rx = None;
+            if spawned.is_err() {
+                self.import_rx = None;
+            }
         }
     }
 
@@ -719,21 +753,8 @@ impl SettingsScene {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok(path)) => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ctx.toast.show(format!("Imported {name}"));
-                ctx.progress_event(crate::progress::events::ProgressEvent::Used {
-                    feature: crate::progress::events::Feature::ImportedBank,
-                    secs: 0.0,
-                });
-                self.ui.piano.needs_refresh = true;
-                self.import_rx = None;
-            }
-            Ok(Err(e)) => {
-                ctx.toast.show(format!("Import failed: {e}"));
+            Ok(result) => {
+                ctx.bank_imported(result);
                 self.import_rx = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -762,7 +783,11 @@ impl PlyScene for SettingsScene {
         } else if ctx.settings_section != self.section {
             self.select(ctx, ctx.settings_section);
         }
+        self.take_picks(ctx);
         self.poll_import(ctx);
+        if std::mem::take(&mut ctx.banks_changed) {
+            self.ui.piano.needs_refresh = true;
+        }
         if self.section == SettingsSection::PianoSound {
             self.update_piano_sound(ctx);
         }

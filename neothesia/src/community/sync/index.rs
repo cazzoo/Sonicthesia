@@ -49,7 +49,7 @@ impl SongIndex {
             return Some(sha.clone());
         }
         let file = Path::new(path);
-        if !file.is_file() {
+        if !platform::fs::is_file(file) {
             return None;
         }
         let sha = fingerprint_on(conn, file)

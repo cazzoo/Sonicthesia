@@ -1,9 +1,9 @@
 //! The Rhai sandbox: a script can call our functions and plain language, nothing else.
 
+use platform::time::{Duration, Instant};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 use rhai::{

@@ -43,6 +43,8 @@ const KEYS_H_RAIL: f32 = 64.0;
 /// What the player chose on Home.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HomeAction {
+    /// The button of an empty library.
+    AddSongs,
     Resume {
         path: PathBuf,
         position_secs: f32,
@@ -57,7 +59,6 @@ pub enum HomeAction {
     /// Play today's lessons, in order.
     StartPractice(Vec<(String, String)>),
     ShowCourses,
-    ShowSettings,
 }
 
 /// State the page keeps between frames.
@@ -292,11 +293,11 @@ fn hero_section(data: &HomeData, hero: Rect, rail: bool) -> Option<HomeAction> {
                 hero.inset(space::S24),
                 Icon::Music,
                 "Your library is empty",
-                "Add a folder of MIDI songs and they will show up here.",
-                Some("Add a song folder"),
+                crate::wording::words().home_empty_body,
+                Some(crate::wording::words().home_empty_button),
                 None,
             );
-            r.primary.then_some(HomeAction::ShowSettings)
+            r.primary.then_some(HomeAction::AddSongs)
         }
     }
 }

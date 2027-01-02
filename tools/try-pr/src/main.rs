@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, BufRead, Write},
-    process::ExitCode,
+    process::{Command, ExitCode, Stdio},
     time::Duration,
 };
 
@@ -100,7 +100,8 @@ fn run(args: Args) -> Result<i32, String> {
         ),
     };
 
-    let mac = cfg!(target_os = "macos");
+    // The browser version is the same on every system: a Mac downloads it too.
+    let mac = cfg!(target_os = "macos") && !args.web;
     if mac && !args.build {
         println!("CI makes no Mac build of pull requests: building here.");
     }
@@ -122,7 +123,20 @@ fn run(args: Args) -> Result<i32, String> {
         (sha, Some(run))
     };
 
-    let version = Version::new(local::workspace_root(), &local::dir_name(&target));
+    let name = local::dir_name(&target);
+    let version = Version::new(local::workspace_root(), &name);
+    if args.web {
+        let port = args.port.unwrap_or_else(|| local::web_port(&name));
+        match run {
+            Some(run) => version.download_web(run)?,
+            None => {
+                version.checkout(&sha)?;
+                version.build_web(&sha)?;
+            }
+        }
+        serve_web(&version, &title, &sha, port, args.reset)?;
+        return Ok(0);
+    }
     if args.reset {
         version.reset()?;
     }
@@ -157,4 +171,49 @@ fn run(args: Args) -> Result<i32, String> {
         eprintln!("The CI build stopped at once: {hint}");
     }
     Ok(code)
+}
+
+/// Serve the browser version of `version` and open it, until the process is stopped.
+fn serve_web(
+    version: &Version,
+    title: &str,
+    sha: &str,
+    port: u16,
+    reset: bool,
+) -> Result<(), String> {
+    let url = format!("http://localhost:{port}");
+    println!("{title} at {}: {url}", short(sha));
+    println!("Use Chrome, Edge or Firefox to play with a MIDI keyboard.");
+    println!("The browser keeps your data for this address: each version has its own port.");
+    if reset {
+        println!(
+            "--reset cannot clear what the browser keeps: clear the site data of {url} there."
+        );
+    }
+    web_tool::serve::serve(&version.web, port, || open_browser(&url))
+}
+
+/// Best effort: the address is on screen for when this does nothing.
+fn open_browser(url: &str) {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    } else {
+        let mut command = Command::new(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        });
+        command.arg(url);
+        command
+    };
+    let opened = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !opened.is_ok_and(|s| s.success()) {
+        println!("Open {url} in your browser.");
+    }
 }

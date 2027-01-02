@@ -43,6 +43,17 @@ All binary releases:
 
 The game renders with macroquad; build with `cargo build`. On Linux, install the build deps first: `libasound2-dev libudev-dev pkg-config libx11-dev libxi-dev libgl1-mesa-dev`.
 
+## In a browser
+
+The same game also runs in a browser, from the same code.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo web            # build, then serve on http://localhost:8080
+```
+
+How to run and host it, what it can and cannot do, and its tests: [Browser version](docs/browser-version.md).
+
 ## Try a pull request
 
 Launch the build of any open pull request or branch with one command. You need a clone of this repository, Rust, and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`). On Linux you also need `unzip`.
@@ -53,8 +64,9 @@ cargo try 70         # launch pull request 70
 cargo try master     # launch a branch
 ```
 
-- `--build` compiles on your machine instead of downloading the CI build. macOS always does this.
+- `--build` compiles on your machine instead of downloading the CI build. macOS always does this for the desktop app.
 - `--reset` wipes that version's test data before launching.
+- `--web` tries the [browser version](docs/browser-version.md) instead: it downloads the page CI built and serves it on `http://localhost`, opening your browser (Ctrl+C stops). It downloads on macOS too, with no wasm toolchain needed. Use Chrome, Edge or Firefox for a MIDI keyboard. The browser keeps what you do per address, and each version has its own port (`--port N` to choose); `--reset` cannot clear the browser, use its site settings.
 
 Each version has its own data under `target/try/`, so songs and profiles from your normal install don't appear there. `cargo clean` removes these copies and their data.
 

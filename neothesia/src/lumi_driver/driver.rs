@@ -2,8 +2,8 @@
 //! song view into key lights and octave shifts, and routes SysEx for the one
 //! LUMI it drives (the first connected one, in Devices-page order).
 
+use platform::time::{Duration, Instant};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use devices::{DeviceEvent, DeviceId, DeviceInfo, DeviceKind, DeviceSettings};
 use lumi::factory::{

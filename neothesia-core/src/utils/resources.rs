@@ -24,9 +24,10 @@ pub fn test_root() -> Option<&'static Path> {
         static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         return Some(
             ROOT.get_or_init(|| {
-                let dir = env::temp_dir().join(format!("neothesia-test-{}", std::process::id()));
-                let _ = std::fs::remove_dir_all(&dir);
-                let _ = std::fs::create_dir_all(&dir);
+                let dir = platform::fs::temp_dir()
+                    .join(format!("neothesia-test-{}", platform::process::id()));
+                let _ = platform::fs::remove_dir_all(&dir);
+                let _ = platform::fs::create_dir_all(&dir);
                 log::warn!("test isolation: user files resolve into {}", dir.display());
                 dir
             })
@@ -36,6 +37,10 @@ pub fn test_root() -> Option<&'static Path> {
     #[cfg(not(any(test, feature = "test-isolation")))]
     None
 }
+
+/// Where the browser build keeps everything it saves.
+#[cfg(target_arch = "wasm32")]
+const WEB_DATA_DIR: &str = "/sonicthesia";
 
 fn home() -> Option<PathBuf> {
     env::var_os("HOME")
@@ -48,6 +53,9 @@ pub fn installation_data_dir() -> Option<PathBuf> {
     if let Some(root) = test_root() {
         return Some(root.to_path_buf());
     }
+
+    #[cfg(target_arch = "wasm32")]
+    return Some(PathBuf::from(WEB_DATA_DIR));
 
     #[cfg(target_os = "windows")]
     return env::var_os("APPDATA")
@@ -136,7 +144,7 @@ pub fn default_sf2() -> Option<PathBuf> {
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
     {
         if let Some(path) = installation_data_dir().map(|p| p.join("default.sf2"))
-            && path.exists()
+            && platform::fs::exists(&path)
         {
             return Some(path);
         }
@@ -147,13 +155,13 @@ pub fn default_sf2() -> Option<PathBuf> {
                 .parent()
                 .and_then(|path| path.parent())
                 .map(|pfx_path| pfx_path.join("share").join("neothesia").join("default.sf2"))
-        }) && path.exists()
+        }) && platform::fs::exists(&path)
         {
             return Some(path);
         }
 
         let flatpak = PathBuf::from("/app/share/neothesia/default.sf2");
-        if flatpak.exists() {
+        if platform::fs::exists(&flatpak) {
             Some(flatpak)
         } else {
             None
@@ -163,12 +171,16 @@ pub fn default_sf2() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     return Some(PathBuf::from("./default.sf2"));
 
+    // The page mounts the bundled bank here.
+    #[cfg(target_arch = "wasm32")]
+    return Some(PathBuf::from("/app/default.sf2")).filter(|p| platform::fs::exists(p));
+
     #[cfg(target_os = "macos")]
     return bundled_resource_path("default", "sf2")
         .map(PathBuf::from)
         .or_else(|| {
             dev_default_sf2(env::current_dir().ok(), env::current_exe().ok(), |p| {
-                p.exists()
+                platform::fs::exists(p)
             })
         });
 }
@@ -217,6 +229,9 @@ fn platform_settings_ron() -> Option<PathBuf> {
 
     #[cfg(target_os = "macos")]
     return macos_settings_ron(home());
+
+    #[cfg(target_arch = "wasm32")]
+    return installation_data_dir().map(|p| p.join("settings.ron"));
 }
 
 /// macOS: the settings file lives in the per-user Application Support folder. The app

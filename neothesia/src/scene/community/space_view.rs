@@ -39,14 +39,31 @@ const BUTTON_H: f32 = size::CONTROL;
 const SEGMENTS: [&str; 2] = ["My files", "From the catalogue"];
 const SCROLL_GUTTER: f32 = 14.0;
 
-const ON_THIS_COMPUTER: &str = "On this computer";
+fn on_this_computer() -> &'static str {
+    crate::wording::here("On this computer", "In this browser")
+}
 const DOWNLOADING: &str = "Downloading\u{2026}";
-const FOOT_NOTE: &str = "Songs that are not on this computer yet download when you play them.";
-const FOOT_OFFLINE: &str = "You are offline. Songs on this computer still play.";
+fn foot_note() -> &'static str {
+    crate::wording::here(
+        "Songs that are not on this computer yet download when you play them.",
+        "Songs that are not in this browser yet download when you play them.",
+    )
+}
+fn foot_offline() -> &'static str {
+    crate::wording::here(
+        "You are offline. Songs on this computer still play.",
+        "You are offline. Songs in this browser still play.",
+    )
+}
 const SYNC_TITLE: &str = "Keep my profile and progress in sync";
 const SYNC_BODY: &str =
     "Your profile, progress and preferences are sent. Songs are sent only when you add them.";
-const SIGNED_OUT_TITLE: &str = "No account on this computer yet";
+fn signed_out_title() -> &'static str {
+    crate::wording::here(
+        "No account on this computer yet",
+        "No account in this browser yet",
+    )
+}
 const SIGNED_OUT_BODY: &str = "Create an account to keep your profile, progress and songs, \
      or get your space back if you already have one.";
 
@@ -192,7 +209,7 @@ pub(super) fn draw(
             id("signed-out"),
             area,
             Icon::Profile,
-            SIGNED_OUT_TITLE,
+            signed_out_title(),
             SIGNED_OUT_BODY,
             Some("Create an account"),
             Some("Get your space back"),
@@ -309,7 +326,7 @@ fn songs_card(
     let list = rows(info, &state.local, &state.extras, state.catalogue);
     let inner_w = area.w - 2.0 * PAD;
     let note = if state.offline {
-        FOOT_OFFLINE.to_string()
+        foot_offline().to_string()
     } else if state.downloads_left > 0 {
         format!(
             "Downloading {} more {}\u{2026}",
@@ -321,7 +338,7 @@ fn songs_card(
             }
         )
     } else {
-        FOOT_NOTE.to_string()
+        foot_note().to_string()
     };
     let note_lines = wrap_lines(&note, TextStyle::Small, inner_w, Some(2));
     let note_h = note_lines.len() as f32 * line(TextStyle::Small);
@@ -484,7 +501,7 @@ fn song_row(
     } else if busy {
         text_width(DOWNLOADING, TextStyle::BodyStrong) + space::S8 + 20.0
     } else if row.here {
-        text_width(ON_THIS_COMPUTER, TextStyle::BodyStrong) + space::S8 + 20.0
+        text_width(on_this_computer(), TextStyle::BodyStrong) + space::S8 + 20.0
     } else {
         button_width(&download)
     };
@@ -536,7 +553,7 @@ fn song_row(
             right,
             mid,
             Some(Icon::Check),
-            ON_THIS_COMPUTER,
+            on_this_computer(),
             tone_color(ChipTone::Success),
         );
     } else {
@@ -689,9 +706,12 @@ pub(super) fn overlay_result(
 /// Ask before a song leaves the space.
 pub(super) fn confirm_remove(state: &mut SpaceState, overlays: &mut Overlays, sha: String) {
     let body = if state.local.contains_key(&sha) {
-        "It stays on this computer."
+        crate::wording::here("It stays on this computer.", "It stays in this browser.")
     } else {
-        "It is not on this computer, so it will be gone once removed."
+        crate::wording::here(
+            "It is not on this computer, so it will be gone once removed.",
+            "It is not in this browser, so it will be gone once removed.",
+        )
     };
     overlays.open_confirm(DialogSpec {
         title: format!("Remove \u{201c}{}\u{201d}?", state.title_of(&sha)),
@@ -913,7 +933,7 @@ fn full_dialog(
             r.y + r.h / 2.0,
             b.x - ROW_PAD - r.x - ROW_PAD,
             "Remove a song from your space",
-            "It stays on this computer",
+            crate::wording::here("It stays on this computer", "It stays in this browser"),
         );
         if button(id("choose"), b, &choose).clicked {
             out = Some(SpaceAction::Choose);

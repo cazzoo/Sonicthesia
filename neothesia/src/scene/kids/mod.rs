@@ -10,9 +10,9 @@ mod preview;
 mod snapshots;
 pub(crate) mod view;
 
+use platform::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kids_pack::{Activity, PackKind};
 use midi_file::midly::{MidiMessage, num::u7};

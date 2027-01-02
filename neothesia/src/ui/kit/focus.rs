@@ -40,6 +40,8 @@ struct Focus {
     moved_at: Option<u64>,
     /// A text field was taking typed input in the last frame drawn.
     text_active: bool,
+    /// A field was taking typed text, not only holding the keys.
+    typing: bool,
 }
 
 thread_local! {
@@ -73,6 +75,16 @@ pub fn text_focused() -> bool {
 /// A text field is taking typed input this frame, or an overlay owns the keyboard.
 pub(crate) fn note_text_active() {
     FOCUS.with_borrow_mut(|f| f.text_active = true);
+}
+
+/// Whether a field took typed text in the last frame drawn: an on-screen keyboard belongs
+/// on screen then.
+pub fn typing() -> bool {
+    FOCUS.with_borrow(|f| f.typing)
+}
+
+pub(crate) fn note_typing() {
+    FOCUS.with_borrow_mut(|f| f.typing = true);
 }
 
 /// Drop focus (Escape in a search field).
@@ -200,6 +212,7 @@ pub(super) fn begin_frame() {
     FOCUS.with_borrow_mut(|f| {
         f.order.clear();
         f.text_active = false;
+        f.typing = false;
         f.claimed.clear();
         f.consumed.clear();
         f.press_hit = false;

@@ -31,7 +31,7 @@ use std::time::Duration;
 /// `POST /v1/sync`.
 pub trait SyncTransport {
     type Error;
-    fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, Self::Error>;
+    async fn exchange(&mut self, req: &SyncRequest) -> Result<SyncResponse, Self::Error>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -125,7 +125,12 @@ fn batches(pushes: Vec<PushRecord>) -> Vec<Vec<PushRecord>> {
 
 /// One request and everything its answer says, stored at once. Returns whether more changes
 /// wait on the server.
-fn exchange<T: SyncTransport>(
+///
+/// The game goes on writing to the database while the request is on its way (in a browser on
+/// the same thread), so nothing is held across it: no transaction and no statement. What is
+/// recorded as the server's is what was sent, so a change made meanwhile still differs from
+/// it and is pushed later.
+async fn exchange<T: SyncTransport>(
     conn: &Connection,
     transport: &mut T,
     push: Vec<PushRecord>,
@@ -136,7 +141,10 @@ fn exchange<T: SyncTransport>(
         epoch: shadow::meta(conn, "epoch")?,
         push,
     };
-    let resp = transport.exchange(&req).map_err(SyncError::Transport)?;
+    let resp = transport
+        .exchange(&req)
+        .await
+        .map_err(SyncError::Transport)?;
     let tx = shadow::write_tx(conn)?;
     shadow::accept_in(&tx, &resp.accepted, &req.push)?;
     shadow::store(&tx, &resp.conflicts)?;
@@ -161,7 +169,7 @@ fn apply_into(conn: &Connection, report: &mut SyncReport) -> rusqlite::Result<()
 /// The whole loop for `account`: pull every page, apply, push, and again after conflicts.
 /// `prefs` is the app's current value, `None` to leave preferences alone. A failure leaves a
 /// state the next sync carries on from.
-pub fn sync<T: SyncTransport>(
+pub async fn sync<T: SyncTransport>(
     conn: &Connection,
     account: &str,
     transport: &mut T,
@@ -170,7 +178,7 @@ pub fn sync<T: SyncTransport>(
     let mut report = SyncReport::default();
     shadow::use_account(conn, account)?;
     shadow::fill_uids(conn)?;
-    while exchange(conn, transport, Vec::new(), &mut report)? {}
+    while exchange(conn, transport, Vec::new(), &mut report).await? {}
     for _ in 0..MAX_ROUNDS {
         apply_into(conn, &mut report)?;
         let pushes = outgoing(conn, prefs)?;
@@ -179,10 +187,10 @@ pub fn sync<T: SyncTransport>(
         }
         let mut more = false;
         for batch in batches(pushes) {
-            more = exchange(conn, transport, batch, &mut report)?;
+            more = exchange(conn, transport, batch, &mut report).await?;
         }
         while more {
-            more = exchange(conn, transport, Vec::new(), &mut report)?;
+            more = exchange(conn, transport, Vec::new(), &mut report).await?;
         }
     }
     // Whatever the last answers brought.

@@ -1,9 +1,9 @@
 //! Microphone helpers: latency compensation and the feedback guard that keeps the
 //! microphone from "hearing" notes the game itself is sounding.
 
+use platform::time::Instant;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
 
 use devices::DeviceKind;
 use midi_file::midly::MidiMessage;

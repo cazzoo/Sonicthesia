@@ -159,7 +159,7 @@ pub fn preview_help(can_preview: bool, status: &BankStatus, notice: Option<&str>
                 None => Playing::Bundled,
             }),
         ),
-        BankStatus::NoBank => "No sound bank loaded. Import one or add a folder.".to_string(),
+        BankStatus::NoBank => crate::wording::words().no_bank.to_string(),
         _ => notice.unwrap_or(PREVIEW_HELP).to_string(),
     }
 }
@@ -271,7 +271,7 @@ impl PianoSound {
         let mut banks = list_banks(bundled, imported, folders);
         // A selected file that vanished stays visible so the user sees why the default plays.
         if let Some(sel) = config.bank_selection()
-            && !sel.path.exists()
+            && !platform::fs::exists(&sel.path)
             && !banks.iter().any(|b| b.path == sel.path)
         {
             banks.insert(
@@ -291,7 +291,7 @@ impl PianoSound {
         self.banks = banks
             .into_iter()
             .map(|entry| {
-                let exists = entry.path.exists();
+                let exists = platform::fs::exists(&entry.path);
                 self.cache.forget(&entry.path);
                 if exists {
                     self.cache.request(&entry.path);
@@ -597,6 +597,8 @@ pub(super) fn two_columns(w: f32) -> bool {
 
 pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
     let two_columns = two_columns(rect.w);
+    // A browser has no folders of banks to add.
+    let has_folders = platform::caps().folders;
     let col_w = if two_columns {
         (rect.w - COLUMN_GAP) / 2.0
     } else {
@@ -617,7 +619,11 @@ pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
         let mut left = Cards::new(Rect::new(rect.x, rect.y, col_w, 0.0));
         let mut right = Cards::new(Rect::new(rect.x + col_w + COLUMN_GAP, rect.y, col_w, 0.0));
         let bank = left.next(bank_h);
-        let folders = left.next(folders_h);
+        let folders = if has_folders {
+            left.next(folders_h)
+        } else {
+            Rect::default()
+        };
         let instrument = right.next(instrument_h);
         let tone = right.next(tone_h);
         Layout {
@@ -631,7 +637,11 @@ pub(super) fn layout(p: &PianoSound, values: &Values, rect: Rect) -> Layout {
         let bank = stack.next(bank_h);
         let instrument = stack.next(instrument_h);
         let tone = stack.next(tone_h);
-        let folders = stack.next(folders_h);
+        let folders = if has_folders {
+            stack.next(folders_h)
+        } else {
+            Rect::default()
+        };
         Layout {
             bank,
             folders,
@@ -782,9 +792,7 @@ fn tone_color_of(tone: ChipTone) -> crate::gfx::Color {
 fn remove_spec(entry: &BankEntry) -> ConfirmSpec {
     ConfirmSpec {
         title: format!("Remove {}?", entry.name),
-        body:
-            "The file is deleted from your sound banks folder. Your other banks and settings stay."
-                .into(),
+        body: crate::wording::words().bank_delete_body.into(),
         primary: "Remove".into(),
         secondary: Some("Cancel".into()),
         danger: true,
@@ -1246,7 +1254,9 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
     draw_bank_card(ui, l.bank, out);
     draw_instrument_card(ui, values, l.instrument, out);
     draw_tone_card(ui, values, l.tone, out);
-    draw_folders_card(ui, l.folders, out);
+    if platform::caps().folders {
+        draw_folders_card(ui, l.folders, out);
+    }
 }
 
 #[cfg(test)]
