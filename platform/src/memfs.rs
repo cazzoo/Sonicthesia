@@ -24,8 +24,8 @@ use crate::time::{Duration, SystemTime, UNIX_EPOCH};
 /// A file cannot grow past this: memory is all there is.
 const MAX_LEN: u64 = 1 << 30;
 
-/// Never saved: scratch files.
-const UNSAVED_DIRS: [&str; 1] = ["tmp"];
+/// Never saved: scratch files, and the files the player has just picked.
+const UNSAVED_DIRS: [&str; 2] = ["tmp", "inbox"];
 
 /// One change to save. Paths are absolute, `/`-separated UTF-8.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1164,6 +1164,8 @@ mod tests {
         fs.mount("/app/default.sf2", vec![1, 2, 3]).unwrap();
         fs.create_dir("/tmp").unwrap();
         fs.write("/tmp/scratch", "x").unwrap();
+        fs.create_dir("/inbox").unwrap();
+        fs.write("/inbox/picked.mid", "x").unwrap();
         assert!(fs.take_dirty().is_empty());
         assert_eq!(fs.read("/app/default.sf2").unwrap(), [1, 2, 3]);
         assert_eq!(

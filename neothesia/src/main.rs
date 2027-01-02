@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(clippy::collapsible_match, clippy::single_match)]
 
+mod added_songs;
 mod common;
 mod computer_keyboard;
 mod context;
@@ -37,6 +38,7 @@ mod scoring;
 mod settings;
 mod ui;
 mod virtual_resolution;
+mod wording;
 
 pub use common::DifficultyLevel;
 pub use common::HandSelection;

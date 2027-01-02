@@ -1307,6 +1307,12 @@ pub fn ranking_on(share_scores: bool, server_present: bool, has_key: bool) -> bo
 /// player's folder list).
 pub fn scan_directories(configured: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = configured;
+    // In a browser there are no folders of the player's: the songs they handed over.
+    if !platform::caps().folders
+        && let Some(d) = crate::added_songs::songs_dir()
+    {
+        dirs.push(d);
+    }
     if let Some(d) = download::community_songs_dir()
         && !dirs.contains(&d)
     {

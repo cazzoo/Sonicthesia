@@ -35,6 +35,14 @@ const TAP_BLOCKS: usize = 512;
 /// Audio resampled and encoded on a thread: its seconds and the WAV, or why not.
 type Prepared = Receiver<Result<(f32, Vec<u8>), String>>;
 
+/// Far more than the length the server takes.
+const AUDIO_LIMITS: platform::pick::Limits = &[
+    ("mp3", 200 << 20),
+    ("wav", 200 << 20),
+    ("flac", 200 << 20),
+    ("ogg", 200 << 20),
+];
+
 pub struct TranscribePanel {
     state: TranscribeState,
     credits: Option<Credits>,
@@ -52,6 +60,8 @@ pub struct TranscribePanel {
     recorded: Vec<f32>,
     rate: u32,
     prepare: Option<Prepared>,
+    /// The file chooser, while the player is in it.
+    choosing: Option<platform::dialog::Picking>,
     message: Option<String>,
     dir: Option<PathBuf>,
     resumed: bool,
@@ -92,6 +102,7 @@ impl TranscribePanel {
             recorded: Vec::new(),
             rate: 0,
             prepare: None,
+            choosing: None,
             message: None,
             dir,
             resumed: false,
@@ -281,6 +292,7 @@ impl TranscribePanel {
         self.mic_level = super::record::mic_meter(ctx.midi_input.microphone_level_db());
         self.has_account = Self::has_account(ctx);
         self.drain_audio();
+        self.take_chosen_file();
         self.drain_prepare();
         let now = Instant::now();
         let mut opened = None;
@@ -543,10 +555,24 @@ impl TranscribePanel {
 
     /// Ask for a file, then decode it on a thread.
     fn import_file(&mut self) {
-        let Some(path) = platform::dialog::FileDialog::new()
-            .add_filter("Audio", &["mp3", "wav", "flac", "ogg"])
-            .pick_file()
-        else {
+        let dialog =
+            platform::dialog::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg"]);
+        self.choosing = Some(platform::dialog::ask_for_file(dialog, AUDIO_LIMITS));
+        self.take_chosen_file();
+    }
+
+    /// Decodes the chosen file, once there is one.
+    fn take_chosen_file(&mut self) {
+        let Some(picked) = self.choosing.as_ref().and_then(|p| p.poll()) else {
+            return;
+        };
+        self.choosing = None;
+        if !picked.refused.is_empty() {
+            self.state.start_preparing();
+            self.state
+                .prepared(Err("Could not read that file".to_string()));
+        }
+        let Some(path) = picked.files.into_iter().next() else {
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -563,6 +589,7 @@ impl TranscribePanel {
                     .extension()
                     .and_then(|e| e.to_str())
                     .map(str::to_lowercase);
+                platform::dialog::discard(&path);
                 let samples = neothesia_ai::audio::decode_to_16k_mono(&bytes, ext.as_deref())
                     .map_err(|_| "That audio file could not be decoded".to_string())?;
                 prepare_audio(&samples, community_proto::wav::SAMPLE_RATE)

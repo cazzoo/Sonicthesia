@@ -190,6 +190,10 @@ impl CommunityPage {
             }
             Response::Exported { path, missing } => {
                 self.export_busy = false;
+                // In a browser the copy now becomes a download.
+                if let Err(e) = platform::dialog::finish_save(path) {
+                    log::warn!("could not hand over the copy: {e}");
+                }
                 self.export_line = Some(exported_line(path, *missing));
                 None
             }
@@ -208,7 +212,7 @@ impl CommunityPage {
             }
             Response::Failed { op: Op::Export, .. } => {
                 self.export_busy = false;
-                self.export_line = Some("Couldn't save the copy. Try another folder.".to_string());
+                self.export_line = Some(crate::wording::words().export_failed.to_string());
                 None
             }
             Response::Failed {

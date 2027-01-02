@@ -26,8 +26,6 @@ const RECOVERY_CHARS: usize = 60;
 const HOW: &str = "On your other computer, open Settings, Community, then \u{201c}Link a \
                    device\u{201d}. Type the code it shows.";
 const HOW_RECOVERY: &str = "Type the last recovery code you kept for your account.";
-const CHOSEN_HERE: &str = "Keyboard, sound and song folders are chosen on each computer, \
-                           because they are different everywhere.";
 
 fn id(name: &'static str) -> WidgetId {
     WidgetId::new("space_back").with(name)
@@ -406,7 +404,7 @@ fn done(vm: &ViewModel, a: &Arrived, col: Rect, y: f32) -> (f32, Option<Action>)
         + 3.0 * ROW_GAP
         + GAP
         + retry_h
-        + text_h(CHOSEN_HERE, inner, TextStyle::Small)
+        + text_h(crate::wording::words().chosen_here, inner, TextStyle::Small)
         + GAP
         + ButtonSize::Large.height();
     paint_card(Rect::new(col.x, y, col.w, h), true);
@@ -443,7 +441,7 @@ fn done(vm: &ViewModel, a: &Arrived, col: Rect, y: f32) -> (f32, Option<Action>)
         cy += rect.h + GAP;
     }
     cy += text(
-        CHOSEN_HERE,
+        crate::wording::words().chosen_here,
         x,
         cy,
         inner,

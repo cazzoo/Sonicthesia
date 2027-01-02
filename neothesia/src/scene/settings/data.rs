@@ -62,7 +62,7 @@ impl SettingsSection {
             Self::Midi => "MIDI",
             Self::Audio => "Audio",
             Self::PianoSound => "Piano sound",
-            Self::SongFolders => "Song folders",
+            Self::SongFolders => crate::wording::words().songs_section,
             Self::Community => "Community",
             Self::Profiles => "Local profiles",
             Self::Accessibility => "Accessibility",
@@ -78,7 +78,7 @@ impl SettingsSection {
             Self::Midi => Icon::Plug,
             Self::Audio => Icon::Speaker,
             Self::PianoSound => Icon::Music,
-            Self::SongFolders => Icon::Folder,
+            Self::SongFolders => crate::wording::words().source_icon,
             Self::Community => Icon::Community,
             Self::Profiles => Icon::Profile,
             Self::Accessibility => Icon::Accessibility,
@@ -100,13 +100,13 @@ pub fn section_description(s: SettingsSection) -> &'static str {
         SettingsSection::PianoSound => {
             "Pick a sound bank and instrument, then shape its tone. Tone is saved for each bank."
         }
-        SettingsSection::SongFolders => "The folders Sonicthesia looks in for MIDI songs.",
+        SettingsSection::SongFolders => crate::wording::words().songs_section_help,
         SettingsSection::Community => "Your Community account on this computer.",
         SettingsSection::Profiles => {
             "Separate local player data on this device. Sound banks and MIDI instrument banks are shared."
         }
         SettingsSection::Accessibility => "Make Sonicthesia easier to see and use.",
-        SettingsSection::About => "Version, licences and where your settings are kept.",
+        SettingsSection::About => crate::wording::words().about_help,
     }
 }
 
@@ -368,6 +368,9 @@ pub fn glance_rows(
     };
     let piano = piano_theme_index(piano_theme).map_or(piano_theme, |i| PIANO_THEMES[i]);
     let folder_count = match (folders, songs) {
+        (_, songs) if !platform::caps().folders => {
+            songs.map_or_else(String::new, |n| plural(n, "song", "songs"))
+        }
         (0, _) => "No folders".to_string(),
         (n, Some(m)) => format!(
             "{} \u{b7} {}",
@@ -401,8 +404,8 @@ pub fn glance_rows(
         },
         GlanceRow {
             section: SettingsSection::SongFolders,
-            icon: Icon::Folder,
-            title: "Song folders",
+            icon: crate::wording::words().source_icon,
+            title: crate::wording::words().songs_section,
             value: folder_count,
         },
     ]
@@ -680,6 +683,8 @@ pub struct Live {
     /// The home folder, shown as `~` in paths.
     pub home: Option<PathBuf>,
     pub built_in: Vec<BuiltIn>,
+    /// In a browser, the songs added and their size in bytes, shown instead of folders.
+    pub browser_songs: Option<(usize, u64)>,
     pub scan: ScanView,
     pub community: CommunityView,
     /// The Light plug-ins page, when open: the plug-ins and whether there is a server.
@@ -697,6 +702,7 @@ impl Default for Live {
             lumi_open: None,
             home: None,
             built_in: Vec::new(),
+            browser_songs: None,
             scan: ScanView::default(),
             community: CommunityView::default(),
             plugins: None,
@@ -777,6 +783,8 @@ pub struct Values {
     pub piano: PianoValues,
     pub folders: Vec<FolderRowView>,
     pub built_in: Vec<BuiltIn>,
+    /// As [`Live::browser_songs`].
+    pub browser_songs: Option<(usize, u64)>,
     pub scan: ScanView,
     pub community: CommunityView,
     /// The Light plug-ins page shown instead of the Devices list.
@@ -863,6 +871,7 @@ impl Values {
                 .map(|d| FolderRowView::new(d, live.home.as_deref()))
                 .collect(),
             built_in: live.built_in,
+            browser_songs: live.browser_songs,
             scan: live.scan,
             community: live.community,
         }

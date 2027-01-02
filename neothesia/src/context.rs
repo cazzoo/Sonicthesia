@@ -246,6 +246,11 @@ pub struct Context {
     /// Background song-folder scan started at launch
     pub library_scan: Option<crate::song_library::BackgroundScan>,
 
+    /// Songs the player is choosing, in a browser.
+    pub song_pick: Option<platform::dialog::Picking>,
+    /// A sound bank was imported: a page listing them reads the list again.
+    pub banks_changed: bool,
+
     /// A change of player was asked for; the app carries it out after the frame.
     pub profile_request: Option<ProfileRequest>,
 
@@ -521,6 +526,8 @@ impl Context {
             theme_env,
             reduce_motion_env,
             library_scan: None,
+            song_pick: None,
+            banks_changed: false,
             profile_request: None,
             leave_kids: false,
             players: read_players(),

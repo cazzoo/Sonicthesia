@@ -32,7 +32,8 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::MyFolders => "My folders",
+            Self::MyFolders if platform::caps().folders => "My folders",
+            Self::MyFolders => "My songs",
             Self::Downloads => "Downloads",
             Self::Recordings => "Recordings",
         }

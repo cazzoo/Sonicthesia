@@ -80,6 +80,11 @@ const RUNS_SCHEMA: &str = "
     );
 ";
 
+/// A song the player removed in a browser: kept, with its scores, and left out of lists.
+fn gone(path: &Path) -> bool {
+    crate::added_songs::is_removed(path)
+}
+
 const CURRENT_SCHEMA_VERSION: i32 = 12;
 
 struct DatabaseConnection {
@@ -941,6 +946,7 @@ impl SongRepository for SqliteSongRepository {
         let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
         let entries = stmt
             .query_map(param_refs.as_slice(), song_from_row)?
+            .filter(|e| e.as_ref().map_or(true, |e| !gone(&e.file_path)))
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(entries)
@@ -952,10 +958,9 @@ impl SongRepository for SqliteSongRepository {
             "SELECT s.name, s.file_path, st.best_score, st.last_played_at, s.composer
              FROM songs s JOIN song_stats st ON st.song_id = s.id
              WHERE st.last_played_at IS NOT NULL
-             ORDER BY st.last_played_at DESC, s.id DESC
-             LIMIT ?1",
+             ORDER BY st.last_played_at DESC, s.id DESC",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
+        let rows = stmt.query_map([], |row| {
             let best: Option<f64> = row.get(2)?;
             Ok(RecentSong {
                 title: row.get(0)?,
@@ -965,7 +970,9 @@ impl SongRepository for SqliteSongRepository {
                 last_played_at: DateTime::from_timestamp(row.get(3)?, 0).unwrap_or_default(),
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
+        rows.filter(|r| r.as_ref().map_or(true, |r| !gone(&r.path)))
+            .take(limit)
+            .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
 
@@ -974,17 +981,18 @@ impl SongRepository for SqliteSongRepository {
         let mut stmt = conn.prepare(
             "SELECT name, file_path, duration FROM songs
              WHERE duration > 0
-             ORDER BY duration ASC, id ASC
-             LIMIT ?1",
+             ORDER BY duration ASC, id ASC",
         )?;
-        let rows = stmt.query_map(params![limit as i64], |row| {
+        let rows = stmt.query_map([], |row| {
             Ok(SongRef {
                 title: row.get(0)?,
                 path: PathBuf::from(row.get::<_, String>(1)?),
                 duration_secs: row.get::<_, i64>(2)?.max(0) as u32,
             })
         })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
+        rows.filter(|r| r.as_ref().map_or(true, |r| !gone(&r.path)))
+            .take(limit)
+            .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
 
@@ -1030,9 +1038,13 @@ impl SongRepository for SqliteSongRepository {
     fn song_count(&self) -> Result<usize> {
         let conn = self.get_connection()?;
 
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))?;
+        let mut stmt = conn.prepare("SELECT file_path FROM songs")?;
+        let mut count = 0;
+        for path in stmt.query_map([], |row| row.get::<_, String>(0))? {
+            count += usize::from(!gone(Path::new(&path?)));
+        }
 
-        Ok(count as usize)
+        Ok(count)
     }
 
     fn update_genre(&self, song_id: i64, genre: Option<String>) -> Result<()> {

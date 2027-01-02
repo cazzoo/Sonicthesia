@@ -2,7 +2,7 @@
 //   node web/tests/smoke.js http://localhost:8080
 // Needs the `playwright` package and its Chromium, and the repository around it (it reads
 // two sound banks). It checks loading, saving, the one-tab lock, the crash page, the
-// messages of the page, sound and MIDI. Web MIDI is a stand-in and the sound is heard
+// messages of the page, adding and removing files, sound and MIDI. Web MIDI is a stand-in and the sound is heard
 // through an analyser that only the test adds. Some steps click at fixed places of a
 // 1280 by 720 window. Screenshots of what it saw go to SHOTS (default: none).
 
@@ -89,6 +89,17 @@ const HOME_ITEM = [73, 87];
 const FIRST_LESSON = [415, 656];
 const START_PLAYING = [1163, 677];
 const FIRST_INSTRUMENT = [1000, 231];
+const ADD_SONGS = [739, 298];
+const LIBRARY_ITEM = [73, 124];
+const SECOND_CARD = [535, 200];
+const START_SONG = [1125, 155];
+const SONG_MENU = [1228, 155];
+const MENU_REMOVE = [1150, 195];
+const CONFIRM_REMOVE = [752, 425];
+const LIGHT_PLUGINS = [1123, 526];
+const OPEN_PLUGIN = [810, 484];
+const SHARE_PLUGIN = [1106, 421];
+const SAVE_PLUGIN = [890, 303];
 const BANKS = { bundled: [477, 225], broken: [477, 265], sine: [477, 305] };
 
 /** Runs before the page: an audio tap, a log of what the synth is told, and timing. */
@@ -416,6 +427,178 @@ async function soundAndMidi(browser) {
   });
 }
 
+/** A short one-track song of quarter notes. */
+function midiFile(notes) {
+  const events = [];
+  for (const note of notes) events.push(0, 0x90, note, 90, 0x83, 0x60, 0x80, note, 0);
+  events.push(0, 0xff, 0x2f, 0);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(events.length);
+  const header = [...Buffer.from("MThd"), 0, 0, 0, 6, 0, 0, 0, 1, 1, 0xe0, ...Buffer.from("MTrk")];
+  return Buffer.concat([Buffer.from(header), length, Buffer.from(events)]);
+}
+
+const asFile = (name, buffer) => ({ name, mimeType: "application/octet-stream", buffer });
+const ODE = asFile("Ode to Joy.mid", midiFile([64, 64, 65, 67, 67, 65, 64, 62]));
+const GREENSLEEVES = asFile("Traditional - Greensleeves.mid", midiFile([57, 60, 62, 64, 65, 64]));
+const BROKEN = asFile("Scarborough Fair.mid", Buffer.from("not midi"));
+
+const drop = async (page, files) => {
+  await page.evaluate((files) => {
+    const transfer = new DataTransfer();
+    for (const [name, bytes] of files) transfer.items.add(new File([new Uint8Array(bytes)], name));
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      const event = new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true });
+      document.getElementById("game").dispatchEvent(event);
+    }
+  }, files.map((f) => [f.name, [...f.buffer]]));
+  await page.waitForTimeout(1500);
+};
+
+const choose = async (page, place, files) => {
+  const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+  await click(page, ...place);
+  await (await chooser).setFiles(files);
+  await page.waitForTimeout(1500);
+};
+
+/** The names of the saved files in `folder`. */
+const inFolder = async (page, folder) =>
+  Object.keys(await saved(page))
+    .filter((path) => path.startsWith(`/sonicthesia/${folder}/`))
+    .map((path) => path.slice(`/sonicthesia/${folder}/`.length))
+    .sort();
+
+const songs = (page) => inFolder(page, "songs");
+const BOTH = [ODE.name, GREENSLEEVES.name];
+
+async function addedFiles(browser) {
+  const context = await browser.newContext({ viewport: SIZE });
+  await context.addInitScript(spies);
+  const page = await open(context);
+  await started(page);
+  await press(page, SKIP_SETUP, 5000);
+
+  await step("songs are added from the chooser, a broken one is not", async () => {
+    await shot(page, "home-empty");
+    await choose(page, ADD_SONGS, [ODE, GREENSLEEVES, BROKEN]);
+    await shot(page, "songs-added");
+    assert.deepEqual(await songs(page), BOTH);
+    assert.deepEqual(Object.keys(await saved(page)).filter((p) => p.includes("inbox")), []);
+  });
+
+  await step("the library lists them and one plays, and drops wait until after", async () => {
+    await press(page, LIBRARY_ITEM);
+    await shot(page, "library");
+    await press(page, SECOND_CARD, 2000);
+    await shot(page, "song");
+    const from = await sentSoFar(page);
+    await press(page, START_SONG, 6000);
+    await shot(page, "song-playing");
+    assert.ok((await noteOns(page, from)).length > 0, "the song sounds");
+    await drop(page, [asFile("Amazing Grace.mid", midiFile([60, 62, 64]))]);
+    assert.deepEqual(await songs(page), BOTH, "a drop during play is ignored");
+  });
+
+  await step("a reload keeps them", async () => {
+    await page.reload();
+    await started(page);
+    await page.waitForTimeout(3000);
+    assert.deepEqual(await songs(page), BOTH);
+    await press(page, LIBRARY_ITEM);
+    await shot(page, "library-after-reload");
+  });
+
+  await step("the same song is not added twice", async () => {
+    await drop(page, [ODE, GREENSLEEVES]);
+    await shot(page, "already-here");
+    assert.deepEqual(await songs(page), BOTH);
+  });
+
+  await step("a song can be removed, and added again", async () => {
+    await press(page, SECOND_CARD, 2000);
+    await press(page, SONG_MENU);
+    await shot(page, "song-menu");
+    await press(page, MENU_REMOVE);
+    await shot(page, "remove-confirm");
+    await press(page, CONFIRM_REMOVE, 2000);
+    await shot(page, "removed");
+    const left = await songs(page);
+    assert.equal(left.length, 1, "one song left");
+    await drop(page, [ODE, GREENSLEEVES]);
+    assert.deepEqual(await songs(page), BOTH);
+  });
+
+  await step("another song of the same name sits beside it", async () => {
+    await drop(page, [asFile(ODE.name, midiFile([60, 62, 64]))]);
+    assert.deepEqual(await songs(page), ["Ode to Joy (2).mid", ...BOTH]);
+  });
+
+  await step("a dropped sound bank is imported", async () => {
+    await drop(page, [asFile("Sine.sf2", fs.readFileSync(path.join(ROOT, "sin_wave.sf2")))]);
+    await shot(page, "bank-dropped");
+    assert.deepEqual(await inFolder(page, "banks"), ["Sine.sf2"]);
+  });
+
+  await step("a plug-in is opened from a file and saved as a download", async () => {
+    await press(page, SETTINGS_ITEM);
+    await press(page, DEVICES, 2000);
+    await press(page, LIGHT_PLUGINS);
+    const plugin = `(format: 1, id: "glow", name: "Glow", keyboard: "LUMI", body: Blocks((
+      light: [Fixed(144), Key, Fixed(127)], dark: Own([Fixed(128), Key, Fixed(0)]), palette: [])))`;
+    await choose(page, OPEN_PLUGIN, [asFile("glow.lightplugin", Buffer.from(plugin))]);
+    await shot(page, "plugin-added");
+    assert.equal((await inFolder(page, "light_plugins")).length, 1);
+    await press(page, SHARE_PLUGIN, 2000);
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await click(page, ...SAVE_PLUGIN);
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "glow.lightplugin");
+    assert.match(fs.readFileSync(await file.path(), "utf8"), /name: "Glow"/);
+  });
+  await context.close();
+
+  await step("a browser that will not open the chooser gets a button", async () => {
+    const context = await browser.newContext({ viewport: SIZE });
+    await context.addInitScript(() => {
+      HTMLInputElement.prototype.showPicker = () => { throw new DOMException("no", "NotAllowedError"); };
+    });
+    const page = await open(context);
+    await started(page);
+    await press(page, SKIP_SETUP, 5000);
+    await press(page, ADD_SONGS);
+    await shot(page, "chooser-button");
+    await page.click("text=Cancel");
+    assert.equal(await page.locator(".chooser, .chooser-input").count(), 0);
+    await press(page, ADD_SONGS);
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await page.click(".chooser >> text=Choose files");
+    await (await chooser).setFiles([ODE]);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await songs(page), [ODE.name]);
+    await context.close();
+  });
+
+  await step("a closed chooser leaves nothing behind, and no room is said", async () => {
+    const context = await browser.newContext({ viewport: SIZE });
+    await context.addInitScript(() => {
+      navigator.storage.estimate = async () => ({ usage: 0, quota: 1000 });
+    });
+    const page = await open(context);
+    await started(page);
+    await press(page, SKIP_SETUP, 5000);
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await click(page, ...ADD_SONGS);
+    await chooser;
+    await page.evaluate(() => document.querySelector(".chooser-input").dispatchEvent(new Event("cancel")));
+    assert.equal(await page.locator(".chooser-input").count(), 0);
+    await choose(page, ADD_SONGS, [ODE]);
+    await shot(page, "no-space");
+    assert.deepEqual(await songs(page), []);
+    await context.close();
+  });
+}
+
 async function step(name, body) {
   const start = Date.now();
   await body();
@@ -576,6 +759,7 @@ async function step(name, body) {
     await page.waitForTimeout(3000);
     assert.ok(logged.some((line) => line.includes("QuotaExceededError")), "the failure was logged");
     await drawing(page);
+    await shot(page, "storage-full");
     assert.equal(await page.isVisible("#screen"), false);
     await context.close();
   });
@@ -592,6 +776,8 @@ async function step(name, body) {
     await says(page, "needs WebGL 2");
     await context.close();
   });
+
+  await addedFiles(browser);
 
   // Chromium lets a test's page play at once unless told otherwise.
   const strict = await chromium.launch({

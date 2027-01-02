@@ -45,7 +45,7 @@ The game renders with macroquad; build with `cargo build`. On Linux, install the
 
 ## In a browser
 
-The same game also builds for the browser (work in progress: no sound, MIDI, microphone or file picking there yet).
+The same game also builds for the browser (work in progress: no microphone or community there yet).
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -53,6 +53,8 @@ cargo web            # build, then serve on http://localhost:8080
 ```
 
 `--build` only builds, into `target/web/`; `--debug` builds faster; `--port N` serves elsewhere. The first build installs the matching `wasm-bindgen` into `target/web-tools`. With `wasm-opt` on the `PATH` the download gets smaller. Any static host works for `target/web/`, over HTTPS. With the page served, `node web/tests/smoke.js http://localhost:8080` runs the browser smoke test (needs Playwright).
+
+In the browser there are no folders to scan: **Add songs** (or dropping files on the page) copies MIDI files into the browser's own storage, and a song's menu removes it again, keeping its progress. Sound banks (`.sf2`, `.sf3`) are added the same way, and saved files arrive as downloads. Clearing the site's data in the browser removes everything.
 
 In the browser, sound starts with the first click or key. MIDI keyboards work in Chrome, Edge and Firefox on a computer and in Chrome on Android, after you allow MIDI. Both need HTTPS or `localhost`.
 

@@ -232,13 +232,8 @@ impl PlyScene for PlySongLibraryScene {
                 self.ui.scroll_top = true;
             }
         }
-        if std::mem::take(&mut self.add_folder)
-            && let Some(folder) = platform::dialog::FileDialog::new().pick_folder()
-        {
-            log::info!("Library: selected song directory {folder:?}");
-            ctx.config.add_song_directory(folder);
-            ctx.config.save();
-            ctx.rescan_library();
+        if std::mem::take(&mut self.add_folder) {
+            ctx.add_song_source();
         }
         if std::mem::take(&mut self.community) {
             return Some(NeothesiaEvent::ShowCommunity);

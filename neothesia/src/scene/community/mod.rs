@@ -1109,7 +1109,10 @@ impl CommunityScene {
                     .add_filter("Light plug-in", &["lightplugin"])
                     .save_file();
                 if let Some(path) = picked {
-                    match store::export(&form.key, &path) {
+                    let saved = store::export(&form.key, &path).and_then(|()| {
+                        platform::dialog::finish_save(&path).map_err(|e| e.to_string())
+                    });
+                    match saved {
                         Ok(()) => {
                             form.error = None;
                             ctx.toast.show("Saved the file".to_string());

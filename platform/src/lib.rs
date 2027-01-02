@@ -11,6 +11,7 @@
 pub mod flush_schedule;
 mod http_types;
 pub mod memfs;
+pub mod pick;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod sqlite_vfs;
 

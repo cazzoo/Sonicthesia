@@ -30,7 +30,7 @@ use crate::ui::kit::display::{
 use crate::ui::kit::icon::{Icon, draw_icon};
 use crate::ui::kit::images::{CoverState, ImageCache, paint_generated_cover};
 use crate::ui::kit::interact::{interact, paint_focus_ring, pop_pointer_clip, push_pointer_clip};
-use crate::ui::kit::overlay::{MenuItem, MenuSpec, OverlayResult, Overlays};
+use crate::ui::kit::overlay::{ConfirmSpec, MenuItem, MenuSpec, OverlayResult, Overlays};
 use crate::ui::kit::segmented::{segmented, segmented_fit, segmented_fit_width, slider};
 use crate::ui::kit::{focus, input};
 use crate::ui::layout::Rect;
@@ -554,11 +554,28 @@ pub fn draw(
     let sl = page_side_layout(l.right_col, rail, side);
     out.hands = tracks_card(&sl, ui, plan, &mut side.tracks);
     side_card(sl.board_card, ui, side, &mut out);
-    if let Some(OverlayResult::MenuChose(i)) = ui.overlays.draw() {
-        out.overflow = overflow.get(i).copied();
+    match ui.overlays.draw() {
+        Some(OverlayResult::MenuChose(i)) => match overflow.get(i) {
+            Some(Overflow::Remove) => ui.overlays.open_confirm(remove_spec(&data.title)),
+            item => out.overflow = item.copied(),
+        },
+        // The only dialog of this page.
+        Some(OverlayResult::DialogPrimary) => out.overflow = Some(Overflow::Remove),
+        _ => {}
     }
     pop_pointer_clip();
     out
+}
+
+fn remove_spec(title: &str) -> ConfirmSpec {
+    ConfirmSpec {
+        title: format!("Remove \u{201c}{title}\u{201d}?"),
+        body: "It leaves this browser. Your progress for it is kept.".to_string(),
+        primary: "Remove".to_string(),
+        secondary: None,
+        danger: true,
+        icon: Some(Icon::Trash),
+    }
 }
 
 // ---------------------------------------------------------------- hero

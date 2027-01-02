@@ -441,6 +441,9 @@ impl Sonicthesia {
             self.current_scene.on_data_changed(&mut self.context);
         }
 
+        let drops_wanted = !self.in_play() && !self.kids;
+        self.context.take_in_files(drops_wanted);
+
         let scan_result = self.context.library_scan.as_mut().and_then(|s| s.poll());
         match scan_result {
             Some(Ok(n)) => {
@@ -1341,6 +1344,7 @@ impl EguiApp {
     fn drop_app(&mut self) {
         self.shutdown();
         self.app = Stage::Swapping;
+        platform::dialog::accept_drops(None);
         crate::mic_filter::clear_output();
         crate::ui::kit::reset();
         crate::ui::shell::set_nav_locked(false);

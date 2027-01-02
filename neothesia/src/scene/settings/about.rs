@@ -85,7 +85,7 @@ fn licence_rows() -> Vec<LinkRow> {
 }
 
 fn support_rows(values: &Values) -> Vec<LinkRow> {
-    vec![
+    let mut rows = vec![
         LinkRow {
             title: "Project page",
             help: "Source code, issues and releases.".into(),
@@ -96,7 +96,12 @@ fn support_rows(values: &Values) -> Vec<LinkRow> {
             help: values.settings_file.clone(),
             link: None,
         },
-    ]
+    ];
+    // A browser keeps the settings itself: there is no file to go and find.
+    if !platform::caps().folders {
+        rows.pop();
+    }
+    rows
 }
 
 fn rows_height(rows: &[LinkRow], inner: f32) -> f32 {

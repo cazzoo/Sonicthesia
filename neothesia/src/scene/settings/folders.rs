@@ -28,6 +28,7 @@ const SCAN_HELP: &str =
     "Scan again to pick up songs you added, changed or removed outside Sonicthesia.";
 const SCANNING: &str = "Scanning your folders\u{2026}";
 const BUILT_IN_TAG: &str = "Built in";
+const ADDED_TITLE: &str = "Songs in this browser";
 const RUN_PAD: f32 = space::S16;
 const RUN_GAP: f32 = space::S12;
 const BAR_H: f32 = 6.0;
@@ -74,6 +75,61 @@ fn add_button() -> ButtonProps<'static> {
         size: ButtonSize::Small,
         icon: Some(Icon::Plus),
         ..Default::default()
+    }
+}
+
+/// "3 songs · 48 KB".
+fn added_line((songs, bytes): (usize, u64)) -> String {
+    let count = match songs {
+        1 => "1 song".to_string(),
+        n => format!("{n} songs"),
+    };
+    let size = match bytes {
+        0..1_000_000 => format!("{} KB", bytes.div_ceil(1000)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    };
+    format!("{count} \u{b7} {size}")
+}
+
+fn add_songs_button() -> ButtonProps<'static> {
+    ButtonProps {
+        label: "Add songs",
+        ..add_button()
+    }
+}
+
+fn added_row(line: &str) -> SettingRow<'_> {
+    SettingRow {
+        title: ADDED_TITLE,
+        help: Some(line),
+        leading: Some(Icon::Music),
+        control_w: button_width(&add_songs_button()),
+        first: true,
+        ..Default::default()
+    }
+}
+
+/// The one card of a browser, which has no folders: where it is in `rect`, and its row.
+fn added_layout(songs: (usize, u64), rect: Rect) -> (Rect, Rect) {
+    let inner = settings_card_content_w(rect.w);
+    let row_h = setting_row_height(&added_row(&added_line(songs)), inner);
+    let card = Cards::new(rect).next(settings_card_height(row_h));
+    let body = settings_card_content(card);
+    (card, Rect::new(body.x, body.y, body.w, row_h))
+}
+
+fn draw_added(songs: (usize, u64), rect: Rect, out: &mut Outcome) {
+    let (card, row) = added_layout(songs, rect);
+    settings_card(card, "Your songs");
+    let line = added_line(songs);
+    let slot = setting_row(id("added"), row, &added_row(&line));
+    let (w, h) = (
+        button_width(&add_songs_button()),
+        ButtonSize::Small.height(),
+    );
+    let at = Rect::new(slot.right() - w, slot.y + (slot.h - h) / 2.0, w, h);
+    if button(id("songs_add"), at, &add_songs_button()).clicked {
+        out.interactions.push(SettingsInteraction::AddSongDirectory);
     }
 }
 
@@ -233,11 +289,17 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
 
 /// The height of the cards at width `w`.
 pub fn height(values: &Values, w: f32) -> f32 {
+    if let Some(songs) = values.browser_songs {
+        return added_layout(songs, Rect::new(0.0, 0.0, w, 0.0)).0.h;
+    }
     let l = layout(values, Rect::new(0.0, 0.0, w, 0.0));
     l.scan.bottom() - l.yours.y
 }
 
 pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome) {
+    if let Some(songs) = values.browser_songs {
+        return draw_added(songs, rect, out);
+    }
     let l = layout(values, rect);
     let pal = theme();
 

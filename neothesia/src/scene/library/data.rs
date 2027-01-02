@@ -188,6 +188,9 @@ pub fn count_line(catalog: &Catalog, q: &LibraryQuery, shown: usize) -> String {
                 q.source.label()
             );
         }
+        if !platform::caps().folders {
+            return format!("{total} {}", plural(total, "song", "songs"));
+        }
         return format!(
             "{total} {} in {folders} {}",
             plural(total, "song", "songs"),
@@ -322,6 +325,8 @@ pub fn card_data(e: &SongEntry) -> CardData {
     let subtitle = composer.map(str::to_string).or_else(|| {
         e.file_path
             .parent()
+            // The folder a browser keeps added songs in tells the player nothing.
+            .filter(|_| !crate::added_songs::is_added(&e.file_path))
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
     });

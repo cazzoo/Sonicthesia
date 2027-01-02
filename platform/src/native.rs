@@ -112,7 +112,43 @@ pub mod task {
 /// Native file dialogs. Each call blocks until the player answers.
 #[cfg(feature = "desktop")]
 pub mod dialog {
+    use std::{io, path::Path};
+
+    use crate::pick::Limits;
+    pub use crate::pick::{Picked, Picking, Refusal, Refused};
     pub use rfd::FileDialog;
+
+    /// Asks for one file. The answer is ready when this returns; `limits` are the
+    /// browser's, which the desktop does not need.
+    pub fn ask_for_file(dialog: FileDialog, _limits: Limits) -> Picking {
+        Picking::answered(Picked {
+            files: dialog.pick_file().into_iter().collect(),
+            refused: Vec::new(),
+        })
+    }
+
+    /// As [`ask_for_file`], for any number of files.
+    pub fn ask_for_files(dialog: FileDialog, _limits: Limits) -> Picking {
+        Picking::answered(Picked {
+            files: dialog.pick_files().unwrap_or_default(),
+            refused: Vec::new(),
+        })
+    }
+
+    /// Call after writing the file a save dialog named. On disk it is already saved.
+    pub fn finish_save(_path: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Call when a picked file has been used. The player's own files stay.
+    pub fn discard(_path: &Path) {}
+
+    /// Files are dropped on the desktop window through the window itself.
+    pub fn accept_drops(_limits: Option<Limits>) {}
+
+    pub fn take_dropped() -> Option<Picked> {
+        None
+    }
 }
 
 /// Opens `url` in the player's browser.
