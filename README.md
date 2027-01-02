@@ -45,20 +45,14 @@ The game renders with macroquad; build with `cargo build`. On Linux, install the
 
 ## In a browser
 
-The same game also builds for the browser (work in progress: no microphone there yet).
+The same game also runs in a browser, from the same code.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo web            # build, then serve on http://localhost:8080
 ```
 
-`cargo web --community` serves it through a community server on this computer instead, to try accounts, sharing and sync. `--build` only builds, into `target/web/`; `--debug` builds faster; `--port N` serves elsewhere. The first build installs the matching `wasm-bindgen` into `target/web-tools`. With `wasm-opt` on the `PATH` the download gets smaller. Any static host works for `target/web/`, over HTTPS. With the page served, `node web/tests/smoke.js http://localhost:8080` runs the browser smoke test (needs Playwright). With `cargo web --community`, `node web/tests/community.js http://localhost:8080` checks the community features too (it writes test accounts: use a server of your own).
-
-In the browser there are no folders to scan: **Add songs** (or dropping files on the page) copies MIDI files into the browser's own storage, and a song's menu removes it again, keeping its progress. Sound banks (`.sf2`, `.sf3`) are added the same way, and saved files arrive as downloads. Clearing the site's data in the browser removes everything.
-
-In the browser, sound starts with the first click or key. MIDI keyboards work in Chrome, Edge and Firefox on a computer and in Chrome on Android, after you allow MIDI. Both need HTTPS or `localhost`.
-
-Community features work in the browser when the page comes from a community server, which can serve it: see [the server's docs](community-server/README.md#the-browser-version-of-the-game). The browser keeps your account key as the desktop app keeps its key file; clearing the site's data loses it, so keep your recovery code.
+How to run and host it, what it can and cannot do, and its tests: [Browser version](docs/browser-version.md).
 
 ## Try a pull request
 
@@ -70,8 +64,9 @@ cargo try 70         # launch pull request 70
 cargo try master     # launch a branch
 ```
 
-- `--build` compiles on your machine instead of downloading the CI build. macOS always does this.
+- `--build` compiles on your machine instead of downloading the CI build. macOS always does this for the desktop app.
 - `--reset` wipes that version's test data before launching.
+- `--web` tries the [browser version](docs/browser-version.md) instead: it downloads the page CI built and serves it on `http://localhost`, opening your browser (Ctrl+C stops). It downloads on macOS too, with no wasm toolchain needed. Use Chrome, Edge or Firefox for a MIDI keyboard. The browser keeps what you do per address, and each version has its own port (`--port N` to choose); `--reset` cannot clear the browser, use its site settings.
 
 Each version has its own data under `target/try/`, so songs and profiles from your normal install don't appear there. `cargo clean` removes these copies and their data.
 

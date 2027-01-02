@@ -1,0 +1,22 @@
+name: Web
+description: Build the browser version into target/web
+runs:
+  using: "composite"
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-unknown-unknown
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: web
+    # Its version follows Cargo.lock; `cargo web` installs it when it is not there.
+    - uses: actions/cache@v4
+      with:
+        path: target/web-tools
+        key: web-tools-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+    - name: Install clang
+      shell: bash
+      run: command -v clang llvm-ar || (sudo apt-get update && sudo apt-get install -y clang llvm)
+    - name: Build the browser version
+      shell: bash
+      run: cargo web --build
