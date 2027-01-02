@@ -1,10 +1,14 @@
 // Smoke test of the browser build. Serve it (`cargo web`), then:
 //   node web/tests/smoke.js http://localhost:8080
-// Needs the `playwright` package and its Chromium. It checks what does not depend on
-// where things are drawn: loading, saving, the one-tab lock, the crash page and the
-// messages of the page.
+// Needs the `playwright` package and its Chromium, and the repository around it (it reads
+// two sound banks). It checks loading, saving, the one-tab lock, the crash page, the
+// messages of the page, sound and MIDI. Web MIDI is a stand-in and the sound is heard
+// through an analyser that only the test adds. Some steps click at fixed places of a
+// 1280 by 720 window. Screenshots of what it saw go to SHOTS (default: none).
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { chromium } = require("playwright");
 
 const url = process.argv[2] ?? "http://localhost:8080";
@@ -67,6 +71,349 @@ async function click(page, x, y) {
   await page.mouse.down();
   await page.waitForTimeout(80);
   await page.mouse.up();
+}
+
+const ROOT = path.join(__dirname, "../..");
+const SHOTS = process.env.SHOTS;
+const shot = (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+
+// Where things are on a 1280 by 720 window.
+const SKIP_SETUP = [1195, 32];
+const FREE_PLAY = [1200, 52];
+const FREE_PLAY_KEY = [640, 690];
+const CLOSE_FREE_PLAY = [1237, 42];
+const SETTINGS_ITEM = [73, 684];
+const DEVICES = [305, 200];
+const PIANO_SOUND = [318, 312];
+const HOME_ITEM = [73, 87];
+const FIRST_LESSON = [415, 656];
+const START_PLAYING = [1163, 677];
+const FIRST_INSTRUMENT = [1000, 231];
+const BANKS = { bundled: [477, 225], broken: [477, 265], sine: [477, 305] };
+
+/** Runs before the page: an audio tap, a log of what the synth is told, and timing. */
+function spies() {
+  window.__sent = [];
+  window.__said = [];
+  const post = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (message, transfer) {
+    if (message?.command) window.__sent.push({ at: performance.now(), bytes: Array.from(message.command) });
+    return post.call(this, message, transfer);
+  };
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (this instanceof AudioWorkletNode) {
+      const analyser = this.context.createAnalyser();
+      analyser.fftSize = 2048;
+      connect.call(this, analyser);
+      window.__audio = { analyser, context: this.context };
+      const context = this.context;
+      // Read here, by the page itself: looking from the test counts as a touch.
+      this.port.addEventListener("message", ({ data }) =>
+        window.__said.push({ at: performance.now(), state: context.state, ...data }),
+      );
+    }
+    return connect.call(this, to, ...rest);
+  };
+  for (const name of ["instantiate", "instantiateStreaming"]) {
+    const real = WebAssembly[name];
+    WebAssembly[name] = async (...args) => {
+      const result = await real.apply(WebAssembly, args);
+      window.__memory = (result.instance ?? result).exports.memory;
+      return result;
+    };
+  }
+}
+
+/** A Web MIDI with keyboards the test plugs in. */
+function fakeMidi() {
+  const inputs = new Map();
+  const outputs = new Map();
+  const midi = { sysex: [], received: [], asked: [] };
+  window.__midi = midi;
+  navigator.requestMIDIAccess = async (options) => {
+    midi.asked.push(options);
+    return { inputs, outputs };
+  };
+  midi.plug = (name) => {
+    inputs.set(name, { name, state: "connected", onmidimessage: null });
+    outputs.set(name, { name, state: "connected", send: (data) => midi.received.push({ name, data: Array.from(data) }) });
+  };
+  midi.unplug = (name) => {
+    for (const map of [inputs, outputs]) {
+      map.get(name).state = "disconnected";
+      map.delete(name);
+    }
+  };
+  midi.listening = (name) => !!inputs.get(name)?.onmidimessage;
+  midi.play = (name, ...data) => {
+    const at = performance.now();
+    inputs.get(name).onmidimessage({ data: new Uint8Array(data), timeStamp: at });
+    return at;
+  };
+}
+
+const level = (page) =>
+  page.evaluate(() => {
+    const a = window.__audio.analyser;
+    const samples = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(samples);
+    return Math.max(...samples.map(Math.abs));
+  });
+
+async function audible(page, what) {
+  await page.waitForFunction(
+    () => {
+      const a = window.__audio.analyser;
+      const samples = new Float32Array(a.fftSize);
+      a.getFloatTimeDomainData(samples);
+      return samples.some((s) => Math.abs(s) > 0.001);
+    },
+    null,
+    { timeout: 5000, polling: 20 },
+  ).catch(() => assert.fail(`${what}: no sound`));
+}
+
+async function quiet(page, what) {
+  await page.waitForFunction(
+    () => {
+      const a = window.__audio.analyser;
+      const samples = new Float32Array(a.fftSize);
+      a.getFloatTimeDomainData(samples);
+      return samples.every((s) => Math.abs(s) < 0.002);
+    },
+    null,
+    { timeout: 15_000, polling: 50 },
+  ).catch(() => assert.fail(`${what}: still sounding`));
+}
+
+const press = async (page, place, wait = 1000) => {
+  await click(page, ...place);
+  await page.waitForTimeout(wait);
+};
+
+const NOTE_ON = 0;
+/** The note-ons the synth was told about since `from`: [kind, engine, midi kind, channel, key, velocity]. */
+const noteOns = (page, from) =>
+  page.evaluate(
+    ([from, on]) => window.__sent.slice(from).filter((s) => s.bytes[0] === 11 && s.bytes[2] === on),
+    [from, NOTE_ON],
+  );
+const sentSoFar = (page) => page.evaluate(() => window.__sent.length);
+
+const loaded = (page, count) =>
+  page.waitForFunction(
+    (count) => window.__said.filter((m) => m.kind === "loaded").length >= count,
+    count,
+    { timeout: 30_000 },
+  );
+
+async function soundAndMidi(browser) {
+  const context = await browser.newContext({ viewport: SIZE });
+  await context.addInitScript(spies);
+  await context.addInitScript(fakeMidi);
+  let page;
+  const logged = [];
+
+  await step("sound waits for a touch, without complaint", async () => {
+    page = await context.newPage();
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => { logged.push(m.text()); if (m.type() === "error") errors.push(m.text()); });
+    const start = Date.now();
+    await page.goto(url);
+    await page.waitForTimeout(8000);
+    const first = await page.evaluate(() => window.__said.find((m) => m.kind === "loaded"));
+    assert.equal(first?.state, "suspended", "the bank loaded while the context waited");
+    await started(page);
+    assert.deepEqual(logged.filter((l) => /Could not open the sound|sound output stopped/i.test(l)), []);
+    assert.deepEqual(await page.evaluate(() => window.__midi.asked), [], "MIDI is not asked for yet");
+  });
+
+  await step("a first click unlocks sound and asks for MIDI once, with SysEx", async () => {
+    await press(page, SKIP_SETUP);
+    assert.equal(await page.evaluate(() => window.__audio.context.state), "running");
+    await press(page, FREE_PLAY);
+    assert.deepEqual(await page.evaluate(() => window.__midi.asked), [{ sysex: true }]);
+  });
+
+  await step("a click on a key sounds, and stops when released", async () => {
+    await quiet(page, "before");
+    await page.mouse.move(...FREE_PLAY_KEY);
+    await page.mouse.down();
+    await audible(page, "click");
+    await shot(page, "free-play");
+    await page.mouse.up();
+    await quiet(page, "released");
+  });
+
+  await step("keyboards that are plugged in connect", async () => {
+    await page.evaluate(() => {
+      window.__midi.plug("Smoke Keys");
+      window.__midi.plug("LUMI Keys BLOCK");
+    });
+    await page.waitForFunction(
+      () => window.__midi.listening("Smoke Keys") && window.__midi.listening("LUMI Keys BLOCK"),
+      null,
+      { timeout: 10_000 },
+    );
+  });
+
+  await step("a MIDI key sounds at once, and only once", async () => {
+    const delays = [];
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(37 + (i % 5) * 7); // anywhere within a frame
+      const from = await sentSoFar(page);
+      const at = await page.evaluate(() => window.__midi.play("Smoke Keys", 0x90, 60, 100));
+      await page.waitForTimeout(60);
+      const ons = await noteOns(page, from);
+      assert.equal(ons.length, 1, `one note-on for one key, not ${ons.length}`);
+      delays.push(ons[0].at - at);
+      if (i === 0) await audible(page, "MIDI key");
+      await page.evaluate(() => window.__midi.play("Smoke Keys", 0x80, 60, 0));
+    }
+    delays.sort((a, b) => a - b);
+    console.log(`   key event to worklet message: median ${delays[10].toFixed(2)} ms, worst ${delays[19].toFixed(2)} ms`);
+    assert.ok(delays[19] < 8, "no key waited for a frame");
+    await quiet(page, "note off");
+  });
+
+  await step("unplugging releases the held key", async () => {
+    await page.evaluate(() => window.__midi.play("Smoke Keys", 0x90, 64, 100));
+    await audible(page, "held key");
+    await page.evaluate(() => window.__midi.unplug("Smoke Keys"));
+    await quiet(page, "unplugged");
+    await page.evaluate(() => window.__midi.plug("Smoke Keys"));
+    await page.waitForFunction(() => window.__midi.listening("Smoke Keys"), null, { timeout: 10_000 });
+  });
+
+  await step("a hidden page falls silent", async () => {
+    await page.evaluate(() => window.__midi.play("Smoke Keys", 0x90, 67, 100));
+    await audible(page, "before hiding");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await quiet(page, "hidden");
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.__midi.play("Smoke Keys", 0x80, 67, 0);
+    });
+  });
+
+  await step("Settings lists the keyboards", async () => {
+    await press(page, CLOSE_FREE_PLAY);
+    // Two imported banks, which Settings lists when it opens.
+    const banks = { "Sine.sf2": fs.readFileSync(path.join(ROOT, "sin_wave.sf2")) };
+    const broken = fs.readFileSync(path.join(ROOT, "neothesia/tests/fixtures/sf3/test_piano.sf3"));
+    // Wreck the compressed samples past their first page header.
+    const at = broken.indexOf("smpl") + 8 + 60;
+    broken.fill(0xff, at, at + 400);
+    banks["Broken.sf3"] = broken;
+    await page.evaluate(async (banks) => {
+      const boot = JSON.parse(document.getElementById("boot").textContent);
+      const game = await import(new URL(boot.js, document.baseURI).href);
+      for (const [name, bytes] of banks) game.mount_file(`/sonicthesia/banks/${name}`, new Uint8Array(bytes));
+    }, Object.entries(banks).map(([name, data]) => [name, [...data]]));
+    await press(page, SETTINGS_ITEM);
+    await press(page, DEVICES, 5000);
+    await shot(page, "settings-devices");
+  });
+
+  const play = async (what) => {
+    await page.evaluate(() => window.__midi.play("Smoke Keys", 0x90, 72, 100));
+    await audible(page, what);
+    await page.evaluate(() => window.__midi.play("Smoke Keys", 0x80, 72, 0));
+    await quiet(page, what);
+  };
+
+  await step("another sound bank plays after it is chosen", async () => {
+    await press(page, PIANO_SOUND);
+    await press(page, BANKS.sine);
+    await press(page, FIRST_INSTRUMENT, 2000);
+    await loaded(page, 2);
+    console.log(errors.filter((e) => e.includes("DBG")).join("\n"));
+    await shot(page, "settings-sound-bank");
+    await play("the other bank");
+  });
+
+  await step("a corrupt bank is reported and the sound comes back", async () => {
+    const seen = errors.length;
+    const from = logged.length;
+    await press(page, BANKS.broken);
+    await press(page, FIRST_INSTRUMENT, 3000);
+    await page.waitForFunction(() => window.__said.some((m) => m.kind === "trap"), null, { timeout: 10_000 });
+    await shot(page, "settings-sound-corrupt");
+    await play("after the corrupt bank");
+    // The trap, and the load that failed, are logged.
+    assert.ok(logged.slice(from).some((line) => line.includes("corrupt sound bank")), "reported as corrupt");
+    errors.length = seen;
+    await press(page, BANKS.bundled);
+    await press(page, FIRST_INSTRUMENT, 2000);
+    await play("the bundled bank again");
+  });
+
+  await step("in a lesson a key sounds and a LUMI is sent SysEx", async () => {
+    await press(page, HOME_ITEM);
+    await press(page, FIRST_LESSON);
+    await press(page, START_PLAYING, 3000);
+    await page.waitForFunction(
+      () => window.__midi.received.some((m) => m.name === "LUMI Keys BLOCK" && m.data[0] === 0xf0),
+      null,
+      { timeout: 10_000 },
+    );
+    const sent = await page.evaluate(() => window.__midi.received.filter((m) => m.name === "LUMI Keys BLOCK"));
+    assert.ok(sent.every((m) => m.data[0] !== 0xf0 || m.data.at(-1) === 0xf7), "whole messages");
+    await play("in the lesson");
+    await shot(page, "lesson");
+  });
+
+  await step("memory and load times", async () => {
+    const report = await page.evaluate(() => ({
+      app: window.__memory.buffer.byteLength,
+      worklet: Math.max(...window.__said.map((m) => m.memory ?? 0)),
+      loads: window.__said.filter((m) => m.kind === "loaded").map((m) => m.ms),
+      js: performance.memory?.usedJSHeapSize ?? 0,
+      output: [window.__audio.context.baseLatency, window.__audio.context.outputLatency],
+    }));
+    const mb = (b) => (b / 1048576).toFixed(0);
+    console.log(
+      `   app wasm ${mb(report.app)} MB, worklet wasm at most ${mb(report.worklet)} MB, JS heap ${mb(report.js)} MB;` +
+        ` bank loads ${report.loads.join(", ")} ms; base/output latency ${report.output.join("/")} s`,
+    );
+  });
+  await context.close();
+
+  await step("refused MIDI is explained", async () => {
+    const context = await browser.newContext({ viewport: SIZE });
+    await context.addInitScript(() => {
+      window.__asked = [];
+      navigator.requestMIDIAccess = async (options) => {
+        window.__asked.push(options.sysex);
+        throw new DOMException("no", "SecurityError");
+      };
+    });
+    const page = await open(context);
+    await started(page);
+    await press(page, SKIP_SETUP);
+    await press(page, SETTINGS_ITEM);
+    await press(page, DEVICES);
+    assert.deepEqual(await page.evaluate(() => window.__asked), [true, false], "then without SysEx");
+    await shot(page, "settings-devices-denied");
+    await context.close();
+  });
+
+  await step("a browser without MIDI is explained", async () => {
+    const context = await browser.newContext({ viewport: SIZE });
+    await context.addInitScript(() => { Navigator.prototype.requestMIDIAccess = undefined; });
+    const page = await open(context);
+    await started(page);
+    await press(page, SKIP_SETUP);
+    await press(page, SETTINGS_ITEM);
+    await press(page, DEVICES);
+    await shot(page, "settings-devices-unsupported");
+    await context.close();
+  });
 }
 
 async function step(name, body) {
@@ -245,6 +592,14 @@ async function step(name, body) {
     await says(page, "needs WebGL 2");
     await context.close();
   });
+
+  // Chromium lets a test's page play at once unless told otherwise.
+  const strict = await chromium.launch({
+    args: [...ARGS, "--autoplay-policy=document-user-activation-required"],
+    ignoreDefaultArgs: ["--autoplay-policy=no-user-gesture-required"],
+  });
+  await soundAndMidi(strict);
+  await strict.close();
 
   await browser.close();
   assert.deepEqual(errors, [], "no errors on the console");
