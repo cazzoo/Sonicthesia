@@ -48,10 +48,27 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
         .arg("--out-dir")
         .arg(&pkg)
         .arg(target.join(TARGET).join(profile).join("neothesia.wasm")))?;
+    // The synth runs in real time on the audio thread: always optimised.
+    run(Command::new(&cargo)
+        .current_dir(root)
+        .args(["build", "-p", "synth-worklet", "--target", TARGET])
+        .args(["--profile", "web-audio"]))?;
+    let synth = pkg.join("synth.wasm");
+    copy(
+        &target.join(TARGET).join("web-audio/synth_worklet.wasm"),
+        &synth,
+    )?;
+    let imports = import_count(&read(&synth)?).ok_or("synth.wasm is not a wasm module")?;
+    if imports != 0 {
+        return Err(format!(
+            "synth.wasm has {imports} imports: a worklet can give it none"
+        ));
+    }
     if !debug {
         optimise(&pkg.join("neothesia_bg.wasm"))?;
+        optimise(&synth)?;
     }
-    for name in ["boot.js", "style.css"] {
+    for name in ["boot.js", "style.css", "synth-worklet.js"] {
         copy(&root.join("web").join(name), &pkg.join(name))?;
     }
     copy(&root.join("assets/icon.ico"), &pkg.join("icon.ico"))?;
@@ -92,10 +109,12 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
     }
 
     let wasm = format!("{app}/neothesia_bg.wasm");
+    let synth = format!("{app}/synth.wasm");
     let boot = boot_json(
         &format!("{app}/neothesia.js"),
-        &wasm,
-        size(&staging.join(&wasm))?,
+        (&wasm, size(&staging.join(&wasm))?),
+        (&synth, size(&staging.join(&synth))?),
+        &format!("{app}/synth-worklet.js"),
         &assets,
     );
     let page = read(&root.join("web/index.html"))?;
@@ -109,11 +128,14 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
     remove(&out)?;
     rename(&staging, &out)?;
 
-    let total: u64 = size(&out.join(&wasm))? + assets.iter().map(|a| a.size).sum::<u64>();
+    let total: u64 = size(&out.join(&wasm))?
+        + size(&out.join(&synth))?
+        + assets.iter().map(|a| a.size).sum::<u64>();
     println!("Built {}", out.display());
     println!(
-        "  wasm {:.1} MB, everything the page loads {:.1} MB{}",
+        "  wasm {:.1} MB, synth {:.1} MB, everything the page loads {:.1} MB{}",
         size(&out.join(&wasm))? as f64 / 1e6,
+        size(&out.join(&synth))? as f64 / 1e6,
         total as f64 / 1e6,
         if compressed {
             ", sent gzipped"
@@ -211,7 +233,39 @@ fn compress(dir: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn boot_json(js: &str, wasm: &str, wasm_size: u64, assets: &[Asset]) -> String {
+/// How many things a wasm module asks of its host.
+fn import_count(wasm: &[u8]) -> Option<u64> {
+    let mut at = wasm.strip_prefix(b"\0asm\x01\0\0\0")?;
+    let leb = |at: &mut &[u8]| {
+        let mut value = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&byte, rest) = at.split_first()?;
+            *at = rest;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte < 0x80 {
+                return Some(value);
+            }
+        }
+        None
+    };
+    while let Some((&section, rest)) = at.split_first() {
+        at = rest;
+        let size = usize::try_from(leb(&mut at)?).ok()?;
+        if section == 2 {
+            return leb(&mut at);
+        }
+        at = at.get(size..)?;
+    }
+    Some(0)
+}
+
+fn boot_json(
+    js: &str,
+    (wasm, wasm_size): (&str, u64),
+    (synth, synth_size): (&str, u64),
+    worklet: &str,
+    assets: &[Asset],
+) -> String {
     let files: Vec<String> = assets
         .iter()
         .map(|a| {
@@ -224,9 +278,11 @@ fn boot_json(js: &str, wasm: &str, wasm_size: u64, assets: &[Asset]) -> String {
         })
         .collect();
     format!(
-        "{{\"js\":{},\"wasm\":{{\"url\":{},\"size\":{wasm_size}}},\"files\":[{}]}}",
+        "{{\"js\":{},\"wasm\":{{\"url\":{},\"size\":{wasm_size}}},\"synth\":{{\"url\":{},\"size\":{synth_size}}},\"worklet\":{},\"files\":[{}]}}",
         quoted(js),
         quoted(wasm),
+        quoted(synth),
+        quoted(worklet),
         files.join(",")
     )
 }
@@ -351,6 +407,16 @@ mod tests {
         };
         assert_eq!(of(b"a"), of(b"a"));
         assert_ne!(of(b"a"), of(b"b"));
+    }
+
+    #[test]
+    fn imports_are_counted() {
+        let header = b"\0asm\x01\0\0\0";
+        assert_eq!(import_count(header), Some(0));
+        // A type section of one byte, then an import section holding two entries.
+        let module = [&header[..], &[1, 1, 0, 2, 1, 2]].concat();
+        assert_eq!(import_count(&module), Some(2));
+        assert_eq!(import_count(b"not wasm"), None);
     }
 
     #[test]
