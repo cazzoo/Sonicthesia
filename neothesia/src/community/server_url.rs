@@ -19,6 +19,7 @@ pub const UNAVAILABLE: &str = "Community isn't available in this build";
 pub const LOCAL_FLAG: &str = "--community-local";
 
 /// The server for these command-line arguments and this built-in address.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // a browser has neither
 pub fn resolve<S: AsRef<str>>(args: &[S], built_in: Option<&str>) -> Option<String> {
     if args.iter().any(|a| a.as_ref() == LOCAL_FLAG) {
         return Some(LOCAL_URL.to_string());
