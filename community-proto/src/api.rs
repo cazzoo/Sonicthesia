@@ -101,6 +101,19 @@ pub struct ListPage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateAccount {
     pub nickname: String,
+    /// Public half of the recovery code, a key of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key: Option<String>,
+}
+
+/// Answer to [`CreateAccount`]. The only answer that names the recovery key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreatedAccount {
+    pub nickname: String,
+    pub public_key: String,
+    /// What the account really has: a repeated creation keeps the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

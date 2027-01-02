@@ -224,6 +224,7 @@ impl KidsShareForm {
             Response::Account {
                 account,
                 recovery_code,
+                ..
             } => {
                 self.nick = Some(account.nickname);
                 self.step = match recovery_code {

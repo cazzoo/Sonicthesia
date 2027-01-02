@@ -29,7 +29,7 @@ mod tests {
             crate::community::keystore::key_path(),
             crate::create::store::recordings_dir(),
             Some(crate::sound::bank::imported_dir()),
-            Some(crate::context::disabled_library_path()),
+            Some(crate::context::temporary_base()),
         ];
         for path in paths {
             let path = path.expect("a path is resolved");

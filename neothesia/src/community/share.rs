@@ -264,7 +264,7 @@ mod tests {
     fn share_without_rights_is_refused_by_server() {
         let srv = start_server(|_| {});
         let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-        client.create_account("alice").unwrap();
+        client.create_account("alice", None).unwrap();
         match run_share(
             &client,
             ShareItem::Song(midi(60)),
@@ -285,7 +285,7 @@ mod tests {
     fn course_share_uploads_songs_first_and_tolerates_already_shared() {
         let srv = start_server(|_| {});
         let client = Client::new(srv.url.clone(), Some(Identity::generate()));
-        client.create_account("alice").unwrap();
+        client.create_account("alice", None).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let mid = dir.path().join("t.mid");
         std::fs::write(&mid, midi(65)).unwrap();

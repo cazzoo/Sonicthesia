@@ -26,8 +26,9 @@ lto = "thin"
 codegen-units = 1
 # Strip debug symbols for smaller binary
 strip = "debuginfo"
-# Panic behavior - abort in release for smaller binary
-panic = "abort"
+# A panic must unwind: the bank loader, the cover decoder, the library scan and
+# background tasks rely on `catch_unwind` to survive a bad file.
+panic = "unwind"
 
 # Development profile
 [profile.dev]

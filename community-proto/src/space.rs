@@ -19,6 +19,21 @@ pub struct LinkClaim {
     pub name: String,
 }
 
+/// Body of `POST /v1/link/recover`, signed with the recovery key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRecover {
+    /// The new computer's public key.
+    pub device_key: String,
+    /// What to call the new computer.
+    pub name: String,
+}
+
+/// Body of `PUT /v1/space/recovery`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewRecoveryKey {
+    pub recovery_key: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub device_key: String,

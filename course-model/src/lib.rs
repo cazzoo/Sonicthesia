@@ -30,7 +30,13 @@ fn check_notes(lesson: &Lesson, notes: &[LessonNote]) -> Result<(), String> {
     Ok(())
 }
 
+/// Largest course file that is read.
+pub const MAX_COURSE_BYTES: usize = 1024 * 1024;
+
 pub fn parse_course(text: &str) -> Result<Course, String> {
+    if text.len() > MAX_COURSE_BYTES {
+        return Err("course file is too large".into());
+    }
     let course: Course = ron::from_str(text).map_err(|e| e.to_string())?;
     course.validate()?;
     for lesson in course.lessons() {
@@ -49,6 +55,17 @@ pub fn parse_course(text: &str) -> Result<Course, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oversized_course_is_refused() {
+        let text = format!(
+            r#"(id: "c", title: "C", description: "{}", units: [(id: "u", title: "U",
+                lessons: [(id: "l", title: "L", instruction: "i", hands: Right, bpm: 60.0,
+                source: Melody(right: "C4/4"))])])"#,
+            "d".repeat(1024 * 1024)
+        );
+        assert_eq!(parse_course(&text).unwrap_err(), "course file is too large");
+    }
 
     #[test]
     fn parse_course_accepts_community_song_without_file() {

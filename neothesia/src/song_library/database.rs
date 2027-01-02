@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params};
+use rusqlite::config::DbConfig;
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
@@ -98,32 +99,55 @@ impl DatabaseConnection {
             ))
         })?;
 
-        let conn = open_connection(db_path).map_err(|e| {
-            DatabaseError::InitializationFailed(format!("Failed to open database: {}", e))
-        })?;
-
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| {
-                DatabaseError::InitializationFailed(format!("Failed to enable WAL mode: {}", e))
-            })?;
-
-        conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(|e| {
-                DatabaseError::InitializationFailed(format!(
-                    "Failed to set synchronous mode: {}",
-                    e
-                ))
-            })?;
-
-        conn.pragma_update(None, "foreign_keys", "ON")
-            .map_err(|e| {
-                DatabaseError::InitializationFailed(format!("Failed to enable foreign keys: {}", e))
-            })?;
+        // SQLite's own errors are passed on: their code says whether the file is damaged.
+        let conn = open_connection(db_path)?;
+        // Until the library has been read, closing it must not fold the `-wal` into it or
+        // delete it: a damaged pair is kept as it was.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
 
         Ok(Self { conn })
     }
 
     fn initialize_schema(&mut self) -> Result<()> {
+        // An up to date library is opened without writing to it.
+        if self
+            .stored_version()?
+            .is_some_and(|v| v >= CURRENT_SCHEMA_VERSION)
+        {
+            return Ok(());
+        }
+        // One transaction for all steps and the version, taken at once so that a second
+        // connection waits and then finds the work done.
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let done = self
+            .upgrade()
+            .and_then(|()| self.conn.execute_batch("COMMIT").map_err(Into::into));
+        if done.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        done
+    }
+
+    /// `None` for a new database. Any failure to ask is an error.
+    fn stored_version(&self) -> Result<Option<i32>> {
+        let has_table: bool = self.conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_table {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
+            .optional()?)
+    }
+
+    fn upgrade(&mut self) -> Result<()> {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER PRIMARY KEY
@@ -131,24 +155,33 @@ impl DatabaseConnection {
             [],
         )?;
 
-        let current_version: Option<i32> = self
-            .conn
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .ok();
-
-        if current_version.is_none() {
-            self.create_schema()?;
-            self.conn.execute(
-                "INSERT INTO schema_version (version) VALUES (?1)",
-                params![CURRENT_SCHEMA_VERSION],
-            )?;
-        } else {
-            let version = current_version.unwrap();
-            if version < CURRENT_SCHEMA_VERSION {
-                self.run_migrations(version)?;
+        match self.stored_version()? {
+            None => {
+                self.create_schema()?;
+                self.conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (?1)",
+                    params![CURRENT_SCHEMA_VERSION],
+                )?;
             }
+            Some(version) if version < CURRENT_SCHEMA_VERSION => self.run_migrations(version)?,
+            Some(_) => {}
         }
+        Ok(())
+    }
 
+    /// Add a column unless a half finished migration of an earlier build already did.
+    fn add_column(&self, table: &str, column: &str, definition: &str) -> Result<()> {
+        let has: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            [table, column],
+            |r| r.get(0),
+        )?;
+        if has == 0 {
+            self.conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -191,11 +224,8 @@ impl DatabaseConnection {
     }
 
     fn migrate_to_v2(&mut self) -> Result<()> {
-        self.conn
-            .execute("ALTER TABLE songs ADD COLUMN genre TEXT", [])?;
-
-        self.conn
-            .execute("ALTER TABLE songs ADD COLUMN labels TEXT", [])?;
+        self.add_column("songs", "genre", "TEXT")?;
+        self.add_column("songs", "labels", "TEXT")?;
 
         self.conn
             .execute("UPDATE schema_version SET version = 2", [])?;
@@ -278,15 +308,8 @@ impl DatabaseConnection {
             [],
         )?;
 
-        self.conn.execute(
-            "ALTER TABLE songs ADD COLUMN best_stars INTEGER DEFAULT 0",
-            [],
-        )?;
-
-        self.conn.execute(
-            "ALTER TABLE songs ADD COLUMN best_streak INTEGER DEFAULT 0",
-            [],
-        )?;
+        self.add_column("songs", "best_stars", "INTEGER DEFAULT 0")?;
+        self.add_column("songs", "best_streak", "INTEGER DEFAULT 0")?;
 
         self.conn
             .execute("UPDATE schema_version SET version = 3", [])?;
@@ -361,10 +384,8 @@ impl DatabaseConnection {
 
     /// Composer and cached cover image path per song.
     fn migrate_to_v9(&mut self) -> Result<()> {
-        self.conn
-            .execute("ALTER TABLE songs ADD COLUMN composer TEXT", [])?;
-        self.conn
-            .execute("ALTER TABLE songs ADD COLUMN cover_path TEXT", [])?;
+        self.add_column("songs", "composer", "TEXT")?;
+        self.add_column("songs", "cover_path", "TEXT")?;
         self.conn
             .execute("UPDATE schema_version SET version = 9", [])?;
         Ok(())
@@ -374,22 +395,12 @@ impl DatabaseConnection {
     fn migrate_to_v10(&mut self) -> Result<()> {
         // `RUNS_SCHEMA` already has the columns, so a table made by it needs no ALTER.
         self.conn.execute_batch(RUNS_SCHEMA)?;
-        let has = |c: &Connection, col: &str| -> Result<bool> {
-            Ok(c.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?1",
-                [col],
-                |r| r.get::<_, i64>(0),
-            )? > 0)
-        };
         for (col, ty) in [
             ("mode", "TEXT"),
             ("hands", "TEXT"),
             ("speed_pct", "INTEGER"),
         ] {
-            if !has(&self.conn, col)? {
-                self.conn
-                    .execute(&format!("ALTER TABLE runs ADD COLUMN {col} {ty}"), [])?;
-            }
+            self.add_column("runs", col, ty)?;
         }
         self.conn
             .execute("UPDATE schema_version SET version = 10", [])?;
@@ -547,6 +558,61 @@ fn open_connection(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+fn is_damaged(error: &DatabaseError) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(
+        error,
+        DatabaseError::Sqlite(e)
+            if matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
+    )
+}
+
+/// Rename the database and its `-wal` and `-shm` files to a free
+/// `<name>.damaged-<seconds>.db` name, and return that name. Nothing is overwritten.
+fn move_aside(db_path: &Path) -> std::io::Result<String> {
+    let with_suffix = |path: &Path, suffix: &str| {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let stem = db_path.file_stem().unwrap_or_default().to_string_lossy();
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let taken = |p: &Path| p.symlink_metadata().is_ok();
+    let (name, target) = (1..1000)
+        .map(|n| match n {
+            1 => format!("{stem}.damaged-{secs}.db"),
+            n => format!("{stem}.damaged-{secs}-{n}.db"),
+        })
+        .map(|name| (name.clone(), db_path.with_file_name(name)))
+        .find(|(_, target)| {
+            ["", "-wal", "-shm"]
+                .iter()
+                .all(|s| !taken(&with_suffix(target, s)))
+        })
+        .ok_or_else(|| std::io::Error::other("no free name"))?;
+
+    // The database goes last: a new one must never meet the old `-wal`.
+    let mut moved = Vec::new();
+    for suffix in ["-wal", "-shm", ""] {
+        let from = with_suffix(db_path, suffix);
+        if !taken(&from) {
+            continue;
+        }
+        let to = with_suffix(&target, suffix);
+        if let Err(e) = std::fs::rename(&from, &to) {
+            for (from, to) in moved {
+                let _ = std::fs::rename(to, from);
+            }
+            return Err(e);
+        }
+        moved.push((from, to));
+    }
+    Ok(name)
+}
+
 const SONG_COLUMNS: &str = "s.id, s.file_path, s.name, s.difficulty, s.duration, s.track_count,
     COALESCE(stats.play_count, 0) as play_count, stats.last_score, stats.best_score,
     stats.last_played_at, s.created_at, s.genre, s.labels, s.composer, s.cover_path,
@@ -588,6 +654,9 @@ impl SqliteSongRepository {
     pub fn new(db_path: PathBuf) -> Result<Self> {
         let mut db_conn = DatabaseConnection::new(&db_path)?;
         db_conn.initialize_schema()?;
+        db_conn
+            .conn
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
 
         Ok(Self {
             _db: Arc::new(Mutex::new(db_conn)),
@@ -595,9 +664,24 @@ impl SqliteSongRepository {
         })
     }
 
-    pub fn with_default_path() -> Result<Self> {
-        let db_path = Self::default_db_path()?;
-        Self::new(db_path)
+    /// [`Self::new`], but a library that SQLite reports as damaged is moved aside (kept,
+    /// under the returned file name) and a new one is started. Any other failure is returned
+    /// and the file is left alone.
+    pub fn open_or_recover(db_path: PathBuf) -> Result<(Self, Option<String>)> {
+        match Self::new(db_path.clone()) {
+            Ok(repo) => Ok((repo, None)),
+            Err(e) if is_damaged(&e) => {
+                log::error!("the song library is damaged: {e}");
+                let kept = move_aside(&db_path).map_err(|io| {
+                    DatabaseError::InitializationFailed(format!(
+                        "cannot move the damaged library aside: {io}"
+                    ))
+                })?;
+                log::warn!("damaged song library kept as {kept}");
+                Self::new(db_path).map(|repo| (repo, Some(kept)))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub(crate) fn default_db_path() -> Result<PathBuf> {
@@ -1852,5 +1936,117 @@ mod tests {
             repo.track_roles(song),
             Some(vec![midi_file::TrackRole::Both])
         );
+    }
+
+    fn version_of(c: &Connection) -> i32 {
+        c.query_row("SELECT version FROM schema_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn columns(c: &Connection, table: &str) -> Vec<String> {
+        let mut st = c.prepare("SELECT name FROM pragma_table_info(?1)").unwrap();
+        st.query_map([table], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_half_migrated_library_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("half.db");
+        // An earlier build added some columns and stopped before it wrote the version.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+                 INSERT INTO schema_version VALUES (1);
+                 CREATE TABLE songs (id INTEGER PRIMARY KEY, file_path TEXT, genre TEXT,
+                     best_stars INTEGER DEFAULT 0, composer TEXT);",
+            )
+            .unwrap();
+        let repo = SqliteSongRepository::new(path).unwrap();
+        let c = repo.connection().unwrap();
+        assert_eq!(version_of(&c), CURRENT_SCHEMA_VERSION);
+        let cols = columns(&c, "songs");
+        for col in ["genre", "labels", "best_stars", "best_streak", "cover_path"] {
+            assert!(cols.iter().any(|c| c == col), "{col}");
+        }
+    }
+
+    #[test]
+    fn a_failed_migration_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        // `runs` as a view makes step 5 fail, after steps 2 to 4.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+                 INSERT INTO schema_version VALUES (1);
+                 CREATE TABLE songs (id INTEGER PRIMARY KEY, file_path TEXT);
+                 CREATE VIEW runs AS SELECT 1 AS song_key, 1 AS started_at;",
+            )
+            .unwrap();
+        assert!(SqliteSongRepository::new(path.clone()).is_err());
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(version_of(&c), 1);
+        assert_eq!(columns(&c, "songs"), ["id", "file_path"]);
+    }
+
+    #[test]
+    fn a_version_that_cannot_be_read_is_not_a_new_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("odd.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE schema_version (other INTEGER)")
+            .unwrap();
+        assert!(SqliteSongRepository::new(path.clone()).is_err());
+        let c = Connection::open(&path).unwrap();
+        let tables: i64 = c
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tables, 1);
+    }
+
+    #[test]
+    fn a_damaged_library_is_moved_aside_with_its_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song_library.db");
+        let garbage = b"this is not a database ".repeat(200);
+        std::fs::write(&path, &garbage).unwrap();
+        std::fs::write(dir.path().join("song_library.db-wal"), b"old log").unwrap();
+
+        let (repo, kept) = SqliteSongRepository::open_or_recover(path.clone()).unwrap();
+
+        let kept = kept.unwrap();
+        assert!(kept.starts_with("song_library.damaged-") && kept.ends_with(".db"));
+        assert_eq!(std::fs::read(dir.path().join(&kept)).unwrap(), garbage);
+        assert_eq!(
+            std::fs::read(dir.path().join(format!("{kept}-wal"))).unwrap(),
+            b"old log"
+        );
+        assert_eq!(repo.song_count().unwrap(), 0);
+
+        // A second damaged library does not replace the first one kept.
+        drop(repo);
+        std::fs::write(&path, b"other garbage ".repeat(200)).unwrap();
+        let (_, second) = SqliteSongRepository::open_or_recover(path).unwrap();
+        assert_ne!(second.unwrap(), kept);
+        assert_eq!(std::fs::read(dir.path().join(&kept)).unwrap(), garbage);
+    }
+
+    #[test]
+    fn a_library_that_only_fails_to_open_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song_library.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE schema_version (other INTEGER)")
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(SqliteSongRepository::open_or_recover(path.clone()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }

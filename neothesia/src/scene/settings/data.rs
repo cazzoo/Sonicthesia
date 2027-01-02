@@ -320,10 +320,11 @@ pub struct AccountView {
     /// Minutes left for audio transcription, once the server has said.
     pub minutes: Option<i64>,
     pub share_scores: bool,
-    /// There is a key on this computer, so its recovery code can be shown and forgotten.
+    /// There is a key on this computer, so its account can be forgotten.
     pub has_key: bool,
-    /// The recovery code while it is shown.
+    /// A new recovery code while it is shown.
     pub code: Option<String>,
+    pub code_busy: bool,
     /// The space, devices and data cards; only with an account.
     pub space: Option<Box<super::my_space::SpaceView>>,
 }

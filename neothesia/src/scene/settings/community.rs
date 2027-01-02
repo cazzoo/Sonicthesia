@@ -42,8 +42,10 @@ const DEVICES_EVERY: Duration = Duration::from_secs(5);
 /// What the scene remembers of the account page, and the worker's answers it takes in.
 #[derive(Default)]
 pub struct CommunityPage {
-    /// The recovery code while it is shown.
+    /// A new recovery code while it is shown. Never stored.
     code: Option<String>,
+    /// A new code was asked for and is not there yet.
+    code_busy: bool,
     /// Seconds of audio transcription left, once the server has said.
     balance_secs: Option<i64>,
     started: bool,
@@ -124,6 +126,16 @@ impl CommunityPage {
         self.export_line = None;
     }
 
+    /// The player asked for a new recovery code.
+    pub fn begin_new_code(&mut self) -> bool {
+        !std::mem::replace(&mut self.code_busy, true)
+    }
+
+    /// Hidden, or the page was left: the code is gone for good.
+    pub fn hide_code(&mut self) {
+        self.code = None;
+    }
+
     fn forget_space(&mut self) {
         self.asked_space = false;
         self.devices.clear();
@@ -163,6 +175,11 @@ impl CommunityPage {
                 None
             }
             Response::Devices(list) => self.take_devices(list),
+            Response::RecoveryCode(code) => {
+                self.code_busy = false;
+                self.code = Some(code.clone());
+                None
+            }
             Response::LinkCode(code) => {
                 self.link_busy = false;
                 self.link = Some(code.clone());
@@ -214,17 +231,12 @@ impl CommunityPage {
             Response::Failed {
                 op: Op::Account,
                 error,
-            } => Some(user_message(error)),
+            } => {
+                self.code_busy = false;
+                Some(user_message(error))
+            }
             _ => None,
         }
-    }
-
-    /// Show the recovery code (read with `load`), or hide it.
-    pub fn toggle_code(&mut self, load: impl FnOnce() -> Option<String>) {
-        self.code = match self.code {
-            Some(_) => None,
-            None => load(),
-        };
     }
 
     /// What the section shows.
@@ -239,6 +251,7 @@ impl CommunityPage {
             share_scores: ctx.config.share_scores(),
             has_key: ctx.community.has_key,
             code: self.code.clone(),
+            code_busy: self.code_busy,
             space: ctx
                 .community
                 .account
@@ -361,13 +374,24 @@ fn sharing_row() -> SettingRow<'static> {
     }
 }
 
-fn code_button(shown: bool, has_key: bool) -> ButtonProps<'static> {
+const CODE_HELP: &str = "You saw it when you made your account. It is not kept on this \
+                         computer. A new one replaces it; the old one still works for 30 days.";
+const NEW_CODE_HELP: &str = "Write it down now: it is not kept on this computer and will not be \
+                             shown again. The old one still works for 30 days.";
+
+fn code_button(view: &AccountView) -> ButtonProps<'static> {
+    let shown = view.code.is_some();
     ButtonProps {
-        label: if shown { "Hide code" } else { "Show code" },
+        label: if shown {
+            "Hide code"
+        } else {
+            "Make a new code"
+        },
         kind: ButtonKind::Secondary,
         size: ButtonSize::Medium,
-        icon: Some(if shown { Icon::EyeOff } else { Icon::Eye }),
-        enabled: has_key,
+        icon: Some(if shown { Icon::EyeOff } else { Icon::Key }),
+        // Only the account's own computer can ask the server for one.
+        enabled: shown || (view.nickname.is_some() && !view.code_busy),
         ..Default::default()
     }
 }
@@ -375,14 +399,15 @@ fn code_button(shown: bool, has_key: bool) -> ButtonProps<'static> {
 fn code_row(view: &AccountView, extra_h: f32) -> SettingRow<'static> {
     SettingRow {
         title: "Your recovery code",
-        help: Some(
-            "Restores this computer's access, here or on another computer. It stops working \
-             if this computer is removed. Keep it private.",
-        ),
+        help: Some(if view.code.is_some() {
+            NEW_CODE_HELP
+        } else {
+            CODE_HELP
+        }),
         leading: Some(Icon::Key),
-        control_w: button_width(&code_button(view.code.is_some(), view.has_key)),
+        control_w: button_width(&code_button(view)),
         first: true,
-        enabled: view.has_key,
+        enabled: view.nickname.is_some(),
         extra_h,
         ..Default::default()
     }
@@ -665,15 +690,17 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
     settings_card(l.cards[2], "Recovery code");
     let box_h = l.code_box.map_or(0.0, |b| b.h);
     setting_row(id("code"), l.code.row, &code_row(view, box_h));
-    let shown = view.code.is_some();
     let rect = right_in(
         l.code.control,
-        button_width(&code_button(shown, view.has_key)),
+        button_width(&code_button(view)),
         ButtonSize::Medium.height(),
     );
-    if button(id("code_toggle"), rect, &code_button(shown, view.has_key)).clicked {
-        out.interactions
-            .push(SettingsInteraction::ToggleRecoveryCode);
+    if button(id("code_button"), rect, &code_button(view)).clicked {
+        out.interactions.push(if view.code.is_some() {
+            SettingsInteraction::HideRecoveryCode
+        } else {
+            SettingsInteraction::NewRecoveryCode
+        });
     }
     if let (Some(b), Some(code)) = (l.code_box, &view.code) {
         draw_rounded_rectangle(b.x, b.y, b.w, b.h, radius::CONTROL, c(pal.surface_raised));
@@ -762,6 +789,7 @@ mod tests {
                 nickname: "moonlit_keys".into(),
                 public_key: "00".into(),
             },
+            created: false,
             recovery_code: None,
         };
         assert_eq!(page.apply(&account), None);
@@ -827,7 +855,7 @@ mod tests {
             (Response::AccountRemoved, "Your account was deleted"),
         ] {
             let mut page = CommunityPage::default();
-            page.toggle_code(|| Some("ABCD-EFGH".into()));
+            page.apply(&Response::RecoveryCode("ABCD-EFGH".into()));
             assert_eq!(page.code.as_deref(), Some("ABCD-EFGH"));
             assert_eq!(page.apply(&response).as_deref(), Some(message));
             assert_eq!(page.code, None);
@@ -835,14 +863,24 @@ mod tests {
     }
 
     #[test]
-    fn the_code_toggles_and_stays_hidden_without_a_key() {
+    fn a_new_code_is_asked_once_shown_and_gone_when_hidden() {
         let mut page = CommunityPage::default();
-        page.toggle_code(|| None);
+        assert!(page.begin_new_code());
+        assert!(!page.begin_new_code(), "one request at a time");
+        let answer = Response::RecoveryCode("ABCD-EFGH".into());
+        assert!(answer.is_account_page() && !answer.is_community_scene());
+        assert_eq!(page.apply(&answer), None);
+        assert_eq!(page.code.as_deref(), Some("ABCD-EFGH"));
+        page.hide_code();
         assert_eq!(page.code, None);
-        page.toggle_code(|| Some("ABCD".into()));
-        assert!(page.code.is_some());
-        page.toggle_code(|| unreachable!("hiding reads nothing"));
-        assert_eq!(page.code, None);
+
+        assert!(page.begin_new_code());
+        let failed = Response::Failed {
+            op: Op::Account,
+            error: ClientError::Unreachable,
+        };
+        assert!(page.apply(&failed).is_some());
+        assert!(page.begin_new_code(), "asked again after a failure");
     }
 
     #[test]

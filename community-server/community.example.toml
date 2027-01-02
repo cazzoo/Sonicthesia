@@ -1,6 +1,7 @@
 # Copy to community.toml. Every key is optional; these are the defaults.
 
-bind = "0.0.0.0:8080"
+# This computer only, for a reverse proxy on it. "0.0.0.0:8080" listens on every interface.
+bind = "127.0.0.1:8080"
 data_dir = "data"
 # Shown to rights holders by the game (any text you choose, e.g. a web page or an address).
 # takedown_contact = "https://example.org/takedown"
@@ -39,7 +40,10 @@ max_tags = 8
 max_tag_chars = 24
 uploads_per_key_per_day = 20
 requests_per_key_per_min = 60
+requests_per_ip_per_min = 600   # every route except the payment webhook
 accounts_per_ip_per_day = 5
 reports_per_key_per_day = 20
 copyright_strikes_to_block = 3
 max_upload_body = 22020096   # POST /v1/transcriptions only
+body_timeout_secs = 30         # time a request body may take to arrive
+upload_body_timeout_secs = 400 # the same for POST /v1/transcriptions

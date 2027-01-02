@@ -1,11 +1,19 @@
 //! Which keys to change, and how fast.
 
-use std::{cmp::Reverse, time::Instant};
+use std::{
+    cmp::Reverse,
+    time::{Duration, Instant},
+};
 
 use crate::{PluginError, Runner, model::Rgb};
 
 const BYTES_PER_SECOND: f64 = 3000.0;
 const BURST_BYTES: f64 = 384.0;
+const STEP_TIME: Duration = Duration::from_millis(50);
+/// This many steps in a row over [`STEP_TIME`] stop the plug-in: one stalled frame does not.
+const SLOW_STEPS: u32 = 20;
+/// How long all the calls of one `clear` may run.
+const CLEAR_TIME: Duration = Duration::from_millis(250);
 
 /// What the keyboard shows now, plus a byte budget.
 pub struct KeyLights {
@@ -13,6 +21,12 @@ pub struct KeyLights {
     /// Bytes we may still send; a long message can take it below zero, to be paid back.
     budget: f64,
     last: Instant,
+    /// How long all the calls of one `step` may run.
+    time_budget: Duration,
+    /// Steps in a row that ran out of time.
+    slow_steps: u32,
+    /// How long all the calls of one `clear` may run.
+    clear_budget: Duration,
 }
 
 impl KeyLights {
@@ -21,11 +35,15 @@ impl KeyLights {
             shown: [None; 128],
             budget: BURST_BYTES,
             last: now,
+            time_budget: STEP_TIME,
+            slow_steps: 0,
+            clear_budget: CLEAR_TIME,
         }
     }
 
     /// Send changes towards `wanted`: brightest first, then keys going dark. Stops when the
-    /// budget is spent and goes on next call.
+    /// byte or the time budget is spent and goes on next call, after at least one key. Too many
+    /// steps in a row out of time are an error.
     pub fn step(
         &mut self,
         runner: &mut Runner,
@@ -45,9 +63,17 @@ impl KeyLights {
         });
 
         let mut sent = Vec::new();
-        let mut before = Vec::new();
+        let mut before: Vec<(usize, Option<Rgb>)> = Vec::new();
+        // Each call has its own limit; many slow ones would still hold the game up.
+        let started = Instant::now();
+        let mut out_of_time = false;
+        let mut failed = None;
         for key in changed {
             if self.budget <= 0.0 {
+                break;
+            }
+            if !before.is_empty() && started.elapsed() >= self.time_budget {
+                out_of_time = true;
                 break;
             }
             let k = usize::from(key);
@@ -58,12 +84,8 @@ impl KeyLights {
             let messages = match result {
                 Ok(messages) => messages,
                 Err(e) => {
-                    // What this call made is lost, so `clear` must still darken those keys.
-                    for (k, was) in before {
-                        let was: Option<Rgb> = was;
-                        self.shown[k] = was.or(self.shown[k]);
-                    }
-                    return Err(e);
+                    failed = Some(e);
+                    break;
                 }
             };
             self.budget -= messages.iter().map(Vec::len).sum::<usize>() as f64;
@@ -71,16 +93,31 @@ impl KeyLights {
             self.shown[k] = wanted[k];
             sent.extend(messages);
         }
+        self.slow_steps = if out_of_time { self.slow_steps + 1 } else { 0 };
+        if self.slow_steps >= SLOW_STEPS {
+            failed = Some(PluginError::new("The lights take too long to work out"));
+        }
+        if let Some(e) = failed {
+            // What this call made is lost, so `clear` must still darken those keys.
+            for (k, was) in before {
+                self.shown[k] = was.or(self.shown[k]);
+            }
+            return Err(e);
+        }
         Ok(sent)
     }
 
-    /// Every lit key goes dark, without the budget. A key the plug-in fails on is skipped; the
-    /// error is returned only when nothing could be darkened.
+    /// Every lit key goes dark, without the byte budget. A key the plug-in fails on is skipped;
+    /// the error is returned only when nothing could be darkened. Out of time, the script is
+    /// not called any more.
     pub fn clear(&mut self, runner: &mut Runner) -> Result<Vec<Vec<u8>>, PluginError> {
         let mut sent = Vec::new();
         let mut failed = None;
+        let started = Instant::now();
         for key in 0..128u8 {
-            if self.shown[usize::from(key)].take().is_some() {
+            if self.shown[usize::from(key)].take().is_some()
+                && started.elapsed() < self.clear_budget
+            {
                 match runner.dark(key) {
                     Ok(messages) => sent.extend(messages),
                     Err(e) => failed = Some(e),
@@ -96,8 +133,6 @@ impl KeyLights {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::{Body, LightPlugin, Template};
 
@@ -237,6 +272,54 @@ mod tests {
         let sent = lights.step(&mut r, &wanted(&[]), later).unwrap();
         assert_eq!(sent.len(), 55);
         assert!(sent.iter().all(|m| m[2] < 55));
+    }
+
+    const SLOW: &str = "fn light(key, colour) { send([144, key, 1]); }\nfn dark(key) {}";
+
+    #[test]
+    fn a_step_out_of_time_returns_what_it_has_and_goes_on_next_time() {
+        let mut r = code(SLOW);
+        let t = Instant::now();
+        let mut lights = KeyLights::new(t);
+        lights.time_budget = Duration::ZERO;
+        let on = wanted(&[(1, RED), (2, RED)]);
+        assert_eq!(lights.step(&mut r, &on, t), Ok(vec![vec![144, 1, 1]]));
+        assert_eq!(lights.step(&mut r, &on, t), Ok(vec![vec![144, 2, 1]]));
+        assert_eq!(lights.step(&mut r, &on, t), Ok(vec![]));
+    }
+
+    #[test]
+    fn only_many_slow_steps_in_a_row_are_an_error() {
+        let mut r = code(SLOW);
+        let t = Instant::now();
+        let mut lights = KeyLights::new(t);
+        lights.time_budget = Duration::ZERO;
+        let all = [Some(RED); 128];
+        for _ in 1..SLOW_STEPS {
+            assert_eq!(lights.step(&mut r, &all, t).unwrap().len(), 1);
+        }
+        // One key left to do: this step is within its time.
+        let mut one_left = lights.shown;
+        one_left[100] = Some(RED);
+        assert_eq!(lights.step(&mut r, &one_left, t).unwrap().len(), 1);
+        for _ in 1..SLOW_STEPS {
+            assert!(lights.step(&mut r, &all, t).is_ok());
+        }
+        let e = lights.step(&mut r, &all, t).unwrap_err();
+        assert_eq!(e.message, "The lights take too long to work out");
+    }
+
+    #[test]
+    fn clear_stops_calling_the_script_when_out_of_time() {
+        let mut r = code("fn light(key, colour) {}\nfn dark(key) { send([128, key, 0]); }");
+        let t = Instant::now();
+        let mut lights = KeyLights::new(t);
+        lights
+            .step(&mut r, &wanted(&[(1, RED), (2, RED)]), t)
+            .unwrap();
+        lights.clear_budget = Duration::ZERO;
+        assert_eq!(lights.clear(&mut r), Ok(vec![]));
+        assert_eq!(lights.shown, [None; 128]);
     }
 
     #[test]

@@ -64,7 +64,7 @@ fn upload_id(headers: &HeaderMap) -> Option<String> {
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
-    SignedUpload(s): SignedUpload,
+    SignedUpload(s, _permit): SignedUpload,
 ) -> ApiResult<Json<JobCreated>> {
     let upload = upload_id(&headers);
     if let Some(u) = &upload {

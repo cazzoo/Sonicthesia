@@ -10,7 +10,7 @@ fn client_round_trip_share_list_download() {
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
     assert_eq!(me.info().unwrap().takedown_contact, None);
 
-    let acct = me.create_account("Alice").unwrap();
+    let acct = me.create_account("Alice", None).unwrap();
     assert_eq!(acct.nickname, "alice");
     assert_eq!(me.account_for_key().unwrap().nickname, "alice");
 
@@ -58,7 +58,7 @@ fn client_round_trip_share_list_download() {
     }
     // Taken nickname.
     let other = Client::new(srv.url.clone(), Some(Identity::generate()));
-    match other.create_account("alice") {
+    match other.create_account("alice", None) {
         Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::NicknameTaken),
         other => panic!("expected NicknameTaken, got {other:?}"),
     }
@@ -85,7 +85,7 @@ fn worker_downloads_song_and_course_with_its_songs() {
     use super::{CommunityState, Request, Response};
     let srv = start_server(|_| {});
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
-    me.create_account("alice").unwrap();
+    me.create_account("alice", None).unwrap();
     let bytes = midi(64);
     let song = me
         .share(ItemKind::Song, bytes.clone(), &share_meta("Tune", true))
@@ -169,7 +169,7 @@ fn pending_keeps_best_and_clears_on_send() {
     let db = base.path().join("lib.db");
     let id = Identity::generate();
     let me = Client::new(srv.url.clone(), Some(super::keystore::duplicate(&id)));
-    me.create_account("alice").unwrap();
+    me.create_account("alice", None).unwrap();
     super::keystore::save_at(&super::keystore::key_path_in(base.path()), &id).unwrap();
 
     let song = base.path().join("tune.mid");
@@ -277,7 +277,7 @@ fn score_outcome_is_per_song_and_rejected_is_shown() {
     let db = base.path().join("lib.db");
     let id = Identity::generate();
     Client::new(srv.url.clone(), Some(super::keystore::duplicate(&id)))
-        .create_account("alice")
+        .create_account("alice", None)
         .unwrap();
     super::keystore::save_at(&super::keystore::key_path_in(base.path()), &id).unwrap();
     let song = base.path().join("a.mid");
@@ -321,7 +321,7 @@ fn page_takes_only_its_own_answers_and_app_effects_need_no_page() {
     use super::{AppEvent, CommunityState, Op, Request, Response};
     let srv = start_server(|_| {});
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
-    me.create_account("alice").unwrap();
+    me.create_account("alice", None).unwrap();
     let song = me
         .share(ItemKind::Song, midi(64), &share_meta("Tune", true))
         .unwrap();
@@ -366,11 +366,11 @@ fn page_takes_only_its_own_answers_and_app_effects_need_no_page() {
 fn settings_community_flows_restore_forget_delete() {
     use super::{CommunityState, Request, Response};
     let srv = start_server(|_| {});
-    let id = Identity::generate();
-    Client::new(srv.url.clone(), Some(super::keystore::duplicate(&id)))
-        .create_account("alice")
+    let recovery = Identity::generate();
+    Client::new(srv.url.clone(), Some(Identity::generate()))
+        .create_account("alice", Some(&recovery.public_hex()))
         .unwrap();
-    let code = id.recovery_code();
+    let code = recovery.recovery_code();
     let base = tempfile::tempdir().unwrap();
     let mut st = CommunityState::new(
         Some(srv.url.as_str()),
@@ -388,7 +388,7 @@ fn settings_community_flows_restore_forget_delete() {
     st.submit(Request::Forget);
     assert!(matches!(take(&mut st).as_slice(), [Response::Forgotten]));
     assert!(st.account.is_none() && !st.has_key);
-    st.submit(Request::RestoreSpace(id.recovery_code()));
+    st.submit(Request::RestoreSpace(recovery.recovery_code()));
     take(&mut st);
     st.submit(Request::DeleteAccount);
     assert!(matches!(
@@ -523,7 +523,7 @@ mod kids {
     fn share_list_add_update_report_delete() {
         let srv = start_server(|_| {});
         let me = Client::new(srv.url.clone(), Some(Identity::generate()));
-        me.create_account("alice").unwrap();
+        me.create_account("alice", None).unwrap();
         let mine = tempfile::tempdir().unwrap();
         kids_packs::save_draft(mine.path(), &pack("Boat ride")).unwrap();
         let (draft, mut meta) = share::prepare_kids_share(mine.path(), ID).unwrap();
@@ -614,7 +614,7 @@ mod kids {
         assert!(share::prepare_kids_share(&mia.data_dir, &key).is_err());
         // Nor can a copy of the same file under another name.
         let bob = Client::new(srv.url.clone(), Some(Identity::generate()));
-        bob.create_account("bob").unwrap();
+        bob.create_account("bob", None).unwrap();
         match share::run_share(&bob, share::ShareItem::KidsPack(draft), &meta) {
             Err(ClientError::Api(e)) => assert_eq!(e.code, ApiErrorCode::AlreadyShared),
             other => panic!("expected AlreadyShared, got {other:?}"),
@@ -685,7 +685,7 @@ fn light_plugin_share_list_download_report() {
     use community_proto::api::{Report, ReportReason};
     let srv = start_server(|_| {});
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
-    me.create_account("alice").unwrap();
+    me.create_account("alice", None).unwrap();
 
     let item = super::share::run_share(
         &me,
@@ -725,7 +725,7 @@ fn worker_fetches_a_light_plugin_without_installing_it() {
     use super::{CommunityState, Request, Response};
     let srv = start_server(|_| {});
     let me = Client::new(srv.url.clone(), Some(Identity::generate()));
-    me.create_account("alice").unwrap();
+    me.create_account("alice", None).unwrap();
     me.share(
         ItemKind::LightPlugin,
         PLUGIN.as_bytes().to_vec(),

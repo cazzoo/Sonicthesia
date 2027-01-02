@@ -1,6 +1,30 @@
 use crate::{MidiTrack, program_track::ProgramTrack, tempo_track::TempoTrack};
 use midly::{Format, Smf, Timing};
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, io::Read, path::Path, sync::Arc, time::Duration};
+
+/// Limits past which a file is no song: reading it would only exhaust memory.
+const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_SONG: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_MEASURES: u64 = 100_000;
+
+/// The bytes of a regular file (a link to one too) of at most `MAX_FILE_BYTES`.
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let open_error = |_| String::from("Could Not Open File");
+    // Asked before opening: opening a pipe waits for a writer, and a device never ends.
+    if !fs::metadata(path).map_err(open_error)?.is_file() {
+        return Err(String::from("Not A File"));
+    }
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .map_err(open_error)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(open_error)?;
+    if data.len() as u64 > MAX_FILE_BYTES {
+        return Err(String::from("File Is Too Large"));
+    }
+    Ok(data)
+}
 
 #[derive(Debug, Clone)]
 pub struct MidiFile {
@@ -91,10 +115,7 @@ impl MidiFile {
             .to_string_lossy()
             .to_string();
 
-        let data = match fs::read(path) {
-            Ok(buff) => buff,
-            Err(_) => return Err(String::from("Could Not Open File")),
-        };
+        let data = read_file(path.as_ref())?;
 
         Self::from_bytes(&name, &data)
     }
@@ -114,6 +135,10 @@ impl MidiFile {
                 return Err(String::from("Midi With Timecode Timing, Not Supported!"));
             }
         };
+
+        if u_per_quarter_note == 0 {
+            return Err(String::from("Midi Has Zero Ticks Per Quarter Note"));
+        }
 
         if smf.tracks.is_empty() {
             return Err(String::from("Midi File Has No Tracks"));
@@ -138,21 +163,33 @@ impl MidiFile {
             .collect();
 
         let measures = {
-            let last_note_end = tracks
-                .iter()
-                .fold(std::time::Duration::ZERO, |last, track| {
-                    if let Some(note) = track.notes.last() {
-                        last.max(note.start + note.duration)
-                    } else {
-                        last
-                    }
-                });
+            let last_note_end = tracks.iter().fold(Duration::ZERO, |last, track| {
+                if let Some(note) = track.notes.last() {
+                    last.max(note.start + note.duration)
+                } else {
+                    last
+                }
+            });
+
+            if last_note_end > MAX_SONG {
+                return Err(String::from("Midi Song Is Longer Than 24 Hours"));
+            }
+            let measure_start =
+                |id: u64| tempo_track.pulses_to_duration(id * u_per_quarter_note as u64 * 4);
+            // The list ends with the first measure past the last note.
+            if measure_start(MAX_MEASURES - 1) <= last_note_end {
+                return Err(String::from("Midi Song Has Too Many Measures"));
+            }
 
             let mut masures = Vec::new();
-            let mut time = std::time::Duration::ZERO;
+            let mut time = Duration::ZERO;
             let mut id = 0;
             while time <= last_note_end {
-                time = tempo_track.pulses_to_duration(id * u_per_quarter_note as u64 * 4);
+                let next = measure_start(id);
+                if id > 0 && next <= time {
+                    break;
+                }
+                time = next;
                 masures.push(time);
                 id += 1;
             }
@@ -346,6 +383,101 @@ mod tests {
         assert_eq!((split.tracks.len(), whole.tracks.len()), (2, 1));
         assert!(split.measures.len() > 2);
         assert_eq!(split.measures, whole.measures);
+    }
+
+    /// A format-0 file at `ppq` ticks per quarter holding `track` (end of track added).
+    fn raw(ppq: u16, track: &[u8]) -> Vec<u8> {
+        let mut data = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01".to_vec();
+        data.extend(ppq.to_be_bytes());
+        data.extend(b"MTrk");
+        data.extend((track.len() as u32 + 4).to_be_bytes());
+        data.extend(track);
+        data.extend([0x00, 0xff, 0x2f, 0x00]);
+        data
+    }
+
+    fn vlq(mut n: u32) -> Vec<u8> {
+        let mut out = vec![(n & 0x7f) as u8];
+        while n > 0x7f {
+            n >>= 7;
+            out.insert(0, 0x80 | (n & 0x7f) as u8);
+        }
+        out
+    }
+
+    /// One note from pulse 0 to pulse `end`, after a tempo of `tempo` microseconds.
+    fn one_note(ppq: u16, tempo: u32, end: u32) -> Vec<u8> {
+        let mut track = vec![0x00, 0xff, 0x51, 0x03];
+        track.extend(&tempo.to_be_bytes()[1..]);
+        track.extend([0x00, 0x90, 60, 80]);
+        track.extend(vlq(end));
+        track.extend([0x80, 60, 0]);
+        raw(ppq, &track)
+    }
+
+    #[test]
+    fn zero_ticks_per_quarter_is_refused() {
+        let error = MidiFile::from_bytes("x", &one_note(0, 500_000, 480)).unwrap_err();
+        assert_eq!(error, "Midi Has Zero Ticks Per Quarter Note");
+    }
+
+    #[test]
+    fn a_tempo_of_zero_is_ignored() {
+        // 120 BPM, then "tempo 0" one beat in; the note sounds through the second beat.
+        let mut track = vec![0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20];
+        track.extend([0x83, 0x60, 0xff, 0x51, 0x03, 0, 0, 0]);
+        track.extend([0x00, 0x90, 60, 80, 0x83, 0x60, 0x80, 60, 0]);
+        let file = MidiFile::from_bytes("x", &raw(480, &track)).unwrap();
+        let note = &file.tracks[0].notes[0];
+        assert_eq!(note.start, std::time::Duration::from_millis(500));
+        assert_eq!(note.end, std::time::Duration::from_millis(1000));
+        assert_eq!(file.tempo_track.len(), 1);
+    }
+
+    #[test]
+    fn a_song_longer_than_a_day_is_refused() {
+        // Half a second per pulse: 24 h is 172 800 pulses.
+        assert!(MidiFile::from_bytes("x", &one_note(1, 500_000, 172_800)).is_ok());
+        let error = MidiFile::from_bytes("x", &one_note(1, 500_000, 172_801)).unwrap_err();
+        assert_eq!(error, "Midi Song Is Longer Than 24 Hours");
+    }
+
+    #[test]
+    fn too_many_measures_are_refused() {
+        // One microsecond per quarter: a short song with very many measures.
+        let file = MidiFile::from_bytes("x", &one_note(1, 1, 399_995)).unwrap();
+        assert_eq!(file.measures.len(), 100_000);
+        let error = MidiFile::from_bytes("x", &one_note(1, 1, 399_996)).unwrap_err();
+        assert_eq!(error, "Midi Song Has Too Many Measures");
+    }
+
+    fn temp_file(name: &str, data: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("midi-file-{}-{name}", std::process::id()));
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_file_over_32_mib_is_refused() {
+        let path = temp_file("big.mid", &one_note(480, 500_000, 480));
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(32 * 1024 * 1024 + 1).unwrap();
+        let result = MidiFile::new(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(result.unwrap_err(), "File Is Too Large");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_is_read() {
+        assert_eq!(MidiFile::new("/dev/null").unwrap_err(), "Not A File");
+        let target = temp_file("target.mid", &one_note(480, 500_000, 480));
+        let link = target.with_extension("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let followed = MidiFile::new(&link);
+        std::fs::remove_file(&link).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        assert!(followed.is_ok(), "a link to a file is followed");
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// The detail of the error when a recovery code is right but the key cannot be written.
+/// The detail of the error when this computer's new key cannot be written.
 pub const KEY_NOT_SAVED: &str = "could not save the key";
 /// Last known songs and places, for showing them offline.
 const INFO_FILE: &str = "community_space.json";
@@ -230,6 +230,9 @@ impl CommunityState {
 
     /// "Sync now".
     pub fn sync_now(&mut self) {
+        if self.temporary_library {
+            crate::context::notify(crate::context::TEMPORARY_NOT_SYNCED);
+        }
         self.space.schedule.trigger(Trigger::Manual);
     }
 
@@ -308,10 +311,7 @@ impl CommunityState {
                 self.space.clear();
                 self.app_events.push(AppEvent::SignedOut);
             }
-            Response::Account {
-                recovery_code: Some(_),
-                ..
-            } => {
+            Response::Account { created: true, .. } => {
                 self.space.schedule.trigger(Trigger::Launch);
                 self.app_events.push(AppEvent::SignedIn);
             }
@@ -369,6 +369,14 @@ fn local_error(e: impl std::fmt::Display) -> ClientError {
     ClientError::BadResponse(e.to_string())
 }
 
+/// 64 lower-case hex characters.
+fn is_fingerprint(sha: &str) -> bool {
+    sha.len() == 64
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn failed(op: Op, error: ClientError) -> Response {
     Response::Failed { op, error }
 }
@@ -412,7 +420,7 @@ impl Worker {
         if let Some(a) = &self.account {
             return Ok(a.clone());
         }
-        match self.load_account(None) {
+        match self.load_account() {
             Response::Account { account, .. } => Ok(account.public_key),
             Response::Failed { error, .. } => Err(error),
             _ => Err(ClientError::BadResponse(
@@ -421,7 +429,12 @@ impl Worker {
         }
     }
 
+    /// Every sync, asked for or automatic, goes through here.
     pub(super) fn sync(&mut self, prefs: Prefs) -> Response {
+        // A temporary library is empty of what the player did: it is not their data.
+        if crate::context::is_temporary_library(&self.db_path) {
+            return Response::Synced(Err(local_error(crate::context::TEMPORARY_NOT_SYNCED)));
+        }
         let report = self.account_id().and_then(|account| {
             let conn = sync::open(&self.db_path).map_err(local_error)?;
             sync::sync(&conn, &account, &mut Transport(&self.client), Some(&prefs)).map_err(|e| {
@@ -736,19 +749,31 @@ impl Worker {
         }
     }
 
+    /// Join the account of a recovery code as a new computer. The code's key only signs that
+    /// request: this computer gets a key of its own, and nothing is asked when it could not be
+    /// saved.
     pub(super) fn restore_space(&mut self, code: &str) -> Response {
         if let Err(error) = self.free_to_join() {
             return failed(Op::Link, error);
         }
-        let id = match Identity::from_recovery_code(code) {
+        let recovery = match Identity::from_recovery_code(code) {
             Ok(id) => id,
             Err(message) => return failed(Op::Link, local_error(message)),
         };
+        if !self.can_save_key() {
+            return failed(Op::Link, local_error(KEY_NOT_SAVED));
+        }
         let previous = self.client.identity().map(keystore::duplicate);
-        self.set_identity(Some(id));
-        match self.client.account_for_key() {
+        let device = Identity::generate();
+        self.set_identity(Some(recovery));
+        match self
+            .client
+            .link_recover(&device.public_hex(), default_device_name())
+        {
             Ok(account) => {
-                if !self.client.identity().is_some_and(|id| self.save_key(id)) {
+                let saved = self.save_key(&device);
+                self.set_identity(Some(device));
+                if !saved {
                     self.set_identity(previous);
                     return failed(Op::Link, local_error(KEY_NOT_SAVED));
                 }
@@ -761,6 +786,15 @@ impl Worker {
                 self.set_identity(previous);
                 failed(Op::Link, error)
             }
+        }
+    }
+
+    /// Make another recovery code: the server gets its public half, the page shows it once.
+    pub(super) fn new_recovery_code(&mut self) -> Response {
+        let recovery = Identity::generate();
+        match self.client.set_recovery_key(&recovery.public_hex()) {
+            Ok(()) => Response::RecoveryCode(recovery.recovery_code()),
+            Err(error) => failed(Op::Account, error),
         }
     }
 
@@ -804,6 +838,12 @@ impl Worker {
         let mut missing = 0;
         let mut seen = HashSet::new();
         for sha in shas {
+            // It names a file in the zip: only a fingerprint may.
+            if !is_fingerprint(&sha) {
+                log::warn!("the space lists a song with a malformed id, not exported");
+                missing += 1;
+                continue;
+            }
             let bytes = match self.song_file(&known, &sha) {
                 Some(path) => std::fs::read(path).ok(),
                 None => self.client.space_file(&sha).ok(),
@@ -833,6 +873,66 @@ impl Worker {
 mod tests {
     use super::*;
     use community_proto::space::SpaceSong;
+
+    /// A server that answers the space list with `sha`, and any song with some bytes.
+    fn odd_server(sha: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let list = serde_json::to_string(&SpaceInfo {
+            songs: vec![SpaceSong {
+                id: sha.into(),
+                title: "t".into(),
+                subtitle: String::new(),
+                size: 1,
+                added_at: 0,
+                from_catalogue: false,
+                shared_by: None,
+            }],
+            places_used: 1,
+            places_total: 20,
+            pack_places: 10,
+            pack_cost_secs: 600,
+            balance_secs: 0,
+        })
+        .unwrap();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let n = s.read(&mut request).unwrap_or(0);
+                let file = String::from_utf8_lossy(&request[..n]).contains("/file ");
+                let body = if file { "song" } else { &list };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn an_export_takes_no_path_from_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("export.zip");
+        let db = dir.path().join("library.db");
+        // The export reads the library and progress tables.
+        crate::song_library::database::SqliteSongRepository::new(db.clone()).unwrap();
+        let c = Connection::open(&db).unwrap();
+        crate::progress::engine::Engine::open(c, 1_700_000_000, 0).unwrap();
+        let mut worker = Worker {
+            client: Client::new(odd_server("../../outside"), Some(Identity::generate())),
+            db_path: db,
+            base: Some(dir.path().to_path_buf()),
+            account: None,
+            titles: HashMap::new(),
+            named: Default::default(),
+        };
+        assert_eq!(worker.export(&out).unwrap(), 1, "counted as missing");
+        let zip = std::fs::read(out).unwrap();
+        assert!(!zip.windows(7).any(|w| w == b"outside"));
+    }
 
     #[test]
     fn only_a_song_of_the_players_own_is_private() {

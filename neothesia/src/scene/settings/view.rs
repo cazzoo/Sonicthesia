@@ -3100,7 +3100,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn share_and_show_code_send_their_choice() {
+    fn share_and_recovery_code_send_their_choice() {
         let p = props(SettingsSection::Community, 1920.0);
         let l = community_layout(&p.values, 1920.0);
         let switch = controls::toggle_rect(l.sharing.control);
@@ -3110,22 +3110,40 @@ pub(crate) mod tests {
         ));
         assert!(matches!(
             only(click(&p, l.code.control, 1920.0)),
-            SettingsInteraction::ToggleRecoveryCode
+            SettingsInteraction::NewRecoveryCode
         ));
-        // Without a key the code cannot be shown.
-        let no_key = Values {
-            community: CommunityView::Available(AccountView {
-                has_key: false,
+        assert!(l.code.control.h >= 44.0);
+        // No new code without an account, nor while one is on its way.
+        for view in [
+            AccountView {
+                nickname: None,
+                space: None,
                 ..account()
-            }),
-            ..sample_values()
-        };
+            },
+            AccountView {
+                code_busy: true,
+                ..account()
+            },
+        ] {
+            let p = Props {
+                values: Values {
+                    community: CommunityView::Available(view),
+                    ..sample_values()
+                },
+                ..props(SettingsSection::Community, 1920.0)
+            };
+            let l = community_layout(&p.values, 1920.0);
+            assert!(click(&p, l.code.control, 1920.0).interactions.is_empty());
+        }
         let p = Props {
-            values: no_key,
+            values: code_values(),
             ..p
         };
         let l = community_layout(&p.values, 1920.0);
-        assert!(click(&p, l.code.control, 1920.0).interactions.is_empty());
+        assert!(matches!(
+            only(click(&p, l.code.control, 1920.0)),
+            SettingsInteraction::HideRecoveryCode
+        ));
     }
 
     fn code_values() -> Values {
@@ -3424,6 +3442,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// Community scrolled to the recovery code card, at 1440 with the rail when `rail`.
+    fn recovery_shot(name: &'static str, values: Values, rail: bool) -> Shot {
+        let window = if rail { 1440.0 } else { 1920.0 };
+        let pct = values.text_scale;
+        let card = neothesia_core::design::studio::with_text_scale(pct, || {
+            let body = section_body(SettingsSection::Community, window);
+            community_layout(&values, window).cards[2].y - body.y
+        });
+        Shot {
+            props: Props {
+                values,
+                rail,
+                ..props(SettingsSection::Community, window)
+            },
+            window,
+            scroll: (card - 80.0).max(0.0),
+            ..shot(
+                name,
+                SettingsSection::Community,
+                ThemeKind::Dark,
+                sample_values(),
+            )
+        }
+    }
+
     fn settings_shots() -> Vec<Shot> {
         let dark = sample_values();
         let light = Values {
@@ -3605,6 +3648,8 @@ pub(crate) mod tests {
                 ThemeKind::Dark,
                 dark.clone(),
             ),
+            recovery_shot("settings-community-code-dark.png", sample_values(), false),
+            recovery_shot("settings-community-new-code-dark.png", code_values(), false),
             community_shot("settings-community-space-dark.png", sample_values(), 0),
             community_shot("settings-community-link-dark.png", link_values(), 1),
             Shot {
@@ -3953,7 +3998,25 @@ pub(crate) mod tests {
             window: 1440.0,
             ..shot("", section, ThemeKind::Dark, dark.clone())
         };
+        let recovery = |values: Values| {
+            render_png(&recovery_shot(
+                "",
+                Values {
+                    text_scale: 130,
+                    ..values
+                },
+                true,
+            ))
+        };
         let mut shots = vec![
+            (
+                "settings-community-code-130-rail-dark.png",
+                recovery(sample_values()),
+            ),
+            (
+                "settings-community-new-code-130-rail-dark.png",
+                recovery(code_values()),
+            ),
             (
                 "settings-general-130-dark.png",
                 render_png(&shot(

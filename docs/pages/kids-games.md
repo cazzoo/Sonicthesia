@@ -35,7 +35,7 @@ panel lists what was added.
 
 Press **Share**, choose the age it suits, and confirm that you may share the tune: you wrote
 it, or it is an old tune that belongs to everyone. The first time, you choose a nickname and
-get a recovery code. Keep the code somewhere safe.
+get a recovery code. It is shown only once: keep it somewhere safe.
 
 Please do not put a child's name in the title.
 

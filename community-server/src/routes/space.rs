@@ -7,7 +7,7 @@ use crate::auth::Signed;
 use crate::credits;
 use crate::error::{ApiFail, ApiResult};
 use crate::routes::devices::space_account;
-use crate::routes::items::{catalogue_uploader, read_multipart, remove_file_if_unused};
+use crate::routes::items::{VISIBLE, catalogue_uploader, read_multipart, remove_file_if_unused};
 use crate::routes::sync;
 use crate::validate;
 use axum::Json;
@@ -23,29 +23,27 @@ pub const MAX_SONGS: i64 = 1000;
 pub const CHANGES_PER_DAY: u32 = 200;
 
 fn songs(c: &Connection, key: &str) -> rusqlite::Result<Vec<SpaceSong>> {
-    let mut st = c.prepare(
-        "SELECT sha, title, subtitle, size, added_at FROM space_songs
-         WHERE account_key = ?1 ORDER BY added_at, sha",
-    )?;
-    let mut songs: Vec<SpaceSong> = st
-        .query_map(params![key], |r| {
-            Ok(SpaceSong {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                subtitle: r.get(2)?,
-                size: r.get::<_, i64>(3)? as u64,
-                added_at: r.get(4)?,
-                from_catalogue: false,
-                shared_by: None,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    // Computed at read time: a song starts to count when the catalogue drops it.
-    for s in &mut songs {
-        s.shared_by = catalogue_uploader(c, &s.id)?;
-        s.from_catalogue = s.shared_by.is_some();
-    }
-    Ok(songs)
+    // Who shares it is computed at read time: a song starts to count when the catalogue
+    // drops it.
+    let mut st = c.prepare(&format!(
+        "SELECT p.sha, p.title, p.subtitle, p.size, p.added_at,
+             (SELECT a.nickname FROM items i JOIN accounts a ON a.public_key = i.uploader_key
+              WHERE i.kind = 'song' AND i.file_sha = p.sha AND {VISIBLE} LIMIT 1)
+         FROM space_songs p WHERE p.account_key = ?1 ORDER BY p.added_at, p.sha"
+    ))?;
+    st.query_map(params![key], |r| {
+        let shared_by: Option<String> = r.get(5)?;
+        Ok(SpaceSong {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            subtitle: r.get(2)?,
+            size: r.get::<_, i64>(3)? as u64,
+            added_at: r.get(4)?,
+            from_catalogue: shared_by.is_some(),
+            shared_by,
+        })
+    })?
+    .collect()
 }
 
 fn places_total(state: &AppState, c: &Connection, key: &str) -> rusqlite::Result<u32> {

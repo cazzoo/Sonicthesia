@@ -209,7 +209,7 @@ fn exchange(c: &Connection, key: &str, req: &SyncRequest, now: i64) -> ApiResult
 
 pub async fn sync(
     State(state): State<AppState>,
-    SignedSync(s): SignedSync,
+    SignedSync(s, _permit): SignedSync,
 ) -> ApiResult<Json<SyncResponse>> {
     let req: SyncRequest = serde_json::from_slice(&s.body)
         .map_err(|_| ApiFail::new(ApiErrorCode::InvalidFile, "expected a sync request"))?;

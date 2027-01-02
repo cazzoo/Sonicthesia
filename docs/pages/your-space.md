@@ -33,11 +33,23 @@ you ask for a link code.
 2. On the new computer, choose **Get your space back** (on the first welcome screen, in **My space**,
    or in **Settings > Community**) and type the code.
 
-Without your other computer, choose **Use recovery code** and type the code you kept when you made
-your account. Your songs then download by themselves.
+Without your other computer, choose **Use recovery code** and type your recovery code. Your songs
+then download by themselves.
 
-A profile that already has an account must forget it first. You can have 10 computers. Removing one
+A profile that already has an account must forget it first. You can link 10 computers. Removing one
 (**My devices > Remove**) stops it from reaching your space; what is on it stays there.
+
+## Recovery code
+
+You see it once, when you make your account. Write it down and keep it safe: no computer keeps it.
+It gets your space back on a new computer, even if every computer you had was removed or your list
+of computers is full.
+
+If you lost it, or someone else saw it, press **Settings > Community > Make a new code** on a
+computer of your account. The new code is shown once. The old one still works for 30 days, so that
+someone who took one of your computers cannot shut you out by making new codes. If a code was
+replaced twice within 30 days, the first one is the one that still works, and using it cancels the
+newest.
 
 ## Places and credits
 

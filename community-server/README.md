@@ -19,22 +19,39 @@ or with Docker (build from the repository root):
 
 ```sh
 docker build -f community-server/Dockerfile -t community-server .
-docker run -p 8080:8080 -v community-data:/data community-server
+docker run -p 127.0.0.1:8080:8080 -v community-data:/data community-server
 ```
+
+The server itself speaks plain HTTP and listens on `127.0.0.1:8080` unless told otherwise (the
+Docker image listens on every interface of its container, so publish the port on `127.0.0.1` as
+above). The game only talks `https` to a server that is not on its own computer.
 
 Put it behind a reverse proxy that terminates TLS, and set `real_ip_header` so account and
 download limits see the player and not the proxy. Set it only when a proxy you control is in front:
 with `x-forwarded-for` the server uses the rightmost entry, the one your proxy appended (proxies
 add the peer address to whatever the client sent, so earlier entries are client-chosen). With two
 chained proxies, use a header the last proxy overwrites, such as `x-real-ip`. Without a proxy,
-leave it unset: otherwise any client can choose its own address.
+leave it unset: otherwise any client can choose its own address. Behind a proxy it must be set:
+without it every player shares the proxy's address and its `requests_per_ip_per_min`.
+
+A minimal [Caddy](https://caddyserver.com) setup, which gets the certificate by itself:
+
+```
+community.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+with `real_ip_header = "x-forwarded-for"` in `community.toml`.
+
+SIGTERM and Ctrl-C stop the server; open requests get 10 seconds to finish.
 
 ## Configuration
 
 A TOML file (`--config`, default `community.toml`; a missing file means defaults). See
 `community.example.toml`. These environment variables override it:
 
-- `COMMUNITY_BIND` address to listen on, for example `0.0.0.0:8080`
+- `COMMUNITY_BIND` address to listen on (default `127.0.0.1:8080`), for example `0.0.0.0:8080`
 - `COMMUNITY_DATA_DIR` where `community.db` and `files/` live
 - `COMMUNITY_TAKEDOWN_CONTACT` text shown to rights holders (`GET /v1/info`)
 - `PADDLE_API_KEY` Paddle API key (secret; env only, never written to files or logged)
@@ -57,7 +74,8 @@ per adjustment and never more than the purchase gave in total (a balance may sti
 the minutes were already used, which only blocks new jobs). Reversed chargebacks are not
 handled; grant the minutes back by hand.
 
-`[limits]` holds the size and rate limits (MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
+`[limits]` holds the size, time and rate limits (600 requests per address per minute on every
+route but the payment webhook, 30 s for a request body and 400 s for audio, at most 8 audio uploads and 32 sync pushes held at once of which one address may be sending 2 and 4, MIDI 2 MB, course 256 KB, kids pack 16 KiB (fixed by the format), light plug-in 64 KiB, 20 uploads per key per day,
 60 signed requests per key per minute, 5 accounts per address per day, 3 copyright takedowns
 block uploads, 20 reports per account per day). Only a created account counts against the
 per-address account limit, so mistyped or taken nicknames do not use it up. Reports (and uploads)
@@ -193,8 +211,16 @@ Linked computers and the personal space (all signed):
 - `POST /v1/link/start`: a code (`XXXX-XXXX`, 10 minutes, one use) to link another computer.
   `POST /v1/link/claim` `{code, name}`, signed with the new computer's key, returns the account.
   At most 10 wrong codes an hour per address and 100 overall.
+- Recovery code: a key pair of its own, made by the game. `POST /v1/accounts` takes its public
+  half as `recovery_key` and answers with the one the account has; no other route names it. It is
+  never an account or a computer.
+  `POST /v1/link/recover` `{device_key, name}`, signed with the recovery key, links a computer,
+  with no limit on the number of computers.
+  `PUT /v1/space/recovery` `{recovery_key}`, signed by a linked computer, replaces the code. The
+  replaced one still works for 30 days; an older one still within its 30 days is kept instead of
+  the one being replaced. Using the old code makes it the current one and cancels the newer one.
 - `GET /v1/space/devices`, `PUT /v1/space/devices/me` `{name}`,
-  `DELETE /v1/space/devices/{key}` (not the calling computer). At most 10 computers. A removed
+  `DELETE /v1/space/devices/{key}` (not the calling computer). At most 10 linked by code. A removed
   computer's key is refused everywhere (`device_removed`).
 - `GET /v1/space`: songs, places and credit balance.
 - `POST /v1/space/songs` (multipart `meta` `{title, subtitle}` and `file`): keep a song.
@@ -217,7 +243,8 @@ first. Scores carry no title; song titles shown come from live shared songs only
 
 ## Privacy
 
-Besides the account (nickname and public key) and what the player shares, the server keeps the
+Besides the account (nickname, public key and the public half of the recovery code) and what the
+player shares, the server keeps the
 personal space of players who use it:
 
 - the linked computers: their public key, the name the player sees, and when each was added and
@@ -236,8 +263,8 @@ How it is deleted:
 
 - `DELETE /v1/space` ("delete my online space") removes the songs and records. The account,
   credits, bought places and linked computers stay.
-- Deleting the account (`DELETE /v1/accounts/me`) also removes the linked computers, link codes
-  and sync state.
+- Deleting the account (`DELETE /v1/accounts/me`) also removes the linked computers, link codes,
+  sync state and recovery keys.
 - A file is removed from disk once no catalogue item and no other space uses it. A takedown
   removes it from every space.
 
