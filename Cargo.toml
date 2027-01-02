@@ -14,6 +14,8 @@ members = [
   "community-proto",
   "community-server",
   "platform",
+  "synth-engine",
+  "synth-engine/worklet",
   "light-plugins",
   "tools/try-pr",
   "tools/web",
@@ -40,6 +42,7 @@ kids-pack = { path = "./kids-pack" }
 sheet-model = { path = "./sheet-model" }
 community-proto = { path = "./community-proto" }
 platform = { path = "./platform" }
+synth-engine = { path = "./synth-engine" }
 
 anyhow = "1"
 thiserror = "2.0"
@@ -91,6 +94,13 @@ lto = true
 panic = "abort"
 # `wasm-bindgen` needs the rest of the sections, and removes the names itself.
 strip = "debuginfo"
+
+# The synth module of the browser's AudioWorklet: it renders in real time.
+[profile.web-audio]
+inherits = "release"
+lto = true
+panic = "abort"
+strip = true
 
 # `cargo web --debug`: quicker to build, still fast enough to draw.
 [profile.web-debug]

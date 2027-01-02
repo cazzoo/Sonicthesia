@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 /// The crates the game is built from.
-const CRATES: [&str; 13] = [
+const CRATES: [&str; 14] = [
     "neothesia",
     "neothesia-core",
     "neothesia-ai",
@@ -28,6 +28,7 @@ const CRATES: [&str; 13] = [
     "light-plugins",
     "piano-layout",
     "community-proto",
+    "synth-engine",
 ];
 
 /// Native-only sources: the command line transcriber, and the `midir` backend.

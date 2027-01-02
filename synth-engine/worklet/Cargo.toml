@@ -1,0 +1,11 @@
+[package]
+name = "synth-worklet"
+version = "0.1.0"
+edition.workspace = true
+description = "The synth as a WebAssembly module with no imports, for the browser's AudioWorklet"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+synth-engine.workspace = true

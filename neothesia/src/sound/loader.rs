@@ -1,20 +1,21 @@
-//! Background bank loader: parses sound banks on a worker thread so the UI and
-//! the audio thread never wait on file I/O.
+//! Background bank loader: natively, banks are parsed on a worker thread so the UI and
+//! the audio thread never wait on file I/O. In a browser the audio worklet parses them and
+//! answers later.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::bank::read_presets;
+use crate::output_manager::synth_backend::load_bank;
 
-/// A parsed font plus the presets it holds (for channel routing).
-pub struct BankPayload {
-    pub font: oxisynth::SoundFont,
-    pub presets: Arc<HashSet<(u16, u16)>>,
-}
+/// A bank ready for a synth connection.
+pub use crate::output_manager::synth_backend::BankPayload;
 
 /// One parsed font per synth connection (a font cannot be cloned).
 pub struct LoadedBank {
@@ -23,6 +24,7 @@ pub struct LoadedBank {
     pub keyboard: BankPayload,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse(path: &Path) -> Result<oxisynth::SoundFont, String> {
     let mut file = platform::fs::File::open(path).map_err(|e| e.to_string())?;
     oxisynth::SoundFont::load(&mut file).map_err(|e| e.to_string())
@@ -34,6 +36,7 @@ pub const WORKER_STOPPED: &str = "the bank loader stopped";
 /// Parses `path` twice (once for each synth connection), asking `superseded`
 /// between the steps. `None`: a newer request made this work pointless.
 /// Any panic (the decoder unwraps on a corrupt bank) becomes an error.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_bank_checked(
     path: &Path,
     superseded: &dyn Fn() -> bool,
@@ -70,12 +73,26 @@ pub fn load_bank_checked(
 }
 
 #[cfg(test)]
-pub fn load_bank(path: &Path) -> Result<LoadedBank, String> {
+pub fn load_now(path: &Path) -> Result<LoadedBank, String> {
     load_bank_checked(path, &|| false).expect("nothing supersedes a direct load")
 }
 
 type Done = (u64, PathBuf, Result<LoadedBank, String>);
-type LoadFn = dyn Fn(&Path, &dyn Fn() -> bool) -> Option<Result<LoadedBank, String>> + Send + Sync;
+type LoadFn = dyn Fn(&Path, &dyn Fn() -> bool, Reply) + Send + Sync;
+
+/// Where the result of one request goes, now or later.
+pub struct Reply {
+    seq: u64,
+    path: PathBuf,
+    tx: Sender<Done>,
+}
+
+impl Reply {
+    pub fn send(self, result: Result<LoadedBank, String>) {
+        // The loader may be gone: nobody wants the bank then.
+        let _ = self.tx.send((self.seq, self.path, result));
+    }
+}
 
 struct Worker {
     tx: platform::task::Worker<(u64, PathBuf)>,
@@ -101,14 +118,25 @@ impl Default for BankLoader {
 
 impl BankLoader {
     pub fn new() -> Self {
-        Self::with_loader(load_bank_checked)
+        Self::with_async_loader(load_bank)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_loader(
         load: impl Fn(&Path, &dyn Fn() -> bool) -> Option<Result<LoadedBank, String>>
         + Send
         + Sync
         + 'static,
+    ) -> Self {
+        Self::with_async_loader(move |path, superseded, reply| {
+            if let Some(result) = load(path, superseded) {
+                reply.send(result);
+            }
+        })
+    }
+
+    fn with_async_loader(
+        load: impl Fn(&Path, &dyn Fn() -> bool, Reply) + Send + Sync + 'static,
     ) -> Self {
         Self {
             latest: Arc::new(AtomicU64::new(0)),
@@ -134,16 +162,14 @@ impl BankLoader {
                 if superseded() {
                     return ControlFlow::Continue(());
                 }
-                let Some(result) = load(&path, &superseded) else {
-                    return ControlFlow::Continue(());
+                let reply = Reply {
+                    seq,
+                    path: path.clone(),
+                    tx: done_tx.clone(),
                 };
-                if superseded() {
-                    return ControlFlow::Continue(());
-                }
-                match done_tx.send((seq, path, result)) {
-                    Ok(()) => ControlFlow::Continue(()),
-                    Err(_) => ControlFlow::Break(()),
-                }
+                // A result that is no longer wanted is dropped by `poll`.
+                load(&path, &superseded, reply);
+                ControlFlow::Continue(())
             });
         match spawned {
             Ok(tx) => Some(Worker { tx, rx }),
@@ -268,7 +294,7 @@ mod tests {
 
     #[test]
     fn bank_zero_only_sf3_loads() {
-        let bank = load_bank(&sf3_fixture()).expect("loads");
+        let bank = load_now(&sf3_fixture()).expect("loads");
         let expected: HashSet<(u16, u16)> = [(0, 0)].into_iter().collect();
         assert_eq!(*bank.song.presets, expected);
         assert_eq!(*bank.keyboard.presets, expected);
@@ -354,6 +380,6 @@ mod tests {
         let at = bytes.windows(4).position(|w| w == b"smpl").unwrap() + 8 + 60;
         bytes[at..at + 400].fill(0xFF);
         std::fs::write(&bad, bytes).unwrap();
-        assert_eq!(load_bank(&bad).err().as_deref(), Some(CORRUPT_BANK));
+        assert_eq!(load_now(&bad).err().as_deref(), Some(CORRUPT_BANK));
     }
 }

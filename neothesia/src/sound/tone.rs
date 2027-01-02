@@ -2,13 +2,7 @@
 
 use neothesia_core::config::{RoomV1, TouchV1};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ReverbSetting {
-    pub roomsize: f32,
-    pub damp: f32,
-    pub width: f32,
-    pub level: f32,
-}
+pub use synth_engine::ReverbSetting;
 
 pub fn reverb_for(room: RoomV1) -> ReverbSetting {
     match room {

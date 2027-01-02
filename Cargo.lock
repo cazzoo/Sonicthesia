@@ -2726,6 +2726,7 @@ dependencies = [
  "futures",
  "futures-channel",
  "image",
+ "js-sys",
  "kids-pack",
  "light-plugins",
  "lilt",
@@ -2750,6 +2751,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sheet-model",
+ "synth-engine",
  "tempfile",
  "thiserror 2.0.32",
  "tokio",
@@ -4739,6 +4741,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "synth-engine"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "oxisynth",
+]
+
+[[package]]
+name = "synth-worklet"
+version = "0.1.0"
+dependencies = [
+ "synth-engine",
 ]
 
 [[package]]
