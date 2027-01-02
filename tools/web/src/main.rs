@@ -2,12 +2,13 @@
 //! its own or (`--community`) through the community server.
 
 mod build;
-mod serve;
+mod clang;
 
 use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
+use web_tool::serve;
 
 const USAGE: &str = "Usage: cargo web [--build] [--debug] [--community] [--port N]
   --build   build into target/web/ and stop
@@ -63,7 +64,7 @@ fn main() -> ExitCode {
     let result =
         build::build(&root, args.debug).and_then(|out| match (args.serve, args.community) {
             (false, _) => Ok(()),
-            (true, false) => serve::serve(&out, args.port),
+            (true, false) => serve::serve(&out, args.port, || {}),
             (true, true) => community(&root, &out, args.port),
         });
     match result {

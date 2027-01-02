@@ -192,6 +192,8 @@ async function run() {
   if (!host.dead) {
     element("screen").hidden = true;
     canvas.focus();
+    // After the game has started, so that storing it does not slow the first load.
+    navigator.serviceWorker?.register("sw.js").catch((error) => console.warn(error));
   }
 }
 

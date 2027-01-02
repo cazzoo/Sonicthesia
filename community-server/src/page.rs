@@ -99,6 +99,8 @@ fn content_type(name: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "wasm" => "application/wasm",
         "ico" => "image/x-icon",
+        "png" => "image/png",
+        "webmanifest" => "application/manifest+json",
         "ron" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

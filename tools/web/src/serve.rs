@@ -5,34 +5,42 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
 };
 
-/// The security headers of the page; the community server sends the same.
+/// The security headers of the page; the community server sends the same. A build that
+/// brings its own `headers.txt` is served with those.
 const HEADERS: &str = include_str!("../../../web/headers.txt");
 
-pub fn serve(dir: &Path, port: u16) -> Result<(), String> {
+/// Serves `dir` on `http://localhost:port` until the process ends. `ready` is called once
+/// the port is taken.
+pub fn serve(dir: &Path, port: u16, ready: impl FnOnce()) -> Result<(), String> {
+    let headers: Arc<str> = fs::read_to_string(dir.join("headers.txt"))
+        .unwrap_or_else(|_| HEADERS.to_string())
+        .into();
     let listen = |address: &str| TcpListener::bind((address, port));
     let v4 = listen("127.0.0.1").map_err(|e| format!("cannot listen on port {port}: {e}"))?;
     // `localhost` may mean either: take IPv6 too where there is one.
     if let Ok(v6) = listen("::1") {
-        let dir = dir.to_path_buf();
-        thread::spawn(move || accept(v6, dir));
+        let (dir, headers) = (dir.to_path_buf(), headers.clone());
+        thread::spawn(move || accept(v6, dir, headers));
     }
     println!("Serving on http://localhost:{port} (Ctrl+C stops)");
-    accept(v4, dir.to_path_buf());
+    ready();
+    accept(v4, dir.to_path_buf(), headers);
     Ok(())
 }
 
-fn accept(listener: TcpListener, dir: PathBuf) {
+fn accept(listener: TcpListener, dir: PathBuf, headers: Arc<str>) {
     for stream in listener.incoming().flatten() {
-        let dir = dir.clone();
+        let (dir, headers) = (dir.clone(), headers.clone());
         // A browser that goes away mid-answer is not an error worth telling.
-        thread::spawn(move || answer(stream, &dir));
+        thread::spawn(move || answer(stream, &dir, &headers));
     }
 }
 
-fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
+fn answer(mut stream: TcpStream, dir: &Path, security: &str) -> io::Result<()> {
     let mut lines = BufReader::new(stream.try_clone()?).lines();
     let request = lines.next().transpose()?.unwrap_or_default();
     let mut gzip = false;
@@ -48,13 +56,14 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
     if !matches!(method, "GET" | "HEAD") {
         return head(
             &mut stream,
+            security,
             "405 Method Not Allowed",
             "Content-Length: 0\r\n",
         );
     }
     // There is no community server here, and the page asks: "nothing" rather than an error.
     if url == "/v1/info" {
-        return head(&mut stream, "204 No Content", "");
+        return head(&mut stream, security, "204 No Content", "");
     }
     let found = file_for(url).and_then(|name| {
         let path = dir.join(&name);
@@ -65,13 +74,18 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
         }
     });
     let Some((name, data, packed)) = found else {
-        return head(&mut stream, "404 Not Found", "Content-Length: 0\r\n");
+        return head(
+            &mut stream,
+            security,
+            "404 Not Found",
+            "Content-Length: 0\r\n",
+        );
     };
-    // Every other name holds a hash of its content; the page itself is asked for again.
-    let cache = if name == "index.html" {
-        "no-cache"
-    } else {
+    // These names hold a hash of their content; anything else is asked for again.
+    let cache = if name.starts_with("app-") || name.starts_with("assets/") {
         "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     };
     let encoding = if packed {
         "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
@@ -80,6 +94,7 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
     };
     head(
         &mut stream,
+        security,
         "200 OK",
         &format!(
             "Content-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\n{encoding}",
@@ -93,8 +108,8 @@ fn answer(mut stream: TcpStream, dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn head(stream: &mut TcpStream, status: &str, headers: &str) -> io::Result<()> {
-    let security: String = HEADERS.lines().map(|line| format!("{line}\r\n")).collect();
+fn head(stream: &mut TcpStream, security: &str, status: &str, headers: &str) -> io::Result<()> {
+    let security: String = security.lines().map(|line| format!("{line}\r\n")).collect();
     write!(
         stream,
         "HTTP/1.1 {status}\r\n{headers}{security}Connection: close\r\n\r\n"
@@ -125,6 +140,8 @@ fn content_type(name: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "wasm" => "application/wasm",
         "ico" => "image/x-icon",
+        "png" => "image/png",
+        "webmanifest" => "application/manifest+json",
         "ron" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

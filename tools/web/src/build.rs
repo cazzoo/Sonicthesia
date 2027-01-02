@@ -22,10 +22,12 @@ struct Asset {
 
 pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let compiler = crate::clang::environment()?;
     let bindgen = bindgen(root, &cargo)?;
     let profile = if debug { "web-debug" } else { "web" };
     run(Command::new(&cargo)
         .current_dir(root)
+        .envs(compiler.iter().map(|(name, value)| (name, value)))
         .args(["build", "--bin", "neothesia", "--target", TARGET])
         .args(["--profile", profile]))
     .map_err(|e| format!("{e}\nIs the target installed? rustup target add {TARGET}"))?;
@@ -71,7 +73,6 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
     for name in ["boot.js", "style.css", "synth-worklet.js", "mic-worklet.js"] {
         copy(&root.join("web").join(name), &pkg.join(name))?;
     }
-    copy(&root.join("assets/icon.ico"), &pkg.join("icon.ico"))?;
 
     // The program's own files share one folder named after all of them.
     let mut hash = Hash::default();
@@ -126,6 +127,17 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
         .replace("__APP__", &app)
         .replace("__BOOT__", &boot);
     write(&staging.join("index.html"), page.as_bytes())?;
+    // These keep their names, and are asked for again.
+    for name in [
+        "manifest.webmanifest",
+        "icon-192.png",
+        "icon-512.png",
+        // For `cargo try --web`, which serves a downloaded build.
+        "headers.txt",
+    ] {
+        copy(&root.join("web").join(name), &staging.join(name))?;
+    }
+    write_service_worker(root, &staging)?;
 
     let compressed = compress(&staging)?;
     remove(&out)?;
@@ -147,6 +159,30 @@ pub fn build(root: &Path, debug: bool) -> Result<PathBuf, String> {
         }
     );
     Ok(out)
+}
+
+/// `sw.js`, with the list of what this build is made of and a name that changes with it.
+fn write_service_worker(root: &Path, out: &Path) -> Result<(), String> {
+    let mut files = vec!["./".to_string()];
+    // The page names every other file by its content: its hash stands for the build.
+    let mut hash = Hash::default();
+    for file in files_under(out)? {
+        let name = file.strip_prefix(out).map_err(|e| e.to_string())?;
+        let name = name.to_string_lossy().replace('\\', "/");
+        if name != "headers.txt" {
+            if name != "index.html" {
+                files.push(name);
+            }
+            hash.add(&read(&file)?);
+        }
+    }
+    let script = read(&root.join("web/sw.js"))?;
+    let list: Vec<String> = files.iter().map(|f| quoted(f)).collect();
+    let script = String::from_utf8(script)
+        .map_err(|e| e.to_string())?
+        .replace("__VERSION__", &hash.hex())
+        .replace("__FILES__", &format!("[{}]", list.join(",")));
+    write(&out.join("sw.js"), script.as_bytes())
 }
 
 /// The `wasm-bindgen` command of exactly the version the program is built with.
