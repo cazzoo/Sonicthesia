@@ -65,6 +65,8 @@ pub struct Caps {
     /// Typing may need an on-screen keyboard that the game has to ask for, and text then
     /// arrives composed, as from an input method.
     pub soft_keyboard: bool,
+    /// A key should sound from the input's own callback: waiting for a frame is heard.
+    pub sound_keys_on_arrival: bool,
 }
 
 pub const fn caps() -> Caps {
@@ -74,6 +76,7 @@ pub const fn caps() -> Caps {
         audio_device_choice: desktop,
         desktop_launch_args: desktop,
         soft_keyboard: !desktop,
+        sound_keys_on_arrival: !desktop,
     }
 }
 

@@ -502,7 +502,7 @@ impl Sonicthesia {
             } else {
                 Default::default()
             };
-            for event in &events {
+            for (index, event) in events.iter().enumerate() {
                 if matches!(event, devices::DeviceEvent::Disconnected(id) if id.0 == devices::MIC_ID)
                 {
                     self.mic_guard.reset();
@@ -554,7 +554,7 @@ impl Sonicthesia {
                     let conn = self.context.output_manager.connection();
                     if routed.from_mic {
                         conn.midi_event_untracked(channel.into(), message);
-                    } else {
+                    } else if !self.context.midi_input.was_sounded(index) {
                         conn.midi_event(channel.into(), message);
                     }
                 }
@@ -578,6 +578,13 @@ impl Sonicthesia {
                     }
                 }
             }
+        }
+        if platform::caps().sound_keys_on_arrival {
+            crate::live_play::set(
+                self.context.output_manager.connection(),
+                self.context.midi_input.settings(),
+                self.context.config.touch(),
+            );
         }
         if self.context.celebration.poll(self.song_playing) {
             self.context.lumi.celebrate(platform::time::Instant::now());
@@ -638,6 +645,7 @@ impl Sonicthesia {
     /// Leave API mode and darken plug-in keyboards before the app exits.
     fn shutdown(&mut self) {
         self.current_scene.on_window_close(&mut self.context);
+        crate::live_play::clear();
         self.context.output_manager.connection().stop_all();
         self.context.output_manager.keyboard_connection().stop_all();
         self.context.lumi.end_song(platform::time::Instant::now());

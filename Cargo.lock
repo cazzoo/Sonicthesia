@@ -2537,8 +2537,10 @@ dependencies = [
 name = "midi-io"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "log",
  "midir",
+ "wasm-bindgen",
 ]
 
 [[package]]

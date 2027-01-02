@@ -590,28 +590,31 @@ fn done(main: Rect) -> Option<Action> {
 const KEYBOARD_TITLE: &str = "Connect your keyboard";
 const KEYBOARD_BODY: &str = "Plug in a USB or Bluetooth MIDI keyboard. It shows up here as soon as it's connected. Press any key to check it works.";
 
+fn keyboard_body() -> &'static str {
+    crate::midi_input::access_hint().unwrap_or(KEYBOARD_BODY)
+}
+
 /// This step stacks the most; when its title at Display size would push the last card out of
 /// the column (large text), the title is set in H1, which keeps it whole on one line.
 fn keyboard_title_style(vm: &ViewModel, left: Rect) -> TextStyle {
-    let height =
-        |title: TextStyle| {
-            let title_lines =
-                crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
-            let body_lines =
-                crate::gfx::wrap_lines(KEYBOARD_BODY, TextStyle::Body, left.w.min(680.0), Some(3))
-                    .len() as f32;
-            let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
-            (20.0 + 20.0)
-                + title_lines * title.spec().line_height
-                + 20.0
-                + body_lines * TextStyle::Body.spec().line_height
-                + 12.0
-                + rows * (ROW_H + ROW_GAP)
-                + (64.0 + 12.0 + ROW_GAP)
-                + (24.0 + 12.0)
-                + 2.0 * ROW_H
-                + ROW_GAP
-        };
+    let height = |title: TextStyle| {
+        let title_lines =
+            crate::gfx::wrap_lines(KEYBOARD_TITLE, title, left.w, Some(2)).len() as f32;
+        let body_lines =
+            crate::gfx::wrap_lines(keyboard_body(), TextStyle::Body, left.w.min(680.0), Some(3))
+                .len() as f32;
+        let rows = vm.devices.len().min(MAX_DEVICE_ROWS) as f32;
+        (20.0 + 20.0)
+            + title_lines * title.spec().line_height
+            + 20.0
+            + body_lines * TextStyle::Body.spec().line_height
+            + 12.0
+            + rows * (ROW_H + ROW_GAP)
+            + (64.0 + 12.0 + ROW_GAP)
+            + (24.0 + 12.0)
+            + 2.0 * ROW_H
+            + ROW_GAP
+    };
     if height(TextStyle::Display) <= left.h {
         TextStyle::Display
     } else {
@@ -647,7 +650,7 @@ fn keyboard(vm: &ViewModel, main: Rect) -> Option<Action> {
         Some(2),
     ) + 20.0;
     y += draw_wrapped(
-        KEYBOARD_BODY,
+        keyboard_body(),
         left.x,
         y,
         left.w.min(680.0),

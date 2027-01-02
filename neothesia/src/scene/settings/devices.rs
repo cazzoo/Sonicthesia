@@ -57,6 +57,11 @@ const OPTIONS_ICON: f32 = 20.0;
 const EMPTY_PAD: f32 = space::S24;
 const EMPTY_BODY: &str =
     "Plug in a keyboard with USB or pair it with Bluetooth. It appears here by itself.";
+/// What to do to get a keyboard listed, or why none can be.
+fn empty_body() -> &'static str {
+    crate::midi_input::access_hint().unwrap_or(EMPTY_BODY)
+}
+
 const EMPTY_NOTE: &str = "No piano? Use the microphone or the computer keyboard below.";
 const EMPTY_NOTE_W: f32 = 420.0;
 
@@ -195,7 +200,7 @@ fn note_lines(w: f32) -> Vec<String> {
 }
 
 fn empty_h(w: f32) -> f32 {
-    empty_state_height(w, EMPTY_BODY, false)
+    empty_state_height(w, empty_body(), false)
         + space::S16
         + note_lines(w).len() as f32 * TextStyle::Small.spec().line_height
 }
@@ -706,7 +711,7 @@ pub(super) fn layout(values: &Values, rect: Rect) -> Layout {
                 body.x,
                 body.y + EMPTY_PAD,
                 body.w,
-                empty_state_height(body.w, EMPTY_BODY, false),
+                empty_state_height(body.w, empty_body(), false),
             )),
         )
     } else {
@@ -944,7 +949,7 @@ fn draw_empty(rect: Rect) {
         rect,
         Icon::Keys,
         "No keyboards found",
-        EMPTY_BODY,
+        empty_body(),
         None,
         None,
     );

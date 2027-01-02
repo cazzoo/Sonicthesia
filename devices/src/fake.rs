@@ -1,19 +1,13 @@
-use crate::{DeviceId, OutputHandle, PortBackend, PortHandle, pick_output};
+use crate::{OutputHandle, PortBackend, PortHandle, PortSink, pick_output};
 use std::{
     cell::RefCell,
     collections::HashMap,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc::Sender},
+    sync::{Arc, Mutex},
 };
 
 type Sent = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
-type Sinks = HashMap<
-    (String, usize),
-    (
-        DeviceId,
-        Sender<(DeviceId, Vec<u8>, platform::time::Instant)>,
-    ),
->;
+type Sinks = HashMap<(String, usize), PortSink>;
 
 #[derive(Default)]
 pub struct FakeState {
@@ -52,17 +46,14 @@ impl FakeBackend {
         let st = self.0.borrow();
         let name = &st.ports[index];
         let occ = st.ports[..index].iter().filter(|p| *p == name).count();
-        let (id, tx) = &st.sinks[&(name.clone(), occ)];
-        tx.send((id.clone(), bytes.to_vec(), platform::time::Instant::now()))
-            .unwrap();
+        st.sinks[&(name.clone(), occ)].send(bytes);
     }
 
     /// Inject a message on the physical port currently bound to device `id`.
     pub fn send(&self, id: &str, bytes: &[u8]) {
         let st = self.0.borrow();
-        let (id, tx) = st.sinks.values().find(|(i, _)| i.0 == id).unwrap();
-        tx.send((id.clone(), bytes.to_vec(), platform::time::Instant::now()))
-            .unwrap();
+        let sink = st.sinks.values().find(|s| s.id().0 == id).unwrap();
+        sink.send(bytes);
     }
 }
 
@@ -90,8 +81,7 @@ impl PortBackend for FakeBackend {
         &mut self,
         port_name: &str,
         occurrence: usize,
-        id: DeviceId,
-        sink: Sender<(DeviceId, Vec<u8>, platform::time::Instant)>,
+        sink: PortSink,
     ) -> Result<Box<dyn PortHandle>, String> {
         let mut st = self.0.borrow_mut();
         st.open_attempts.push(port_name.to_string());
@@ -102,8 +92,7 @@ impl PortBackend for FakeBackend {
         if !exists {
             return Err("port not found".into());
         }
-        st.sinks
-            .insert((port_name.to_string(), occurrence), (id, sink));
+        st.sinks.insert((port_name.to_string(), occurrence), sink);
         Ok(Box::new(FakeHandle))
     }
 

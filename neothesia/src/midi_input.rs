@@ -58,6 +58,9 @@ impl MidiInputManager {
 
         let mic_tap = AudioTap::new();
         let mut manager = DeviceManager::new(MidirBackend::default(), settings, legacy);
+        if platform::caps().sound_keys_on_arrival {
+            manager.set_live_tap(crate::live_play::tap);
+        }
         // The microphone entry exists always; it captures only when enabled (off by default).
         let mic_enabled = manager
             .settings()
@@ -95,6 +98,12 @@ impl MidiInputManager {
             self.pressure_history.remove(0);
         }
         events
+    }
+
+    /// Whether event number `index` of the last [`poll`](Self::poll) was sounded when it
+    /// arrived.
+    pub fn was_sounded(&self, index: usize) -> bool {
+        self.manager.was_sounded(index)
     }
 
     fn track_pressure(&mut self, message: &MidiMessage) {
@@ -231,5 +240,26 @@ impl MidiInputManager {
 
     pub fn active_note_pressure(&self) -> f32 {
         self.note_pressures.values().copied().fold(0.0f32, f32::max)
+    }
+}
+
+/// Why no keyboard can show up, and what to do about it; `None` when nothing is in the way
+/// (always the case natively).
+pub fn access_hint() -> Option<&'static str> {
+    use midi_io::Access;
+    match midi_io::access() {
+        Access::Ready => None,
+        Access::Waiting => Some(
+            "Click or press a key, then allow MIDI when your browser asks. \
+             Your keyboard then appears here.",
+        ),
+        Access::Unsupported => Some(
+            "This browser can't use MIDI keyboards. Use Chrome, Edge or Firefox on a \
+             computer, or Chrome on Android.",
+        ),
+        Access::Denied => Some(
+            "MIDI is blocked for this site. Allow MIDI devices in the browser's site \
+             settings, beside the address, then reload the page.",
+        ),
     }
 }

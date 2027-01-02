@@ -4,10 +4,37 @@ use std::{error::Error, fmt};
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{MidiInputConnection, MidiInputManager, MidiOutputConnection, MidiOutputManager};
+
+/// Whether the keyboards can be reached. Natively they always can.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn access() -> Access {
+    Access::Ready
+}
+
+/// How long ago the message now being handed to an input callback arrived. Natively the
+/// callback runs as it arrives.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn message_age() -> std::time::Duration {
+    std::time::Duration::ZERO
+}
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::{MidiInputConnection, MidiInputManager, MidiOutputConnection, MidiOutputManager};
+pub use web::{
+    MidiInputConnection, MidiInputManager, MidiOutputConnection, MidiOutputManager, access,
+    message_age,
+};
+
+/// Whether the keyboards can be reached: a browser asks the player first, if it can at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Ready,
+    /// Not asked for, or not answered yet.
+    Waiting,
+    /// This browser has no Web MIDI.
+    Unsupported,
+    Denied,
+}
 
 /// An error that can occur during initialization (i.e., while
 /// creating a `MidiInput` or `MidiOutput` object).

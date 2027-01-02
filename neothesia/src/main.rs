@@ -6,6 +6,7 @@ mod computer_keyboard;
 mod context;
 mod device_routing;
 mod kids_packs;
+mod live_play;
 mod lumi_driver;
 mod lumi_probe;
 mod mic_calibration;

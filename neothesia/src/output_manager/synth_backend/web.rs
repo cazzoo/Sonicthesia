@@ -162,10 +162,11 @@ fn heard(kind: &str, ticket: u32, text: &str, ms: f64) {
                 None => PAGE.with_borrow(Page::fail_all),
             }
         }
-        _ => {
+        "failed" => {
             log::error!("the sound output stopped");
             PAGE.with_borrow(Page::fail_all);
         }
+        _ => {}
     }
 }
 
