@@ -16,6 +16,7 @@ members = [
   "platform",
   "light-plugins",
   "tools/try-pr",
+  "tools/web",
   "web-prototype",
 ]
 
@@ -81,6 +82,22 @@ rten-tensor = "0.24"
 serde_json = "1"
 symphonia = { version = "0.5", features = ["mp3"] }
 symphonium = { version = "0.6", features = ["mp3"] }
+
+# The browser build (`cargo web`): a small download matters as much as speed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"
+# `wasm-bindgen` needs the rest of the sections, and removes the names itself.
+strip = "debuginfo"
+
+# `cargo web --debug`: quicker to build, still fast enough to draw.
+[profile.web-debug]
+inherits = "dev"
+opt-level = 1
+debug = false
+strip = "debuginfo"
 
 # Ogg Vorbis decoding of .sf3 banks takes seconds when unoptimised.
 [profile.dev.package.lewton]

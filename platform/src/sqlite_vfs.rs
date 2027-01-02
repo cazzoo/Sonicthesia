@@ -631,7 +631,10 @@ mod tests {
         fs().write(&path, desktop_database()).unwrap();
         fs().write(format!("{path}-wal"), b"not folded in").unwrap();
         let db = open(&path);
-        assert!(db.query_row("SELECT count(*) FROM t", [], |_| Ok(())).is_err());
+        assert!(
+            db.query_row("SELECT count(*) FROM t", [], |_| Ok(()))
+                .is_err()
+        );
     }
 
     #[test]

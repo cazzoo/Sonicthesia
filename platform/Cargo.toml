@@ -30,6 +30,8 @@ web-sys = { version = "0.3", features = [
     "Window",
 ] }
 rusqlite = { version = "0.44", default-features = false, features = ["ffi-sqlite-wasm-rs"] }
+# SQLite asks its host for the clock and random bytes: answered with the browser's.
+sqlite-wasm-rs = { version = "0.7", features = ["wasm-bindgen"] }
 
 [dev-dependencies]
 rusqlite = { version = "0.44", features = ["bundled"] }

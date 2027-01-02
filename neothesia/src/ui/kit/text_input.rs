@@ -224,6 +224,7 @@ fn field_response(
     let mut enter = false;
     if active {
         focus::note_text_active();
+        focus::note_typing();
         focus::claim_keys(
             id,
             &[

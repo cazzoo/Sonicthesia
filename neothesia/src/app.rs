@@ -1178,6 +1178,9 @@ fn selected_profile_dir(root: &std::path::Path) -> std::path::PathBuf {
 /// The messages queued while saved data was read, as toasts that stay until closed. A child's
 /// screen is not the place for them: they wait.
 fn show_start_up_notices(toast: &mut crate::ui::toast::ToastManager, kids: bool) {
+    if let Some(notice) = platform::storage::take_notice() {
+        crate::context::notify(notice);
+    }
     if !kids {
         for notice in crate::context::take_notices() {
             toast.error(notice);
@@ -1376,6 +1379,9 @@ impl eframe::App for EguiApp {
         }
         self.frame(cpu);
         crate::gfx::end_frame();
+        if platform::caps().soft_keyboard && crate::ui::kit::focus::typing() {
+            ask_for_keyboard(&ctx);
+        }
 
         if ctx.input(|i| i.viewport().close_requested()) {
             self.shutdown();
@@ -1387,6 +1393,11 @@ impl eframe::App for EguiApp {
         ctx.request_repaint();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 1.0]
     }
@@ -1394,6 +1405,20 @@ impl eframe::App for EguiApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutdown();
     }
+}
+
+/// Tells the browser that text is wanted, so that a phone shows its keyboard. The desktop
+/// app does not ask: it would turn its input methods on.
+fn ask_for_keyboard(ctx: &egui::Context) {
+    let rect = egui::Rect::from_center_size(ctx.content_rect().center(), egui::vec2(1.0, 20.0));
+    ctx.output_mut(|o| {
+        o.ime = Some(egui::output::IMEOutput {
+            purpose: egui::IMEPurpose::Normal,
+            rect,
+            cursor_rect: rect,
+            should_interrupt_composition: false,
+        });
+    });
 }
 
 /// OpenGL by default; `SONICTHESIA_RENDERER=wgpu` uses wgpu (Vulkan, Metal, DX12).
@@ -1431,12 +1456,9 @@ fn create_app(cc: &eframe::CreationContext<'_>) -> EguiApp {
     }
 }
 
-/// The page that runs the app in a browser is not built yet.
+/// In a browser the page decides when to start: see [`web`].
 #[cfg(target_arch = "wasm32")]
-fn run_window() {
-    let _ = create_app;
-    log::error!("there is no web entry point yet");
-}
+fn run_window() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_window() {
@@ -1460,6 +1482,9 @@ fn run_window() {
         platform::process::exit(1);
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 #[cfg(test)]
 mod tests {

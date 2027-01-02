@@ -163,6 +163,9 @@ fn take_keys(id: WidgetId, read_only: bool) {
         focus::consume(key);
     }
     focus::note_text_active();
+    if !read_only {
+        focus::note_typing();
+    }
 }
 
 fn copy(state: &CodeEditorState) {

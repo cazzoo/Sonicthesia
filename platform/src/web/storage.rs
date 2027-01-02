@@ -20,10 +20,8 @@ use crate::{
 
 #[wasm_bindgen(module = "/src/web/idb.js")]
 extern "C" {
-    fn idb_open(
-        blocked: &Closure<dyn FnMut()>,
-        replaced: &Closure<dyn FnMut()>,
-    ) -> js_sys::Promise;
+    fn idb_open(blocked: &Closure<dyn FnMut()>, replaced: &Closure<dyn FnMut()>)
+    -> js_sys::Promise;
     fn idb_load() -> js_sys::Promise;
     fn idb_apply(entries: &Array) -> js_sys::Promise;
 }
@@ -57,6 +55,8 @@ struct Saver {
     /// The saves under way.
     in_flight: Vec<(u64, Rc<Vec<Change>>)>,
     saves: u64,
+    /// The player has been told about failing saves: once until one works again.
+    told: bool,
 }
 
 thread_local! {
@@ -194,15 +194,20 @@ fn save(urgent: bool) {
         SAVER.with_borrow_mut(|s| {
             s.in_flight.retain(|(other, _)| *other != id);
             match result {
-                Ok(_) => s.schedule.succeeded(),
+                Ok(_) => {
+                    s.told = false;
+                    s.schedule.succeeded();
+                }
                 Err(error) => {
                     let name = name_of(error);
                     log::error!("could not save: {name}");
-                    NOTICE.set(Some(if name == "QuotaExceededError" {
-                        FULL
-                    } else {
-                        FAILED
-                    }));
+                    if !std::mem::replace(&mut s.told, true) {
+                        NOTICE.set(Some(if name == "QuotaExceededError" {
+                            FULL
+                        } else {
+                            FAILED
+                        }));
+                    }
                     fs.unsaved(&changes);
                     s.schedule.failed(now_ms());
                 }
@@ -232,7 +237,8 @@ pub fn start(mut leaving: impl FnMut() + 'static) -> Result<(), JsValue> {
             }
         }
     });
-    document.add_event_listener_with_callback("visibilitychange", hidden.as_ref().unchecked_ref())?;
+    document
+        .add_event_listener_with_callback("visibilitychange", hidden.as_ref().unchecked_ref())?;
     hidden.forget();
 
     let left = Closure::<dyn FnMut(web_sys::PageTransitionEvent)>::new(
