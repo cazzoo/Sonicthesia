@@ -77,6 +77,16 @@ const BROWSER: Words = Words {
     mic_retry: "Then turn the microphone off and on again.",
 };
 
+/// `computer` on a computer, `browser` where the game runs in a page: for a sentence that
+/// would mislead there.
+pub fn here(computer: &'static str, browser: &'static str) -> &'static str {
+    if platform::caps().folders {
+        computer
+    } else {
+        browser
+    }
+}
+
 pub fn words() -> &'static Words {
     if platform::caps().folders {
         &COMPUTER

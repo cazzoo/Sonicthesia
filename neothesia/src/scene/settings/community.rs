@@ -324,7 +324,10 @@ fn account_row(view: &AccountView) -> SettingRow<'_> {
             ..Default::default()
         },
         None => SettingRow {
-            title: "No account on this computer",
+            title: crate::wording::here(
+                "No account on this computer",
+                "No account in this browser",
+            ),
             help: None,
             leading: Some(Icon::Profile),
             control_w: chip_w,
@@ -628,7 +631,7 @@ pub fn draw(ui: &mut SettingsUi, values: &Values, rect: Rect, out: &mut Outcome)
             id("unavailable"),
             card,
             Icon::Community,
-            UNAVAILABLE,
+            crate::wording::here(UNAVAILABLE, crate::community::server_url::NO_PAGE_SERVER),
             "",
             None,
             None,

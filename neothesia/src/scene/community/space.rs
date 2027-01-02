@@ -106,7 +106,7 @@ impl Progress {
 
 pub fn device_line(d: &Device, now: i64) -> String {
     if d.this_device {
-        "This computer".to_string()
+        crate::wording::here("This computer", "This browser").to_string()
     } else {
         format!("Last sync {}", relative_time(d.last_seen, now))
     }

@@ -89,7 +89,13 @@ fn support_rows(values: &Values) -> Vec<LinkRow> {
         LinkRow {
             title: "Project page",
             help: "Source code, issues and releases.".into(),
-            link: Some((link("Open in browser", Some(Icon::External)), PROJECT_URL)),
+            link: Some((
+                link(
+                    crate::wording::here("Open in browser", "Open"),
+                    Some(Icon::External),
+                ),
+                PROJECT_URL,
+            )),
         },
         LinkRow {
             title: "Settings file",

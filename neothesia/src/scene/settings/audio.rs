@@ -45,9 +45,10 @@ fn volume_row(field: Field, enabled: bool) -> SettingRow<'static> {
 fn device_row() -> SettingRow<'static> {
     SettingRow {
         title: "System default output",
-        help: Some(
+        help: Some(crate::wording::here(
             "Sonicthesia plays through your computer's default output. Change it in your system settings.",
-        ),
+            "Sonicthesia plays through your device's default output. Change it in your system settings.",
+        )),
         leading: Some(Icon::Monitor),
         first: true,
         ..Default::default()

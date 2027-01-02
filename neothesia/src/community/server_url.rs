@@ -14,6 +14,8 @@ use std::sync::OnceLock;
 pub const LOCAL_URL: &str = "http://localhost:8080";
 /// What the game shows when this build has no community server.
 pub const UNAVAILABLE: &str = "Community isn't available in this build";
+/// The same, said in a browser.
+pub const NO_PAGE_SERVER: &str = "This page has no community server";
 
 /// Command-line flag that selects [`LOCAL_URL`].
 pub const LOCAL_FLAG: &str = "--community-local";

@@ -736,8 +736,15 @@ fn browse(
                 state_id,
                 lay.card,
                 Icon::Lock,
-                UNAVAILABLE_TITLE,
-                UNAVAILABLE_BODY,
+                crate::wording::here(
+                    UNAVAILABLE_TITLE,
+                    crate::community::server_url::NO_PAGE_SERVER,
+                ),
+                crate::wording::here(
+                    UNAVAILABLE_BODY,
+                    "Community needs a page served by a community server. Everything else works \
+                     as usual.",
+                ),
                 None,
                 None,
             );

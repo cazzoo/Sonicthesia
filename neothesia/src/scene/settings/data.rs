@@ -101,7 +101,10 @@ pub fn section_description(s: SettingsSection) -> &'static str {
             "Pick a sound bank and instrument, then shape its tone. Tone is saved for each bank."
         }
         SettingsSection::SongFolders => crate::wording::words().songs_section_help,
-        SettingsSection::Community => "Your Community account on this computer.",
+        SettingsSection::Community => crate::wording::here(
+            "Your Community account on this computer.",
+            "Your Community account in this browser.",
+        ),
         SettingsSection::Profiles => {
             "Separate local player data on this device. Sound banks and MIDI instrument banks are shared."
         }

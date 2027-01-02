@@ -583,8 +583,13 @@ impl Context {
                 AppEvent::Removed => {
                     self.set_sync_space(None);
                     self.synced_data_changed();
-                    self.toast
-                        .warning("This computer was removed from your space.".to_string());
+                    self.toast.warning(
+                        crate::wording::here(
+                            "This computer was removed from your space.",
+                            "This browser was removed from your space.",
+                        )
+                        .to_string(),
+                    );
                 }
                 AppEvent::Synced {
                     changed: records,
